@@ -1,0 +1,20 @@
+# Single source of truth for product/company naming (see CLAUDE.md §22).
+# The name is a placeholder. To rename everything in one step:
+#   scripts/rename.sh <new-name>      (to be built in milestone 1)
+# Never hard-code these values elsewhere; read them from here or from build-time variables.
+
+product_name: tomosu             # lowercase identifier
+display_name: Tomosu             # shown in UI and docs
+binary_name: tomosu              # CLI command
+go_module: github.com/tomosuai/tomosu
+org: tomosuai
+repo: tomosu
+container_registry: ghcr.io/tomosuai
+env_prefix: TOMOSU_
+config_dir: ~/.tomosu
+
+# Placeholder hostnames until real domains exist (CLAUDE.md §21, §22)
+helm_repo_url: https://charts.example.invalid
+install_script_url: https://get.example.invalid
+rules_registry_url: https://rules.example.invalid
+docs_url: https://docs.example.invalid

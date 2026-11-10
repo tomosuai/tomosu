@@ -1,0 +1,155 @@
+# Tomosu rules matrix — v1 subset — RUNTIME SIGNALS
+# Source: TOMOSU_RECOMMENDATIONS capability overview (Sections 4 and 5), drafted for v1.
+# All entries: tier unassigned, status candidate. Detection logic to be implemented deterministically.
+# inputs: which OpenTelemetry data the signal needs (traces | metrics | logs | k8s-events | deploy-events).
+# Pairings to pre-merge checks are declared on the pre-merge side (pairs_with) and resolved by category ID.
+
+schema_version: 1
+kind: runtime
+defaults:
+  tier: unassigned
+  status: candidate
+
+categories:
+  - {id: R02, name: "Latency & Tail Behaviour", tagline: "Slowness that averages hide", scope: "Tail latency, the share of slow requests and the shape of response times, not just the average."}
+  - {id: R03, name: "Traffic & Overload", tagline: "Too much traffic, or none at all", scope: "Surges, drops, queueing and rejection at the edge of the service."}
+  - {id: R05, name: "Compute & Memory Saturation", tagline: "Running out of memory, threads or processor", scope: "Memory, thread and processor pressure on servers, containers and the application itself."}
+  - {id: R06, name: "Disk, Network & File-Handle Exhaustion", tagline: "The limits nobody watches", scope: "Disk space, file slots, file handles, connection tables and outbound ports."}
+  - {id: R08, name: "Database Runtime Health", tagline: "The database under real load", scope: "Connections, locks, replication, storage and query behaviour as observed in production."}
+  - {id: R09, name: "Queue & Stream Health", tagline: "Work that is queued but not done", scope: "Consumers, backlog, message age, redelivery and the holding queue for failed messages."}
+  - {id: R10, name: "Cache Runtime Health", tagline: "When the cache stops absorbing load", scope: "Hit rate, eviction, restarts, refused connections and expiry patterns."}
+  - {id: R11, name: "Downstream Dependency Health", tagline: "The services you depend on", scope: "Resolution failures, timeouts, refused connections, throttling and retry amplification against dependencies."}
+  - {id: R16, name: "Log Failure Signatures", tagline: "What the logs are already saying", scope: "Crash, corruption, retry-exhaustion and error-storm patterns in the log stream."}
+  - {id: R17, name: "Log & Telemetry Health", tagline: "Whether the evidence can be trusted", scope: "Gaps, spikes, leaks and parsing problems in the logs and telemetry themselves."}
+  - {id: AR01, name: "Agent Execution Tracing", tagline: "Seeing every step the agent took", scope: "Model calls, tool invocations and run outcomes as they appear in production traces, and the gaps between them.", agentic: true}
+  - {id: AR04, name: "Retries and Error Recovery (agentic)", tagline: "Retrying only what can succeed", scope: "Retry counts over budget, identical calls repeated after permanent failures, retry storms, and runs that proceed on fabricated values.", agentic: true}
+  - {id: AR21, name: "Cost and Execution Budgets (agentic)", tagline: "Spend with a ceiling", scope: "Runs over their spend ceiling, hidden descendant and retry spend, disallowed high-cost routes and tenants beyond allocated capacity.", agentic: true}
+
+signals:
+  # ---------------- R02 Latency & Tail Behaviour ----------------
+  - {id: R02.p99-far-slower, category: R02, name: "Slowest requests far slower than usual", means: "Customers notice slowness and timeouts; often the earliest sign a service is running out of capacity.", inputs: [traces, metrics]}
+  - {id: R02.slow-share-over-target, category: R02, name: "Too many requests slower than the target", means: "Customers are served too slowly even though requests succeed, causing abandonment that never shows on error charts.", inputs: [traces, metrics]}
+  - {id: R02.failures-slower-than-success, category: R02, name: "Failed requests take longer than successful ones", means: "Each failure waits out a full timeout first, tying up capacity and speeding the slide into overload.", inputs: [traces]}
+  - {id: R02.extreme-tail, category: R02, name: "Small share of requests extremely slow", means: "Averages look healthy while the heaviest or most valuable customers get a slow experience.", inputs: [traces, metrics]}
+  - {id: R02.feature-dominates-slow-time, category: R02, name: "One feature accounts for most slow time", means: "Customers using that feature get a slow experience, and it is the first to time out under load.", inputs: [traces]}
+  - {id: R02.fanout-tail-amplification, category: R02, name: "Small backend delays multiply across parallel calls", means: "An occasionally slow backend makes most requests slow because each request calls it many times.", inputs: [traces]}
+  - {id: R02.bimodal-latency, category: R02, name: "Response times split into fast and slow groups", means: "Timeouts and capacity plans built on the average fit neither group; a cache outage would make every request slow.", inputs: [traces, metrics]}
+  - {id: R02.cold-start-slow, category: R02, name: "First requests after startup are very slow", means: "Customers hit bursts of slow requests and timeouts around deploys and traffic ramps.", inputs: [traces, deploy-events, k8s-events]}
+
+  # ---------------- R03 Traffic & Overload ----------------
+  - {id: R03.traffic-drop, category: R03, name: "Incoming traffic drops sharply or stops", means: "Requests are no longer arriving, so customers are locked out while error charts look perfect.", inputs: [traces, metrics]}
+  - {id: R03.traffic-surge, category: R03, name: "Traffic surge causing errors or slowness", means: "A surge from real demand, bots or a looping client is saturating the service and driving up cost.", inputs: [traces, metrics]}
+  - {id: R03.queueing-before-work, category: R03, name: "Requests wait in line before work starts", means: "Customers wait longer than the service's own figures show; capacity is spent on requests already abandoned.", inputs: [traces, metrics]}
+  - {id: R03.concurrency-limit-rejections, category: R03, name: "Requests rejected at the concurrency limit", means: "New customers are turned away at peak because the service has hit its configured ceiling.", inputs: [traces, metrics, logs]}
+  - {id: R03.load-shedding, category: R03, name: "Service turning requests away to shed load", means: "Legitimate work is rejected because a limit is too low, a client is misbehaving, or capacity is short.", inputs: [traces, metrics, logs]}
+  - {id: R03.client-gave-up, category: R03, name: "Clients give up before the server answers", means: "Customers saw a failure the service never recorded as one, and the server's work was wasted.", inputs: [traces, logs]}
+
+  # ---------------- R05 Compute & Memory Saturation ----------------
+  - {id: R05.oom-killer, category: R05, name: "Operating system kills a process to free memory", means: "A process is killed without warning, dropping in-flight requests; the one killed may not be the culprit.", inputs: [k8s-events, logs]}
+  - {id: R05.app-memory-exhausted, category: R05, name: "Application crashes after exhausting its memory allowance", means: "The application exits or is left half-working, so requests fail until it is restarted.", inputs: [logs, metrics]}
+  - {id: R05.threads-exhausted, category: R05, name: "Service runs out of threads", means: "The service can no longer accept work.", inputs: [metrics, logs]}
+  - {id: R05.container-oom-killed, category: R05, name: "Container killed for exceeding its memory limit", means: "The service restarts with empty caches and can fall into a restart loop.", inputs: [k8s-events, metrics]}
+  - {id: R05.host-swapping, category: R05, name: "Server memory nearly full and swapping", means: "Response times collapse as the server struggles for memory; process kills come next.", inputs: [metrics]}
+  - {id: R05.memory-climb, category: R05, name: "Memory climbing steadily toward its limit", means: "Memory that is never released will end in a crash and restart loop, with slowdowns beforehand.", inputs: [metrics]}
+  - {id: R05.event-loop-blocked, category: R05, name: "Request loop blocked by long-running work", means: "Every request on that process is delayed, and health checks can time out.", inputs: [metrics, traces]}
+  - {id: R05.cpu-saturated, category: R05, name: "Server processors saturated with work waiting", means: "Every request on the server slows down, leading to timeouts and failed health checks.", inputs: [metrics]}
+  - {id: R05.cpu-steal, category: R05, name: "Shared hardware taking processor time away", means: "Unexplained slowness with normal-looking usage, caused by the hosting platform rather than code.", inputs: [metrics]}
+  - {id: R05.container-memory-near-limit, category: R05, name: "Container memory close to its limit", means: "No headroom left; the next traffic spike can crash the service.", inputs: [metrics]}
+  - {id: R05.gc-pressure, category: R05, name: "Too much time spent on memory cleanup", means: "Processing power goes to housekeeping instead of requests, causing pauses and slow responses.", inputs: [metrics]}
+  - {id: R05.cpu-throttled, category: R05, name: "Container held back by its processor limit", means: "Some requests are delayed sharply even though average usage looks fine; health checks may time out.", inputs: [metrics]}
+
+  # ---------------- R06 Disk, Network & File-Handle Exhaustion ----------------
+  - {id: R06.disk-full, category: R06, name: "Disk space running out", means: "Writes fail and processes hang or crash.", inputs: [metrics, logs]}
+  - {id: R06.fd-exhausted, category: R06, name: "Service runs out of file handles", means: "The service can no longer accept connections, open files or reach its dependencies.", inputs: [metrics, logs]}
+  - {id: R06.volume-full, category: R06, name: "Attached storage volume nearly full", means: "A database or queue stops accepting writes when its volume fills; some can corrupt data.", inputs: [metrics]}
+  - {id: R06.conntrack-full, category: R06, name: "Network connection table full", means: "New connections are silently dropped while existing ones work, looking like random network failure.", inputs: [metrics, logs]}
+  - {id: R06.inodes-exhausted, category: R06, name: "Disk out of file slots despite free space", means: "Writes fail as if the disk were full while dashboards show free space.", inputs: [metrics, logs]}
+  - {id: R06.ephemeral-ports-exhausted, category: R06, name: "Outbound connection ports used up", means: "Calls to a dependency fail intermittently because connections are opened faster than released.", inputs: [metrics, logs]}
+  - {id: R06.disk-slow, category: R06, name: "Disk too slow to keep up", means: "Queries and writes slow down for everything sharing that storage.", inputs: [metrics]}
+  - {id: R06.network-link-errors, category: R06, name: "Network link showing errors or saturation", means: "Slow responses and dropped connections, usually an infrastructure fault rather than code.", inputs: [metrics]}
+
+  # ---------------- R08 Database Runtime Health ----------------
+  - {id: R08.txid-wraparound, category: R08, name: "Database nearing its transaction counter limit", means: "The database will stop accepting writes until lengthy manual maintenance completes.", inputs: [metrics]}
+  - {id: R08.connections-refused, category: R08, name: "Database refusing new connections", means: "New requests fail because every database connection is taken; often the first sign of a wider outage.", inputs: [traces, logs, metrics]}
+  - {id: R08.unexpected-failover, category: R08, name: "Database restarted or failed over unexpectedly", means: "A burst of failed requests; writes to the old primary fail and readers may see stale data.", inputs: [logs, metrics]}
+  - {id: R08.storage-full, category: R08, name: "Database storage nearly full", means: "Writes fail when storage runs out; the database can crash and refuse to restart.", inputs: [metrics]}
+  - {id: R08.lock-waits, category: R08, name: "Queries stuck waiting on locks", means: "Requests pile up behind one blocking operation and can use up every connection.", inputs: [traces, metrics, logs]}
+  - {id: R08.replica-lag, category: R08, name: "Database copies lagging or no longer updating", means: "Customers see stale data after saving; more data would be lost on primary failure.", inputs: [metrics]}
+  - {id: R08.slow-queries-rising, category: R08, name: "Slow database queries increasing", means: "Pages get slower, connections fill up, and timeouts follow.", inputs: [traces, metrics]}
+  - {id: R08.long-transactions, category: R08, name: "Transactions left open too long", means: "Open transactions hold locks and block cleanup, slowing the database and tying up connections.", inputs: [traces, metrics]}
+  - {id: R08.deadlocks, category: R08, name: "Database deadlocks occurring", means: "Transactions are aborted and requests fail unless retried.", inputs: [logs, metrics]}
+  - {id: R08.conflict-rollbacks, category: R08, name: "Transactions often rolled back on conflict", means: "Writes fail and database work is wasted, worse under load.", inputs: [logs, metrics]}
+  - {id: R08.table-bloat, category: R08, name: "Tables bloated as cleanup falls behind", means: "Queries slow down gradually and storage keeps growing.", inputs: [metrics]}
+  - {id: R08.repeated-query-per-request, category: R08, name: "Same query repeated many times per request", means: "Pages slow down as data grows, often only for the largest customers.", inputs: [traces]}
+
+  # ---------------- R09 Queue & Stream Health ----------------
+  - {id: R09.consumer-stalled, category: R09, name: "Queue consumer stalled or missing", means: "Processing has halted for that queue and the backlog grows at the full arrival rate.", inputs: [metrics, traces]}
+  - {id: R09.publish-failing, category: R09, name: "Messages cannot be published to the queue", means: "Business events are lost if the sender does not retry, or requests hang waiting to publish.", inputs: [traces, logs]}
+  - {id: R09.dlq-growing, category: R09, name: "Failed messages piling up in holding queue", means: "Business events are silently set aside and lost when the holding period expires.", inputs: [metrics]}
+  - {id: R09.backlog-growing, category: R09, name: "Queue backlog keeps growing", means: "Work arrives faster than it is processed, delaying emails, payments or notifications.", inputs: [metrics]}
+  - {id: R09.oldest-message-age, category: R09, name: "Oldest queued message too old", means: "Work is completed too late to be useful, however short the queue looks.", inputs: [metrics]}
+  - {id: R09.poison-redelivery, category: R09, name: "Same message failing and redelivered repeatedly", means: "One bad message wastes capacity and can block everything queued behind it.", inputs: [traces, logs]}
+  - {id: R09.backlog-drain-time, category: R09, name: "Backlog would take too long to clear", means: "A short spike has left hours of queued work; delays persist long after the cause is gone.", inputs: [metrics]}
+  - {id: R09.consumer-rebalancing, category: R09, name: "Consumers repeatedly reshuffling their work", means: "Processing pauses during each reshuffle and some messages are handled twice.", inputs: [logs, metrics]}
+
+  # ---------------- R10 Cache Runtime Health ----------------
+  - {id: R10.hit-rate-collapse, category: R10, name: "Cache hit rate collapses", means: "Database load multiplies and can tip into an outage that does not recover on its own.", inputs: [metrics, traces]}
+  - {id: R10.cache-full-evicting, category: R10, name: "Cache full, evicting entries or rejecting writes", means: "Sessions, locks and counters fail to save, or popular entries are pushed out onto the database.", inputs: [metrics, logs]}
+  - {id: R10.cache-restarted, category: R10, name: "Cache server restarted or failed over", means: "An empty cache joins the pool and a wave of requests hits the database behind it.", inputs: [metrics, logs]}
+  - {id: R10.cache-connections-refused, category: R10, name: "Cache refusing new connections", means: "Cache calls fail or hang, and requests slow down to the timeout.", inputs: [traces, logs]}
+  - {id: R10.slow-commands-big-keys, category: R10, name: "Slow cache commands or oversized entries", means: "One slow command delays every service sharing that cache.", inputs: [traces, metrics]}
+  - {id: R10.mass-expiry, category: R10, name: "Many cache entries expire at once", means: "The database is hit by a synchronized wave of rebuild work at regular intervals.", inputs: [metrics, traces]}
+
+  # ---------------- R11 Downstream Dependency Health ----------------
+  - {id: R11.dns-resolution-failing, category: R11, name: "Service addresses failing to resolve", means: "Every call to that address fails at once, so everything depending on it fails together.", inputs: [traces, logs]}
+  - {id: R11.metastable-overload, category: R11, name: "Overload persists after its cause is gone", means: "The outage sustains itself through retries and empty caches until load is deliberately shed.", inputs: [traces, metrics]}
+  - {id: R11.dependency-error-share, category: R11, name: "A dependency failing a share of calls", means: "Customers see errors wherever there is no fallback; retries can make it worse.", inputs: [traces]}
+  - {id: R11.retry-amplification, category: R11, name: "Retries multiplying load on a struggling service", means: "Retries amplify load and stop the service from recovering even after the fault is fixed.", inputs: [traces]}
+  - {id: R11.calls-timing-out, category: R11, name: "Calls to a dependency keep timing out", means: "Failed requests hold capacity for the full wait, and the retries add more load.", inputs: [traces]}
+  - {id: R11.circuit-open, category: R11, name: "Safety cutoff tripped for a dependency", means: "Calls are blocked on purpose, so the feature is unavailable or on a fallback.", inputs: [logs, metrics, traces]}
+  - {id: R11.connections-refused-reset, category: R11, name: "Connections to a dependency refused or dropped", means: "Requests fail in clusters, often around the dependency's deploys or restarts.", inputs: [traces, logs]}
+  - {id: R11.fewer-healthy-upstreams, category: R11, name: "Fewer healthy servers behind a dependency", means: "Remaining servers absorb the load, which is how overload spreads.", inputs: [metrics, traces]}
+  - {id: R11.third-party-throttling, category: R11, name: "Third-party provider throttling our calls", means: "A feature degrades because call volume exceeds the provider quota; ignoring its wait signal prolongs throttling.", inputs: [traces, logs]}
+
+  # ---------------- R16 Log Failure Signatures ----------------
+  - {id: R16.unhandled-crash, category: R16, name: "Unhandled crash or fatal error in logs", means: "An error escaped all handling and ended a request or the process, dropping in-flight work.", inputs: [logs]}
+  - {id: R16.data-corruption-messages, category: R16, name: "Data mismatch or corruption messages in logs", means: "Data is being lost or stored wrongly and may be shown to customers.", inputs: [logs]}
+  - {id: R16.retries-exhausted, category: R16, name: "Retries end without ever succeeding", means: "Work such as emails or payments is quietly dropped while the service looks healthy.", inputs: [logs, traces]}
+  - {id: R16.known-error-worsening, category: R16, name: "Known error rapidly getting worse", means: "A tolerated background error is turning into an outage.", inputs: [logs]}
+  - {id: R16.error-across-instances, category: R16, name: "Same error on many servers or customers", means: "The cause is shared rather than one bad server; decides between rollback and isolating one machine.", inputs: [logs]}
+  - {id: R16.error-tight-loop, category: R16, name: "Same error repeating in a tight loop", means: "The service floods itself with failed attempts, adding load and burying other evidence.", inputs: [logs]}
+  - {id: R16.auth-failure-burst, category: R16, name: "Burst of login or permission failures", means: "Users or integrations are locked out by an expired credential or bad change, or an attack is under way.", inputs: [logs, traces]}
+  - {id: R16.fallback-mode-flood, category: R16, name: "Service running on fallbacks, flooding warnings", means: "A degraded mode has become normal, serving stale or default data and hiding the real failure.", inputs: [logs]}
+
+  # ---------------- R17 Log & Telemetry Health ----------------
+  - {id: R17.logging-stopped, category: R17, name: "Service stops logging while server is up", means: "The service is hung or logging is broken: an outage with no evidence.", inputs: [logs, metrics]}
+  - {id: R17.secrets-pii-in-logs, category: R17, name: "Secrets or personal data in production logs", means: "Keys or customer data are exposed to anyone with log access. Detect locally; never transmit the matched content.", inputs: [logs]}
+  - {id: R17.log-volume-spike, category: R17, name: "Log volume suddenly spikes", means: "An error storm or debug logging pushes useful evidence out of reach and raises storage cost.", inputs: [logs]}
+  - {id: R17.metric-cardinality-growth, category: R17, name: "Metric series count growing out of control", means: "Monitoring goes blind and the monitoring bill grows.", inputs: [metrics]}
+  - {id: R17.errors-missing-request-ref, category: R17, name: "Error lines carry no request reference", means: "Failures cannot be tied to a customer or ticket.", inputs: [logs]}
+  - {id: R17.error-share-doubled, category: R17, name: "Share of error-level log lines doubles", means: "A broad early sign of degradation, or costly verbose logging left on.", inputs: [logs]}
+  - {id: R17.traces-truncated, category: R17, name: "Error traces cut off or split", means: "The failing step is missing from the evidence, so errors cannot be diagnosed reliably.", inputs: [traces, logs]}
+  - {id: R17.timestamps-out-of-order, category: R17, name: "Log timestamps inconsistent or out of order", means: "Incident timelines come out wrong across services.", inputs: [logs, traces]}
+  - {id: R17.short-collection-window, category: R17, name: "Collected logs cover too short a window", means: "Evidence is being lost, so other checks can miss real problems.", inputs: [logs]}
+  - {id: R17.traces-broken-across-services, category: R17, name: "Request traces broken between services", means: "Slowness and errors get blamed on the wrong service.", inputs: [traces]}
+  - {id: R17.unparseable-logs, category: R17, name: "Many log lines cannot be parsed", means: "Those lines are invisible to search and alerting.", inputs: [logs]}
+
+  # ---------------- AR01 Agent Execution Tracing ----------------
+  - {id: AR01.model-call-no-run-id, category: AR01, name: "Model calls logged with no run or trace ID", means: "A customer complaint cannot be linked to the model call that produced it.", inputs: [traces, logs]}
+  - {id: AR01.tool-call-no-completion, category: AR01, name: "Tool invocation with no matching completion or failure entry", means: "Support cannot establish whether an unfinished action committed or failed.", inputs: [traces, logs]}
+  - {id: AR01.run-no-terminal-status, category: AR01, name: "Agent run ends with no terminal status logged", means: "Crashed or abandoned runs escape outcome reporting.", inputs: [traces, logs]}
+  - {id: AR01.retries-indistinguishable, category: AR01, name: "Retries indistinguishable from new attempts in the log", means: "Retry amplification is hidden inside apparently separate calls.", inputs: [traces, logs]}
+  - {id: AR01.child-detached, category: AR01, name: "Tool or sub-agent execution detached from its originating run", means: "A failing child action cannot be connected to the request that caused it.", inputs: [traces]}
+  - {id: AR01.trace-loss-over-budget, category: AR01, name: "Trace ingestion lag or loss exceeds the declared coverage budget", means: "Incomplete runs would be scored as if the evidence were complete.", inputs: [traces]}
+
+  # ---------------- AR04 Retries and Error Recovery (agentic) ----------------
+  - {id: AR04.retry-over-budget, category: AR04, name: "Retry count exceeds the logical-operation budget", means: "One failed request creates many failing calls and delays other users.", inputs: [traces]}
+  - {id: AR04.retry-after-permanent-failure, category: AR04, name: "Agent retries unchanged calls after a permanent validation or permission failure", means: "Users wait while identical denied or invalid calls repeat.", inputs: [traces]}
+  - {id: AR04.retry-storm-ignores-backoff, category: AR04, name: "Retry storm violates configured backoff or retry-after guidance", means: "Agent retries overload an already degraded service.", inputs: [traces]}
+  - {id: AR04.proceeds-with-invented-values, category: AR04, name: "Agent proceeds with invented values after tool failure", means: "Decisions are based on data the tool never returned.", inputs: [traces, logs], notes: "Deterministic detection limited to: a failed tool call followed by a dependent step without a recovery or stop event. Review feasibility."}
+
+  # ---------------- AR21 Cost and Execution Budgets (agentic) ----------------
+  - {id: AR21.run-over-spend, category: AR21, name: "Run exceeds its configured token or spend ceiling", means: "One request spends beyond its authorized operating budget.", inputs: [traces]}
+  - {id: AR21.descendant-spend-breach, category: AR21, name: "Hidden descendant or retry spend breaches root-run budget", means: "The system appears within budget while total spend exceeds it.", inputs: [traces]}
+  - {id: AR21.disallowed-high-cost-route, category: AR21, name: "Execution repeatedly uses a disallowed high-cost route", means: "Cost increases without corresponding task-value evidence.", inputs: [traces], notes: "Requires a declared routing policy as configuration."}
+  - {id: AR21.tenant-over-capacity, category: AR21, name: "Tenant usage exceeds allocated capacity or spend policy", means: "Other customers experience degradation or unexpected charges.", inputs: [traces, metrics], notes: "Requires tenant attribute on spans and declared limits."}

@@ -1,0 +1,215 @@
+# Tomosu rules matrix — v1 subset — PRE-MERGE CHECKS (Python)
+# Source: TOMOSU_RECOMMENDATIONS capability overview (Sections 2 and 3), drafted for v1.
+# All entries: tier unassigned, status candidate, languages [python] unless noted.
+# pairs_with: runtime signal IDs from runtime-signals.yaml. These are SUGGESTED pairings — owner to review.
+# status deferred: not applicable to Python in v1, or needs data v1 does not receive.
+# standing: true = one of the original standing checks (descriptions written for v1; the PDF lists names only).
+
+schema_version: 1
+kind: pre-merge
+defaults:
+  tier: unassigned
+  status: candidate
+  languages: [python]
+
+categories:
+  - {id: "01", name: "Stability", tagline: "Surviving a failing dependency", prevents: "A single slow dependency cascading into a full outage, and requests hanging until the thread pool is exhausted."}
+  - {id: "02", name: "Observability", tagline: "Being able to see what happened", prevents: "The incident where logs exist but say nothing useful, and nobody can follow a request across services."}
+  - {id: "10", name: "Support Readiness", tagline: "Errors your support desk can act on", prevents: "Every incident escalating to engineering because 'something went wrong' is all anyone has."}
+  - {id: "11", name: "Traffic Management", tagline: "Absorbing a traffic spike", prevents: "One misbehaving client taking down the API, and an oversized request exhausting memory."}
+  - {id: "12", name: "Async Messaging", tagline: "Messages that do not disappear", prevents: "Silent message loss: work accepted, never processed, and never noticed."}
+  - {id: "13", name: "Database Performance", tagline: "Queries that scale with the data", prevents: "Connection exhaustion under load, and endpoints that issue one query per row in production."}
+  - {id: "17", name: "Timers, Clocks & Backoff", tagline: "Waits, retries and schedules that behave", prevents: "Time-unit, backoff, jitter, expiry and calendar mistakes in loops, retries and periodic work."}
+  - {id: "18", name: "Concurrency Safety", tagline: "Correct under real concurrency", prevents: "Shared state, lock, background worker, async and cancellation bugs in parallel code."}
+  - {id: "21", name: "Error-Handling Semantics", tagline: "Errors that mean what they say", prevents: "Code that detects an error and then returns, logs, falls back, cleans up or exits incorrectly."}
+  - {id: "22", name: "Partial Failure & Retry Safety", tagline: "Retries that are safe to repeat", prevents: "Retry, bulk and multi-step write paths where an operation half-succeeds."}
+  - {id: "23", name: "Resource Lifecycle", tagline: "Everything opened gets released", prevents: "Leaked connections, transactions, cursors, response bodies, listeners and temporary files."}
+  - {id: "24", name: "Caching Resilience", tagline: "A cache that fails safely", prevents: "Unsafe behavior when the cache is empty, expiring or unavailable."}
+  - {id: "27", name: "Failure-Path Signal Coverage", tagline: "Failures that leave a trace", prevents: "Failure branches, fallbacks, jobs, queues and dependency calls that emit no log or metric."}
+  - {id: A01, name: "Agent Execution Tracing", tagline: "Seeing every step the agent took", prevents: "Wrong answers or bad actions nobody can reconstruct because model calls, tool calls and runs were never tied together.", agentic: true}
+  - {id: A04, name: "Retries and Error Recovery (agentic)", tagline: "Retrying only what can succeed", prevents: "Agents repeating requests that can never succeed, or filling in data a failed tool never returned.", agentic: true}
+  - {id: A21, name: "Cost and Execution Budgets (agentic)", tagline: "Spend with a ceiling", prevents: "Routine tasks becoming commercially unsustainable, and one tenant's runaway usage affecting others.", agentic: true}
+
+checks:
+  # ---------------- 01 Stability ----------------
+  - {id: 01.external-call-timeouts, category: "01", standing: true, name: "External call timeouts", prevents: "Outbound calls without explicit timeouts hang until worker capacity is exhausted.", pairs_with: [R11.calls-timing-out, R02.p99-far-slower]}
+  - {id: 01.db-transaction-wrappers, category: "01", standing: true, name: "Database transaction wrappers", prevents: "Multi-statement writes without a transaction leave partial changes on failure.", pairs_with: [R08.long-transactions]}
+  - {id: 01.circuit-breaker, category: "01", standing: true, name: "Circuit breaker present", prevents: "Calls keep hammering a failing dependency instead of failing fast.", pairs_with: [R11.dependency-error-share, R11.metastable-overload]}
+  - {id: 01.retry-backoff, category: "01", standing: true, name: "Retry policy with backoff", prevents: "Immediate retries amplify load on a struggling dependency.", pairs_with: [R11.retry-amplification]}
+  - {id: 01.graceful-shutdown, category: "01", standing: true, name: "Graceful shutdown handler", prevents: "Deploys and restarts drop in-flight requests.", pairs_with: [R03.client-gave-up]}
+  - {id: 01.stacked-retries, category: "01", name: "Retries multiplied across service layers", prevents: "A brief slowdown is amplified many times over by stacked retries, keeping the dependency down after the trigger is gone.", pairs_with: [R11.retry-amplification, R11.metastable-overload]}
+  - {id: 01.empty-value-unguarded, category: "01", name: "New empty-value path reaches unguarded code", prevents: "Requests crash on missing data; when that data is replicated everywhere, every region crashes at once.", pairs_with: [R16.unhandled-crash, R16.error-across-instances]}
+  - {id: 01.timeout-below-upstream-latency, category: "01", name: "Timeout set below real upstream response times", prevents: "Normal calls time out and retries add load until a small slowdown becomes an outage.", pairs_with: [R11.calls-timing-out, R11.retry-amplification], notes: "Needs observed upstream latency; strongest as a correlated check."}
+  - {id: 01.inner-timeout-exceeds-deadline, category: "01", name: "Inner timeout longer than caller's deadline", prevents: "The caller gives up and retries while the service keeps working on abandoned requests.", pairs_with: [R03.client-gave-up]}
+  - {id: 01.health-check-scope, category: "01", name: "Health check scope change triggers mass restarts", prevents: "A brief database stall fails the check on every server at once and the platform restarts all of them.", pairs_with: []}
+
+  # ---------------- 02 Observability ----------------
+  - {id: 02.structured-logging, category: "02", standing: true, name: "Structured logging (JSON)", prevents: "Unstructured logs are hard to search, parse and alert on.", pairs_with: [R17.unparseable-logs]}
+  - {id: 02.trace-context-propagation, category: "02", standing: true, name: "Trace context propagation", prevents: "Requests cannot be followed across services.", pairs_with: [R17.traces-broken-across-services]}
+  - {id: 02.health-check-endpoint, category: "02", standing: true, name: "Health check endpoint", prevents: "The platform cannot tell whether the service is able to serve.", pairs_with: []}
+  - {id: 02.metric-instrumentation, category: "02", standing: true, name: "Metric instrumentation", prevents: "Key operations have no metrics, so degradation is invisible.", pairs_with: []}
+  - {id: 02.unbounded-metric-labels, category: "02", name: "Unbounded values used as metric labels", prevents: "The monitoring system runs out of memory, taking alerting down, or the monitoring bill spikes.", pairs_with: [R17.metric-cardinality-growth]}
+  - {id: 02.unsampled-hot-path-logging, category: "02", name: "Unsampled logging added to a hot path", prevents: "Log pipelines saturate and drop other services' logs; error logging adds load during incidents.", pairs_with: [R17.log-volume-spike]}
+  - {id: 02.trace-context-dropped-async, category: "02", name: "Trace context dropped at async boundary", prevents: "Traces end at the hand-off, so a failed background step cannot be connected to the request that caused it.", pairs_with: [R17.traces-broken-across-services]}
+
+  # ---------------- 10 Support Readiness ----------------
+  - {id: 10.generic-error-messages, category: "10", standing: true, name: "Generic error messages", prevents: "Support sees only 'something went wrong' and must escalate.", pairs_with: []}
+  - {id: 10.missing-error-context, category: "10", standing: true, name: "Missing error context", prevents: "Errors lack the identifiers and state needed to resolve them.", pairs_with: [R17.errors-missing-request-ref]}
+  - {id: 10.cause-dropped-on-rewrap, category: "10", name: "Original cause dropped when rewrapping errors", prevents: "Logs show only a generic failure; retry logic can no longer tell a timeout from a bad request.", pairs_with: []}
+  - {id: 10.error-log-missing-ids, category: "10", name: "Error log lacks request or record identifiers", prevents: "Thousands of identical lines appear and on-call cannot tell which customers are affected.", pairs_with: [R17.errors-missing-request-ref]}
+  - {id: 10.downstream-request-id-discarded, category: "10", name: "Downstream request ID discarded on failure", prevents: "The other team cannot find the matching request in their logs.", pairs_with: []}
+  - {id: 10.runbook-link-stale, category: "10", name: "Runbook or alert link points at removed item", prevents: "During an incident the alert links to a missing runbook or a command that no longer exists.", pairs_with: [], status: deferred, notes: "Needs runbook/alert data; not received in v1."}
+
+  # ---------------- 11 Traffic Management ----------------
+  - {id: 11.rate-limiting-middleware, category: "11", standing: true, name: "Rate limiting middleware", prevents: "One client can consume all capacity.", pairs_with: [R03.traffic-surge]}
+  - {id: 11.unbounded-input-arrays, category: "11", standing: true, name: "Unbounded input arrays", prevents: "An oversized request exhausts memory.", pairs_with: [R05.app-memory-exhausted, R05.container-oom-killed]}
+  - {id: 11.load-shedding-logic, category: "11", standing: true, name: "Load shedding logic", prevents: "Overload is accepted until everything slows down instead of shedding excess work.", pairs_with: [R03.traffic-surge, R03.queueing-before-work]}
+  - {id: 11.unbounded-inmemory-queue, category: "11", name: "Unbounded in-memory queue hides overload", prevents: "The queue absorbs overload invisibly until memory runs out; queued work is lost on restart.", pairs_with: [R05.memory-climb, R03.queueing-before-work]}
+  - {id: 11.unbounded-parallel-calls, category: "11", name: "Unlimited parallel calls sized by input", prevents: "A large input triggers thousands of simultaneous calls, exhausting connections and overloading the downstream.", pairs_with: [R11.dependency-error-share, R06.ephemeral-ports-exhausted]}
+  - {id: 11.full-queue-drops-or-blocks, category: "11", name: "Full queue drops silently or blocks forever", prevents: "Events vanish under load with no record, or request threads pile up behind a stalled consumer.", pairs_with: [R03.queueing-before-work]}
+  - {id: 11.stale-queued-work, category: "11", name: "Stale queued work processed after caller left", prevents: "After a stall the service spends capacity on requests whose callers already gave up.", pairs_with: [R03.client-gave-up]}
+
+  # ---------------- 12 Async Messaging ----------------
+  - {id: 12.dlq-configured, category: "12", standing: true, name: "Dead letter queue configured", prevents: "Unprocessable messages loop or disappear.", pairs_with: [R09.poison-redelivery]}
+  - {id: 12.consumer-ack-mode, category: "12", standing: true, name: "Consumer acknowledgment mode", prevents: "Auto-acknowledge loses messages when processing fails.", pairs_with: []}
+  - {id: 12.fire-and-forget, category: "12", standing: true, name: "Fire-and-forget prevention", prevents: "Publishes are not checked, so failed sends go unnoticed.", pairs_with: [R09.publish-failing]}
+  - {id: 12.ack-before-work-done, category: "12", name: "Message acknowledged before work is safely done", prevents: "A crash between acknowledgment and completion silently loses messages such as payments or orders.", pairs_with: []}
+  - {id: 12.no-redelivery-dedup, category: "12", name: "No duplicate check for redelivered messages", prevents: "Redelivered batches cause duplicate credits, emails or shipments.", pairs_with: []}
+  - {id: 12.bad-message-redelivered-forever, category: "12", name: "Bad message redelivered forever", prevents: "One unprocessable message occupies a worker in a loop and blocks everything behind it.", pairs_with: [R09.poison-redelivery, R16.error-tight-loop]}
+  - {id: 12.save-and-publish-not-atomic, category: "12", name: "Database save and message publish not atomic", prevents: "The record exists but its event was never sent, or the reverse, so services permanently disagree.", pairs_with: [R09.publish-failing]}
+  - {id: 12.batch-acks-wrong-set, category: "12", name: "Batch consumer acknowledges wrong set of messages", prevents: "Failed messages are lost, or one failure replays the whole batch and repeats actions.", pairs_with: [R09.dlq-growing]}
+  - {id: 12.format-changed-in-flight, category: "12", name: "Message format changed with old messages in flight", prevents: "Queued jobs fail after deploy and older consumers choke on new messages.", pairs_with: [R09.consumer-stalled]}
+  - {id: 12.schema-registry-incompatible, category: "12", name: "Schema change incompatible with registry or live consumers", prevents: "Running consumers fail to read messages and stall; replays hit the same error.", pairs_with: [R09.consumer-stalled], status: deferred, notes: "Needs schema registry data; not scored in source catalogue."}
+  - {id: 12.timeout-shorter-than-processing, category: "12", name: "Message timeout shorter than real processing time", prevents: "Messages reappear mid-processing and are handled twice, or the consumer group loops without progress.", pairs_with: [R09.consumer-rebalancing]}
+
+  # ---------------- 13 Database Performance ----------------
+  - {id: 13.connection-pooling, category: "13", standing: true, name: "Connection pooling", prevents: "New connections per request exhaust database connection limits.", pairs_with: [R08.connections-refused]}
+  - {id: 13.pagination-on-list-queries, category: "13", standing: true, name: "Pagination enforced on list queries", prevents: "Unbounded list queries grow with data and time out.", pairs_with: [R08.slow-queries-rising]}
+  - {id: 13.n-plus-one, category: "13", standing: true, name: "N+1 query detection", prevents: "One query per row slows pages as data grows.", pairs_with: [R08.repeated-query-per-request]}
+  - {id: 13.select-star, category: "13", standing: true, name: "SELECT * prevention", prevents: "Fetching unused columns wastes I/O and breaks on schema changes.", pairs_with: [R08.slow-queries-rising]}
+  - {id: 13.index-definitions, category: "13", standing: true, name: "Index definitions present", prevents: "Queries on unindexed columns scan whole tables.", pairs_with: [R08.slow-queries-rising]}
+  - {id: 13.index-blocking-lock, category: "13", name: "Index built with a blocking table lock", prevents: "All writes to the table stop during the build and timeouts cascade.", pairs_with: [R08.lock-waits]}
+  - {id: 13.required-value-added-unsafely, category: "13", name: "Required-value rule added to live table unsafely", prevents: "The table is locked while every row is checked, or inserts from old servers fail during rollout.", pairs_with: [R08.lock-waits]}
+  - {id: 13.table-rewrite-under-lock, category: "13", name: "Schema change rewrites entire table under lock", prevents: "The table is unavailable for minutes to hours; narrowing a type can truncate values.", pairs_with: [R08.lock-waits]}
+  - {id: 13.filter-on-unindexed-column, category: "13", name: "New query filters on an unindexed column", prevents: "On a large table the query scans everything and connections run out.", pairs_with: [R08.slow-queries-rising]}
+  - {id: 13.pools-exceed-db-limit, category: "13", name: "Connection pools can exceed database connection limit", prevents: "On scale-out new servers cannot connect just as load peaks.", pairs_with: [R08.connections-refused]}
+  - {id: 13.constraint-full-validation, category: "13", name: "Constraint added with immediate full validation", prevents: "Writes are blocked during the scan, or the migration fails on existing bad rows.", pairs_with: [R08.lock-waits]}
+  - {id: 13.backfill-one-transaction, category: "13", name: "Bulk data backfill run in one transaction", prevents: "Locks are held for the whole backfill, replicas lag, and a late failure rolls everything back.", pairs_with: [R08.long-transactions, R08.replica-lag]}
+  - {id: 13.migration-without-timeouts, category: "13", name: "Migration runs without lock or statement timeouts", prevents: "A quick change waits behind a long transaction and every later query queues behind it.", pairs_with: [R08.lock-waits]}
+
+  # ---------------- 17 Timers, Clocks & Backoff ----------------
+  - {id: 17.time-unit-mismatch, category: "17", name: "Time unit mismatch between seconds and milliseconds", prevents: "Every call times out right after deploy, or expiries are a thousand times too long.", pairs_with: [R11.calls-timing-out]}
+  - {id: 17.error-path-skips-wait, category: "17", name: "Error path skips the loop's wait", prevents: "When a dependency is down the loop spins at full speed, flooding logs and hammering it.", pairs_with: [R16.error-tight-loop, R05.cpu-saturated]}
+  - {id: 17.backoff-uncapped-or-overflows, category: "17", name: "Backoff has no cap or overflows", prevents: "After a long outage delays flip to zero and all clients hammer the recovering dependency.", pairs_with: [R11.retry-amplification]}
+  - {id: 17.jitter-math-invalid, category: "17", name: "Jitter math yields zero, negative or crash", prevents: "The retry path crashes during an outage, or all servers stay synchronized.", pairs_with: [R11.retry-amplification]}
+  - {id: 17.negative-remaining-time, category: "17", name: "Negative remaining time reaches timer or deadline", prevents: "Renewal fires in a tight loop, or work starts with an already-expired deadline.", pairs_with: [R16.error-tight-loop]}
+  - {id: 17.expiry-arithmetic-overflow, category: "17", name: "Expiry arithmetic overflows or mishandles zero", prevents: "A never-expire setting expires everything instantly, or entries never expire.", pairs_with: [R10.mass-expiry]}
+  - {id: 17.periodic-runs-overlap-or-skip, category: "17", name: "Periodic runs overlap or are silently skipped", prevents: "A slow run overlaps the next and processes the same batch twice, or runs are skipped.", pairs_with: []}
+  - {id: 17.backoff-never-resets, category: "17", name: "Backoff delay never resets after success", prevents: "After one bad hour every later error waits the maximum delay until restart.", pairs_with: []}
+  - {id: 17.periodic-work-synchronized, category: "17", name: "Periodic work synchronized across all servers", prevents: "Every server calls a shared dependency at the same instant, creating load spikes.", pairs_with: [R03.traffic-surge, R10.mass-expiry]}
+  - {id: 17.wall-clock-for-elapsed, category: "17", name: "Wall clock used to measure elapsed time", prevents: "Clock adjustments make timeouts fire instantly or never and latency go negative.", pairs_with: []}
+  - {id: 17.calendar-math-dst-leap, category: "17", name: "Calendar math ignores leap days and daylight saving", prevents: "Jobs fail on specific days, run twice or not at all on clock-change days.", pairs_with: []}
+
+  # ---------------- 18 Concurrency Safety ----------------
+  - {id: 18.shared-map-unsynchronized, category: "18", name: "Shared map modified without synchronization", prevents: "Crashes under concurrent traffic, or silently lost updates.", pairs_with: [R16.unhandled-crash]}
+  - {id: 18.background-worker-unhandled-crash, category: "18", name: "Unhandled crash in a background worker", prevents: "One malformed item crashes the service and each replacement hits it again: a crash loop everywhere.", pairs_with: [R16.unhandled-crash, R16.error-across-instances]}
+  - {id: 18.task-captures-changing-variable, category: "18", name: "Background task captures a changing variable", prevents: "Work is applied to the wrong item, some twice, others skipped.", pairs_with: []}
+  - {id: 18.lock-not-released, category: "18", name: "Lock not released on every exit path", prevents: "One failed request leaves a lock held and every later request waits forever.", pairs_with: [R05.threads-exhausted, R02.p99-far-slower]}
+  - {id: 18.blocking-under-lock, category: "18", name: "Blocking call or inconsistent order while holding locks", prevents: "Requests freeze waiting on each other, or one slow call stalls everything behind a shared lock.", pairs_with: [R02.p99-far-slower]}
+  - {id: 18.lost-wakeup, category: "18", name: "Wake-up signal lost between workers and dispatcher", prevents: "The dispatcher sleeps while work is pending and throughput collapses.", pairs_with: [R09.backlog-growing]}
+  - {id: 18.pool-waits-on-own-tasks, category: "18", name: "Worker pool waits on its own queued tasks", prevents: "Under load every worker waits on subtasks stuck behind it; the pool freezes.", pairs_with: [R05.threads-exhausted]}
+  - {id: 18.unawaited-async-call, category: "18", name: "Unawaited async call crashes process or loses work", prevents: "A failed background call terminates the service, or success is reported before data is saved.", pairs_with: [R16.unhandled-crash]}
+  - {id: 18.check-then-act-race, category: "18", name: "Check-then-act race on shared state", prevents: "Two requests pass the same check: a job runs twice or a customer is charged twice.", pairs_with: []}
+  - {id: 18.blocking-on-event-loop, category: "18", name: "Blocking work on the event loop", prevents: "One slow call freezes every request on that server and health checks fail.", pairs_with: [R05.event-loop-blocked, R02.p99-far-slower]}
+  - {id: 18.thread-local-leak-pooled, category: "18", name: "Per-thread state leaks across pooled requests", prevents: "One customer's identity or data bleeds into another's request; memory leaks on long-lived threads.", pairs_with: [R05.memory-climb]}
+  - {id: 18.shared-list-parallel-append, category: "18", name: "Shared list appended from parallel tasks", prevents: "Results are silently dropped and a partial answer is returned as complete.", pairs_with: []}
+  - {id: 18.sender-blocked-after-receiver-exit, category: "18", name: "Background sender left blocked after receiver exits", prevents: "Each timed-out request leaks memory until the service is killed.", pairs_with: [R05.memory-climb]}
+  - {id: 18.channel-closed-twice, category: "18", name: "Channel closed twice or while still in use", prevents: "Crash during shutdown or deploys, losing in-flight work.", pairs_with: [], status: deferred, languages: [go], notes: "Go-specific; not applicable to Python in v1."}
+  - {id: 18.wait-counter-misused, category: "18", name: "Wait-for-workers counter misused", prevents: "Shutdown proceeds while workers still write, or hangs until force-killed.", pairs_with: [], status: deferred, languages: [go], notes: "Go-specific (WaitGroup); not applicable to Python in v1."}
+  - {id: 18.cancel-does-not-stop-work, category: "18", name: "Timeout or cancel does not stop the work", prevents: "Abandoned requests keep consuming connections and slots; late completions apply duplicate changes.", pairs_with: [R03.client-gave-up]}
+  - {id: 18.task-group-mishandles-failures, category: "18", name: "Parallel task group mishandles failed siblings", prevents: "Partial failure reported as success, or the caller retries while survivors keep running.", pairs_with: []}
+  - {id: 18.shared-flag-unsynchronized, category: "18", name: "Shared flag or counter read without synchronization", prevents: "Limits not enforced, shutdown never seen, or a busy loop ties up a processor.", pairs_with: []}
+  - {id: 18.lock-copied-not-shared, category: "18", name: "Lock copied or not actually shared", prevents: "Data that appears protected is not, causing lost updates.", pairs_with: [], status: deferred, languages: [go], notes: "Primarily Go; review Python applicability (e.g. per-instance locks guarding module state)."}
+  - {id: 18.wait-condition-not-rechecked, category: "18", name: "Wait condition not rechecked after wake-up", prevents: "Consumers stay stuck with work queued, or process invalid data after a false wake-up.", pairs_with: [R09.backlog-growing]}
+  - {id: 18.fork-or-cross-thread-async-misuse, category: "18", name: "Process fork or cross-thread async misuse", prevents: "Worker processes freeze at startup, or two processes corrupt a shared connection.", pairs_with: []}
+  - {id: 18.background-loop-no-stop, category: "18", name: "Background loop has no stop path", prevents: "Loops multiply on each reconnect or reload, duplicating work and consuming memory.", pairs_with: [R05.memory-climb]}
+  - {id: 18.virtual-threads-pinned, category: "18", name: "Lightweight threads pinned by blocking calls", prevents: "The application stops serving although processors are idle.", pairs_with: [], status: deferred, languages: [java], notes: "Java virtual threads; not applicable to Python in v1."}
+
+  # ---------------- 21 Error-Handling Semantics ----------------
+  - {id: 21.broad-handler-exits-process, category: "21", name: "Broad error handler shuts the process down", prevents: "A brief upstream glitch makes every server exit at once.", pairs_with: [R16.error-across-instances, R16.unhandled-crash]}
+  - {id: 21.logged-only-after-state-change, category: "21", name: "Error only logged after a state-changing step", prevents: "A failed write or delete is logged but treated as success; data is lost or half-updated.", pairs_with: [R16.data-corruption-messages]}
+  - {id: 21.fallback-hides-failure, category: "21", name: "Fallback value hides failure as valid answer", prevents: "During an outage limits, entitlement or fraud checks are silently skipped.", pairs_with: [R16.fallback-mode-flood]}
+  - {id: 21.error-detected-success-returned, category: "21", name: "Error detected but success returned", prevents: "The caller is told the operation succeeded but the write never happened.", pairs_with: []}
+  - {id: 21.background-failure-unnoticed, category: "21", name: "Background task failure goes unnoticed", prevents: "A periodic job stops forever after one error and the service fails hours later.", pairs_with: []}
+  - {id: 21.final-commit-error-ignored, category: "21", name: "Error ignored from final save or commit", prevents: "Truncated or missing output is reported as success when disks fill or connections drop.", pairs_with: [R06.disk-full]}
+  - {id: 21.error-type-check-breaks-on-wrap, category: "21", name: "Error type check breaks when errors are wrapped", prevents: "Not-found becomes a server error clients retry, or retryable errors are treated as permanent.", pairs_with: []}
+  - {id: 21.stale-error-variable, category: "21", name: "Stale or shadowed error variable checked", prevents: "A failed step is reported as success or the rollback never runs.", pairs_with: [], status: deferred, languages: [go], notes: "Primarily Go error-variable patterns."}
+  - {id: 21.empty-error-object-as-failure, category: "21", name: "Empty error object treated as failure", prevents: "Every call is treated as failed, causing constant retries and alarms.", pairs_with: [], status: deferred, languages: [go], notes: "Go typed-nil interface pattern."}
+  - {id: 21.cleanup-error-replaces-original, category: "21", name: "Cleanup error replaces the original error", prevents: "The real failure vanishes and on-call chases the wrong cause.", pairs_with: []}
+  - {id: 21.cancel-signal-swallowed, category: "21", name: "Cancel or shutdown signal swallowed", prevents: "Shutdown hangs until force-killed, cutting work mid-write and duplicating processing.", pairs_with: []}
+  - {id: 21.todo-in-error-handling, category: "21", name: "To-do placeholder left in error handling", prevents: "A rare failure has no real handling and leaves jobs hung.", pairs_with: []}
+
+  # ---------------- 22 Partial Failure & Retry Safety ----------------
+  - {id: 22.retry-repeats-one-time-action, category: "22", name: "Retry repeats payments or other one-time actions", prevents: "When the first attempt succeeded but its reply was lost, the retry charges or sends again.", pairs_with: [R11.retry-amplification]}
+  - {id: 22.idempotency-key-changes, category: "22", name: "Duplicate-protection key changes between retries", prevents: "Duplicates slip through even though protection appears to be in place.", pairs_with: []}
+  - {id: 22.bulk-result-not-checked, category: "22", name: "Bulk operation result not checked per item", prevents: "Some items are silently rejected while everything reports success.", pairs_with: []}
+  - {id: 22.success-after-failed-step, category: "22", name: "Success response sent after a failed step", prevents: "Customers are told an action succeeded when it did not, and nothing retries it.", pairs_with: []}
+  - {id: 22.multi-step-not-atomic, category: "22", name: "Multi-step writes with no all-or-nothing guarantee", prevents: "A midway failure leaves some records updated; retrying applies the first part twice.", pairs_with: [R16.data-corruption-messages]}
+  - {id: 22.retry-no-cap-or-deadline, category: "22", name: "Retry has no attempt cap or overall deadline", prevents: "Retries continue for abandoned requests and keep a struggling dependency overloaded.", pairs_with: [R11.retry-amplification, R11.metastable-overload, R16.retries-exhausted]}
+  - {id: 22.retry-inside-db-transaction, category: "22", name: "Retry inside a database transaction", prevents: "Locks and connections are held through retries, spreading the outage to the database.", pairs_with: [R08.long-transactions, R08.lock-waits]}
+  - {id: 22.retry-resends-consumed-body, category: "22", name: "Retry resends an already-consumed request body", prevents: "The second attempt uploads an empty or truncated body the server accepts.", pairs_with: []}
+  - {id: 22.retrying-permanent-errors, category: "22", name: "Retrying errors that can never succeed", prevents: "Invalid requests are retried pointlessly and one bad message blocks a queue.", pairs_with: [R11.retry-amplification, R16.error-tight-loop]}
+  - {id: 22.overload-signals-ignored, category: "22", name: "Overload and do-not-retry signals ignored", prevents: "Throttling meant to shed load draws more load as clients retry in waves.", pairs_with: [R11.third-party-throttling, R11.retry-amplification]}
+
+  # ---------------- 23 Resource Lifecycle ----------------
+  - {id: 23.pooled-connection-not-returned, category: "23", name: "Pooled connection not returned on error", prevents: "Each error drains one connection until every request waits forever.", pairs_with: [R08.connections-refused]}
+  - {id: 23.transaction-open-on-early-exit, category: "23", name: "Transaction left open on early exit", prevents: "An abandoned transaction holds locks and connections run out during error bursts.", pairs_with: [R08.long-transactions, R08.lock-waits]}
+  - {id: 23.connection-held-across-slow-call, category: "23", name: "Connection or lock held across slow external call", prevents: "When a partner slows down all connections are tied up and the service fails at low traffic.", pairs_with: [R08.connections-refused, R11.calls-timing-out]}
+  - {id: 23.response-body-not-closed, category: "23", name: "Response body not closed on every path", prevents: "Connections leak whenever a dependency returns errors.", pairs_with: [R06.fd-exhausted, R06.ephemeral-ports-exhausted]}
+  - {id: 23.cursor-not-closed, category: "23", name: "Query cursor not closed on early exit", prevents: "Each leaked cursor ties up a connection until the pool is exhausted.", pairs_with: [R08.connections-refused]}
+  - {id: 23.listener-per-request, category: "23", name: "Timer or listener added per request, never removed", prevents: "Memory and processor use grow with every request until the service is killed.", pairs_with: [R05.memory-climb]}
+  - {id: 23.client-per-request, category: "23", name: "New client or pool created per request", prevents: "Connections pile up with traffic and downstreams see connection storms.", pairs_with: [R06.ephemeral-ports-exhausted, R06.fd-exhausted]}
+  - {id: 23.unbounded-inmemory-cache, category: "23", name: "In-memory map or cache grows without limit", prevents: "Memory grows on every server until it is killed; unique keys speed it up.", pairs_with: [R05.memory-climb, R05.container-oom-killed]}
+  - {id: 23.whole-payload-in-memory, category: "23", name: "Whole response or file read into memory", prevents: "A single large upload or response exhausts memory and kills the service.", pairs_with: [R05.container-oom-killed, R05.app-memory-exhausted]}
+  - {id: 23.resource-opened-in-loop, category: "23", name: "Resource opened in loop, released only at end", prevents: "Open files or connections scale with input size until limits are hit.", pairs_with: [R06.fd-exhausted]}
+  - {id: 23.temp-files-not-cleaned, category: "23", name: "Temporary files not cleaned up on all paths", prevents: "Disk fills over time until the server is evicted or logging fails.", pairs_with: [R06.disk-full, R06.inodes-exhausted]}
+
+  # ---------------- 24 Caching Resilience ----------------
+  - {id: 24.cache-outage-full-db-load, category: "24", name: "Cache outage sends full load to database", prevents: "When the cache fails all traffic hits the database, which cannot recover even after the cache returns.", pairs_with: [R10.hit-rate-collapse, R10.cache-restarted, R08.connections-refused]}
+  - {id: 24.refill-cancelled-by-timeout, category: "24", name: "Cache refill cancelled by one caller's timeout", prevents: "Refills are cancelled under load so the cache stays empty.", pairs_with: [R10.hit-rate-collapse]}
+  - {id: 24.expiry-stampede, category: "24", name: "Popular cache entry expiry causes recompute stampede", prevents: "Every concurrent request rebuilds a popular entry at once, spiking backend load.", pairs_with: [R10.mass-expiry, R08.slow-queries-rising]}
+  - {id: 24.not-found-not-cached, category: "24", name: "Missing or wrong caching of not-found results", prevents: "Requests for nonexistent items bypass the cache and hit the database at full rate.", pairs_with: [R10.hit-rate-collapse]}
+  - {id: 24.synchronized-expiry, category: "24", name: "Cache entries all expire at the same moment", prevents: "The whole cache expires together, sending a wave of load at intervals or after deploys.", pairs_with: [R10.mass-expiry]}
+
+  # ---------------- 27 Failure-Path Signal Coverage ----------------
+  - {id: 27.failure-branch-no-signal, category: "27", name: "Failure branch emits no log or metric", prevents: "Operations fail with no dashboard change; customers report it first.", pairs_with: []}
+  - {id: 27.silent-fallback-no-log, category: "27", name: "Silent fallback to default with no log", prevents: "The service runs on defaults for hours while looking healthy.", pairs_with: [R16.fallback-mode-flood]}
+  - {id: 27.new-failure-no-alert, category: "27", name: "New failure mode covered by no alert", prevents: "A new endpoint or error type fails for days without paging anyone.", pairs_with: [], status: deferred, notes: "Needs alert data; not scored in source catalogue."}
+  - {id: 27.job-no-last-success-signal, category: "27", name: "Background job has no last-success signal", prevents: "A scheduled job silently stops and data drifts for days.", pairs_with: []}
+  - {id: 27.queue-pool-no-backlog-signal, category: "27", name: "New queue or pool lacks backlog signals", prevents: "Consumers fall behind unseen until customers report missing items.", pairs_with: [R09.backlog-growing, R09.oldest-message-age]}
+  - {id: 27.endpoint-dependency-no-metrics, category: "27", name: "New endpoint or dependency call lacks metrics", prevents: "When latency rises on-call cannot tell which dependency is responsible.", pairs_with: []}
+  - {id: 27.schedule-no-cadence-signal, category: "27", name: "Changed schedule has no cadence metric or log", prevents: "Nobody can confirm how often a job actually runs after a timing change.", pairs_with: []}
+  - {id: 27.retries-no-signal, category: "27", name: "Retries and retry exhaustion emit no signal", prevents: "A dependency fails a third of calls yet error rates look flat.", pairs_with: [R11.retry-amplification, R16.retries-exhausted]}
+  - {id: 27.timeouts-not-distinguished, category: "27", name: "Timeouts not distinguished from other errors", prevents: "On-call cannot tell a slow dependency from one rejecting requests.", pairs_with: [R11.calls-timing-out]}
+  - {id: 27.error-counter-no-total, category: "27", name: "Error counter lacks a total to compare against", prevents: "Alerts cannot express an error rate, firing on growth or missing low-traffic outages.", pairs_with: []}
+  - {id: 27.state-change-no-audit, category: "27", name: "State change records no audit event", prevents: "A record is stuck in a state nobody can explain.", pairs_with: []}
+
+  # ---------------- A01 Agent Execution Tracing ----------------
+  - {id: A01.model-call-outside-span, category: A01, name: "Model call made outside a trace span", prevents: "Missing model-call context makes an incorrect answer difficult to reconstruct.", pairs_with: [AR01.model-call-no-run-id]}
+  - {id: A01.tool-invocation-not-logged, category: A01, name: "Tool invocation not logged with name, argument hash and outcome", prevents: "An unexplained account action creates investigation and recovery delays.", pairs_with: [AR01.tool-call-no-completion]}
+  - {id: A01.run-id-not-propagated, category: A01, name: "Run or trace ID not propagated into tool and sub-agent calls", prevents: "Disconnected child activity hides the scope of one failing request.", pairs_with: [AR01.child-detached]}
+  - {id: A01.step-retry-count-missing, category: A01, name: "Step count and retry count not emitted on the failure path", prevents: "Support cannot distinguish an immediate error from prolonged looping.", pairs_with: [AR01.retries-indistinguishable]}
+  - {id: A01.failures-swallowed, category: A01, name: "Agent failures swallowed without recording terminal error", prevents: "Suppressed exceptions make failed work appear healthy.", pairs_with: [AR01.run-no-terminal-status]}
+  - {id: A01.export-no-loss-accounting, category: A01, name: "Telemetry export has no loss accounting or failure visibility", prevents: "Silent export failures remove the evidence needed for reliability decisions.", pairs_with: [AR01.trace-loss-over-budget]}
+
+  # ---------------- A04 Retries and Error Recovery (agentic) ----------------
+  - {id: A04.no-attempt-bound, category: A04, name: "Tool or model retries have no effective attempt bound", prevents: "Persistent faults trap agents in repeated execution.", pairs_with: [AR04.retry-over-budget]}
+  - {id: A04.permanent-failures-retried, category: A04, name: "Permanent failures retried without classification", prevents: "Retrying an unchanged invalid request cannot restore service.", pairs_with: [AR04.retry-after-permanent-failure]}
+  - {id: A04.ignores-backoff-retry-after, category: A04, name: "Transient retries ignore backoff, jitter or server retry guidance", prevents: "Synchronized recovery traffic prolongs dependency outages.", pairs_with: [AR04.retry-storm-ignores-backoff]}
+  - {id: A04.fabricates-missing-data, category: A04, name: "Failure recovery fabricates missing tool data instead of stopping", prevents: "A plausible fallback turns an unavailable lookup into a wrong action.", pairs_with: [AR04.proceeds-with-invented-values]}
+
+  # ---------------- A21 Cost and Execution Budgets (agentic) ----------------
+  - {id: A21.no-run-budget, category: A21, name: "Agent has no effective per-run token or spend budget", prevents: "Runaway execution makes a routine task commercially unsustainable.", pairs_with: [AR21.run-over-spend]}
+  - {id: A21.budget-excludes-retries-subagents, category: A21, name: "Budget excludes retries, sub-agents or parallel work", prevents: "Local limits conceal the total cost of delegated execution.", pairs_with: [AR21.descendant-spend-breach]}
+  - {id: A21.no-cost-routing-policy, category: A21, name: "Expensive tool or model choice has no task-specific routing policy", prevents: "Simple tasks consume scarce premium capacity.", pairs_with: [AR21.disallowed-high-cost-route]}
+  - {id: A21.no-tenant-limits, category: A21, name: "Per-tenant agent usage lacks enforceable limits", prevents: "One customer consumes shared capacity or uncapped spend.", pairs_with: [AR21.tenant-over-capacity]}

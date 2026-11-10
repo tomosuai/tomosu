@@ -1,0 +1,13 @@
+# v1 rules subset (PRIVATE)
+
+Drafted from the owner's patterns and anti-patterns catalogue. See CLAUDE.md §4.2 and §6.
+
+| File | Contents |
+|---|---|
+| `runtime-signals.yaml` | 102 runtime signals (R02, R03, R05, R06, R08–R11, R16, R17, AR01, AR04, AR21) |
+| `premerge-checks.yaml` | 151 Python pre-merge checks (01, 02, 10–13, 17, 18, 21–24, 27, A01, A04, A21); 9 `deferred` |
+| `error-codes.yaml` | 87 error-code rows (E01–E03, E05, E06 PostgreSQL, E08 Redis, E13, E18); each yields a pre-merge check and a runtime signal |
+
+- Every entry is `tier: unassigned` and `status: candidate`. **Nothing here may be published** until the owner finalizes tiers.
+- `pairs_with` / `related` links are **suggestions under owner review**. Treat them as data; they can change without code changes.
+- Detection logic is not here yet; it is implemented deterministically (YAML + CEL or Go analyzers) during the build.
