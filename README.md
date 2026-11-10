@@ -7,6 +7,7 @@ The name is a placeholder; see `branding.yaml` and `scripts/rename.sh`.
 - Build brief and decisions: [`CLAUDE.md`](CLAUDE.md)
 - Development guide: [`docs/development.md`](docs/development.md)
 - Rules format: [`docs/rules-format.md`](docs/rules-format.md)
+- Rule updates, including air-gapped installs: [`docs/air-gapped.md`](docs/air-gapped.md)
 
 ```bash
 make deps build

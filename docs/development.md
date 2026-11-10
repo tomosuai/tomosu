@@ -8,6 +8,10 @@
 | `engine/rules` | Check model, loader, validator, sandboxed CEL evaluator, Go analyzer registry |
 | `engine/bundle` | Rule bundles: channels, signing, verification, license binding, hot-swappable store |
 | `engine/ruletest` | Harness that runs checks against their examples |
+| `engine/transfer` | Transfer manifests (file list, sizes, SHA-256) and atomic writes for moving bundles across an air gap |
+| `engine/install` | The one install path behind CLI import, the inbox watcher and the UI upload: verify, no-downgrade, rollback, status |
+| `engine/registry` | `rules pull` client and a folder-backed development registry |
+| `engine/ui` | Local web UI: bundle status and token-protected upload/rollback |
 | `engine/finding` | Recommendation model: origin labels, evidence, reasoning, fixes |
 | `rules/` | Rules matrix data. **Private**: every check is `tier: unassigned` until tiers are final. |
 | `branding.yaml` | The product name and URLs, in one place |
@@ -51,6 +55,20 @@ The script updates `branding.yaml`, rewrites every tracked file, and fails if th
 | `dev` | everything, including `unassigned` (development only) |
 
 Retired checks never ship, and pairings that point to checks outside a bundle are removed, so a channel never reveals checks it doesn't carry. A manifest's `disabled` list is the fleet-wide kill switch. Engines can also disable a check locally, install a new bundle or roll back, all without restarting. A lapsed or mismatched Pro license falls back to the community bundle instead of failing.
+
+## Rule delivery
+
+`rules pull`, `rules import`, `rules watch`, `rules status`, `rules rollback`, `ui` and `dev registry` are documented in [air-gapped.md](air-gapped.md), including exit codes and scheduler examples. To try the whole flow locally:
+
+```bash
+make bundle-dev
+echo devtoken-devtoken > /tmp/tok
+bin/tomosu dev registry --dir dist --token-file /tmp/tok &          # stands in for the cloud registry
+bin/tomosu rules pull --registry http://127.0.0.1:7700 --channel dev \
+  --license-file /tmp/tok --trust .dev-keys/signing.pub.json --out /tmp/outbox
+bin/tomosu ui --data-dir /tmp/engine --trust .dev-keys/signing.pub.json --inbox /tmp/engine/inbox
+cp /tmp/outbox/rules-* /tmp/engine/inbox/                            # "cross the gap"; installed within a minute
+```
 
 ## Commits
 

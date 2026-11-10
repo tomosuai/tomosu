@@ -1,0 +1,277 @@
+// Package ui is the engine's local, read-only web UI (CLAUDE.md §5.2 item 14).
+//
+// In this milestone it shows rule-bundle status and offers the manual upload
+// path for air-gapped installs. Uploads go through install.Installer.Import,
+// the same code the CLI and the inbox watcher use. Anything that changes
+// state (upload, rollback) needs the UI token; viewing does not.
+package ui
+
+import (
+	"crypto/rand"
+	"crypto/subtle"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"html/template"
+	"mime/multipart"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/tomosuai/tomosu/engine/install"
+	"github.com/tomosuai/tomosu/engine/internal/brand"
+	"github.com/tomosuai/tomosu/engine/transfer"
+)
+
+// Config configures the UI handler.
+type Config struct {
+	Installer *install.Installer
+	// Token authorizes uploads and rollbacks. Required.
+	Token string
+	// InboxDir is shown on the page when a watcher is running.
+	InboxDir string
+}
+
+// MinTokenLen is the shortest accepted token.
+const MinTokenLen = 16
+
+// NewToken returns a random one-time token.
+func NewToken() string {
+	var b [24]byte
+	_, _ = rand.Read(b[:])
+	return hex.EncodeToString(b[:])
+}
+
+// Handler returns the UI's HTTP handler.
+func Handler(cfg Config) (http.Handler, error) {
+	if cfg.Installer == nil {
+		return nil, errors.New("ui: installer is required")
+	}
+	if len(cfg.Token) < MinTokenLen {
+		return nil, errors.New("ui: token must be at least 16 characters")
+	}
+	s := &server{cfg: cfg}
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /{$}", s.page)
+	mux.HandleFunc("GET /api/rules/status", s.status)
+	mux.HandleFunc("POST /api/rules/import", s.upload)
+	mux.HandleFunc("POST /api/rules/rollback", s.rollback)
+	return secure(mux), nil
+}
+
+type server struct{ cfg Config }
+
+func secure(h http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("Referrer-Policy", "no-referrer")
+		w.Header().Set("Cache-Control", "no-store")
+		h.ServeHTTP(w, r)
+	})
+}
+
+func (s *server) authorized(r *http.Request) bool {
+	tok := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+	if tok == "" {
+		tok = r.FormValue("token")
+	}
+	return subtle.ConstantTimeCompare([]byte(tok), []byte(s.cfg.Token)) == 1
+}
+
+func wantsHTML(r *http.Request) bool { return r.FormValue("format") == "html" }
+
+func writeJSON(w http.ResponseWriter, code int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(code)
+	enc := json.NewEncoder(w)
+	enc.SetIndent("", "  ")
+	_ = enc.Encode(v)
+}
+
+func (s *server) status(w http.ResponseWriter, r *http.Request) {
+	st, err := s.cfg.Installer.Status()
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, st)
+}
+
+// Upload size limit for the whole multipart request.
+const maxUpload = install.MaxBundleBytes + 2*install.MaxSignatureBytes + (1 << 20)
+
+func (s *server) upload(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, maxUpload)
+	if err := r.ParseMultipartForm(8 << 20); err != nil {
+		s.respond(w, r, http.StatusBadRequest, nil, "upload could not be read: "+err.Error())
+		return
+	}
+	if !s.authorized(r) {
+		s.respond(w, r, http.StatusUnauthorized, nil, "the UI token is missing or wrong (it is printed when the UI starts)")
+		return
+	}
+	in := install.Input{Source: "ui"}
+	var err error
+	var name string
+	if in.Bundle, name, err = formFile(r.MultipartForm, "bundle", install.MaxBundleBytes); err != nil {
+		s.respond(w, r, http.StatusBadRequest, nil, "bundle: "+err.Error())
+		return
+	}
+	in.Name = name
+	if in.Signature, _, err = formFile(r.MultipartForm, "signature", install.MaxSignatureBytes); err != nil {
+		s.respond(w, r, http.StatusBadRequest, nil, "signature: "+err.Error())
+		return
+	}
+	if in.Manifest, _, err = formFile(r.MultipartForm, "manifest", 1<<20); err != nil && !errors.Is(err, http.ErrMissingFile) {
+		s.respond(w, r, http.StatusBadRequest, nil, "manifest: "+err.Error())
+		return
+	}
+	res, err := s.cfg.Installer.Import(in)
+	if err != nil {
+		s.respond(w, r, http.StatusInternalServerError, nil, err.Error())
+		return
+	}
+	s.respond(w, r, codeFor(res), &res, "")
+}
+
+func (s *server) rollback(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<16)
+	if !s.authorized(r) {
+		s.respond(w, r, http.StatusUnauthorized, nil, "the UI token is missing or wrong")
+		return
+	}
+	res, err := s.cfg.Installer.Rollback("ui")
+	if err != nil {
+		s.respond(w, r, http.StatusInternalServerError, nil, err.Error())
+		return
+	}
+	s.respond(w, r, codeFor(res), &res, "")
+}
+
+func codeFor(res install.Result) int {
+	if res.Outcome == install.Rejected {
+		return http.StatusUnprocessableEntity
+	}
+	return http.StatusOK
+}
+
+func formFile(f *multipart.Form, field string, max int64) ([]byte, string, error) {
+	if f == nil || len(f.File[field]) == 0 {
+		return nil, "", http.ErrMissingFile
+	}
+	fh := f.File[field][0]
+	file, err := fh.Open()
+	if err != nil {
+		return nil, "", err
+	}
+	defer file.Close()
+	b, err := transfer.ReadLimited(file, max)
+	return b, fh.Filename, err
+}
+
+func (s *server) respond(w http.ResponseWriter, r *http.Request, code int, res *install.Result, errMsg string) {
+	if !wantsHTML(r) {
+		if res != nil {
+			writeJSON(w, code, res)
+		} else {
+			writeJSON(w, code, map[string]string{"error": errMsg})
+		}
+		return
+	}
+	s.render(w, code, res, errMsg)
+}
+
+func (s *server) page(w http.ResponseWriter, r *http.Request) { s.render(w, http.StatusOK, nil, "") }
+
+type view struct {
+	Product string
+	Status  *install.Status
+	Result  *install.Result
+	Error   string
+	Inbox   string
+}
+
+func (s *server) render(w http.ResponseWriter, code int, res *install.Result, errMsg string) {
+	st, err := s.cfg.Installer.Status()
+	if err != nil {
+		errMsg = err.Error()
+		st = &install.Status{}
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.WriteHeader(code)
+	_ = pageTmpl.Execute(w, view{Product: brand.DisplayName, Status: st, Result: res, Error: errMsg, Inbox: s.cfg.InboxDir})
+}
+
+var pageTmpl = template.Must(template.New("page").Funcs(template.FuncMap{
+	"when": func(t time.Time) string {
+		if t.IsZero() {
+			return "—"
+		}
+		return t.UTC().Format("2006-01-02 15:04 UTC")
+	},
+	"short": func(s string) string {
+		if len(s) > 12 {
+			return s[:12]
+		}
+		return s
+	},
+}).Parse(pageHTML))
+
+const pageHTML = `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{{.Product}} rules</title>
+<style>
+:root{--bg:#fafaf8;--fg:#1d1d1b;--muted:#6b6b66;--line:#e2e1dc;--card:#fff;--ok:#1f7a4d;--bad:#b3261e;--accent:#2f5bd3;--on-accent:#fff}
+@media (prefers-color-scheme:dark){:root{--bg:#161615;--fg:#ecebe7;--muted:#a3a29c;--line:#33322f;--card:#1f1f1d;--ok:#5cc28f;--bad:#f2867d;--accent:#8aa8ff;--on-accent:#10162b}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.5 system-ui,sans-serif}
+main{max-width:860px;margin:0 auto;padding:24px 16px 48px}h1{font-size:20px;margin:0 0 4px}h2{font-size:15px;margin:28px 0 8px}
+.muted{color:var(--muted)}.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:16px}
+dl{display:grid;grid-template-columns:max-content 1fr;gap:4px 16px;margin:0}dt{color:var(--muted)}dd{margin:0;overflow-wrap:anywhere}
+table{width:100%;border-collapse:collapse;font-size:13px}th,td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--line);vertical-align:top}
+.table{overflow-x:auto}.installed,.already-current{color:var(--ok)}.rejected{color:var(--bad)}.pending{color:var(--muted)}
+.banner{padding:12px 16px;border-radius:10px;margin:16px 0;border:1px solid}.banner.good{border-color:var(--ok)}.banner.bad{border-color:var(--bad)}
+form{display:grid;gap:10px}label{display:grid;gap:4px;font-size:13px;color:var(--muted)}input{font:inherit;color:var(--fg)}
+input[type=password]{padding:8px;border:1px solid var(--line);border-radius:6px;background:var(--bg)}
+button{font:inherit;padding:8px 14px;border-radius:6px;border:1px solid var(--accent);background:var(--accent);color:var(--on-accent);cursor:pointer;justify-self:start}
+button.secondary{background:transparent;color:var(--accent)}code{font-size:13px}
+</style></head><body><main>
+<h1>{{.Product}} rules</h1>
+<div class="muted">Local engine UI. Read-only except for the token-protected actions below.</div>
+{{with .Result}}<div class="banner {{if eq .Outcome "rejected"}}bad{{else}}good{{end}}"><strong class="{{.Outcome}}">{{.Outcome}}</strong>
+{{if .Version}} — {{.Channel}} {{.Version}}{{end}}{{with .Reason}}<div>{{.}}</div>{{end}}</div>{{end}}
+{{with .Error}}<div class="banner bad"><strong class="rejected">error</strong><div>{{.}}</div></div>{{end}}
+
+<h2>Active bundle</h2>
+<div class="card">{{with .Status.Active}}<dl>
+<dt>Channel</dt><dd>{{.Channel}}</dd><dt>Version</dt><dd>{{.Version}}</dd><dt>Created</dt><dd>{{when .CreatedAt}}</dd>
+<dt>Checks</dt><dd>{{.Checks}}</dd><dt>Installed</dt><dd>{{when .InstalledAt}} via {{.Source}}</dd>
+<dt>Signed by</dt><dd><code>{{.KeyID}}</code></dd><dt>Digest</dt><dd><code>{{short .Digest}}</code></dd>
+{{with .LicenseExpiresAt}}<dt>License expires</dt><dd>{{when .}}</dd>{{end}}
+</dl>{{else}}<span class="muted">No bundle installed through this data directory yet.</span>{{end}}
+{{with .Status.Previous}}<p class="muted">Previous: {{.Channel}} {{.Version}} (created {{when .CreatedAt}})</p>{{end}}</div>
+{{with .Inbox}}<p class="muted">Watching inbox <code>{{.}}</code> for transfers.</p>{{end}}
+
+<h2>Upload a bundle</h2>
+<div class="card"><form method="post" action="/api/rules/import" enctype="multipart/form-data">
+<input type="hidden" name="format" value="html">
+<label>Bundle (.json)<input type="file" name="bundle" required></label>
+<label>Signature (.json.sig)<input type="file" name="signature" required></label>
+<label>Transfer manifest (.transfer.json, optional — adds checksum verification)<input type="file" name="manifest"></label>
+<label>UI token<input type="password" name="token" autocomplete="off" required></label>
+<button type="submit">Verify and install</button>
+</form></div>
+
+{{if .Status.Previous}}<h2>Roll back</h2>
+<div class="card"><form method="post" action="/api/rules/rollback">
+<input type="hidden" name="format" value="html">
+<label>UI token<input type="password" name="token" autocomplete="off" required></label>
+<button class="secondary" type="submit">Make the previous bundle active</button>
+</form></div>{{end}}
+
+<h2>Recent attempts</h2>
+<div class="card table">{{if .Status.Attempts}}<table><tr><th>When</th><th>Via</th><th>Outcome</th><th>Bundle</th><th>Reason</th></tr>
+{{range .Status.Attempts}}<tr><td>{{when .At}}</td><td>{{.Source}}</td><td class="{{.Outcome}}">{{.Outcome}}</td>
+<td>{{if .Version}}{{.Channel}} {{.Version}}{{else}}{{.Name}}{{end}}</td><td>{{.Reason}}</td></tr>{{end}}</table>
+{{else}}<span class="muted">None yet.</span>{{end}}</div>
+</main></body></html>`
