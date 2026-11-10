@@ -1,5 +1,14 @@
 # tomosu
 
-Reliability engine and rules matrix. Private during development.
+Reliability engine and rules matrix. **Private during development.**
 
-The project name is a placeholder and will change; see `CLAUDE.md` (build brief) once it lands.
+The name is a placeholder; see `branding.yaml` and `scripts/rename.sh`.
+
+- Build brief and decisions: [`CLAUDE.md`](CLAUDE.md)
+- Development guide: [`docs/development.md`](docs/development.md)
+- Rules format: [`docs/rules-format.md`](docs/rules-format.md)
+
+```bash
+make deps build
+./bin/tomosu rules validate rules
+```

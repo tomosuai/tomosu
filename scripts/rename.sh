@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+# Rename the product in one step (CLAUDE.md §22).
+#   scripts/rename.sh <new-name> [Display Name]
+# Updates branding.yaml, rewrites every tracked occurrence of the old name
+# (lowercase, Capitalized, UPPERCASE), and fails if any occurrence remains.
+set -euo pipefail
+cd "$(git rev-parse --show-toplevel)"
+
+new="${1:-}"; [ -n "$new" ] || { echo "usage: $0 <new-name> [Display Name]" >&2; exit 2; }
+[[ "$new" =~ ^[a-z][a-z0-9-]*$ ]] || { echo "name must be lowercase letters, digits or dashes" >&2; exit 2; }
+old=$(awk '/^product_name:/{sub(/^[^:]*: */,""); sub(/ +#.*/,""); print}' branding.yaml)
+oldDisplay=$(awk '/^display_name:/{sub(/^[^:]*: */,""); sub(/ +#.*/,""); print}' branding.yaml)
+[ "$old" != "$new" ] || { echo "already named $new"; exit 0; }
+newDisplay="${2:-$(tr '[:lower:]' '[:upper:]' <<<"${new:0:1}")${new:1}}"
+newUpper=$(tr '[:lower:]-' '[:upper:]_' <<<"$new")
+oldUpper=$(tr '[:lower:]-' '[:upper:]_' <<<"$old")
+
+# Files to rewrite: tracked text files, excluding checksums.
+mapfile -t files < <(git ls-files | grep -v -E '(^|/)go\.sum$' | while read -r f; do
+  [ -f "$f" ] && grep -Iq . "$f" 2>/dev/null && echo "$f"; done)
+
+for f in "${files[@]}"; do
+  sed -i -e "s/${oldDisplay}/${newDisplay}/g" -e "s/${oldUpper}/${newUpper}/g" -e "s/${old}/${new}/g" "$f"
+done
+
+# Leftover check: the old name must be gone everywhere.
+if left=$(git grep -n -I -i -e "$old" -- . ':!*go.sum' 2>/dev/null) && [ -n "$left" ]; then
+  echo "rename incomplete; '$old' still appears in:" >&2
+  echo "$left" | head -20 >&2
+  exit 1
+fi
+echo "renamed $old -> $new ($newDisplay, ${newUpper}_*)"
+echo "next: review 'git diff', then make build test"

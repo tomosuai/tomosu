@@ -1,0 +1,293 @@
+package rules
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+
+	"gopkg.in/yaml.v3"
+)
+
+// Category is a named group shared by pre-merge checks and runtime signals.
+type Category struct {
+	ID       string `yaml:"id" json:"id"`
+	Name     string `yaml:"name" json:"name"`
+	Tagline  string `yaml:"tagline,omitempty" json:"tagline,omitempty"`
+	Agentic  bool   `yaml:"agentic,omitempty" json:"agentic,omitempty"`
+	Prevents string `yaml:"prevents,omitempty" json:"prevents,omitempty"`
+	Scope    string `yaml:"scope,omitempty" json:"scope,omitempty"`
+	Notes    string `yaml:"notes,omitempty" json:"notes,omitempty"`
+}
+
+// Set is a loaded rules matrix: categories plus checks keyed by ID.
+type Set struct {
+	Categories map[string]Category
+	Checks     map[string]*Check
+}
+
+// NewSet returns an empty set.
+func NewSet() *Set { return &Set{Categories: map[string]Category{}, Checks: map[string]*Check{}} }
+
+// Sorted returns checks ordered by ID.
+func (s *Set) Sorted() []*Check {
+	out := make([]*Check, 0, len(s.Checks))
+	for _, c := range s.Checks {
+		out = append(out, c)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	return out
+}
+
+// file is the superset of every supported YAML layout:
+//   - catalogue files (rules/v1/*.yaml): top-level kind + defaults, entries under
+//     signals / checks / codes with compact fields;
+//   - full check files: entries under checks, each with its own kind and detect.
+type file struct {
+	SchemaVersion int            `yaml:"schema_version"`
+	Kind          Kind           `yaml:"kind"`
+	Defaults      fileDefaults   `yaml:"defaults"`
+	Categories    []Category     `yaml:"categories"`
+	Families      []Category     `yaml:"families"`
+	Checks        []rawEntry     `yaml:"checks"`
+	Signals       []rawEntry     `yaml:"signals"`
+	Codes         []errorCodeRow `yaml:"codes"`
+}
+
+type fileDefaults struct {
+	Tier      Tier     `yaml:"tier"`
+	Status    Status   `yaml:"status"`
+	Languages []string `yaml:"languages"`
+}
+
+// rawEntry accepts both the compact catalogue fields and the full check format.
+type rawEntry struct {
+	Check    `yaml:",inline"`
+	Means    string   `yaml:"means"`
+	Standing bool     `yaml:"standing"`
+	Langs    []string `yaml:"languages"`
+}
+
+type errorCodeRow struct {
+	ID       string   `yaml:"id"`
+	Family   string   `yaml:"family"`
+	Code     string   `yaml:"code"`
+	PreMerge string   `yaml:"pre_merge"`
+	Runtime  string   `yaml:"runtime"`
+	Fix      string   `yaml:"fix"`
+	Impact   string   `yaml:"impact"`
+	Related  []string `yaml:"related"`
+}
+
+// Suffixes used when an error-code row expands into two checks.
+const (
+	ErrorCodePreMergeSuffix = ".pre-merge"
+	ErrorCodeRuntimeSuffix  = ".runtime"
+)
+
+// LoadPaths loads every *.yaml / *.yml file under the given files or directories.
+// Files are applied in lexical order; an entry whose ID already exists is merged
+// over the earlier one (so implementation files can add detection logic to
+// catalogue entries without editing the catalogue).
+func LoadPaths(paths ...string) (*Set, error) {
+	var files []string
+	for _, p := range paths {
+		st, err := os.Stat(p)
+		if err != nil {
+			return nil, err
+		}
+		if !st.IsDir() {
+			files = append(files, p)
+			continue
+		}
+		err = filepath.WalkDir(p, func(path string, d os.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			if d.IsDir() && (d.Name() == "tests" || d.Name() == "testdata") {
+				return filepath.SkipDir
+			}
+			if !d.IsDir() && (strings.HasSuffix(path, ".yaml") || strings.HasSuffix(path, ".yml")) {
+				files = append(files, path)
+			}
+			return nil
+		})
+		if err != nil {
+			return nil, err
+		}
+	}
+	sort.Strings(files)
+	set := NewSet()
+	for _, f := range files {
+		if err := set.loadFile(f); err != nil {
+			return nil, fmt.Errorf("%s: %w", f, err)
+		}
+	}
+	return set, nil
+}
+
+func (s *Set) loadFile(path string) error {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	var f file
+	dec := yaml.NewDecoder(strings.NewReader(string(b)))
+	if err := dec.Decode(&f); err != nil {
+		return err
+	}
+	for _, c := range append(f.Categories, f.Families...) {
+		if c.ID != "" {
+			s.Categories[c.ID] = c
+		}
+	}
+	add := func(c *Check) error {
+		c.Source = path
+		if prev, ok := s.Checks[c.ID]; ok {
+			if prev.Source == path {
+				return fmt.Errorf("duplicate check id %q", c.ID)
+			}
+			merge(prev, c)
+			return nil
+		}
+		s.Checks[c.ID] = c
+		return nil
+	}
+	for _, e := range append(f.Checks, f.Signals...) {
+		c := e.Check
+		if c.Kind == "" {
+			c.Kind = f.Kind
+			if len(f.Signals) > 0 && len(f.Checks) == 0 {
+				c.Kind = KindRuntime
+			}
+		}
+		if c.Kind == KindErrorCode {
+			return fmt.Errorf("check %q: kind error-code is only valid as a catalogue row", c.ID)
+		}
+		if c.Prevents == "" && e.Means != "" {
+			c.Prevents = e.Means
+		}
+		if len(c.Scope.Languages) == 0 {
+			c.Scope.Languages = firstNonEmpty(e.Langs, f.Defaults.Languages)
+		}
+		applyDefaults(&c, f.Defaults)
+		if c.Kind == KindRuntime {
+			c.Scope.Languages = nil // runtime signals are language-agnostic
+		}
+		if err := add(&c); err != nil {
+			return err
+		}
+	}
+	for _, r := range f.Codes {
+		pm := &Check{
+			ID: r.ID + ErrorCodePreMergeSuffix, Category: r.Family, Kind: KindPreMerge,
+			Name: r.Code + ": missing handling", Risk: r.PreMerge, Prevents: r.Impact,
+			Remediation: Remediation{Summary: r.Fix},
+			PairsWith:   append([]string{r.ID + ErrorCodeRuntimeSuffix}, r.Related...),
+			Scope:       Scope{Languages: f.Defaults.Languages},
+		}
+		rt := &Check{
+			ID: r.ID + ErrorCodeRuntimeSuffix, Category: r.Family, Kind: KindRuntime,
+			Name: r.Code + ": seen in production", Risk: r.Runtime, Prevents: r.Impact,
+			Remediation: Remediation{Summary: r.Fix},
+		}
+		for _, c := range []*Check{pm, rt} {
+			applyDefaults(c, f.Defaults)
+			if err := add(c); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func applyDefaults(c *Check, d fileDefaults) {
+	if c.Tier == "" {
+		c.Tier = d.Tier
+	}
+	if c.Tier == "" {
+		c.Tier = TierUnassigned
+	}
+	if c.Status == "" {
+		c.Status = d.Status
+	}
+	if c.Status == "" {
+		c.Status = StatusCandidate
+	}
+	if c.Version == 0 {
+		c.Version = 1
+	}
+}
+
+// merge overlays non-zero fields of src onto dst.
+func merge(dst, src *Check) {
+	if src.Name != "" {
+		dst.Name = src.Name
+	}
+	if src.Category != "" {
+		dst.Category = src.Category
+	}
+	if src.Kind != "" {
+		dst.Kind = src.Kind
+	}
+	if src.Version != 0 {
+		dst.Version = src.Version
+	}
+	if src.Tier != "" && src.Tier != TierUnassigned {
+		dst.Tier = src.Tier
+	}
+	if src.Status != "" {
+		dst.Status = src.Status
+	}
+	if src.ProOnly {
+		dst.ProOnly = true
+	}
+	if src.Contributor != "" {
+		dst.Contributor = src.Contributor
+	}
+	if len(src.PairsWith) > 0 {
+		dst.PairsWith = src.PairsWith
+	}
+	if len(src.Scope.Languages) > 0 {
+		dst.Scope.Languages = src.Scope.Languages
+	}
+	if len(src.Scope.Frameworks) > 0 {
+		dst.Scope.Frameworks = src.Scope.Frameworks
+	}
+	if src.Detect != nil {
+		dst.Detect = src.Detect
+	}
+	if src.Risk != "" {
+		dst.Risk = src.Risk
+	}
+	if src.Prevents != "" {
+		dst.Prevents = src.Prevents
+	}
+	if src.Remediation.Summary != "" {
+		dst.Remediation.Summary = src.Remediation.Summary
+	}
+	if src.Remediation.Template != "" {
+		dst.Remediation.Template = src.Remediation.Template
+	}
+	if src.Remediation.BehaviorNote != "" {
+		dst.Remediation.BehaviorNote = src.Remediation.BehaviorNote
+	}
+	if src.Weight != 0 {
+		dst.Weight = src.Weight
+	}
+	if len(src.Inputs) > 0 {
+		dst.Inputs = src.Inputs
+	}
+	if src.Notes != "" {
+		dst.Notes = src.Notes
+	}
+	dst.Source = src.Source
+}
+
+func firstNonEmpty(a, b []string) []string {
+	if len(a) > 0 {
+		return a
+	}
+	return b
+}

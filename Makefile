@@ -1,0 +1,59 @@
+# All names and URLs come from branding.yaml (CLAUDE.md §22). Do not hard-code them here.
+brand = $(shell awk '/^$(1):/{sub(/^[^:]*: */,""); sub(/ +#.*/,""); print}' branding.yaml)
+
+PRODUCT      := $(call brand,product_name)
+DISPLAY      := $(call brand,display_name)
+BINARY       := $(call brand,binary_name)
+ENV_PREFIX   := $(call brand,env_prefix)
+CONFIG_DIR   := $(call brand,config_dir)
+RULES_URL    := $(call brand,rules_registry_url)
+DOCS_URL     := $(call brand,docs_url)
+VERSION      ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
+COMMIT       ?= $(shell git rev-parse --short HEAD 2>/dev/null || echo unknown)
+
+PKG := github.com/tomosuai/tomosu/engine/internal/brand
+LDFLAGS := -s -w \
+  -X '$(PKG).ProductName=$(PRODUCT)' -X '$(PKG).DisplayName=$(DISPLAY)' \
+  -X '$(PKG).BinaryName=$(BINARY)' -X '$(PKG).EnvPrefix=$(ENV_PREFIX)' \
+  -X '$(PKG).ConfigDir=$(CONFIG_DIR)' -X '$(PKG).RulesRegistryURL=$(RULES_URL)' \
+  -X '$(PKG).DocsURL=$(DOCS_URL)' -X '$(PKG).Version=$(VERSION)' -X '$(PKG).Commit=$(COMMIT)'
+
+.PHONY: all build test vet fmt-check deps dev-keys rules-validate rules-test bundle-dev rename-test ci clean
+
+all: build
+
+deps:            ## resolve modules and write go.sum (verified against sum.golang.org)
+	cd engine && go mod tidy
+
+build:           ## build bin/<binary_name>
+	cd engine && go build -trimpath -ldflags "$(LDFLAGS)" -o ../bin/$(BINARY) ./cmd/engine
+
+test:
+	cd engine && go test ./...
+
+vet:
+	cd engine && go vet ./...
+
+fmt-check:
+	@out=$$(cd engine && gofmt -l .); if [ -n "$$out" ]; then echo "gofmt needed:"; echo "$$out"; exit 1; fi
+
+dev-keys: build  ## throwaway development signing key in .dev-keys/ (gitignored)
+	./bin/$(BINARY) keys generate --out .dev-keys
+
+rules-validate: build
+	./bin/$(BINARY) rules validate rules
+
+rules-test: build
+	./bin/$(BINARY) rules test engine/ruletest/testdata rules
+
+bundle-dev: dev-keys rules-validate
+	./bin/$(BINARY) rules bundle --channel dev --version dev-$(COMMIT) --key .dev-keys/signing.json
+	./bin/$(BINARY) rules verify --pubkey .dev-keys/signing.pub.json dist/rules-dev-dev-$(COMMIT).json
+
+rename-test:     ## prove a rename is a one-step change
+	scripts/test-rename.sh
+
+ci: fmt-check vet test rules-validate rules-test bundle-dev rename-test
+
+clean:
+	rm -rf bin dist

@@ -1,0 +1,335 @@
+// Command engine is the single binary. Its installed name comes from
+// branding.yaml (brand.BinaryName); the source directory name is neutral so a
+// rename never moves files.
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/tomosuai/tomosu/engine/bundle"
+	"github.com/tomosuai/tomosu/engine/internal/brand"
+	"github.com/tomosuai/tomosu/engine/rules"
+	"github.com/tomosuai/tomosu/engine/ruletest"
+)
+
+func main() {
+	if err := run(os.Args[1:], os.Stdout, os.Stderr); err != nil {
+		var ue usageError
+		if errors.As(err, &ue) {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(2)
+		}
+		fmt.Fprintln(os.Stderr, "error:", err)
+		os.Exit(1)
+	}
+}
+
+type usageError struct{ msg string }
+
+func (u usageError) Error() string { return u.msg }
+
+func usage() string {
+	b := brand.BinaryName
+	return fmt.Sprintf(`%s %s: reliability engine
+
+Usage:
+  %[1]s version
+  %[1]s rules validate [paths...]        validate checks (default: rules dir)
+  %[1]s rules stats [paths...]           summarize the rules matrix
+  %[1]s rules test [dirs...]             run checks against their examples
+  %[1]s rules new <id> [flags]           scaffold a new check with test folders
+  %[1]s rules bundle [flags]             build and sign a rule bundle
+  %[1]s rules verify [flags] <bundle>    verify a signed bundle
+  %[1]s keys generate --out <dir>        create a development signing key
+
+Environment:
+  %[3]s   rules directory (default ./rules)
+`, b, brand.DisplayName, brand.Env("RULES_DIR"))
+}
+
+func run(args []string, out, errw io.Writer) error {
+	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" || args[0] == "help" {
+		fmt.Fprint(out, usage())
+		return nil
+	}
+	switch args[0] {
+	case "version":
+		fmt.Fprintf(out, "%s %s (%s)\n", brand.BinaryName, brand.Version, brand.Commit)
+		return nil
+	case "rules":
+		if len(args) < 2 {
+			return usageError{usage()}
+		}
+		return runRules(args[1], args[2:], out, errw)
+	case "keys":
+		if len(args) < 2 || args[1] != "generate" {
+			return usageError{usage()}
+		}
+		return keysGenerate(args[2:], out)
+	}
+	return usageError{fmt.Sprintf("unknown command %q\n\n%s", args[0], usage())}
+}
+
+func rulesDir() string {
+	if d := os.Getenv(brand.Env("RULES_DIR")); d != "" {
+		return d
+	}
+	return "rules"
+}
+
+func pathsOrDefault(p []string) []string {
+	if len(p) > 0 {
+		return p
+	}
+	return []string{rulesDir()}
+}
+
+func runRules(sub string, args []string, out, errw io.Writer) error {
+	ev, err := rules.NewEvaluator(rules.DefaultLimits)
+	if err != nil {
+		return err
+	}
+	switch sub {
+	case "validate":
+		set, err := rules.LoadPaths(pathsOrDefault(args)...)
+		if err != nil {
+			return err
+		}
+		ps := rules.Validate(set, ev)
+		for _, p := range ps {
+			fmt.Fprintln(errw, p)
+		}
+		st := rules.Summarize(set)
+		fmt.Fprintf(out, "%d checks (%d pre-merge, %d runtime), %d implemented, %d scored\n",
+			st.Total, st.PreMerge, st.Runtime, st.Implemented, st.Scored)
+		if rules.HasErrors(ps) {
+			return errors.New("validation failed")
+		}
+		return nil
+	case "stats":
+		set, err := rules.LoadPaths(pathsOrDefault(args)...)
+		if err != nil {
+			return err
+		}
+		st := rules.Summarize(set)
+		fmt.Fprintf(out, "checks:        %d\npre-merge:     %d (%d paired with runtime)\nruntime:       %d\nimplemented:   %d\nscored:        %d\n",
+			st.Total, st.PreMerge, st.PreMergePaired, st.Runtime, st.Implemented, st.Scored)
+		fmt.Fprintf(out, "by status:     %v\nby tier:       %v\n", st.ByStatus, st.ByTier)
+		return nil
+	case "test":
+		dirs, err := ruletest.Discover(pathsOrDefault(args)...)
+		if err != nil {
+			return err
+		}
+		res, err := ruletest.Run(context.Background(), ev, dirs...)
+		if err != nil {
+			return err
+		}
+		failed := 0
+		for _, r := range res {
+			if !r.OK() {
+				failed++
+				fmt.Fprintln(out, r)
+			}
+		}
+		fmt.Fprintf(out, "%d checks, %d examples, %d failed\n", len(dirs), len(res), failed)
+		if failed > 0 {
+			return errors.New("rule tests failed")
+		}
+		return nil
+	case "new":
+		return rulesNew(args, out)
+	case "bundle":
+		return rulesBundle(args, out)
+	case "verify":
+		return rulesVerify(args, out)
+	}
+	return usageError{fmt.Sprintf("unknown rules command %q\n\n%s", sub, usage())}
+}
+
+func rulesNew(args []string, out io.Writer) error {
+	fs := flag.NewFlagSet("rules new", flag.ContinueOnError)
+	kind := fs.String("kind", "pre-merge", "pre-merge or runtime")
+	dir := fs.String("dir", ".", "parent directory")
+	if len(args) == 0 || strings.HasPrefix(args[0], "-") {
+		return usageError{"usage: rules new <id> [--kind pre-merge|runtime] [--dir path]"}
+	}
+	id := args[0]
+	if err := fs.Parse(args[1:]); err != nil {
+		return err
+	}
+	cat, _, _ := strings.Cut(id, ".")
+	target := "call"
+	if *kind == "runtime" {
+		target = "window"
+	}
+	root := filepath.Join(*dir, id)
+	for _, d := range []string{"tests/positive", "tests/negative"} {
+		if err := os.MkdirAll(filepath.Join(root, d), 0o755); err != nil {
+			return err
+		}
+	}
+	tmpl := fmt.Sprintf(`checks:
+  - id: %s
+    category: "%s"
+    kind: %s
+    name: TODO short name
+    status: candidate
+    pairs_with: []   # runtime signal ids that show this failure in production
+    detect:
+      analyzer: cel
+      target: %s
+      condition: >-
+        false
+    risk: TODO what goes wrong in production
+    prevents: TODO the failure this prevents
+    remediation:
+      summary: TODO the fix
+      behavior_note: ""
+`, id, cat, *kind, target)
+	p := filepath.Join(root, "check.yaml")
+	if _, err := os.Stat(p); err == nil {
+		return fmt.Errorf("%s already exists", p)
+	}
+	if err := os.WriteFile(p, []byte(tmpl), 0o644); err != nil {
+		return err
+	}
+	fmt.Fprintf(out, "created %s\nadd examples under %s and %s, then run: %s rules test %s\n",
+		p, filepath.Join(root, "tests", "positive"), filepath.Join(root, "tests", "negative"), brand.BinaryName, root)
+	return nil
+}
+
+func rulesBundle(args []string, out io.Writer) error {
+	fs := flag.NewFlagSet("rules bundle", flag.ContinueOnError)
+	src := fs.String("rules", rulesDir(), "rules directory")
+	ch := fs.String("channel", "dev", "community, pro or dev")
+	ver := fs.String("version", "", "bundle version (required)")
+	prev := fs.String("previous", "", "previous bundle version, for rollback")
+	key := fs.String("key", ".dev-keys/signing.json", "signing key file")
+	dst := fs.String("out", "", "output file (default dist/rules-<channel>-<version>.json)")
+	disabled := fs.String("disable", "", "comma-separated check ids to switch off fleet-wide")
+	lic := fs.String("license-id", "", "license id (pro only)")
+	exp := fs.String("expires", "", "license expiry, RFC3339 (pro only)")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	set, err := rules.LoadPaths(*src)
+	if err != nil {
+		return err
+	}
+	ev, _ := rules.NewEvaluator(rules.DefaultLimits)
+	if ps := rules.Validate(set, ev); rules.HasErrors(ps) {
+		return fmt.Errorf("refusing to bundle: %d validation errors (run rules validate)", len(ps))
+	}
+	o := bundle.BuildOptions{Channel: bundle.Channel(*ch), Version: *ver, Previous: *prev, CreatedAt: time.Now()}
+	if *disabled != "" {
+		o.Disabled = strings.Split(*disabled, ",")
+	}
+	if *lic != "" {
+		t, err := time.Parse(time.RFC3339, *exp)
+		if err != nil {
+			return fmt.Errorf("--expires: %w", err)
+		}
+		o.License = &bundle.LicenseBinding{LicenseID: *lic, ExpiresAt: t}
+	}
+	b, err := bundle.Build(set, o)
+	if err != nil {
+		return err
+	}
+	signer, err := bundle.LoadSigner(*key)
+	if err != nil {
+		return fmt.Errorf("signing key: %w (run: make dev-keys)", err)
+	}
+	data, err := b.Encode()
+	if err != nil {
+		return err
+	}
+	sig, err := bundle.Sign(signer, data)
+	if err != nil {
+		return err
+	}
+	if *dst == "" {
+		*dst = filepath.Join("dist", fmt.Sprintf("rules-%s-%s.json", *ch, *ver))
+	}
+	if err := os.MkdirAll(filepath.Dir(*dst), 0o755); err != nil {
+		return err
+	}
+	if err := os.WriteFile(*dst, data, 0o644); err != nil {
+		return err
+	}
+	if err := bundle.WriteJSON(*dst+".sig", sig, 0o644); err != nil {
+		return err
+	}
+	fmt.Fprintf(out, "wrote %s (%d checks, channel %s, key %s)\n", *dst, len(b.Checks), *ch, sig.KeyID)
+	return nil
+}
+
+func rulesVerify(args []string, out io.Writer) error {
+	fs := flag.NewFlagSet("rules verify", flag.ContinueOnError)
+	pub := fs.String("pubkey", ".dev-keys/signing.pub.json", "comma-separated trusted public key files")
+	lic := fs.String("license-id", "", "license id, for pro bundles")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if fs.NArg() != 1 {
+		return usageError{"usage: rules verify [--pubkey files] [--license-id id] <bundle>"}
+	}
+	kr, err := bundle.LoadKeyring(strings.Split(*pub, ",")...)
+	if err != nil {
+		return err
+	}
+	data, err := os.ReadFile(fs.Arg(0))
+	if err != nil {
+		return err
+	}
+	sig, err := bundle.ReadSignature(fs.Arg(0) + ".sig")
+	if err != nil {
+		return err
+	}
+	b, err := bundle.VerifyAndDecode(kr, data, sig, *lic, time.Now())
+	if err != nil {
+		return err
+	}
+	m := b.Manifest
+	fmt.Fprintf(out, "OK: %s channel %s version %s, %d checks, signed by %s\n", fs.Arg(0), m.Channel, m.Version, m.Checks, sig.KeyID)
+	return nil
+}
+
+func keysGenerate(args []string, out io.Writer) error {
+	fs := flag.NewFlagSet("keys generate", flag.ContinueOnError)
+	dir := fs.String("out", ".dev-keys", "output directory")
+	force := fs.Bool("force", false, "overwrite existing keys")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	priv := filepath.Join(*dir, "signing.json")
+	if _, err := os.Stat(priv); err == nil && !*force {
+		fmt.Fprintf(out, "%s exists; keeping it (use --force to replace)\n", priv)
+		return nil
+	}
+	k, err := bundle.GenerateKey()
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(*dir, 0o700); err != nil {
+		return err
+	}
+	if err := bundle.WriteJSON(priv, k, 0o600); err != nil {
+		return err
+	}
+	pk := *k
+	pk.PrivateKey = ""
+	if err := bundle.WriteJSON(filepath.Join(*dir, "signing.pub.json"), pk, 0o644); err != nil {
+		return err
+	}
+	fmt.Fprintf(out, "development key %s written to %s (never commit this directory)\n", k.KeyID, *dir)
+	return nil
+}
