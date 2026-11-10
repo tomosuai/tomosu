@@ -22,6 +22,13 @@ import (
 
 func main() {
 	if err := run(os.Args[1:], os.Stdout, os.Stderr); err != nil {
+		var ce codeError
+		if errors.As(err, &ce) {
+			if ce.msg != "" {
+				fmt.Fprintln(os.Stderr, ce.msg)
+			}
+			os.Exit(ce.code)
+		}
 		var ue usageError
 		if errors.As(err, &ue) {
 			fmt.Fprintln(os.Stderr, err)
@@ -35,6 +42,15 @@ func main() {
 type usageError struct{ msg string }
 
 func (u usageError) Error() string { return u.msg }
+
+// codeError ends the process with a specific exit code so schedulers and
+// scripts can tell outcomes apart (see docs/air-gapped.md).
+type codeError struct {
+	code int
+	msg  string
+}
+
+func (c codeError) Error() string { return fmt.Sprintf("exit %d: %s", c.code, c.msg) }
 
 func usage() string {
 	b := brand.BinaryName
@@ -50,9 +66,25 @@ Usage:
   %[1]s rules verify [flags] <bundle>    verify a signed bundle
   %[1]s keys generate --out <dir>        create a development signing key
 
+Rule delivery (online and air-gapped; see docs/air-gapped.md):
+  %[1]s rules pull [flags]               download the latest bundle into an outbox
+  %[1]s rules import [flags] <path>...   verify and install a bundle, set or folder
+  %[1]s rules watch [flags]              install sets as they arrive in an inbox
+  %[1]s rules status [--json]            show the installed bundle and last attempts
+  %[1]s rules rollback                   make the previous bundle active again
+  %[1]s ui [flags]                       local web UI (status, token-protected upload)
+  %[1]s dev registry [flags]             serve a folder of bundles as a local registry
+
 Environment:
   %[3]s   rules directory (default ./rules)
-`, b, brand.DisplayName, brand.Env("RULES_DIR"))
+  %[4]s    engine data directory (default %[5]s/data)
+  %[6]s         comma-separated trusted public key files
+  %[7]s    license id (needed to accept Pro bundles)
+  %[8]s license token for rules pull (or --license-file)
+  %[9]s  rules registry URL
+  %[10]s       local UI token (or --token-file)
+`, b, brand.DisplayName, brand.Env("RULES_DIR"), brand.Env("DATA_DIR"), brand.ConfigDir,
+		brand.Env("TRUST"), brand.Env("LICENSE_ID"), brand.Env("LICENSE_TOKEN"), brand.Env("REGISTRY_URL"), brand.Env("UI_TOKEN"))
 }
 
 func run(args []string, out, errw io.Writer) error {
@@ -69,6 +101,13 @@ func run(args []string, out, errw io.Writer) error {
 			return usageError{usage()}
 		}
 		return runRules(args[1], args[2:], out, errw)
+	case "ui":
+		return runUI(args[1:], out, errw)
+	case "dev":
+		if len(args) < 2 || args[1] != "registry" {
+			return usageError{usage()}
+		}
+		return devRegistry(args[2:], out)
 	case "keys":
 		if len(args) < 2 || args[1] != "generate" {
 			return usageError{usage()}
@@ -151,6 +190,16 @@ func runRules(sub string, args []string, out, errw io.Writer) error {
 		return rulesBundle(args, out)
 	case "verify":
 		return rulesVerify(args, out)
+	case "pull":
+		return rulesPull(args, out)
+	case "import":
+		return rulesImport(args, out)
+	case "watch":
+		return rulesWatch(args, out, errw)
+	case "status":
+		return rulesStatus(args, out)
+	case "rollback":
+		return rulesRollback(args, out)
 	}
 	return usageError{fmt.Sprintf("unknown rules command %q\n\n%s", sub, usage())}
 }
