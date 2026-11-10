@@ -1,0 +1,30 @@
+// Package brand holds product naming. Values are injected at build time from
+// branding.yaml via -ldflags -X (see the root Makefile). Never hard-code the
+// product name elsewhere; read it from here so a rename is a one-step change.
+package brand
+
+import "strings"
+
+var (
+	// ProductName is the lowercase identifier (e.g. used in config keys).
+	ProductName = "tomosu"
+	// DisplayName is shown in help text, UI and reports.
+	DisplayName = "Tomosu"
+	// BinaryName is the CLI command name.
+	BinaryName = "tomosu"
+	// EnvPrefix prefixes environment variables (e.g. TOMOSU_RULES_DIR).
+	EnvPrefix = "TOMOSU_"
+	// ConfigDir is the per-user configuration directory.
+	ConfigDir = "~/.tomosu"
+	// RulesRegistryURL is the placeholder rules registry endpoint.
+	RulesRegistryURL = "https://rules.example.invalid"
+	// DocsURL is the placeholder documentation site.
+	DocsURL = "https://docs.example.invalid"
+
+	// Version and Commit are set by the build.
+	Version = "dev"
+	Commit  = "unknown"
+)
+
+// Env returns the full environment variable name for key, e.g. Env("RULES_DIR").
+func Env(key string) string { return EnvPrefix + strings.ToUpper(key) }

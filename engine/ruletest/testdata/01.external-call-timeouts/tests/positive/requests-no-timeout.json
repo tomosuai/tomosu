@@ -1,0 +1,1 @@
+{"site": {"kind": "http_call", "client": "requests", "kwargs": ["json"]}}

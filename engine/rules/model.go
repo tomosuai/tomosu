@@ -1,0 +1,97 @@
+// Package rules defines the rules-matrix check model, loads checks from YAML
+// (both the full check format and the v1 catalogue files) and validates them.
+package rules
+
+import "fmt"
+
+// Kind says where a check runs.
+type Kind string
+
+const (
+	KindPreMerge  Kind = "pre-merge"
+	KindRuntime   Kind = "runtime"
+	KindErrorCode Kind = "error-code" // catalogue row; expands to one pre-merge and one runtime check
+)
+
+// Tier decides which distribution channel carries a check.
+type Tier string
+
+const (
+	TierUnassigned Tier = "unassigned"
+	TierCommunity  Tier = "community"
+	TierPro        Tier = "pro"
+)
+
+// Status is the lifecycle stage (CLAUDE.md §6.2).
+type Status string
+
+const (
+	StatusCandidate Status = "candidate"
+	StatusShadow    Status = "shadow"
+	StatusActive    Status = "active"
+	StatusTrusted   Status = "trusted"
+	StatusRetired   Status = "retired"
+	StatusDeferred  Status = "deferred" // not applicable to v1 (language or data not available)
+)
+
+// Detect describes how a check is evaluated. Exactly one of Condition (CEL) or
+// an analyzer name ("go:<name>") is used.
+type Detect struct {
+	// Analyzer is "cel" or "go:<registered-analyzer-name>".
+	Analyzer string `yaml:"analyzer" json:"analyzer"`
+	// Target is the fact unit the condition is evaluated against
+	// (e.g. "call", "function", "file" for pre-merge; "window" for runtime).
+	Target string `yaml:"target,omitempty" json:"target,omitempty"`
+	// Condition is a CEL expression returning bool.
+	Condition string `yaml:"condition,omitempty" json:"condition,omitempty"`
+	// Params are constants made available to the condition as `params`.
+	Params map[string]any `yaml:"params,omitempty" json:"params,omitempty"`
+}
+
+// Remediation is the fix template and any behaviour change, stated plainly.
+type Remediation struct {
+	Summary      string `yaml:"summary,omitempty" json:"summary,omitempty"`
+	Template     string `yaml:"template,omitempty" json:"template,omitempty"`
+	BehaviorNote string `yaml:"behavior_note,omitempty" json:"behavior_note,omitempty"`
+}
+
+// Scope limits where a check applies.
+type Scope struct {
+	Languages  []string `yaml:"languages,omitempty" json:"languages,omitempty"`
+	Frameworks []string `yaml:"frameworks,omitempty" json:"frameworks,omitempty"`
+}
+
+// Check is one entry of the rules matrix: a pre-merge check or a runtime signal.
+type Check struct {
+	ID          string      `yaml:"id" json:"id"`
+	Category    string      `yaml:"category" json:"category"`
+	Kind        Kind        `yaml:"kind" json:"kind"`
+	Name        string      `yaml:"name" json:"name"`
+	Version     int         `yaml:"version" json:"version"`
+	Tier        Tier        `yaml:"tier" json:"tier"`
+	ProOnly     bool        `yaml:"pro_only,omitempty" json:"pro_only,omitempty"`
+	Status      Status      `yaml:"status" json:"status"`
+	Contributor string      `yaml:"contributor,omitempty" json:"contributor,omitempty"`
+	PairsWith   []string    `yaml:"pairs_with,omitempty" json:"pairs_with,omitempty"`
+	Scope       Scope       `yaml:"scope,omitempty" json:"scope,omitempty"`
+	Detect      *Detect     `yaml:"detect,omitempty" json:"detect,omitempty"`
+	Risk        string      `yaml:"risk,omitempty" json:"risk,omitempty"`
+	Prevents    string      `yaml:"prevents,omitempty" json:"prevents,omitempty"`
+	Remediation Remediation `yaml:"remediation,omitempty" json:"remediation,omitempty"`
+	Weight      float64     `yaml:"weight,omitempty" json:"weight,omitempty"`
+	Inputs      []string    `yaml:"inputs,omitempty" json:"inputs,omitempty"`
+	Notes       string      `yaml:"notes,omitempty" json:"notes,omitempty"`
+	// Source records which file the check came from (not serialized into bundles).
+	Source string `yaml:"-" json:"-"`
+}
+
+// Implemented reports whether the check has detection logic.
+func (c *Check) Implemented() bool { return c.Detect != nil }
+
+// Scored reports whether findings from this check count toward results.
+// Candidate, shadow, deferred and retired checks are never shown to users.
+func (c *Check) Scored() bool {
+	return c.Implemented() && (c.Status == StatusActive || c.Status == StatusTrusted)
+}
+
+func (c *Check) String() string { return fmt.Sprintf("%s (%s, %s)", c.ID, c.Kind, c.Status) }

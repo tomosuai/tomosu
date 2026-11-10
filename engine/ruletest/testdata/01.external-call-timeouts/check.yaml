@@ -1,0 +1,21 @@
+# Example used to test the harness itself. Real checks are implemented from milestone 2.
+checks:
+  - id: 01.external-call-timeouts
+    category: "01"
+    kind: pre-merge
+    name: External call timeouts
+    status: active
+    pairs_with: []
+    detect:
+      analyzer: cel
+      target: call
+      condition: >-
+        site.kind == "http_call" &&
+        site.client in params.clients &&
+        !("timeout" in site.kwargs)
+      params:
+        clients: [requests, httpx]
+    risk: Outbound call without an explicit timeout can hang until worker capacity is exhausted.
+    prevents: A slow dependency cascading into a full outage.
+    remediation:
+      summary: Pass an explicit timeout suited to the dependency's SLO.
