@@ -1,0 +1,41 @@
+# Signing keys — never commit (dev keys are generated locally with `make dev-keys`)
+*.key
+*.pem
+cosign.key
+cosign.pub
+/keys/
+/.dev-keys/
+
+# Build output
+/bin/
+/dist/
+*.test
+*.out
+coverage.*
+
+# Local data and state
+*.db
+*.db-wal
+*.db-shm
+/.data/
+/tmp/
+
+# Environment and secrets
+.env
+.env.*
+!.env.example
+
+# Python (demo service)
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Node (UI assets)
+node_modules/
+
+# Editors and OS
+.idea/
+.vscode/
+*.swp
+.DS_Store
