@@ -32,7 +32,7 @@ checks:
     scope: { languages: [python], frameworks: [requests, httpx] }
     detect:
       analyzer: cel            # cel | go:<analyzer-name>
-      target: call             # fact unit: call | function | file (pre-merge), window (runtime)
+      target: call             # pre-merge: call | except | loop | function | if_none | sql; runtime: endpoint | call | log | service | metric
       condition: >-
         site.kind == "http_call" && site.client in params.clients && !("timeout" in site.kwargs)
       params: { clients: [requests, httpx] }
@@ -51,9 +51,9 @@ Conditions are [CEL](https://cel.dev) expressions that return a boolean. They se
 
 | Variable | Contents |
 |---|---|
-| `site` | the unit being checked (one call, function or file; one time window for runtime signals) |
+| `site` | the unit being checked (pre-merge: one call, function, loop and so on; runtime: the subject's identity, such as `service`, `caller`, `callee`) |
 | `code` | surrounding code context (file or module facts) |
-| `runtime` | aggregates for the current window (runtime signals) |
+| `runtime` | the subject's numbers for the recent window, with `base_` versions for the window before (runtime signals) |
 | `params` | the check's `detect.params` |
 
 Evaluation is sandboxed: only CEL's standard library, no I/O, a cost limit and a time budget. A condition that refers to a fact that isn't present simply doesn't match. `params` are compiled in as constants, so regular expressions in params are compiled once. Keep patterns in `params` rather than inline in the condition.
@@ -72,6 +72,18 @@ Evaluation is sandboxed: only CEL's standard library, no I/O, a cost limit and a
 | `sql` | `text` (whitespace collapsed, up to 300 chars), `verb`, `loop_depth`, `in_call` |
 
 The indexer describes code neutrally. Deciding what is risky belongs in the check, not the indexer.
+
+### Runtime signal targets
+
+Runtime signals see the same facts as `site` and `runtime`. Shares are fractions between 0 and 1; times are in milliseconds.
+
+| Target | Subject | Facts |
+|---|---|---|
+| `endpoint` | an operation a service serves | `count`, `errors`, `error_rate`, `avg_ms`, `p50_ms`, `p95_ms`, `p99_ms`, `max_ms`, `err_avg_ms`, `ok_avg_ms`, `timeouts`, `timeout_share`, `refused`, `refused_share`, `dns_failures`, `throttled`, `throttled_share`, `share_5xx`, `share_4xx`, `share_429`, `share_500` … `share_504`, `slow_share_500`, `slow_share_1000`, `slow_share_2000`, `second_mode_share`, `second_mode_slower_x`, and `base_` versions |
+| `call` | one dependency as called while serving one endpoint | the latency facts above, plus `caller`, `in_request`, `callee`, `provider`, `is_db`, `is_cache`, `is_genai`, `requests`, `calls`, `calls_per_request`, `base_calls_per_request`, `repeat_share` (requests that called it more than once), `fast_retries` (repeats starting under 1 s after a failure), `max_calls_per_request` |
+| `log` | one log message template | `template`, `severity`, `is_error`, `is_warning`, `is_fatal`, `count`, `base_count`, `per_min`, `base_per_min`, `peak_per_min`, `trace_share`, `placeholders` |
+| `service` | a whole service | `name`, `requests`, `spans`, `rate_per_min`, `error_rate`, `logs`, `log_rate_per_min`, `error_logs`, `error_log_share`, and `base_` versions |
+| `metric` | one metric of a service, over the long window | `avg`, `last`, `max`, `first`, `growth`, `rising_share`, `minutes` |
 
 ### Go analyzers
 
@@ -100,7 +112,7 @@ rules/v1/checks/<id>/tests/positive/*.py   # code the check must flag
 rules/v1/checks/<id>/tests/negative/*.py   # similar code it must not flag
 ```
 
-In a positive example, mark **every** line that must be flagged with a trailing `# expect-finding` comment. The example passes only if the check flags exactly those lines: no misses, no extras. A negative example passes only if nothing is flagged. Put a first line `# check: <id>` when `check.yaml` holds several checks. Runtime signals use `.json` facts files (`{"site": {...}, "runtime": {...}}`) in the same folders.
+In a positive example, mark **every** line that must be flagged with a trailing `# expect-finding` comment. The example passes only if the check flags exactly those lines: no misses, no extras. A negative example passes only if nothing is flagged. Put a first line `# check: <id>` when `check.yaml` holds several checks. Runtime signals use `.json` facts files (`{"site": {...}, "runtime": {...}}`) in the same folders: `fires.json` must match, `quiet.json` must not.
 
 Write examples from scratch. When a real-world false positive is found, add it to the negative examples so it stays fixed.
 

@@ -59,6 +59,8 @@ func Handler(cfg Config) (http.Handler, error) {
 	mux.HandleFunc("GET /{$}", s.home)
 	mux.HandleFunc("GET /rules", s.page)
 	mux.HandleFunc("GET /services/{id}", s.servicePage)
+	mux.HandleFunc("GET /findings", s.findingsPage)
+	mux.HandleFunc("GET /api/runtime/findings", s.runtimeFindings)
 	mux.HandleFunc("GET /api/runtime/status", s.runtimeStatus)
 	mux.HandleFunc("GET /api/runtime/services", s.runtimeServices)
 	mux.HandleFunc("GET /api/runtime/services/{id}", s.runtimeService)
@@ -249,9 +251,11 @@ var pageTmpl = template.Must(template.New("page").Funcs(template.FuncMap{
 		}
 		return fmt.Sprintf("%.0f ms", f)
 	},
-	"base": func(p string) string { return p[strings.LastIndex(p, "/")+1:] },
-	"sev":  severity,
-}).Parse(pageHTML + styleHTML + servicesHTML + serviceHTML))
+	"base":  func(p string) string { return p[strings.LastIndex(p, "/")+1:] },
+	"sev":   severity,
+	"stats": statRows,
+	"ev0":   ev0,
+}).Parse(pageHTML + styleHTML + servicesHTML + serviceHTML + findingsHTML))
 
 const pageHTML = `{{define "rules"}}<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -317,4 +321,4 @@ nav{display:flex;gap:16px;margin:0 0 20px;font-size:14px;flex-wrap:wrap}nav a{co
 .chips{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0}.chip{border:1px solid var(--line);border-radius:999px;padding:2px 10px;font-size:13px;background:var(--card)}
 .warn{color:var(--bad)}.conf{font-size:12px;color:var(--muted)}a{color:var(--accent)}
 </style>{{end}}
-{{define "nav"}}<nav><a href="/" {{if eq . "services"}}class="on"{{end}}>Services</a><a href="/rules" {{if eq . "rules"}}class="on"{{end}}>Rules</a></nav>{{end}}`
+{{define "nav"}}<nav><a href="/" {{if eq . "services"}}class="on"{{end}}>Services</a><a href="/findings" {{if eq . "findings"}}class="on"{{end}}>Findings</a><a href="/rules" {{if eq . "rules"}}class="on"{{end}}>Rules</a></nav>{{end}}`

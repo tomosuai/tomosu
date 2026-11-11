@@ -1,0 +1,22 @@
+# Detection logic for one runtime signal. Overlays the catalogue entry with the same id.
+# Thresholds live in params so they can be tuned without code changes.
+checks:
+  - id: R05.memory-climb
+    category: "R05"
+    kind: runtime
+    version: 1
+    status: active
+    weight: 0.65
+    detect:
+      analyzer: cel
+      target: metric
+      condition: |-
+        runtime.name.matches(params.memory_metric) && runtime.minutes >= params.min_minutes &&
+        runtime.rising_share >= params.min_rising_share && runtime.growth >= params.min_growth
+      params:
+        memory_metric: '(?i)(memory|heap|rss)'
+        min_minutes: 20
+        min_rising_share: 0.8
+        min_growth: 0.3
+    remediation:
+      summary: 'Look for something that grows per request or per key (unbounded caches, lists, connections) and bound it; set a memory limit with headroom.'

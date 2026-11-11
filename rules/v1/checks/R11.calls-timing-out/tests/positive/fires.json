@@ -1,0 +1,7 @@
+{
+  "runtime": {
+    "calls": 300,
+    "timeouts": 25,
+    "timeout_share": 0.08
+  }
+}

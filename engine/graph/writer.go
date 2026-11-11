@@ -103,10 +103,11 @@ type linkKey struct {
 }
 
 type agg struct {
-	count, errors int64
-	sum, max      float64
-	buckets       []int64
-	codes         map[string]int64
+	count, errors                     int64
+	timeouts, refused, dns, throttled int64
+	sum, errSum, max                  float64
+	buckets                           []int64
+	codes                             map[string]int64
 }
 
 type instAgg struct {
@@ -131,6 +132,14 @@ type spanRow struct {
 	isErr                     bool
 	reason, attrs, status     string
 	excType, excMsg, frames   string
+}
+
+// opLink is the best known link of an operation, kept across flushes so
+// dependency calls can be attributed to their caller's handler.
+type opLink struct {
+	svc     int64
+	version string
+	link    link.Link
 }
 
 type resolved struct {
@@ -165,6 +174,9 @@ type Writer struct {
 	dedupe                      [2]map[[24]byte]struct{}
 	hot                         map[string]int64
 	avg                         map[int64]float64
+	traces                      map[string]*traceBuf
+	edges                       map[edgeKey]*edgeAgg
+	opLinks                     map[int64]opLink
 
 	mu    sync.Mutex
 	stats WriterStats
@@ -195,6 +207,7 @@ func NewWriter(st *Store, code CodeResolver, cfg WriterConfig) *Writer {
 		svcs: map[svcKey]int64{}, ops: map[opKey]int64{}, tpls: map[tplKey]int64{},
 		opsPer: map[int64]int{}, tplsPer: map[int64]int{}, metricsPer: map[int64]int{}, metricNames: map[int64]map[string]bool{},
 		best: map[linkKey]float64{}, resolve: map[string]resolved{}, hot: map[string]int64{}, avg: map[int64]float64{},
+		traces: map[string]*traceBuf{}, opLinks: map[int64]opLink{},
 		dedupe: [2]map[[24]byte]struct{}{{}, {}}}
 	w.reset()
 	w.stats.Started = time.Now().UTC()
@@ -205,6 +218,7 @@ func (w *Writer) reset() {
 	w.opMin, w.inst, w.svcSeen = map[minKey]*agg{}, map[instKey]*instAgg{}, map[int64]int64{}
 	w.spans, w.exc, w.tplAgg = nil, map[excKey]*excAgg{}, map[int64]*tplAgg{}
 	w.logMin, w.met, w.links = map[logMinKey]int64{}, map[metKey]*metAgg{}, map[linkKey]link.Link{}
+	w.edges = map[edgeKey]*edgeAgg{}
 }
 
 // Stats returns counters.
@@ -474,7 +488,22 @@ func (w *Writer) addSpan(s *telemetry.Span, now time.Time) error {
 	isErr := s.Error || len(s.Exceptions) > 0
 	if isErr {
 		a.errors++
+		a.errSum += s.DurMs
 	}
+	cls := classify(s)
+	if cls.timeout {
+		a.timeouts++
+	}
+	if cls.refused {
+		a.refused++
+	}
+	if cls.dns {
+		a.dns++
+	}
+	if cls.throttled {
+		a.throttled++
+	}
+	w.buffer(s, svc, op, kind, isErr, now)
 	for _, c := range statusClass(s) {
 		a.codes[c]++
 	}
@@ -555,6 +584,10 @@ func (w *Writer) offer(svc int64, version, subject string, l link.Link, res code
 	}
 	w.best[k] = l.Confidence
 	w.links[k] = l
+	var op int64
+	if n, _ := fmt.Sscanf(subject, "op:%d", &op); n == 1 && l.File != "" {
+		w.opLinks[op] = opLink{svc: svc, version: version, link: l}
+	}
 }
 
 func (w *Writer) linkSpan(svc, op int64, kind string, s *telemetry.Span) {
@@ -700,6 +733,18 @@ func (w *Writer) Flush() error {
 }
 
 func (w *Writer) flush() error {
+	w.processTraces(time.Now(), false)
+	return w.write()
+}
+
+// FlushAll processes every buffered trace, settled or not, then flushes
+// (shutdown and tests).
+func (w *Writer) FlushAll() error {
+	w.processTraces(time.Now(), true)
+	return w.Flush()
+}
+
+func (w *Writer) write() error {
 	tx, err := w.st.db.Begin()
 	if err != nil {
 		return err
@@ -747,6 +792,9 @@ func (w *Writer) flush() error {
 			return err
 		}
 	}
+	if err := w.flushEdges(tx); err != nil {
+		return err
+	}
 	for k, n := range w.logMin {
 		if _, err := tx.Exec(`INSERT INTO log_minutes(template_id, minute, version, count) VALUES(?,?,?,?)
 			ON CONFLICT(template_id, minute, version) DO UPDATE SET count=count+excluded.count`, k.tpl, k.minute, k.version, n); err != nil {
@@ -781,11 +829,12 @@ func (w *Writer) flush() error {
 }
 
 func mergeOpMinute(tx *sql.Tx, k minKey, a *agg) error {
-	var count, errs int64
-	var sum, mx float64
+	var count, errs, to, rf, dns, th int64
+	var sum, errSum, mx float64
 	var bs, cs string
-	err := tx.QueryRow(`SELECT count, errors, sum_ms, max_ms, buckets, codes FROM op_minutes WHERE op_id=? AND minute=? AND version=?`,
-		k.op, k.minute, k.version).Scan(&count, &errs, &sum, &mx, &bs, &cs)
+	err := tx.QueryRow(`SELECT count, errors, sum_ms, max_ms, buckets, codes, err_sum_ms, timeouts, refused, dns, throttled FROM op_minutes
+		WHERE op_id=? AND minute=? AND version=?`,
+		k.op, k.minute, k.version).Scan(&count, &errs, &sum, &mx, &bs, &cs, &errSum, &to, &rf, &dns, &th)
 	if err != nil && err != sql.ErrNoRows {
 		return err
 	}
@@ -805,12 +854,18 @@ func mergeOpMinute(tx *sql.Tx, k minKey, a *agg) error {
 		a.count += count
 		a.errors += errs
 		a.sum += sum
+		a.errSum += errSum
+		a.timeouts += to
+		a.refused += rf
+		a.dns += dns
+		a.throttled += th
 		a.max = math.Max(a.max, mx)
 	}
 	b, _ := json.Marshal(a.buckets)
 	c, _ := json.Marshal(a.codes)
-	_, err = tx.Exec(`INSERT OR REPLACE INTO op_minutes(op_id, minute, version, count, errors, sum_ms, max_ms, buckets, codes) VALUES(?,?,?,?,?,?,?,?,?)`,
-		k.op, k.minute, k.version, a.count, a.errors, a.sum, a.max, string(b), string(c))
+	_, err = tx.Exec(`INSERT OR REPLACE INTO op_minutes(op_id, minute, version, count, errors, sum_ms, max_ms, buckets, codes,
+		err_sum_ms, timeouts, refused, dns, throttled) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		k.op, k.minute, k.version, a.count, a.errors, a.sum, a.max, string(b), string(c), a.errSum, a.timeouts, a.refused, a.dns, a.throttled)
 	return err
 }
 
@@ -844,7 +899,7 @@ func (w *Writer) Run(ctx context.Context, src Source, interval time.Duration) {
 		select {
 		case b, ok := <-batches:
 			if !ok {
-				_ = w.Flush()
+				_ = w.FlushAll()
 				return
 			}
 			if err := w.Add(b); err != nil {

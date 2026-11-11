@@ -24,14 +24,15 @@ jobs:
         run: make ci
 
   # Follows docs/try-it on a clean machine: builds and starts the whole demo
-  # with Docker Compose and checks the engine links live traffic to code.
+  # with Docker Compose and checks the engine links live traffic to code and
+  # raises runtime findings for the planted problems.
   try-it:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - name: Start the demo as the guide describes
         run: docker compose -f demo/docker-compose.yml up -d --build
-      - name: The engine links live traffic to code
+      - name: The engine links live traffic to code and spots the planted problems
         run: scripts/check-demo.sh
       - name: Scanning the demo code finds the planted problems
         run: |

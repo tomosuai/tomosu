@@ -27,7 +27,7 @@ services:
       - >-
         tomosu index /src/shop --repo demo/shop --commit demo-1 --service shop --version demo-1 --out /data/indexes/shop.json &&
         tomosu index /src/partners --repo demo/partners --commit demo-1 --service partners --version demo-1 --out /data/indexes/partners.json &&
-        exec tomosu run --listen 0.0.0.0 --ui 0.0.0.0:7600 --data-dir /data
+        exec tomosu run --listen 0.0.0.0 --ui 0.0.0.0:7600 --data-dir /data --eval-interval 30s
     volumes:
       - ./shop:/src/shop:ro
       - ./partners:/src/partners:ro
@@ -50,6 +50,10 @@ services:
       <<: *otel
       OTEL_SERVICE_NAME: partners
       OTEL_RESOURCE_ATTRIBUTES: service.version=demo-1,deployment.environment.name=demo
+    networks:
+      default:
+        # One container plays four outside services, each with its own name.
+        aliases: [payments, pricing, notifications, ai-provider]
     depends_on: [collector]
 
   shop:
@@ -60,7 +64,10 @@ services:
       <<: *otel
       OTEL_SERVICE_NAME: shop
       OTEL_RESOURCE_ATTRIBUTES: service.version=demo-1,deployment.environment.name=demo
-      PARTNERS_URL: http://partners:8001
+      PAYMENTS_URL: http://payments:8001
+      PRICING_URL: http://pricing:8001
+      NOTIFICATIONS_URL: http://notifications:8001
+      AI_PROVIDER_URL: http://ai-provider:8001
     ports:
       - "127.0.0.1:8000:8000"
     depends_on: [collector, partners]

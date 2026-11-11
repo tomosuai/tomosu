@@ -1,0 +1,20 @@
+# Detection logic for one runtime signal. Overlays the catalogue entry with the same id.
+# Thresholds live in params so they can be tuned without code changes.
+checks:
+  - id: R11.dependency-error-share
+    category: "R11"
+    kind: runtime
+    version: 1
+    status: active
+    weight: 0.75
+    detect:
+      analyzer: cel
+      target: call
+      condition: |-
+        runtime.calls >= params.min_calls &&
+        runtime.share_5xx + runtime.timeout_share + runtime.refused_share >= params.min_share
+      params:
+        min_calls: 20
+        min_share: 0.05
+    remediation:
+      summary: 'Protect the caller: a timeout, a bounded retry with backoff (only for safe operations) and a fallback or clear error when the dependency is down.'

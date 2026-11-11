@@ -1,0 +1,20 @@
+# Detection logic for one runtime signal. Overlays the catalogue entry with the same id.
+# Thresholds live in params so they can be tuned without code changes.
+checks:
+  - id: E18.gemini-429.runtime
+    category: "E18"
+    kind: runtime
+    version: 1
+    status: active
+    weight: 0.75
+    detect:
+      analyzer: cel
+      target: call
+      condition: |-
+        runtime.is_genai && runtime.provider in params.providers && runtime.calls >= params.min_calls && runtime.share_429 >= params.min_share
+      params:
+        providers: ['gemini', 'vertex_ai', 'gcp.gemini', 'gcp.vertex_ai', 'google']
+        min_calls: 10
+        min_share: 0.05
+    remediation:
+      summary: 'Pace Gemini calls: rely on the SDK''s retries or honour retry-after, cap attempts, and treat quota or billing errors as permanent.'

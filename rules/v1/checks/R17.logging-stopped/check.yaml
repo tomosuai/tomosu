@@ -1,0 +1,18 @@
+# Detection logic for one runtime signal. Overlays the catalogue entry with the same id.
+# Thresholds live in params so they can be tuned without code changes.
+checks:
+  - id: R17.logging-stopped
+    category: "R17"
+    kind: runtime
+    version: 1
+    status: active
+    weight: 0.6
+    detect:
+      analyzer: cel
+      target: service
+      condition: |-
+        runtime.base_logs >= params.min_base_logs && runtime.logs == 0 && runtime.spans > 0
+      params:
+        min_base_logs: 50
+    remediation:
+      summary: 'The service still handles requests but stopped sending logs: check its log exporter, collector pipeline and log level.'

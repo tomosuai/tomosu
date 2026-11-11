@@ -14,14 +14,20 @@ import openai
 import requests
 from fastapi import FastAPI, HTTPException
 
+# Each dependency has its own address, as in a real system; in the demo they
+# are all served by the partners container.
 PARTNERS = os.environ.get("PARTNERS_URL", "http://localhost:8001")
+PAYMENTS = os.environ.get("PAYMENTS_URL", PARTNERS)
+PRICING = os.environ.get("PRICING_URL", PARTNERS)
+NOTIFICATIONS = os.environ.get("NOTIFICATIONS_URL", PARTNERS)
+AI_PROVIDER = os.environ.get("AI_PROVIDER_URL", PARTNERS)
 
 app = FastAPI(title="demo-shop")
 log = logging.getLogger("shop")
 log.setLevel(logging.INFO)
 logging.basicConfig(level=logging.INFO)
 
-ai = openai.OpenAI(base_url=PARTNERS + "/v1", api_key="demo-key", max_retries=0)
+ai = openai.OpenAI(base_url=AI_PROVIDER + "/v1", api_key="demo-key", max_retries=0)
 
 
 class Cache:
@@ -60,7 +66,7 @@ def checkout(order: dict):
     log.info("checkout started for %s items", len(order.get("items", [])))
     for attempt in range(3):
         try:
-            resp = requests.post(PARTNERS + "/charge", json=order)
+            resp = requests.post(PAYMENTS + "/charge", json=order)
             resp.raise_for_status()
             return {"status": "paid", "attempts": attempt + 1}
         except requests.RequestException:
@@ -73,18 +79,18 @@ def checkout(order: dict):
 # Planted: 01 outbound call with no timeout.
 @app.get("/quote/{sku}")
 def quote(sku: str):
-    price = requests.get(PARTNERS + "/price/" + sku).json()["price"]
+    price = requests.get(PRICING + "/price/" + sku).json()["price"]
     return {"sku": sku, "price": price}
 
 
 # Planted: 13 N+1 queries, one per order.
 @app.get("/orders")
 def orders():
-    conn = db()
+    cur = db().cursor()
     result = []
-    for (order_id, customer) in conn.execute("SELECT id, customer FROM orders").fetchall():
-        cur = conn.execute("SELECT sku, qty FROM order_lines WHERE order_id = ?", (order_id,))
-        result.append({"id": order_id, "customer": customer, "lines": cur.fetchall()})
+    for (order_id, customer) in cur.execute("SELECT id, customer FROM orders").fetchall():
+        lines = cur.execute("SELECT sku, qty FROM order_lines WHERE order_id = ?", (order_id,)).fetchall()
+        result.append({"id": order_id, "customer": customer, "lines": lines})
     return result
 
 
@@ -103,7 +109,7 @@ def top_products():
 @app.post("/notify")
 def notify(event: dict):
     try:
-        requests.post(PARTNERS + "/notify", json=event, timeout=2).raise_for_status()
+        requests.post(NOTIFICATIONS + "/notify", json=event, timeout=2).raise_for_status()
     except Exception:
         pass
     return {"queued": True}

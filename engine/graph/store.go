@@ -60,6 +60,24 @@ var migrations = []string{
 		repo TEXT NOT NULL, commit_sha TEXT NOT NULL, file TEXT NOT NULL, line INTEGER NOT NULL, symbol TEXT NOT NULL,
 		method TEXT NOT NULL, confidence REAL NOT NULL, detail TEXT NOT NULL, updated INTEGER NOT NULL,
 		PRIMARY KEY(service_id, version, subject));`,
+	// 2: error durations and error classes per operation, call trees, signal state
+	`ALTER TABLE op_minutes ADD COLUMN err_sum_ms REAL NOT NULL DEFAULT 0;
+	ALTER TABLE op_minutes ADD COLUMN timeouts INTEGER NOT NULL DEFAULT 0;
+	ALTER TABLE op_minutes ADD COLUMN refused INTEGER NOT NULL DEFAULT 0;
+	ALTER TABLE op_minutes ADD COLUMN dns INTEGER NOT NULL DEFAULT 0;
+	ALTER TABLE op_minutes ADD COLUMN throttled INTEGER NOT NULL DEFAULT 0;
+	CREATE TABLE IF NOT EXISTS edge_minutes (
+		caller_op INTEGER NOT NULL, callee_op INTEGER NOT NULL, minute INTEGER NOT NULL,
+		parents INTEGER NOT NULL, calls INTEGER NOT NULL, errors INTEGER NOT NULL, timeouts INTEGER NOT NULL, refused INTEGER NOT NULL,
+		dns INTEGER NOT NULL, c429 INTEGER NOT NULL, c5xx INTEGER NOT NULL, sum_ms REAL NOT NULL, err_sum_ms REAL NOT NULL, max_ms REAL NOT NULL,
+		buckets TEXT NOT NULL, repeat_parents INTEGER NOT NULL, fast_retries INTEGER NOT NULL, max_per_request INTEGER NOT NULL,
+		PRIMARY KEY(caller_op, callee_op, minute));
+	CREATE INDEX IF NOT EXISTS edge_minute ON edge_minutes(minute);
+	CREATE TABLE IF NOT EXISTS signal_state (
+		check_id TEXT NOT NULL, subject TEXT NOT NULL, service_id INTEGER NOT NULL, status TEXT NOT NULL,
+		first_seen INTEGER NOT NULL, last_seen INTEGER NOT NULL, last_eval INTEGER NOT NULL,
+		evals_true INTEGER NOT NULL, false_streak INTEGER NOT NULL, finding TEXT NOT NULL,
+		PRIMARY KEY(check_id, subject));`,
 }
 
 // Store is the context graph database.
@@ -137,6 +155,8 @@ func (s *Store) Prune(now time.Time, detail, agg time.Duration) error {
 		{`DELETE FROM op_minutes WHERE minute < ?`, acut},
 		{`DELETE FROM log_minutes WHERE minute < ?`, acut},
 		{`DELETE FROM metric_minutes WHERE minute < ?`, acut},
+		{`DELETE FROM edge_minutes WHERE minute < ?`, acut},
+		{`DELETE FROM signal_state WHERE status = 'resolved' AND last_seen < ?`, now.Add(-agg).UnixMilli()},
 		{`DELETE FROM exceptions WHERE last_seen < ?`, now.Add(-agg).UnixMilli()},
 	}
 	for _, st := range stmts {

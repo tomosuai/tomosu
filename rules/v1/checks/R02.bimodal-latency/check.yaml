@@ -1,0 +1,21 @@
+# Detection logic for one runtime signal. Overlays the catalogue entry with the same id.
+# Thresholds live in params so they can be tuned without code changes.
+checks:
+  - id: R02.bimodal-latency
+    category: "R02"
+    kind: runtime
+    version: 1
+    status: active
+    weight: 0.5
+    detect:
+      analyzer: cel
+      target: endpoint
+      condition: |-
+        runtime.count >= params.min_count && runtime.second_mode_share >= params.min_share &&
+        runtime.second_mode_slower_x >= params.min_slower_x
+      params:
+        min_count: 100
+        min_share: 0.05
+        min_slower_x: 10.0
+    remediation:
+      summary: 'Find what separates the slow group (often cache misses or a cold dependency) and size timeouts and capacity for the slow path, not the average.'

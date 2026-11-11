@@ -1,0 +1,22 @@
+# Detection logic for one runtime signal. Overlays the catalogue entry with the same id.
+# Thresholds live in params so they can be tuned without code changes.
+checks:
+  - id: R17.error-share-doubled
+    category: "R17"
+    kind: runtime
+    version: 1
+    status: active
+    weight: 0.55
+    detect:
+      analyzer: cel
+      target: service
+      condition: |-
+        runtime.logs >= params.min_logs && runtime.base_logs >= params.min_base_logs && runtime.error_log_share >= params.min_share &&
+        runtime.error_log_share >= params.factor * runtime.base_error_log_share
+      params:
+        min_logs: 50
+        min_base_logs: 100
+        min_share: 0.05
+        factor: 2.0
+    remediation:
+      summary: 'A larger share of what the service logs is now errors; check the newest error messages and what changed.'

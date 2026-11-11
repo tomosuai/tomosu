@@ -16,14 +16,19 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
+	"github.com/tomosuai/tomosu/engine/bundle"
 	"github.com/tomosuai/tomosu/engine/codestore"
+	"github.com/tomosuai/tomosu/engine/finding"
 	"github.com/tomosuai/tomosu/engine/graph"
 	"github.com/tomosuai/tomosu/engine/ingest"
 	"github.com/tomosuai/tomosu/engine/install"
 	"github.com/tomosuai/tomosu/engine/internal/brand"
+	"github.com/tomosuai/tomosu/engine/rules"
+	rt "github.com/tomosuai/tomosu/engine/runtime"
 	"github.com/tomosuai/tomosu/engine/ui"
 )
 
@@ -38,7 +43,29 @@ const (
 // still filling.
 const warmUp = 2 * time.Minute
 
+// liveRules holds the current rules for the runtime evaluator.
+type liveRules struct{ p atomic.Pointer[ruleSource] }
+
+func (l *liveRules) set(s *ruleSource) { l.p.Store(s) }
+
+func (l *liveRules) Current() ([]*rules.Check, string) {
+	s := l.p.Load()
+	if s == nil {
+		return nil, ""
+	}
+	return s.checks, s.version
+}
+
+func (l *liveRules) from() string {
+	if s := l.p.Load(); s != nil {
+		return s.from
+	}
+	return ""
+}
+
 type runtimeView struct {
+	eval    *rt.Evaluator
+	rules   *liveRules
 	store   *graph.Store
 	code    *codestore.Store
 	rcv     *ingest.Receiver
@@ -75,6 +102,10 @@ func (v *runtimeView) Service(id int64) (*graph.ServiceDetail, error) {
 	return d, err
 }
 
+func (v *runtimeView) Findings(status string, serviceID int64) ([]finding.Finding, error) {
+	return v.eval.Findings(rt.Filter{Status: status, ServiceID: serviceID})
+}
+
 func (v *runtimeView) Status() ui.RuntimeStatus {
 	is := v.rcv.Stats()
 	cs := v.code.Summary()
@@ -85,7 +116,10 @@ func (v *runtimeView) Status() ui.RuntimeStatus {
 	st := ui.RuntimeStatus{Mode: is.Mode, WarmingUp: time.Since(v.started) < warmUp, Uptime: time.Since(v.started).Round(time.Second).String(),
 		Received: is.Spans + is.Logs + is.Points, Accepted: is.Accepted, Dropped: dropped, QueueFill: is.QueueFill,
 		Indexes: len(cs.Indexes), IndexErrors: len(cs.Errors),
-		Detail: map[string]any{"ingest": is, "writer": v.writer.Stats(), "code_indexes": cs}}
+		Detail: map[string]any{"ingest": is, "writer": v.writer.Stats(), "code_indexes": cs, "evaluation": v.eval.Stats()}}
+	_, st.RulesVersion = v.rules.Current()
+	es := v.eval.Stats()
+	st.ActiveFindings, st.Signals = es.Active, es.Checks
 	if !is.LastReceived.IsZero() {
 		st.LastReceived = time.Since(is.LastReceived).Round(time.Second).String() + " ago"
 	}
@@ -127,6 +161,10 @@ func runEngineCtx(ctx context.Context, args []string, out, errw io.Writer) error
 	detailTTL := fs.Duration("retain-detail", 24*time.Hour, "how long kept spans are stored")
 	aggTTL := fs.Duration("retain-aggregates", 7*24*time.Hour, "how long per-minute aggregates are stored")
 	window := fs.Duration("window", 15*time.Minute, "window the UI summarizes")
+	rulesFlag := fs.String("rules", "", "rules directory or signed bundle (default: installed bundle, then the embedded snapshot)")
+	evalEvery := fs.Duration("eval-interval", time.Minute, "how often runtime signals are evaluated")
+	evalWindow := fs.Duration("eval-window", 5*time.Minute, "the recent window runtime signals judge")
+	evalBaseline := fs.Duration("eval-baseline", time.Hour, "the window before it, used for comparison")
 	maps := mapFlag{}
 	fs.Var(maps, "map", "assign a service to a repository: service=repo (repeatable)")
 	if err := fs.Parse(args); err != nil {
@@ -214,15 +252,31 @@ func runEngineCtx(ctx context.Context, args []string, out, errw io.Writer) error
 			return err
 		}
 	}
-	view := &runtimeView{store: store, code: code, rcv: rcv, writer: writer, started: time.Now(), window: *window}
+	// Rules: loaded like scan does, and swapped without a restart when a new
+	// bundle is installed (UI upload, rules import, inbox watcher).
+	live := &liveRules{}
+	src, err := loadRules(*rulesFlag, ef, errw)
+	if err != nil {
+		fmt.Fprintf(errw, "warning: %v; runtime signals are off until rules are installed\n", err)
+		src = &ruleSource{version: "none"}
+	}
+	live.set(src)
+	var inst *install.Installer
+	if kr, err := ef.keyring(); err == nil {
+		inst, _ = install.New(install.Config{DataDir: dataDir, Keyring: kr,
+			LicenseID: firstNonEmpty(*ef.licenseID, os.Getenv(brand.Env("LICENSE_ID"))),
+			OnInstall: func(b *bundle.Bundle) { live.set(fromBundle(b, "installed bundle")) }})
+	}
+	ev, err := rules.NewEvaluator(rules.DefaultLimits)
+	if err != nil {
+		return err
+	}
+	evaluator := rt.New(store, ev, live, rt.Config{Interval: *evalEvery, Recent: *evalWindow, Baseline: *evalBaseline})
+	go evaluator.Run(ctx)
+
+	view := &runtimeView{store: store, code: code, rcv: rcv, writer: writer, started: time.Now(), window: *window, eval: evaluator, rules: live}
 	if *uiAddr != "" {
-		cfg := ui.Config{Runtime: view}
-		if kr, err := ef.keyring(); err == nil {
-			if inst, err := install.New(install.Config{DataDir: dataDir, Keyring: kr,
-				LicenseID: firstNonEmpty(*ef.licenseID, os.Getenv(brand.Env("LICENSE_ID")))}); err == nil {
-				cfg.Installer = inst
-			}
-		}
+		cfg := ui.Config{Runtime: view, Installer: inst}
 		tok, err := readToken(*uiTokenFile)
 		if err != nil {
 			return err
@@ -243,6 +297,8 @@ func runEngineCtx(ctx context.Context, args []string, out, errw io.Writer) error
 			fmt.Fprintf(out, "rule upload token (valid while this process runs): %s\n", tok)
 		}
 	}
+	_, rv := live.Current()
+	fmt.Fprintf(out, "rules      %s (%s)\n", rv, live.from())
 	cs := code.Summary()
 	fmt.Fprintf(out, "data       %s\nindexes    %s (%d loaded", dataDir, *indexDir, len(cs.Indexes))
 	if len(cs.Errors) > 0 {

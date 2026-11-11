@@ -1,0 +1,18 @@
+# Detection logic for one runtime signal. Overlays the catalogue entry with the same id.
+# Thresholds live in params so they can be tuned without code changes.
+checks:
+  - id: R16.unhandled-crash
+    category: "R16"
+    kind: runtime
+    version: 1
+    status: active
+    weight: 0.8
+    detect:
+      analyzer: cel
+      target: log
+      condition: |-
+        runtime.is_error && (runtime.is_fatal || runtime.template.matches(params.crash))
+      params:
+        crash: '(?i)traceback|unhandled|uncaught|exception in asgi application|panic:|segmentation fault|fatal error'
+    remediation:
+      summary: 'Find the exception behind it in the kept traces, handle it where it is raised, and make sure the process keeps serving.'

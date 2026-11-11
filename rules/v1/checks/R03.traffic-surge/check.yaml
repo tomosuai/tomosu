@@ -1,0 +1,21 @@
+# Detection logic for one runtime signal. Overlays the catalogue entry with the same id.
+# Thresholds live in params so they can be tuned without code changes.
+checks:
+  - id: R03.traffic-surge
+    category: "R03"
+    kind: runtime
+    version: 1
+    status: active
+    weight: 0.7
+    detect:
+      analyzer: cel
+      target: service
+      condition: |-
+        runtime.base_rate_per_min >= params.min_base_rate && runtime.rate_per_min >= params.factor * runtime.base_rate_per_min &&
+        runtime.error_rate >= params.min_error_rate && runtime.error_rate >= 2.0 * runtime.base_error_rate
+      params:
+        min_base_rate: 5.0
+        factor: 3.0
+        min_error_rate: 0.05
+    remediation:
+      summary: 'Add admission control or rate limits at the edge and scale ahead of the surge; shed low-value work first.'

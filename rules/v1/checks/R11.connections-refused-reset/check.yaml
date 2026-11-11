@@ -1,0 +1,20 @@
+# Detection logic for one runtime signal. Overlays the catalogue entry with the same id.
+# Thresholds live in params so they can be tuned without code changes.
+checks:
+  - id: R11.connections-refused-reset
+    category: "R11"
+    kind: runtime
+    version: 1
+    status: active
+    weight: 0.7
+    detect:
+      analyzer: cel
+      target: call
+      condition: |-
+        runtime.calls >= params.min_calls && runtime.refused >= params.min_refused && runtime.refused_share >= params.min_share
+      params:
+        min_calls: 10
+        min_refused: 3
+        min_share: 0.02
+    remediation:
+      summary: 'Check the dependency''s health and connection limits; reuse pooled connections and do not replay writes after a reset without an idempotency key.'

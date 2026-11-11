@@ -31,6 +31,9 @@ const (
 	LogAttributes  = "log-attributes"
 	LogTemplate    = "log-template"
 	TimeWindow     = "time-window"
+	// TraceParent links an outbound call to the handler of the request
+	// that made it (from the trace's parent chain).
+	TraceParent = "trace-parent"
 )
 
 // Base confidence per method, before version matching is applied.

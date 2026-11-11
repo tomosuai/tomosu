@@ -1,0 +1,21 @@
+# Detection logic for one runtime signal. Overlays the catalogue entry with the same id.
+# Thresholds live in params so they can be tuned without code changes.
+checks:
+  - id: R16.known-error-worsening
+    category: "R16"
+    kind: runtime
+    version: 1
+    status: active
+    weight: 0.7
+    detect:
+      analyzer: cel
+      target: log
+      condition: |-
+        runtime.is_error && runtime.count >= params.min_count && runtime.base_count >= params.min_base &&
+        runtime.per_min >= params.factor * runtime.base_per_min
+      params:
+        min_count: 20
+        min_base: 10
+        factor: 3.0
+    remediation:
+      summary: 'Treat it as an emerging incident: check what changed (deploy, dependency, traffic) when the rate turned.'

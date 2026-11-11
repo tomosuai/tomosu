@@ -49,7 +49,7 @@ Open <http://localhost:7600> in your browser. Give it about a minute to fill in;
 
 **Click "demo / shop".** You should see:
 
-- **Endpoints:** each part of the shop, such as `POST /checkout` or `GET /orders`, with its speed and errors. The **Code** column names the file, line and function that handles it, for example `app.py:59 checkout`. It also says how the link was made (`http-route`) and how sure it is (`confidence 90%`).
+- **Endpoints:** each part of the shop, such as `POST /checkout` or `GET /orders`, with its speed and errors. The **Code** column names the file, line and function that handles it, for example `app.py:65 checkout`. It also says how the link was made (`http-route`) and how sure it is (`confidence 90%`).
 - `GET /quote/{sku}` has a p99 of about **3 seconds**. The pricing partner sometimes hangs, and the shop's code doesn't set a time limit. That's one of the planted problems.
 - `POST /checkout` is slow at the high end too. When payments fail, the code retries immediately, with no pause and no protection against charging twice.
 - **Dependencies it calls:** the shop's calls to payments, pricing and the AI provider. Notice the **429** responses ("too many requests") from the AI provider.
@@ -77,7 +77,7 @@ Reload <http://localhost:7600> after about 20 seconds. Everything is back, histo
 docker compose -f demo/docker-compose.yml run --rm --entrypoint tomosu engine scan /src/shop
 ```
 
-It lists 9 findings in the shop's code, each with the line, the risk and how to fix it. These are the same problems you just saw in the live numbers. Joining the two views ("seen in production") is what milestones 4 and 5 add.
+It lists 9 findings in the shop's code, each with the line, the risk and how to fix it. These are the same problems you just saw in the live numbers. The [next guide](02-runtime-findings.md) shows the engine spotting them in the live data.
 
 **Optional automatic check:** on a Mac or Linux, `scripts/check-demo.sh` prints a summary of what's linked and ends with `OK`.
 

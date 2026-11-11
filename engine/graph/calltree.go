@@ -1,0 +1,300 @@
+package graph
+
+import (
+	"database/sql"
+	"encoding/json"
+	"fmt"
+	"math"
+	"regexp"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/tomosuai/tomosu/engine/link"
+	"github.com/tomosuai/tomosu/engine/telemetry"
+)
+
+// Call trees: spans of a trace are held briefly, then each outbound call
+// (client or producer span) is attributed to the request (server or consumer
+// span) of the same service that made it. Per (request operation, called
+// operation, minute) the engine counts requests, calls, repeats, fast
+// retries, error classes and latency. That is what "retries multiplying
+// load", "the same query repeated per request" and "dependency failing"
+// signals read, and how a dependency call is traced to the handler that
+// made it.
+
+// errClass are the error kinds signals distinguish.
+type errClass struct{ timeout, refused, dns, throttled bool }
+
+var (
+	reTimeout  = regexp.MustCompile(`(?i)time ?out|timed out|deadline|readtimeout|connecttimeout`)
+	reRefused  = regexp.MustCompile(`(?i)refused|reset by peer|econnreset|econnrefused|broken pipe|connection aborted|remotedisconnected`)
+	reDNS      = regexp.MustCompile(`(?i)name resolution|getaddrinfo|enotfound|nxdomain|nodename nor servname|name or service not known|no such host`)
+	reThrottle = regexp.MustCompile(`(?i)ratelimit|rate limit|too many requests|resource.?exhausted|throttl`)
+)
+
+func classify(s *telemetry.Span) errClass {
+	var b strings.Builder
+	b.WriteString(s.StatusMsg)
+	b.WriteString(" ")
+	b.WriteString(s.Attr("error.type"))
+	for _, e := range s.Exceptions {
+		b.WriteString(" " + e.Type + " " + e.Message)
+	}
+	t := b.String()
+	code := s.Attr("http.response.status_code", "http.status_code")
+	g := s.Attr("rpc.grpc.status_code")
+	return errClass{
+		timeout:   reTimeout.MatchString(t) || code == "504" || code == "408" || g == "4",
+		refused:   reRefused.MatchString(t) || g == "14" && strings.Contains(strings.ToLower(t), "connect"),
+		dns:       reDNS.MatchString(t),
+		throttled: code == "429" || g == "8" || reThrottle.MatchString(t),
+	}
+}
+
+// tspan is the little a call tree needs from a span.
+type tspan struct {
+	spanID, parentID string
+	svc, op          int64
+	kind             string
+	start, end       int64 // ms
+	dur              float64
+	isErr            bool
+	cls              errClass
+	code             string
+}
+
+type traceBuf struct {
+	spans []tspan
+	last  time.Time
+}
+
+// Bounds on what is held while traces complete.
+const (
+	traceSettle    = 10 * time.Second // wait this long after a trace's last span
+	maxTraces      = 50_000
+	maxSpansPerTrc = 500
+	fastRetryMs    = 1000 // a call this soon after a failed one to the same target is a fast retry
+)
+
+type edgeKey struct {
+	caller, callee int64
+	minute         int64
+}
+
+type edgeAgg struct {
+	parents, calls, errors                int64
+	timeouts, refused, dns, c429, c5xx    int64
+	sum, errSum, max                      float64
+	buckets                               []int64
+	repeatParents, fastRetries, maxPerReq int64
+}
+
+func (w *Writer) buffer(s *telemetry.Span, svc, op int64, kind string, isErr bool, now time.Time) {
+	if s.TraceID == "" {
+		return
+	}
+	tb := w.traces[s.TraceID]
+	if tb == nil {
+		if len(w.traces) >= maxTraces {
+			w.count(func(st *WriterStats) { st.Overflow++ })
+			return
+		}
+		tb = &traceBuf{}
+		w.traces[s.TraceID] = tb
+	}
+	if len(tb.spans) >= maxSpansPerTrc {
+		return
+	}
+	start := s.Start.UnixMilli()
+	tb.spans = append(tb.spans, tspan{spanID: s.SpanID, parentID: s.ParentID, svc: svc, op: op, kind: kind,
+		start: start, end: start + int64(s.DurMs), dur: s.DurMs, isErr: isErr, cls: classify(s),
+		code: s.Attr("http.response.status_code", "http.status_code")})
+	tb.last = now
+}
+
+// processTraces turns settled traces into edges. force processes all.
+func (w *Writer) processTraces(now time.Time, force bool) {
+	for id, tb := range w.traces {
+		if !force && now.Sub(tb.last) < traceSettle {
+			continue
+		}
+		w.edgesFor(tb)
+		delete(w.traces, id)
+	}
+}
+
+func isRequest(kind string) bool { return kind == "server" || kind == "consumer" }
+func isCall(kind string) bool    { return kind == "client" || kind == "producer" }
+
+func (w *Writer) edgesFor(tb *traceBuf) {
+	byID := make(map[string]*tspan, len(tb.spans))
+	for i := range tb.spans {
+		byID[tb.spans[i].spanID] = &tb.spans[i]
+	}
+	// request span id -> callee op -> calls (in start order)
+	type callList []*tspan
+	perReq := map[string]map[int64]callList{}
+	reqOf := map[string]*tspan{}
+	for i := range tb.spans {
+		c := &tb.spans[i]
+		if !isCall(c.kind) {
+			continue
+		}
+		// Walk up within the same service to the request that made the call.
+		var req *tspan
+		cur := c
+		for depth := 0; depth < 64 && cur.parentID != ""; depth++ {
+			p := byID[cur.parentID]
+			if p == nil || p.svc != c.svc {
+				break
+			}
+			if isRequest(p.kind) {
+				req = p
+				break
+			}
+			cur = p
+		}
+		key := "-" // calls made outside any request (background work)
+		if req != nil {
+			key = req.spanID
+			reqOf[key] = req
+		}
+		if perReq[key] == nil {
+			perReq[key] = map[int64]callList{}
+		}
+		perReq[key][c.op] = append(perReq[key][c.op], c)
+	}
+	for reqID, callees := range perReq {
+		req := reqOf[reqID]
+		var caller int64
+		minute := int64(0)
+		if req != nil {
+			caller, minute = req.op, req.start/1000/60*60
+		}
+		for callee, calls := range callees {
+			sort.Slice(calls, func(i, j int) bool { return calls[i].start < calls[j].start })
+			if minute == 0 {
+				minute = calls[0].start / 1000 / 60 * 60
+			}
+			k := edgeKey{caller, callee, minute}
+			a := w.edges[k]
+			if a == nil {
+				a = &edgeAgg{buckets: make([]int64, len(Buckets))}
+				w.edges[k] = a
+			}
+			a.parents++
+			n := int64(len(calls))
+			a.calls += n
+			if n > 1 {
+				a.repeatParents++
+			}
+			if n > a.maxPerReq {
+				a.maxPerReq = n
+			}
+			for i, c := range calls {
+				a.sum += c.dur
+				a.max = math.Max(a.max, c.dur)
+				for bi, ub := range Buckets {
+					if c.dur <= ub {
+						a.buckets[bi]++
+						break
+					}
+				}
+				if c.isErr {
+					a.errors++
+					a.errSum += c.dur
+				}
+				if c.cls.timeout {
+					a.timeouts++
+				}
+				if c.cls.refused {
+					a.refused++
+				}
+				if c.cls.dns {
+					a.dns++
+				}
+				if c.cls.throttled {
+					a.c429++
+				}
+				if len(c.code) == 3 && c.code[0] == '5' {
+					a.c5xx++
+				}
+				if i > 0 && calls[i-1].isErr && c.start-calls[i-1].end < fastRetryMs {
+					a.fastRetries++
+				}
+			}
+			if req != nil {
+				w.linkCallee(caller, callee)
+			}
+		}
+	}
+}
+
+// linkCallee links a dependency operation to the handler of the request
+// that called it.
+func (w *Writer) linkCallee(caller, callee int64) {
+	cl, ok := w.opLinks[caller]
+	if !ok || cl.link.File == "" {
+		return
+	}
+	l := cl.link
+	l.Method = link.TraceParent
+	l.Confidence = math.Round(cl.link.Confidence*0.85*100) / 100
+	l.Detail = fmt.Sprintf("called while serving a request handled by %s", cl.link.Symbol)
+	k := linkKey{cl.svc, cl.version, fmt.Sprintf("op:%d", callee)}
+	if l.Confidence <= w.best[k] {
+		return
+	}
+	w.best[k] = l.Confidence
+	w.links[k] = l
+}
+
+func (w *Writer) flushEdges(tx *sql.Tx) error {
+	for k, a := range w.edges {
+		var (
+			parents, calls, errs, to, rf, dns, c429, c5xx, rp, fr, mpr int64
+			sum, errSum, mx                                            float64
+			bs                                                         string
+		)
+		err := tx.QueryRow(`SELECT parents, calls, errors, timeouts, refused, dns, c429, c5xx, sum_ms, err_sum_ms, max_ms, buckets,
+			repeat_parents, fast_retries, max_per_request FROM edge_minutes WHERE caller_op=? AND callee_op=? AND minute=?`,
+			k.caller, k.callee, k.minute).Scan(&parents, &calls, &errs, &to, &rf, &dns, &c429, &c5xx, &sum, &errSum, &mx, &bs, &rp, &fr, &mpr)
+		if err != nil && err != sql.ErrNoRows {
+			return err
+		}
+		if err == nil {
+			var ob []int64
+			json.Unmarshal([]byte(bs), &ob)
+			for i := range ob {
+				if i < len(a.buckets) {
+					a.buckets[i] += ob[i]
+				}
+			}
+			a.parents += parents
+			a.calls += calls
+			a.errors += errs
+			a.timeouts += to
+			a.refused += rf
+			a.dns += dns
+			a.c429 += c429
+			a.c5xx += c5xx
+			a.sum += sum
+			a.errSum += errSum
+			a.max = math.Max(a.max, mx)
+			a.repeatParents += rp
+			a.fastRetries += fr
+			if mpr > a.maxPerReq {
+				a.maxPerReq = mpr
+			}
+		}
+		b, _ := json.Marshal(a.buckets)
+		if _, err := tx.Exec(`INSERT OR REPLACE INTO edge_minutes(caller_op, callee_op, minute, parents, calls, errors, timeouts, refused, dns,
+			c429, c5xx, sum_ms, err_sum_ms, max_ms, buckets, repeat_parents, fast_retries, max_per_request) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+			k.caller, k.callee, k.minute, a.parents, a.calls, a.errors, a.timeouts, a.refused, a.dns, a.c429, a.c5xx,
+			a.sum, a.errSum, a.max, string(b), a.repeatParents, a.fastRetries, a.maxPerReq); err != nil {
+			return err
+		}
+	}
+	return nil
+}

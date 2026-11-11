@@ -1,0 +1,7 @@
+{
+  "runtime": {
+    "errors": 40,
+    "err_avg_ms": 1500,
+    "ok_avg_ms": 80
+  }
+}

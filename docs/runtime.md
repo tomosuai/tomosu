@@ -57,7 +57,27 @@ If no index covers a service, nothing is linked. The UI says so instead of guess
 | `log-template` | a log message's text matched to a log statement in the code | 60%, or 40% if several match |
 | `time-window` | service and version only; no function | 20% |
 
+| `trace-parent` | a call to a dependency (HTTP, database, cache, AI provider) linked to the function serving the request that made it, by walking the trace | the request's link × 0.85 |
+
 Confidence is multiplied by 0.7 when the running version could not be matched to an indexed commit. Ambiguous matches are refused rather than guessed, for example two files named `app.py`, or the same route in two places.
+
+## Runtime signals
+
+The engine evaluates the **runtime signals of the rules matrix** (`kind: runtime` checks) on live data, by default every minute. Each signal compares the last 5 minutes with the hour before (memory and CPU trends look at the last 30 minutes), and judges one kind of subject:
+
+| Target | Subject | Example signals |
+|---|---|---|
+| `endpoint` | an operation a service serves | R02 tail latency, slow share, failures slower than successes, two-speed latency; R03 load shedding; E02 HTTP 500s |
+| `call` | one dependency, as called while serving one endpoint (`POST /checkout → POST → payments`) | R11 dependency errors, timeouts, retry amplification, throttling, refused connections, DNS failures; R08 repeated query per request (N+1), slow queries rising; R10 cache refused; E01/E18 429 rate limits; AR04 retry storms |
+| `log` | one log message template | R16 crashes, retries exhausted, a known error getting worse, tight error loops, fallback floods; R17 errors without a request id, secrets or personal data in logs |
+| `service` | a whole service | R03 traffic drops and surges; R17 log volume spikes, error share doubling, logging stopped |
+| `metric` | a service metric | R05 memory climbing, CPU saturated |
+
+Retries are detected from the traces themselves: the engine groups each request's calls to the same dependency, counts repeats, and counts repeats that start less than a second after a failure.
+
+When a signal's condition holds, it becomes an **active finding** with origin **Runtime**, traced to code through the links above. It shows the evidence numbers (requests, error share, latency, calls per request and so on), never raw payloads. When the condition stops holding for 3 evaluations in a row it becomes **resolved**. Signals removed from the rules, or switched off in a bundle's disabled list, resolve at the next evaluation; new bundles apply without a restart. Signals with `status: shadow` are evaluated and counted, never shown.
+
+Findings are listed on the UI's **Findings** page and at `/api/runtime/findings?status=active|resolved` (add `&service=<id>` to filter). Joining them with pre-merge findings ("Pre-merge + Runtime") is milestone 5.
 
 ## The local UI
 
@@ -65,9 +85,10 @@ Open `http://localhost:7600`.
 
 - **Services:** every service, its instances and versions, requests, error rate and p95 over the last 15 minutes. It also shows how many endpoints are linked to code and which code index applies. It warns when `service.version` or the environment is missing, or when logs carry no trace ids.
 - **A service:** endpoints, dependencies it calls, exceptions, log message templates, instances and metrics. Each item shows its linked code, the method used and the confidence.
+- **Findings:** active and resolved runtime findings, each with its code location, link method and confidence, why it matters, what to do, and the evidence numbers.
 - **Engine health,** on every page: load mode, items received, accepted and dropped, when data last arrived, code indexes, uptime.
 
-The same data is available as JSON at `/api/runtime/status`, `/api/runtime/services` and `/api/runtime/services/{id}`.
+The same data is available as JSON at `/api/runtime/status`, `/api/runtime/services`, `/api/runtime/services/{id}` and `/api/runtime/findings`.
 
 ## Collector settings
 
@@ -107,12 +128,13 @@ service:
 | `--sample` | `20` | Keep 1 in N ordinary traces in detail |
 | `--retain-detail`, `--retain-aggregates` | `24h`, `168h` | Retention |
 | `--window` | `15m` | Window the UI summarizes |
+| `--rules` | installed bundle, then the embedded snapshot | Rules directory or signed bundle to evaluate |
+| `--eval-interval` | `1m` | How often runtime signals are evaluated |
+| `--eval-window`, `--eval-baseline` | `5m`, `1h` | The recent window signals judge, and the window before it used for comparison |
 | `--trust`, `--license-id`, `--ui-token-file` | — | Rule bundle management in the UI (see [air-gapped.md](air-gapped.md)) |
 
 ## Not yet
 
 These come in later milestones:
-- Runtime signals evaluated over these windows (milestone 4).
-- Linking calls to dependencies back to the function that makes them (milestone 4).
-- Pre-merge + Runtime correlation (milestone 5).
+- Pre-merge + Runtime correlation, and fixes on runtime findings (milestone 5).
 - Deploy and Kubernetes events, `doctor`, the engine's own telemetry, the Helm chart.

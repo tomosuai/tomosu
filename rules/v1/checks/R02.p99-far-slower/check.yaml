@@ -1,0 +1,22 @@
+# Detection logic for one runtime signal. Overlays the catalogue entry with the same id.
+# Thresholds live in params so they can be tuned without code changes.
+checks:
+  - id: R02.p99-far-slower
+    category: "R02"
+    kind: runtime
+    version: 1
+    status: active
+    weight: 0.7
+    detect:
+      analyzer: cel
+      target: endpoint
+      condition: |-
+        runtime.count >= params.min_count && runtime.base_count >= params.min_base_count &&
+        runtime.p99_ms >= params.min_p99_ms && runtime.p99_ms >= params.factor * runtime.base_p99_ms
+      params:
+        min_count: 50
+        min_base_count: 200
+        min_p99_ms: 500
+        factor: 2.0
+    remediation:
+      summary: 'Find what the slowest requests wait on (a dependency, a lock, a queue) in their kept traces, and bound it with timeouts and capacity.'

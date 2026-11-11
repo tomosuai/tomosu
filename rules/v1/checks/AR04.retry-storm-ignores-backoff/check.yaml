@@ -1,0 +1,19 @@
+# Detection logic for one runtime signal. Overlays the catalogue entry with the same id.
+# Thresholds live in params so they can be tuned without code changes.
+checks:
+  - id: AR04.retry-storm-ignores-backoff
+    category: "AR04"
+    kind: runtime
+    version: 1
+    status: active
+    weight: 0.75
+    detect:
+      analyzer: cel
+      target: call
+      condition: |-
+        runtime.is_genai && runtime.fast_retries >= params.min_fast_retries && runtime.share_429 >= params.min_share
+      params:
+        min_fast_retries: 3
+        min_share: 0.05
+    remediation:
+      summary: 'Back off between model-call retries (honour retry-after), cap attempts per logical operation, and stop on permanent errors.'

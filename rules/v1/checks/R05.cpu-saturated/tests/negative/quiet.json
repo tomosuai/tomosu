@@ -1,0 +1,6 @@
+{
+  "runtime": {
+    "name": "process.cpu.utilization",
+    "avg": 0.4
+  }
+}

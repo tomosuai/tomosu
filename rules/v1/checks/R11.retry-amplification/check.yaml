@@ -1,0 +1,22 @@
+# Detection logic for one runtime signal. Overlays the catalogue entry with the same id.
+# Thresholds live in params so they can be tuned without code changes.
+checks:
+  - id: R11.retry-amplification
+    category: "R11"
+    kind: runtime
+    version: 1
+    status: active
+    weight: 0.8
+    detect:
+      analyzer: cel
+      target: call
+      condition: |-
+        runtime.requests >= params.min_requests && runtime.repeat_share >= params.min_repeat_share &&
+        runtime.calls_per_request >= params.min_calls_per_request && runtime.error_rate >= params.min_error_rate
+      params:
+        min_requests: 10
+        min_repeat_share: 0.05
+        min_calls_per_request: 1.05
+        min_error_rate: 0.05
+    remediation:
+      summary: 'Cap retries, add exponential backoff with jitter, and stop retrying when the dependency is clearly down (retry budget or circuit breaker).'

@@ -1,0 +1,19 @@
+# Detection logic for one runtime signal. Overlays the catalogue entry with the same id.
+# Thresholds live in params so they can be tuned without code changes.
+checks:
+  - id: R02.slow-share-over-target
+    category: "R02"
+    kind: runtime
+    version: 1
+    status: active
+    weight: 0.6
+    detect:
+      analyzer: cel
+      target: endpoint
+      condition: |-
+        runtime.count >= params.min_count && runtime.slow_share_1000 >= params.max_slow_share
+      params:
+        min_count: 50
+        max_slow_share: 0.1
+    remediation:
+      summary: 'Set a latency target per endpoint and fix what pushes requests past it; slow successes never show up on error dashboards.'

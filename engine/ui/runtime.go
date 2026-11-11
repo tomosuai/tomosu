@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strconv"
 
+	"github.com/tomosuai/tomosu/engine/finding"
 	"github.com/tomosuai/tomosu/engine/graph"
 	"github.com/tomosuai/tomosu/engine/internal/brand"
 )
@@ -15,23 +16,28 @@ import (
 type Runtime interface {
 	Services() ([]graph.ServiceSummary, error)
 	Service(id int64) (*graph.ServiceDetail, error)
+	// Findings returns runtime findings; status "" means all.
+	Findings(status string, serviceID int64) ([]finding.Finding, error)
 	// Status describes ingest, load mode, drops, storage and code indexes.
 	Status() RuntimeStatus
 }
 
 // RuntimeStatus is the engine's health as shown on every page.
 type RuntimeStatus struct {
-	Mode         string  `json:"mode"`
-	WarmingUp    bool    `json:"warming_up"`
-	Uptime       string  `json:"uptime"`
-	Received     uint64  `json:"items_received"`
-	Accepted     uint64  `json:"items_accepted"`
-	Dropped      uint64  `json:"items_dropped"`
-	QueueFill    float64 `json:"queue_fill"`
-	LastReceived string  `json:"last_received,omitempty"`
-	Indexes      int     `json:"code_indexes"`
-	IndexErrors  int     `json:"code_index_errors"`
-	Detail       any     `json:"detail"`
+	Mode           string  `json:"mode"`
+	WarmingUp      bool    `json:"warming_up"`
+	Uptime         string  `json:"uptime"`
+	Received       uint64  `json:"items_received"`
+	Accepted       uint64  `json:"items_accepted"`
+	Dropped        uint64  `json:"items_dropped"`
+	QueueFill      float64 `json:"queue_fill"`
+	LastReceived   string  `json:"last_received,omitempty"`
+	Indexes        int     `json:"code_indexes"`
+	IndexErrors    int     `json:"code_index_errors"`
+	RulesVersion   string  `json:"rules_version"`
+	Signals        int     `json:"runtime_signals"`
+	ActiveFindings int     `json:"active_findings"`
+	Detail         any     `json:"detail"`
 }
 
 func severity(n int) string {
@@ -76,7 +82,11 @@ func (s *server) servicePage(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	data := map[string]any{"Product": brand.DisplayName, "D": d, "Status": s.cfg.Runtime.Status(), "Error": errString(err)}
+	fs, ferr := s.cfg.Runtime.Findings("active", id)
+	if err == nil {
+		err = ferr
+	}
+	data := map[string]any{"Product": brand.DisplayName, "D": d, "Findings": fs, "Status": s.cfg.Runtime.Status(), "Error": errString(err)}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	_ = pageTmpl.ExecuteTemplate(w, "service", data)
 }
@@ -139,6 +149,7 @@ const statusBar = `{{define "statusbar"}}<div class="chips">
 {{if .WarmingUp}}<span class="chip">warming up</span>{{end}}
 <span class="chip">received {{.Received}} · accepted {{.Accepted}}{{if .Dropped}} · <span class="warn">dropped {{.Dropped}}</span>{{end}}</span>
 <span class="chip">last data {{if .LastReceived}}{{.LastReceived}}{{else}}never{{end}}</span>
+<span class="chip"><a href="/findings">{{.ActiveFindings}} active finding{{if ne .ActiveFindings 1}}s{{end}}</a> · {{.Signals}} runtime signals · rules {{.RulesVersion}}</span>
 <span class="chip">{{.Indexes}} code index{{if ne .Indexes 1}}es{{end}}{{if .IndexErrors}} · <span class="warn">{{.IndexErrors}} unreadable</span>{{end}}</span>
 <span class="chip">up {{.Uptime}}</span></div>{{end}}`
 
@@ -179,6 +190,9 @@ var serviceHTML = `{{define "optable"}}{{if .}}<table><tr><th>Operation</th><th 
 <span class="chip">{{$s.Instances}} instance{{if ne $s.Instances 1}}s{{end}}</span>
 <span class="chip">{{if $s.Code.Indexed}}code <span class="code">{{$s.Code.Repo}}@{{printf "%.7s" $s.Code.Commit}}</span> ({{$s.Code.Match}}){{else}}<span class="warn">{{$s.Code.Reason}}</span>{{end}}</span></div>
 {{range $s.Warnings}}<div class="conf warn">{{.}}</div>{{end}}
+{{end}}
+{{if .Findings}}<h2>Active findings</h2>{{range .Findings}}{{template "findingcard" .}}{{end}}{{end}}
+{{with .D}}
 <h2>Endpoints</h2><div class="card table">{{template "optable" .Endpoints}}</div>
 <h2>Dependencies it calls</h2><div class="card table">{{template "optable" .Dependencies}}</div>
 <h2>Exceptions</h2><div class="card table">{{if .Exceptions}}<table><tr><th>Exception</th><th>Where</th><th class="num">Count</th><th>Code</th></tr>

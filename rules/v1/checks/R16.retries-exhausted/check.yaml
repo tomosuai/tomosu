@@ -1,0 +1,18 @@
+# Detection logic for one runtime signal. Overlays the catalogue entry with the same id.
+# Thresholds live in params so they can be tuned without code changes.
+checks:
+  - id: R16.retries-exhausted
+    category: "R16"
+    kind: runtime
+    version: 1
+    status: active
+    weight: 0.65
+    detect:
+      analyzer: cel
+      target: log
+      condition: |-
+        runtime.is_error && runtime.template.matches(params.exhausted)
+      params:
+        exhausted: '(?i)retr(y|ies) (exhausted|failed)|gave up|giving up|after <num> (attempts|retries|tries)|max(imum)? retries'
+    remediation:
+      summary: 'When retries run out, return a clear error and record the failed operation for reconciliation; check whether the retries themselves made it worse.'

@@ -1,0 +1,19 @@
+# Detection logic for one runtime signal. Overlays the catalogue entry with the same id.
+# Thresholds live in params so they can be tuned without code changes.
+checks:
+  - id: R17.log-volume-spike
+    category: "R17"
+    kind: runtime
+    version: 1
+    status: active
+    weight: 0.5
+    detect:
+      analyzer: cel
+      target: service
+      condition: |-
+        runtime.base_logs >= params.min_base_logs && runtime.log_rate_per_min >= params.factor * runtime.base_log_rate_per_min
+      params:
+        min_base_logs: 100
+        factor: 5.0
+    remediation:
+      summary: 'Find which messages spiked; a log storm usually repeats one error in a loop and can itself overload the pipeline.'

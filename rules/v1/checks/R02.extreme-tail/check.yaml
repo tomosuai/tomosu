@@ -1,0 +1,21 @@
+# Detection logic for one runtime signal. Overlays the catalogue entry with the same id.
+# Thresholds live in params so they can be tuned without code changes.
+checks:
+  - id: R02.extreme-tail
+    category: "R02"
+    kind: runtime
+    version: 1
+    status: active
+    weight: 0.65
+    detect:
+      analyzer: cel
+      target: endpoint
+      condition: |-
+        runtime.count >= params.min_count && runtime.p50_ms > 0 &&
+        runtime.p99_ms >= params.min_p99_ms && runtime.p99_ms >= params.factor * runtime.p50_ms
+      params:
+        min_count: 50
+        min_p99_ms: 1000
+        factor: 10.0
+    remediation:
+      summary: 'Look at the slowest kept traces for this endpoint: an outbound call without a timeout, a retry loop or a cold path usually explains a tail this long.'

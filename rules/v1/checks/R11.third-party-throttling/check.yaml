@@ -1,0 +1,19 @@
+# Detection logic for one runtime signal. Overlays the catalogue entry with the same id.
+# Thresholds live in params so they can be tuned without code changes.
+checks:
+  - id: R11.third-party-throttling
+    category: "R11"
+    kind: runtime
+    version: 1
+    status: active
+    weight: 0.7
+    detect:
+      analyzer: cel
+      target: call
+      condition: |-
+        runtime.calls >= params.min_calls && runtime.share_429 >= params.min_share
+      params:
+        min_calls: 10
+        min_share: 0.05
+    remediation:
+      summary: 'Pace calls to the provider''s limits: honour Retry-After, queue or batch work, and alert before the quota is reached.'

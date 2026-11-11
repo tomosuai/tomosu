@@ -1,0 +1,19 @@
+# Detection logic for one runtime signal. Overlays the catalogue entry with the same id.
+# Thresholds live in params so they can be tuned without code changes.
+checks:
+  - id: R03.traffic-drop
+    category: "R03"
+    kind: runtime
+    version: 1
+    status: active
+    weight: 0.75
+    detect:
+      analyzer: cel
+      target: service
+      condition: |-
+        runtime.base_rate_per_min >= params.min_base_rate && runtime.rate_per_min <= params.max_ratio * runtime.base_rate_per_min
+      params:
+        min_base_rate: 10.0
+        max_ratio: 0.2
+    remediation:
+      summary: 'Check whether callers can still reach the service (DNS, load balancer, auth at the edge, a client deploy) before trusting quiet error charts.'

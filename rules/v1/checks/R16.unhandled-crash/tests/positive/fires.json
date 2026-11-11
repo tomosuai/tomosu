@@ -1,0 +1,7 @@
+{
+  "runtime": {
+    "is_error": true,
+    "is_fatal": false,
+    "template": "Exception in ASGI application"
+  }
+}
