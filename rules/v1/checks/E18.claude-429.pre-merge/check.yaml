@@ -1,0 +1,29 @@
+# Detection logic for one check. Overlays the catalogue entry with the same id.
+# Examples in tests/ are written from scratch for this repository.
+checks:
+  - id: E18.claude-429.pre-merge
+    category: "E18"
+    kind: pre-merge
+    name: 'Anthropic rate limit: retry ignores server delay'
+    version: 1
+    status: active
+    weight: 0.8
+    scope: {languages: [python]}
+    detect:
+      analyzer: cel
+      target: loop
+      condition: |-
+        (site.infinite || site.iter_call in ["range", "itertools.count"]) && site.try_exits &&
+          site.handlers.exists(h, !h.raises && !h.returns && !h.breaks &&
+            (h.broad || h.types.exists(t, t.matches(params.rate_errors)))) &&
+          site.try_calls.exists(c, c.matches(params.provider)) &&
+          !site.fn_names.exists(n, n.matches(params.retry_after)) &&
+          !site.fn_strings.exists(s, s.matches(params.retry_after))
+      params:
+        provider: '^anthropic\.'
+        rate_errors: '(RateLimitError|APIStatusError|APIError|OverloadedError|InternalServerError)$'
+        retry_after: '(?i)retry.?after'
+    risk: 'This loop retries Anthropic calls without reading the server''s retry-after delay, on top of the SDK''s own retries, so rate-limit errors turn into a retry storm that keeps the account throttled.'
+    remediation:
+      summary: 'Rely on the SDK''s built-in retries (max_retries), or wait for the retry-after delay (falling back to capped backoff with jitter) and cap total attempts; treat quota and billing errors as permanent.'
+      behavior_note: 'Calls wait longer under throttling and stop retrying errors that cannot succeed.'

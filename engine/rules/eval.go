@@ -2,6 +2,8 @@ package rules
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"sort"
@@ -11,6 +13,7 @@ import (
 
 	"github.com/google/cel-go/cel"
 	"github.com/google/cel-go/common/types"
+	"github.com/google/cel-go/interpreter"
 )
 
 // Facts is the input to a check. Pre-merge checks see `site` (the unit being
@@ -26,7 +29,9 @@ type Facts struct {
 // Match is the result of evaluating one check against one set of facts.
 type Match struct {
 	Matched bool
-	// Evidence lists the facts that satisfied the condition (for the reasoning trail).
+	// Evidence lists facts that satisfied the condition, for the reasoning
+	// trail. It never contains the condition itself, so detection logic of
+	// protected (Pro) checks cannot leak into any output (CLAUDE.md §23).
 	Evidence []string
 }
 
@@ -109,6 +114,9 @@ func NewEvaluator(l Limits) (*Evaluator, error) {
 		cel.Variable("code", cel.MapType(cel.StringType, cel.DynType)),
 		cel.Variable("runtime", cel.MapType(cel.StringType, cel.DynType)),
 		cel.Variable("params", cel.MapType(cel.StringType, cel.DynType)),
+		// Facts may arrive as ints (fresh index) or floats (index read from
+		// JSON); compare numbers by value either way.
+		cel.CrossTypeNumericComparisons(true),
 	)
 	if err != nil {
 		return nil, err
@@ -130,16 +138,31 @@ func (e *Evaluator) Compile(c *Check) error {
 		if len(d.Condition) > e.limits.MaxConditionLen {
 			return fmt.Errorf("detect.condition is %d chars; limit is %d", len(d.Condition), e.limits.MaxConditionLen)
 		}
-		ast, iss := e.env.Compile(d.Condition)
+		// Each check gets its own environment in which `params` is a
+		// constant, so the optimizer can fold params.x into literals and
+		// regular expressions are compiled once instead of on every match.
+		env, err := checkEnv(d.Params)
+		if err != nil {
+			return fmt.Errorf("detect.params: %w", err)
+		}
+		ast, iss := env.Compile(d.Condition)
 		if iss != nil && iss.Err() != nil {
 			return fmt.Errorf("detect.condition: %w", iss.Err())
 		}
 		if t := ast.OutputType(); t != cel.BoolType && t != cel.DynType {
 			return fmt.Errorf("detect.condition must return bool, got %s", t)
 		}
-		prg, err := e.env.Program(ast,
+		folder, err := cel.NewConstantFoldingOptimizer()
+		if err != nil {
+			return err
+		}
+		if opt, iss := cel.NewStaticOptimizer(folder).Optimize(env, ast); iss == nil || iss.Err() == nil {
+			ast = opt
+		}
+		prg, err := env.Program(ast,
 			cel.CostLimit(e.limits.CostLimit),
 			cel.InterruptCheckFrequency(100),
+			cel.OptimizeRegex(interpreter.MatchesRegexOptimization),
 		)
 		if err != nil {
 			return fmt.Errorf("detect.condition: %w", err)
@@ -166,8 +189,13 @@ func (e *Evaluator) Eval(ctx context.Context, c *Check, f Facts) (Match, error) 
 	if c.Detect == nil {
 		return Match{}, ErrNotImplemented
 	}
-	ctx, cancel := context.WithTimeout(ctx, e.limits.Timeout)
-	defer cancel()
+	// Callers evaluating many sites pass one deadline for the batch; a
+	// timer per evaluation would cost more than most evaluations.
+	if _, has := ctx.Deadline(); !has {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, e.limits.Timeout)
+		defer cancel()
+	}
 	params := c.Detect.Params
 	if params == nil {
 		params = map[string]any{}
@@ -196,7 +224,7 @@ func (e *Evaluator) Eval(ctx context.Context, c *Check, f Facts) (Match, error) 
 	}
 	vars := map[string]any{
 		"site": orEmpty(f.Site), "code": orEmpty(f.Code),
-		"runtime": orEmpty(f.Runtime), "params": params,
+		"runtime": orEmpty(f.Runtime),
 	}
 	out, _, err := prg.ContextEval(ctx, vars)
 	if err != nil {
@@ -217,14 +245,30 @@ func (e *Evaluator) Eval(ctx context.Context, c *Check, f Facts) (Match, error) 
 			return Match{}, fmt.Errorf("condition returned %s, want bool", out.Type())
 		}
 	}
-	m := Match{Matched: b}
-	if b {
-		m.Evidence = []string{"condition: " + c.Detect.Condition}
-	}
-	return m, nil
+	return Match{Matched: b}, nil
 }
 
-func progKey(c *Check) string { return fmt.Sprintf("%s@%d", c.ID, c.Version) }
+func checkEnv(params map[string]any) (*cel.Env, error) {
+	if params == nil {
+		params = map[string]any{}
+	}
+	return cel.NewEnv(
+		cel.Variable("site", cel.MapType(cel.StringType, cel.DynType)),
+		cel.Variable("code", cel.MapType(cel.StringType, cel.DynType)),
+		cel.Variable("runtime", cel.MapType(cel.StringType, cel.DynType)),
+		cel.Constant("params", cel.MapType(cel.StringType, cel.DynType), types.DefaultTypeAdapter.NativeToValue(params)),
+		cel.CrossTypeNumericComparisons(true),
+	)
+}
+
+// progKey identifies a compiled program by the check and its exact logic, so
+// two definitions sharing an id (a fixture and the real check, or a check
+// edited in place) never reuse each other's program.
+func progKey(c *Check) string {
+	p, _ := json.Marshal(c.Detect.Params)
+	h := sha256.Sum256([]byte(c.Detect.Condition + "\x00" + string(p)))
+	return fmt.Sprintf("%s@%d#%x", c.ID, c.Version, h[:8])
+}
 
 func orEmpty(m map[string]any) map[string]any {
 	if m == nil {

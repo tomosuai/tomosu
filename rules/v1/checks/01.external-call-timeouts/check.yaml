@@ -1,0 +1,27 @@
+# Detection logic for one check. Overlays the catalogue entry with the same id.
+# Examples in tests/ are written from scratch for this repository.
+checks:
+  - id: 01.external-call-timeouts
+    category: "01"
+    kind: pre-merge
+    name: 'External call timeouts'
+    version: 1
+    status: active
+    weight: 0.8
+    scope: {languages: [python]}
+    detect:
+      analyzer: cel
+      target: call
+      condition: |-
+        !site.has_kwargs_splat && !site.is_decorator && (
+          (site.callee.matches(params.no_default_timeout) && !("timeout" in site.kwargs)) ||
+          (site.callee == "urllib.request.urlopen" && !("timeout" in site.kwargs) && site.nargs < 3) ||
+          ("timeout" in site.kwargs && site.kwarg["timeout"] == "None" && site.callee.matches(params.none_disables))
+        )
+      params:
+        no_default_timeout: '^requests\.((Session|session)\.)?(get|post|put|patch|delete|head|options|request)$'
+        none_disables: '^(requests|httpx|aiohttp)\.'
+    risk: 'This outbound call can wait forever: requests has no default timeout, and timeout=None turns off the one httpx and aiohttp provide.'
+    remediation:
+      summary: 'Pass an explicit timeout sized to the dependency''s normal response time, for example timeout=(3.05, 10) for requests or timeout=10.0 for httpx.'
+      behavior_note: 'Calls slower than the timeout now fail with a timeout error instead of waiting indefinitely.'

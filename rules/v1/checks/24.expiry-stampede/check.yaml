@@ -1,0 +1,28 @@
+# Detection logic for one check. Overlays the catalogue entry with the same id.
+# Examples in tests/ are written from scratch for this repository.
+checks:
+  - id: 24.expiry-stampede
+    category: "24"
+    kind: pre-merge
+    name: 'Popular cache entry expiry causes recompute stampede'
+    version: 1
+    status: active
+    weight: 0.7
+    scope: {languages: [python]}
+    detect:
+      analyzer: cel
+      target: if_none
+      condition: |-
+        site.source.name == "get" &&
+          (site.source.receiver.matches(params.cache_receiver) || site.source.receiver_type.matches(params.cache_type)) &&
+          site.body_calls.exists(c, c.name in params.cache_writes && c.receiver == site.source.receiver) &&
+          !site.function_calls.exists(c, c.matches(params.coordination))
+      params:
+        cache_receiver: '(?i)(cache|redis|memcache)'
+        cache_type: '^(redis|aioredis|pymemcache|django\.core\.cache|cachetools|aiocache)'
+        cache_writes: ['set', 'setex', 'psetex', 'set_many']
+        coordination: '(?i)(lock|setnx|singleflight|semaphore|\.add$)'
+    risk: 'On a cache miss every concurrent request recomputes the value, so when a popular entry expires the database receives a burst of identical queries.'
+    remediation:
+      summary: 'Let one caller refill the entry while others wait or serve the stale value: take a short lock (SET key NX EX), use a single-flight helper, or refresh ahead of expiry with jitter.'
+      behavior_note: 'Concurrent misses for the same key now wait briefly for one refill instead of all querying the database.'

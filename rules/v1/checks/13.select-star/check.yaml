@@ -1,0 +1,22 @@
+# Detection logic for one check. Overlays the catalogue entry with the same id.
+# Examples in tests/ are written from scratch for this repository.
+checks:
+  - id: 13.select-star
+    category: "13"
+    kind: pre-merge
+    name: 'SELECT * prevention'
+    version: 1
+    status: active
+    weight: 0.4
+    scope: {languages: [python]}
+    detect:
+      analyzer: cel
+      target: sql
+      condition: |-
+        site.verb == "SELECT" && site.text.matches(params.select_star) && !code.path.matches(params.migrations)
+      params:
+        migrations: '(^|/)(migrations|alembic)/|(^|/)migrations?\.py$'
+        select_star: '(?i)^\s*select\s+(distinct\s+)?\*\s+from\s'
+    risk: 'SELECT * reads every column, including ones added later, which grows transfer and memory use and breaks code that relies on column order.'
+    remediation:
+      summary: 'List the columns the code actually uses.'

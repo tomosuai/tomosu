@@ -18,7 +18,7 @@ LDFLAGS := -s -w \
   -X '$(PKG).ConfigDir=$(CONFIG_DIR)' -X '$(PKG).RulesRegistryURL=$(RULES_URL)' \
   -X '$(PKG).DocsURL=$(DOCS_URL)' -X '$(PKG).Version=$(VERSION)' -X '$(PKG).Commit=$(COMMIT)'
 
-.PHONY: all build test vet fmt-check deps dev-keys rules-validate rules-test bundle-dev rename-test ci clean
+.PHONY: all build test vet fmt-check deps dev-keys rules-validate rules-test bundle-dev snapshot scan-smoke rename-test ci clean
 
 all: build
 
@@ -50,10 +50,21 @@ bundle-dev: dev-keys rules-validate
 	./bin/$(BINARY) rules bundle --channel dev --version dev-$(COMMIT) --key .dev-keys/signing.json
 	./bin/$(BINARY) rules verify --pubkey .dev-keys/signing.pub.json dist/rules-dev-dev-$(COMMIT).json
 
+SNAPSHOT_DIR := engine/internal/snapshot/data
+snapshot: bundle-dev  ## embed the signed dev bundle in the binary so `scan` works with no setup
+	cp dist/rules-dev-dev-$(COMMIT).json $(SNAPSHOT_DIR)/bundle.json
+	cp dist/rules-dev-dev-$(COMMIT).json.sig $(SNAPSHOT_DIR)/bundle.json.sig
+	cp .dev-keys/signing.pub.json $(SNAPSHOT_DIR)/trust.pub.json
+	$(MAKE) build
+
+scan-smoke: snapshot  ## the built binary finds the planted issues in the check examples using its embedded rules
+	cd engine && ../bin/$(BINARY) scan ../rules/v1/checks --include-tests --exit-code > /dev/null; test $$? -eq 1
+	cd engine && ../bin/$(BINARY) scan ../rules/v1/checks --include-tests --format sarif --out ../dist/examples.sarif
+
 rename-test:     ## prove a rename is a one-step change
 	scripts/test-rename.sh
 
-ci: fmt-check vet test rules-validate rules-test bundle-dev rename-test
+ci: fmt-check vet test rules-validate rules-test bundle-dev snapshot scan-smoke rename-test
 
 clean:
-	rm -rf bin dist
+	rm -rf bin dist $(SNAPSHOT_DIR)/bundle.json $(SNAPSHOT_DIR)/bundle.json.sig $(SNAPSHOT_DIR)/trust.pub.json

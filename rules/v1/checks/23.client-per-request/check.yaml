@@ -1,0 +1,21 @@
+# Detection logic for one check. Overlays the catalogue entry with the same id.
+# Examples in tests/ are written from scratch for this repository.
+checks:
+  - id: 23.client-per-request
+    category: "23"
+    kind: pre-merge
+    name: 'New client or pool created per request'
+    version: 1
+    status: active
+    weight: 0.65
+    scope: {languages: [python]}
+    detect:
+      analyzer: cel
+      target: call
+      condition: |-
+        site.in_route && site.callee in params.clients
+      params:
+        clients: ['requests.Session', 'requests.session', 'httpx.Client', 'httpx.AsyncClient', 'aiohttp.ClientSession', 'redis.Redis', 'redis.StrictRedis', 'redis.from_url', 'redis.asyncio.Redis', 'redis.asyncio.from_url', 'openai.OpenAI', 'openai.AsyncOpenAI', 'anthropic.Anthropic', 'anthropic.AsyncAnthropic', 'boto3.client', 'boto3.resource', 'psycopg2.connect', 'psycopg.connect', 'asyncpg.connect', 'asyncpg.create_pool', 'pymongo.MongoClient']
+    risk: 'A new client or connection is created on every request, so connections are never reused and each request pays connection setup; under load this exhausts sockets or database connections.'
+    remediation:
+      summary: 'Create the client once at startup (module level or the framework''s lifespan hook) and reuse it across requests.'

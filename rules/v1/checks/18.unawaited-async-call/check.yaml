@@ -1,0 +1,23 @@
+# Detection logic for one check. Overlays the catalogue entry with the same id.
+# Examples in tests/ are written from scratch for this repository.
+checks:
+  - id: 18.unawaited-async-call
+    category: "18"
+    kind: pre-merge
+    name: 'Unawaited async call crashes process or loses work'
+    version: 1
+    status: active
+    weight: 0.6
+    scope: {languages: [python]}
+    detect:
+      analyzer: cel
+      target: call
+      condition: |-
+        site.discarded && site.name in ["create_task", "ensure_future"] &&
+          (site.callee in ["asyncio.create_task", "asyncio.ensure_future"] ||
+           site.receiver_type.matches(params.loop_receiver) || site.receiver.matches(params.loop_receiver))
+      params:
+        loop_receiver: '(?i)loop'
+    risk: 'The task is started but no reference is kept: asyncio may garbage-collect it before it finishes, and any exception it raises is never seen.'
+    remediation:
+      summary: 'Keep a reference until the task finishes (for example add it to a set and discard it in a done callback), or use asyncio.TaskGroup.'

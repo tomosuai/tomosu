@@ -1,6 +1,7 @@
 package rules
 
 import (
+	"os"
 	"path/filepath"
 	"runtime"
 	"testing"
@@ -33,8 +34,22 @@ func TestCatalogueLoadsAndValidates(t *testing.T) {
 	if st.ByTier[TierUnassigned] != st.Total {
 		t.Errorf("every catalogue check must be tier unassigned; got %v", st.ByTier)
 	}
-	if st.Scored != 0 {
-		t.Errorf("no catalogue entry should be scored before it is implemented; got %d", st.Scored)
+	// Every scored check is implemented and ships its own examples
+	// (rules/v1/checks/<id>/tests), and the catalogue itself adds no logic.
+	for _, c := range set.Checks {
+		if !c.Scored() {
+			continue
+		}
+		dir := filepath.Join(repoRoot(t), "rules", "v1", "checks", c.ID)
+		if _, err := os.Stat(filepath.Join(dir, "tests", "positive")); err != nil {
+			t.Errorf("%s is scored but has no examples in %s", c.ID, dir)
+		}
+		if _, err := os.Stat(filepath.Join(dir, "tests", "negative")); err != nil {
+			t.Errorf("%s is scored but has no negative examples", c.ID)
+		}
+	}
+	if st.Scored == 0 {
+		t.Error("expected implemented checks")
 	}
 }
 
@@ -53,5 +68,21 @@ func TestErrorCodeRowExpandsToPairedChecks(t *testing.T) {
 	}
 	if rt := set.Checks["E01.http-429.runtime"]; rt == nil || rt.Kind != KindRuntime {
 		t.Fatal("missing runtime half")
+	}
+}
+
+func TestDeeperFilesOverlayCatalogue(t *testing.T) {
+	dir := t.TempDir()
+	os.MkdirAll(filepath.Join(dir, "checks", "01.x"), 0o755)
+	os.WriteFile(filepath.Join(dir, "catalogue.yaml"), []byte("kind: pre-merge\ndefaults: {status: candidate}\ncategories: [{id: \"01\", name: S}]\nchecks:\n  - {id: 01.x, category: \"01\", name: X}\n"), 0o644)
+	// "checks/..." sorts before "catalogue.yaml" lexically; depth must win.
+	os.WriteFile(filepath.Join(dir, "checks", "01.x", "check.yaml"), []byte("checks:\n  - id: 01.x\n    category: \"01\"\n    kind: pre-merge\n    status: active\n    detect: {analyzer: cel, target: call, condition: \"true\"}\n"), 0o644)
+	set, err := LoadPaths(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := set.Checks["01.x"]
+	if c.Status != StatusActive || c.Detect == nil || c.Name != "X" {
+		t.Fatalf("overlay not applied: %+v", c)
 	}
 }

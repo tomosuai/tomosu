@@ -1,0 +1,182 @@
+package python
+
+import (
+	"encoding/json"
+	"os"
+	"testing"
+
+	"github.com/tomosuai/tomosu/engine/indexer"
+)
+
+const sample = `import requests as rq
+import httpx, logging
+from openai import OpenAI
+from functools import lru_cache
+
+log = logging.getLogger(__name__)
+client = OpenAI()
+
+@app.post("/pay/{order_id}")
+async def pay(order_id: int):
+    s = rq.Session()
+    r = s.post(URL, json={"id": order_id})
+    async with httpx.AsyncClient(timeout=None) as c:
+        await c.get(URL)
+    for i in range(3):
+        try:
+            resp = rq.post(URL, json=body, timeout=5)
+            break
+        except rq.Timeout:
+            continue
+    try:
+        risky()
+    except Exception as e:
+        # TODO: handle properly
+        pass
+    value = cache.get(key)
+    if value is None:
+        value = compute()
+        cache.set(key, value)
+    for row in rows:
+        cur.execute("SELECT * FROM orders WHERE id = %s", (row,))
+    asyncio.create_task(work())
+    return client.chat.completions.create(model="m", messages=[])
+`
+
+func index(t *testing.T, src string) indexer.File {
+	t.Helper()
+	ix := New()
+	defer ix.Close()
+	f, err := ix.Index("svc/app.py", []byte(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if os.Getenv("DUMP") != "" {
+		b, _ := json.MarshalIndent(f, "", "  ")
+		os.WriteFile(os.Getenv("DUMP"), b, 0o644)
+	}
+	return f
+}
+
+func sites(f indexer.File, kind string) []indexer.Site {
+	var out []indexer.Site
+	for _, s := range f.Sites {
+		if s.Kind == kind {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+func callAt(t *testing.T, f indexer.File, line int, name string) map[string]any {
+	t.Helper()
+	for _, s := range sites(f, indexer.SiteCall) {
+		if s.Line == line && s.Facts["name"] == name {
+			return s.Facts
+		}
+	}
+	t.Fatalf("no call %s at line %d", name, line)
+	return nil
+}
+
+func TestResolvesNamesThroughImportsAndAssignments(t *testing.T) {
+	f := index(t, sample)
+	cases := []struct {
+		line           int
+		name, callee   string
+		receiverTyp    string
+		wantKw, noKwTo bool
+	}{
+		{11, "Session", "requests.Session", "", false, false},
+		{12, "post", "requests.Session.post", "requests.Session", false, true},
+		{17, "post", "requests.post", "requests", true, false},
+		{33, "create", "openai.OpenAI.chat.completions.create", "openai.OpenAI.chat.completions", false, false},
+	}
+	for _, c := range cases {
+		got := callAt(t, f, c.line, c.name)
+		if got["callee"] != c.callee {
+			t.Errorf("line %d: callee %v, want %s", c.line, got["callee"], c.callee)
+		}
+		if c.receiverTyp != "" && got["receiver_type"] != c.receiverTyp {
+			t.Errorf("line %d: receiver_type %v, want %s", c.line, got["receiver_type"], c.receiverTyp)
+		}
+	}
+	if kw := callAt(t, f, 17, "post")["kwarg"].(map[string]any); kw["timeout"] != "5" {
+		t.Errorf("timeout kwarg %v", kw)
+	}
+	ac := callAt(t, f, 13, "AsyncClient")
+	if ac["context_manager"] != true || ac["kwarg"].(map[string]any)["timeout"] != "None" {
+		t.Errorf("async client facts %v", ac)
+	}
+	get := callAt(t, f, 14, "get")
+	if get["callee"] != "httpx.AsyncClient.get" || get["awaited"] != true || get["in_async"] != true || get["in_route"] != true {
+		t.Errorf("awaited get %v", get)
+	}
+	ct := callAt(t, f, 32, "create_task")
+	if ct["discarded"] != true {
+		t.Errorf("create_task should be discarded: %v", ct)
+	}
+	ex := callAt(t, f, 31, "execute")
+	if ex["loop_depth"] != int64(1) || ex["sql_verb"] != "SELECT" {
+		t.Errorf("execute in loop %v", ex)
+	}
+}
+
+func TestFunctionsLoopsHandlersAndBranches(t *testing.T) {
+	f := index(t, sample)
+	fn := sites(f, indexer.SiteFunction)
+	if len(fn) != 1 || fn[0].Facts["async"] != true || fn[0].Facts["route"].(map[string]any)["method"] != "POST" {
+		t.Fatalf("function %+v", fn)
+	}
+	var retry map[string]any
+	for _, l := range sites(f, indexer.SiteLoop) {
+		if l.Line == 15 {
+			retry = l.Facts
+		}
+	}
+	if retry == nil || retry["try_exits"] != true || retry["iter_call"] != "range" {
+		t.Fatalf("retry loop %v", retry)
+	}
+	h := retry["handlers"].([]any)[0].(map[string]any)
+	if h["continues"] != true || h["types"].([]any)[0] != "requests.Timeout" {
+		t.Errorf("retry handler %v", h)
+	}
+	var broad map[string]any
+	for _, e := range sites(f, indexer.SiteExcept) {
+		if e.Line == 23 {
+			broad = e.Facts
+		}
+	}
+	if broad == nil || broad["broad"] != true || broad["only_pass"] != true || broad["alias"] != "e" {
+		t.Fatalf("broad handler %v", broad)
+	}
+	if c := broad["comments"].([]any); len(c) != 1 || c[0] != "# todo: handle properly" {
+		t.Errorf("comments %v", c)
+	}
+	in := sites(f, indexer.SiteIfNone)
+	if len(in) != 1 || in[0].Facts["var"] != "value" || in[0].Facts["source"].(map[string]any)["name"] != "get" {
+		t.Fatalf("if none %+v", in)
+	}
+	sq := sites(f, indexer.SiteSQL)
+	if len(sq) != 1 || sq[0].Facts["verb"] != "SELECT" || sq[0].Facts["in_call"] != "cur.execute" {
+		t.Fatalf("sql %+v", sq)
+	}
+	if f.Facts["is_test"] != false {
+		t.Error("not a test file")
+	}
+}
+
+func TestSyntaxErrorsAreCountedNotFatal(t *testing.T) {
+	f := index(t, "def broken(:\n    requests.get(u)\n")
+	if f.ParseErrors == 0 {
+		t.Error("expected parse errors")
+	}
+}
+
+func TestTestPaths(t *testing.T) {
+	for p, want := range map[string]bool{"tests/x.py": true, "a/test_b.py": true, "a/b_test.py": true, "conftest.py": true, "app/main.py": false, "latest/x.py": false} {
+		if isTestPath(p) != want {
+			t.Errorf("%s: want %v", p, want)
+		}
+	}
+}

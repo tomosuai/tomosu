@@ -56,7 +56,22 @@ Conditions are [CEL](https://cel.dev) expressions that return a boolean. They se
 | `runtime` | aggregates for the current window (runtime signals) |
 | `params` | the check's `detect.params` |
 
-Evaluation is sandboxed: only CEL's standard library, no I/O, a cost limit and a per-evaluation timeout. A condition that refers to a fact that isn't present simply doesn't match. The fact schema produced by the code indexer is defined in milestone 2.
+Evaluation is sandboxed: only CEL's standard library, no I/O, a cost limit and a time budget. A condition that refers to a fact that isn't present simply doesn't match. `params` are compiled in as constants, so regular expressions in params are compiled once. Keep patterns in `params` rather than inline in the condition.
+
+`detect.target` picks the kind of site the condition runs against. The Python indexer produces the sites below. Names are resolved through imports and simple assignments: after `import requests as rq` and `s = rq.Session()`, the call `s.post(...)` has callee `requests.Session.post`. Python is dynamic, so resolution is best effort, and `resolved` says whether the base name was found.
+
+**`code` (every site):** `path`, `language`, `imports` (modules imported, top-level and dotted), `is_test`, `has_main`, `parse_errors`.
+
+| Target | Facts |
+|---|---|
+| `call` | `callee`, `resolved`, `name`, `receiver` (expression text), `receiver_type`, `kwargs` (names), `kwarg` (name → value text), `nargs`, `has_kwargs_splat`, `has_args_splat`, `first_string`, `sql_verb`, `chain` (methods called on the result), `awaited`, `discarded`, `is_decorator`, `context_manager`, `in_async`, `loop_depth` (loop bodies only, not the iterable), `in_comprehension`, `in_try`, `in_except`, `in_function`, `in_route`, `function` |
+| `except` | `types`, `bare`, `broad` (bare, `Exception` or `BaseException`), `alias`, `uses_alias`, `only_pass` (only `pass`/`...`/`continue`), `statements`, `raises`, `returns`, `return_kinds` (`none`, `empty_list`, `number`, `string`, `other`, ...), `continues`, `breaks`, `calls`, `comments` (lowercased), `names`, `try_calls` (calls in the guarded block), `loop_depth`, `in_async`, `in_function`, `in_route`, `function` |
+| `loop` | `kind` (`for`/`while`), `async`, `infinite` (`while True`), `iter_call`, `calls`, `try_calls`, `handlers` (each with the `except` facts above), `try_exits` (a guarded block breaks or returns), `breaks`, `returns`, `strings` (lowercased literals), `names`, `fn_strings` and `fn_names` (the same for the enclosing function), `in_async`, `loop_depth`, `function` |
+| `function` | `name`, `qualname`, `async`, `is_method`, `decorators` (each `name`, `kwargs`, `kwarg`, `nargs`), `params`, `calls`, `route` (`method`, `path` for web framework handlers) |
+| `if_none` | `var`, `source` (facts of the call that produced it: `callee`, `name`, `receiver`, `receiver_type`, `awaited`), `body_calls`, `function_calls`, `in_async`, `loop_depth` |
+| `sql` | `text` (whitespace collapsed, up to 300 chars), `verb`, `loop_depth`, `in_call` |
+
+The indexer describes code neutrally. Deciding what is risky belongs in the check, not the indexer.
 
 ### Go analyzers
 
@@ -71,17 +86,23 @@ Analyses CEL can't express well (for example, "the lock is released on every exi
 - active, trusted and shadow checks have detection logic, and every condition compiles within limits
 - `pro_only` checks aren't tier `community`
 
+## Where checks live
+
+The catalogue (`rules/v1/*.yaml`) names every check. Detection logic for one check lives in its own folder, `rules/v1/checks/<id>/check.yaml`, which overlays the catalogue entry with the same id. Shallower files load first, so an implementation always wins over the catalogue.
+
 ## Tests
 
 Each implemented check needs at least one positive and one negative example:
 
 ```
-<dir>/check.yaml
-<dir>/tests/positive/*.json   # facts that must match
-<dir>/tests/negative/*.json   # facts that must not match
+rules/v1/checks/<id>/check.yaml
+rules/v1/checks/<id>/tests/positive/*.py   # code the check must flag
+rules/v1/checks/<id>/tests/negative/*.py   # similar code it must not flag
 ```
 
-A test file is a facts object such as `{"site": {...}, "code": {...}}`, with an optional `"check": "<id>"` when `check.yaml` holds several checks. Python source examples are added with the code indexer.
+In a positive example, mark **every** line that must be flagged with a trailing `# expect-finding` comment. The example passes only if the check flags exactly those lines: no misses, no extras. A negative example passes only if nothing is flagged. Put a first line `# check: <id>` when `check.yaml` holds several checks. Runtime signals use `.json` facts files (`{"site": {...}, "runtime": {...}}`) in the same folders.
+
+Write examples from scratch. When a real-world false positive is found, add it to the negative examples so it stays fixed.
 
 ```bash
 tomosu rules new 01.my-check --dir rules/checks   # scaffold

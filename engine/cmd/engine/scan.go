@@ -1,0 +1,346 @@
+package main
+
+// scan and index: pre-merge analysis (CLAUDE.md §5.1).
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/tomosuai/tomosu/engine/bundle"
+	"github.com/tomosuai/tomosu/engine/indexer"
+	"github.com/tomosuai/tomosu/engine/install"
+	"github.com/tomosuai/tomosu/engine/internal/brand"
+	"github.com/tomosuai/tomosu/engine/internal/snapshot"
+	"github.com/tomosuai/tomosu/engine/premerge"
+	"github.com/tomosuai/tomosu/engine/report"
+	"github.com/tomosuai/tomosu/engine/rules"
+)
+
+// Exit codes for scan.
+const (
+	exitFindings  = 1 // findings reported and --exit-code given
+	exitScanError = 2 // scan could not run
+)
+
+// parseAnywhere parses flags that may appear before or after positional
+// arguments (`scan . --format sarif`) and returns the positionals.
+func parseAnywhere(fs *flag.FlagSet, args []string) ([]string, error) {
+	var pos []string
+	for {
+		if err := fs.Parse(args); err != nil {
+			return nil, err
+		}
+		rest := fs.Args()
+		if len(rest) == 0 {
+			return pos, nil
+		}
+		if rest[0] == "--" {
+			return append(pos, rest[1:]...), nil
+		}
+		pos = append(pos, rest[0])
+		args = rest[1:]
+	}
+}
+
+type listFlag []string
+
+func (l *listFlag) String() string { return strings.Join(*l, ",") }
+func (l *listFlag) Set(v string) error {
+	for _, s := range strings.Split(v, ",") {
+		if s = strings.TrimSpace(s); s != "" {
+			*l = append(*l, s)
+		}
+	}
+	return nil
+}
+
+// ruleSource is where a scan's checks came from.
+type ruleSource struct {
+	checks  []*rules.Check
+	version string
+	from    string
+}
+
+// loadRules picks rules in this order: --rules, $<PREFIX>RULES_DIR, the bundle
+// installed in the data directory, the snapshot embedded in the binary, and
+// finally ./rules when run from a checkout.
+func loadRules(rulesFlag string, ef engineFlags, errw io.Writer) (*ruleSource, error) {
+	licenseID := firstNonEmpty(*ef.licenseID, os.Getenv(brand.Env("LICENSE_ID")))
+	if p := firstNonEmpty(rulesFlag, os.Getenv(brand.Env("RULES_DIR"))); p != "" {
+		return rulesFromPath(p, ef, licenseID)
+	}
+	if kr, err := ef.keyring(); err == nil {
+		if inst, err := install.New(install.Config{DataDir: ef.dir(), Keyring: kr, LicenseID: licenseID}); err == nil {
+			b, err := inst.LoadActive()
+			switch {
+			case err != nil:
+				fmt.Fprintf(errw, "warning: installed rules in %s did not verify (%v); using the next source\n", ef.dir(), err)
+			case b != nil:
+				return fromBundle(b, "installed bundle"), nil
+			}
+		}
+	}
+	b, err := snapshot.Load(licenseID, time.Now())
+	if err == nil {
+		return fromBundle(b, "embedded snapshot"), nil
+	}
+	if !errors.Is(err, snapshot.ErrNone) {
+		fmt.Fprintf(errw, "warning: embedded rules snapshot: %v\n", err)
+	}
+	if st, err := os.Stat("rules"); err == nil && st.IsDir() {
+		return rulesFromPath("rules", ef, licenseID)
+	}
+	return nil, fmt.Errorf("no rules found: pass --rules <dir|bundle>, install a bundle (rules import) or use a build with an embedded snapshot")
+}
+
+func rulesFromPath(p string, ef engineFlags, licenseID string) (*ruleSource, error) {
+	st, err := os.Stat(p)
+	if err != nil {
+		return nil, err
+	}
+	if !st.IsDir() && strings.HasSuffix(p, ".json") {
+		kr, err := ef.keyring()
+		if err != nil {
+			return nil, fmt.Errorf("trusted keys for %s: %w", p, err)
+		}
+		data, err := os.ReadFile(p)
+		if err != nil {
+			return nil, err
+		}
+		sig, err := bundle.ReadSignature(p + ".sig")
+		if err != nil {
+			return nil, fmt.Errorf("signature for %s: %w", p, err)
+		}
+		b, err := bundle.VerifyAndDecode(kr, data, sig, licenseID, time.Now())
+		if err != nil {
+			return nil, err
+		}
+		return fromBundle(b, p), nil
+	}
+	set, err := rules.LoadPaths(p)
+	if err != nil {
+		return nil, err
+	}
+	ev, err := rules.NewEvaluator(rules.DefaultLimits)
+	if err != nil {
+		return nil, err
+	}
+	var errs []string
+	for _, pr := range rules.Validate(set, ev) {
+		if pr.Error {
+			errs = append(errs, pr.String())
+		}
+	}
+	if len(errs) > 0 {
+		return nil, fmt.Errorf("rules in %s are invalid:\n  %s", p, strings.Join(errs, "\n  "))
+	}
+	return &ruleSource{checks: set.Sorted(), version: "local:" + filepath.Base(filepath.Clean(p)), from: p}, nil
+}
+
+func fromBundle(b *bundle.Bundle, from string) *ruleSource {
+	disabled := map[string]bool{}
+	for _, id := range b.Manifest.Disabled {
+		disabled[id] = true
+	}
+	src := &ruleSource{version: string(b.Manifest.Channel) + "/" + b.Manifest.Version, from: from}
+	for i := range b.Checks {
+		if !disabled[b.Checks[i].ID] {
+			src.checks = append(src.checks, &b.Checks[i])
+		}
+	}
+	return src
+}
+
+func runScan(args []string, out, errw io.Writer) error {
+	fs := flag.NewFlagSet("scan", flag.ContinueOnError)
+	ef := addEngineFlags(fs)
+	format := fs.String("format", "text", "text, json or sarif")
+	outFile := fs.String("out", "", "write the report to this file instead of stdout")
+	diff := fs.String("diff", "", "only report findings on lines changed since the merge base with this git ref (e.g. origin/main)")
+	rulesFlag := fs.String("rules", "", "rules directory or signed bundle file (env "+brand.Env("RULES_DIR")+")")
+	indexFile := fs.String("index", "", "evaluate a prebuilt code index (from `index`) instead of reading source")
+	includeTests := fs.Bool("include-tests", false, "also report findings in test files")
+	exitCode := fs.Bool("exit-code", false, fmt.Sprintf("exit %d when there are findings", exitFindings))
+	workers := fs.Int("workers", 0, "parallel indexing workers (default: CPU count)")
+	var excludes listFlag
+	fs.Var(&excludes, "exclude", "directory names to skip (repeatable or comma-separated)")
+	pos, err := parseAnywhere(fs, args)
+	if err != nil {
+		return err
+	}
+	if len(pos) > 1 {
+		return usageError{"usage: scan [flags] [path]"}
+	}
+	switch *format {
+	case "text", "json", "sarif":
+	default:
+		return usageError{"--format must be text, json or sarif"}
+	}
+	root := "."
+	if len(pos) == 1 {
+		root = pos[0]
+	}
+	fail := func(err error) error { return codeError{code: exitScanError, msg: "scan failed: " + err.Error()} }
+
+	src, err := loadRules(*rulesFlag, ef, errw)
+	if err != nil {
+		return fail(err)
+	}
+	ev, err := rules.NewEvaluator(rules.DefaultLimits)
+	if err != nil {
+		return fail(err)
+	}
+	ctx := context.Background()
+	var idx *indexer.Index
+	var changes premerge.Changes
+	if *diff != "" {
+		if changes, err = premerge.GitChanges(root, *diff); err != nil {
+			return fail(err)
+		}
+	}
+	if *indexFile != "" {
+		if idx, err = readIndex(*indexFile); err != nil {
+			return fail(err)
+		}
+	} else {
+		st, err := os.Stat(root)
+		if err != nil {
+			return fail(err)
+		}
+		if !st.IsDir() {
+			return usageError{"scan takes a directory"}
+		}
+		repo, commit := premerge.GitInfo(root)
+		o := premerge.IndexOptions{Repo: repo, Commit: commit, Excludes: excludes, Workers: *workers, SkipTests: !*includeTests}
+		if changes != nil {
+			o.Files = changedSupported(root, changes)
+		}
+		if idx, err = premerge.IndexRepo(ctx, root, o); err != nil {
+			return fail(err)
+		}
+	}
+	po := premerge.Options{IncludeTests: *includeTests, Changed: changes, RulesVersion: src.version}
+	if *indexFile == "" {
+		po.SourceRoot = root
+	}
+	res, err := premerge.Evaluate(ctx, ev, src.checks, idx, po)
+	if err != nil {
+		return fail(err)
+	}
+	for id, n := range res.Stats.CheckErrors {
+		fmt.Fprintf(errw, "warning: check %s could not be evaluated %d times (budget or error); skipped\n", id, n)
+	}
+	byID := map[string]*rules.Check{}
+	for _, c := range src.checks {
+		byID[c.ID] = c
+	}
+	rep := &report.Report{Findings: res.Findings, Checks: byID, RulesVersion: src.version, Repo: idx.Repo, Commit: idx.Commit,
+		Summary: report.Summary{Files: res.Stats.Files, ChecksRun: res.Stats.ChecksRun, SkippedFiles: res.Stats.SkippedFiles,
+			TestFiles: res.Stats.TestFiles, Diff: *diff}}
+	rep.Fill()
+
+	w := out
+	if *outFile != "" {
+		f, err := os.Create(*outFile)
+		if err != nil {
+			return fail(err)
+		}
+		defer f.Close()
+		w = f
+	}
+	switch *format {
+	case "json":
+		err = report.JSON(w, rep)
+	case "sarif":
+		err = report.SARIF(w, rep)
+	default:
+		err = report.Text(w, rep)
+	}
+	if err != nil {
+		return fail(err)
+	}
+	if *outFile != "" && *format != "text" {
+		fmt.Fprintf(out, "%d findings written to %s (%s)\n", len(rep.Findings), *outFile, *format)
+	}
+	if *exitCode && len(rep.Findings) > 0 {
+		return codeError{code: exitFindings}
+	}
+	return nil
+}
+
+// changedSupported keeps changed files the indexer understands and that
+// still exist.
+func changedSupported(root string, ch premerge.Changes) []string {
+	files := []string{}
+	for _, f := range ch.Files() {
+		if _, ok := indexer.ForExtension(filepath.Ext(f)); !ok {
+			continue
+		}
+		if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(f))); err == nil {
+			files = append(files, f)
+		}
+	}
+	return files
+}
+
+func readIndex(p string) (*indexer.Index, error) {
+	data, err := os.ReadFile(p)
+	if err != nil {
+		return nil, err
+	}
+	var idx indexer.Index
+	if err := json.Unmarshal(data, &idx); err != nil {
+		return nil, fmt.Errorf("%s: %w", p, err)
+	}
+	if idx.SchemaVersion != indexer.SchemaVersion {
+		return nil, fmt.Errorf("%s: index schema %d, this engine reads %d; rebuild the index", p, idx.SchemaVersion, indexer.SchemaVersion)
+	}
+	return &idx, nil
+}
+
+func runIndex(args []string, out io.Writer) error {
+	fs := flag.NewFlagSet("index", flag.ContinueOnError)
+	outFile := fs.String("out", "code-index.json", "where to write the index")
+	repoFlag := fs.String("repo", "", "repository name to record (default: git origin URL)")
+	commitFlag := fs.String("commit", "", "commit to record (default: git HEAD)")
+	var excludes listFlag
+	fs.Var(&excludes, "exclude", "directory names to skip")
+	pos, err := parseAnywhere(fs, args)
+	if err != nil {
+		return err
+	}
+	if len(pos) > 1 {
+		return usageError{"usage: index [flags] [path]"}
+	}
+	root := "."
+	if len(pos) == 1 {
+		root = pos[0]
+	}
+	repo, commit := premerge.GitInfo(root)
+	idx, err := premerge.IndexRepo(context.Background(), root, premerge.IndexOptions{
+		Repo: firstNonEmpty(*repoFlag, repo), Commit: firstNonEmpty(*commitFlag, commit), Excludes: excludes})
+	if err != nil {
+		return err
+	}
+	b, err := json.Marshal(idx)
+	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(*outFile, append(b, '\n'), 0o644); err != nil {
+		return err
+	}
+	sites := 0
+	for _, f := range idx.Files {
+		sites += len(f.Sites)
+	}
+	fmt.Fprintf(out, "indexed %d files (%d sites) at %s into %s\n", len(idx.Files), sites, firstNonEmpty(idx.Commit, "working tree"), *outFile)
+	return nil
+}

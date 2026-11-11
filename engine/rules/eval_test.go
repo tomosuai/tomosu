@@ -79,3 +79,16 @@ func TestGoAnalyzer(t *testing.T) {
 		t.Fatal("unknown analyzer must fail")
 	}
 }
+
+func TestSameIDDifferentLogicIsNotCached(t *testing.T) {
+	ev, _ := NewEvaluator(DefaultLimits)
+	a := &Check{ID: "01.same", Version: 1, Detect: &Detect{Analyzer: "cel", Condition: `site.x == 1`}}
+	b := &Check{ID: "01.same", Version: 1, Detect: &Detect{Analyzer: "cel", Condition: `site.x == 2`}}
+	f := Facts{Site: map[string]any{"x": 2}}
+	if m, _ := ev.Eval(context.Background(), a, f); m.Matched {
+		t.Fatal("a should not match")
+	}
+	if m, _ := ev.Eval(context.Background(), b, f); !m.Matched {
+		t.Fatal("b must use its own logic, not a's cached program")
+	}
+}

@@ -158,16 +158,33 @@ func LoadKeyring(paths ...string) (Keyring, error) {
 		if err := readJSON(p, &k); err != nil {
 			return nil, err
 		}
-		pub, err := base64.StdEncoding.DecodeString(k.PublicKey)
-		if err != nil || len(pub) != ed25519.PublicKeySize {
-			return nil, fmt.Errorf("%s: not an ed25519 public key", p)
+		if err := kr.add(k); err != nil {
+			return nil, fmt.Errorf("%s: %w", p, err)
 		}
-		if KeyIDFor(pub) != k.KeyID {
-			return nil, fmt.Errorf("%s: key id does not match public key", p)
-		}
-		kr[k.KeyID] = ed25519.PublicKey(pub)
 	}
 	return kr, nil
+}
+
+// KeyringFromJSON builds a keyring from one public key file's contents.
+func KeyringFromJSON(data []byte) (Keyring, error) {
+	var k KeyFile
+	if err := json.Unmarshal(data, &k); err != nil {
+		return nil, err
+	}
+	kr := Keyring{}
+	return kr, kr.add(k)
+}
+
+func (kr Keyring) add(k KeyFile) error {
+	pub, err := base64.StdEncoding.DecodeString(k.PublicKey)
+	if err != nil || len(pub) != ed25519.PublicKeySize {
+		return fmt.Errorf("not an ed25519 public key")
+	}
+	if KeyIDFor(pub) != k.KeyID {
+		return fmt.Errorf("key id does not match public key")
+	}
+	kr[k.KeyID] = ed25519.PublicKey(pub)
+	return nil
 }
 
 // WriteJSON writes v as indented JSON with the given permissions.

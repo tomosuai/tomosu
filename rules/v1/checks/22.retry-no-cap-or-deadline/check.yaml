@@ -1,0 +1,26 @@
+# Detection logic for one check. Overlays the catalogue entry with the same id.
+# Examples in tests/ are written from scratch for this repository.
+checks:
+  - id: 22.retry-no-cap-or-deadline
+    category: "22"
+    kind: pre-merge
+    name: 'Retry has no attempt cap or overall deadline'
+    version: 1
+    status: active
+    weight: 0.8
+    scope: {languages: [python]}
+    detect:
+      analyzer: cel
+      target: loop
+      condition: |-
+        site.infinite && site.try_exits &&
+          site.handlers.exists(h, !h.raises && !h.returns && !h.breaks) &&
+          site.try_calls.exists(c, c.matches(params.remote_call)) &&
+          !site.names.exists(n, n.matches(params.bound_names))
+      params:
+        remote_call: '^(requests|httpx|aiohttp\.(ClientSession|request)|urllib|urllib3|grpc|boto3|botocore|redis|psycopg|psycopg2|asyncpg|pymongo|openai|anthropic|google\.genai|google\.generativeai)\.'
+        bound_names: '(?i)(attempt|retries|tries|deadline|max_|budget|until|remaining)'
+    risk: 'This loop retries a remote call forever: there is no attempt limit or deadline, so a dependency that stays down holds the caller indefinitely.'
+    remediation:
+      summary: 'Bound the loop with a maximum number of attempts or an overall deadline, and raise the last error when it is reached.'
+      behavior_note: 'Callers now receive an error after the limit instead of waiting forever.'
