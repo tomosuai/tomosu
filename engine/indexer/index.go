@@ -33,6 +33,7 @@ const (
 	SiteFunction = "function" // a function or method definition
 	SiteIfNone   = "if_none"  // a branch taken when a value is missing (if x is None / if not x)
 	SiteSQL      = "sql"      // a string literal that reads as SQL
+	SiteLog      = "log"      // a log statement with a literal message
 )
 
 // Site is one unit a check can match.
@@ -61,8 +62,14 @@ type Index struct {
 	SchemaVersion int    `json:"schema_version"`
 	Repo          string `json:"repo,omitempty"`
 	Commit        string `json:"commit,omitempty"`
-	Files         []File `json:"files"`
-	Skipped       []Skip `json:"skipped,omitempty"`
+	// Version is the release label this commit is deployed as, when it is
+	// not the commit itself (matched against service.version).
+	Version string `json:"version,omitempty"`
+	// Services names the runtime services (service.name) built from this
+	// repository, so production data is linked to the right code.
+	Services []string `json:"services,omitempty"`
+	Files    []File   `json:"files"`
+	Skipped  []Skip   `json:"skipped,omitempty"`
 }
 
 // Skip records a file the indexer did not index and why.

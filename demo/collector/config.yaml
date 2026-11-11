@@ -1,0 +1,57 @@
+# OpenTelemetry Collector for the demo.
+#
+# Every signal goes to two places: the "debug" exporter, standing in for the
+# backend you already use (Datadog, Grafana, ...), and the engine.
+#
+# The engine exporter uses the recommended SAFE SETTINGS (CLAUDE.md §11):
+# a small bounded queue, short retries and a short timeout, so a slow,
+# stopped or overloaded engine can never back up the pipeline.
+receivers:
+  otlp:
+    protocols:
+      grpc:
+        endpoint: 0.0.0.0:4317
+      http:
+        endpoint: 0.0.0.0:4318
+
+processors:
+  memory_limiter:
+    check_interval: 1s
+    limit_mib: 400
+  batch:
+    timeout: 2s
+
+exporters:
+  debug:
+    verbosity: basic
+
+  otlp/engine:
+    endpoint: engine:4317
+    tls:
+      insecure: true
+    compression: gzip
+    timeout: 2s
+    sending_queue:
+      enabled: true
+      num_consumers: 2
+      queue_size: 100
+    retry_on_failure:
+      enabled: true
+      initial_interval: 1s
+      max_interval: 2s
+      max_elapsed_time: 5s
+
+service:
+  pipelines:
+    traces:
+      receivers: [otlp]
+      processors: [memory_limiter, batch]
+      exporters: [debug, otlp/engine]
+    metrics:
+      receivers: [otlp]
+      processors: [memory_limiter, batch]
+      exporters: [debug, otlp/engine]
+    logs:
+      receivers: [otlp]
+      processors: [memory_limiter, batch]
+      exporters: [debug, otlp/engine]

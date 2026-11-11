@@ -12,6 +12,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"html/template"
 	"mime/multipart"
 	"net/http"
@@ -30,6 +31,9 @@ type Config struct {
 	Token string
 	// InboxDir is shown on the page when a watcher is running.
 	InboxDir string
+	// Runtime, when set (by `run`), adds live services, endpoints and their
+	// links to code.
+	Runtime Runtime
 }
 
 // MinTokenLen is the shortest accepted token.
@@ -44,15 +48,20 @@ func NewToken() string {
 
 // Handler returns the UI's HTTP handler.
 func Handler(cfg Config) (http.Handler, error) {
-	if cfg.Installer == nil {
-		return nil, errors.New("ui: installer is required")
+	if cfg.Installer == nil && cfg.Runtime == nil {
+		return nil, errors.New("ui: nothing to show (no rules installer and no runtime)")
 	}
 	if len(cfg.Token) < MinTokenLen {
 		return nil, errors.New("ui: token must be at least 16 characters")
 	}
 	s := &server{cfg: cfg}
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /{$}", s.page)
+	mux.HandleFunc("GET /{$}", s.home)
+	mux.HandleFunc("GET /rules", s.page)
+	mux.HandleFunc("GET /services/{id}", s.servicePage)
+	mux.HandleFunc("GET /api/runtime/status", s.runtimeStatus)
+	mux.HandleFunc("GET /api/runtime/services", s.runtimeServices)
+	mux.HandleFunc("GET /api/runtime/services/{id}", s.runtimeService)
 	mux.HandleFunc("GET /api/rules/status", s.status)
 	mux.HandleFunc("POST /api/rules/import", s.upload)
 	mux.HandleFunc("POST /api/rules/rollback", s.rollback)
@@ -90,6 +99,10 @@ func writeJSON(w http.ResponseWriter, code int, v any) {
 }
 
 func (s *server) status(w http.ResponseWriter, r *http.Request) {
+	if s.cfg.Installer == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "rule management is not configured"})
+		return
+	}
 	st, err := s.cfg.Installer.Status()
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
@@ -102,6 +115,10 @@ func (s *server) status(w http.ResponseWriter, r *http.Request) {
 const maxUpload = install.MaxBundleBytes + 2*install.MaxSignatureBytes + (1 << 20)
 
 func (s *server) upload(w http.ResponseWriter, r *http.Request) {
+	if s.cfg.Installer == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "rule management is not configured"})
+		return
+	}
 	r.Body = http.MaxBytesReader(w, r.Body, maxUpload)
 	if err := r.ParseMultipartForm(8 << 20); err != nil {
 		s.respond(w, r, http.StatusBadRequest, nil, "upload could not be read: "+err.Error())
@@ -136,6 +153,10 @@ func (s *server) upload(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *server) rollback(w http.ResponseWriter, r *http.Request) {
+	if s.cfg.Installer == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "rule management is not configured"})
+		return
+	}
 	r.Body = http.MaxBytesReader(w, r.Body, 1<<16)
 	if !s.authorized(r) {
 		s.respond(w, r, http.StatusUnauthorized, nil, "the UI token is missing or wrong")
@@ -185,6 +206,7 @@ func (s *server) respond(w http.ResponseWriter, r *http.Request, code int, res *
 func (s *server) page(w http.ResponseWriter, r *http.Request) { s.render(w, http.StatusOK, nil, "") }
 
 type view struct {
+	Nav     bool
 	Product string
 	Status  *install.Status
 	Result  *install.Result
@@ -193,14 +215,17 @@ type view struct {
 }
 
 func (s *server) render(w http.ResponseWriter, code int, res *install.Result, errMsg string) {
-	st, err := s.cfg.Installer.Status()
-	if err != nil {
+	st := &install.Status{}
+	if s.cfg.Installer == nil {
+		errMsg = "Rule management is not configured for this engine."
+	} else if got, err := s.cfg.Installer.Status(); err != nil {
 		errMsg = err.Error()
-		st = &install.Status{}
+	} else {
+		st = got
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(code)
-	_ = pageTmpl.Execute(w, view{Product: brand.DisplayName, Status: st, Result: res, Error: errMsg, Inbox: s.cfg.InboxDir})
+	_ = pageTmpl.ExecuteTemplate(w, "rules", view{Nav: s.cfg.Runtime != nil, Product: brand.DisplayName, Status: st, Result: res, Error: errMsg, Inbox: s.cfg.InboxDir})
 }
 
 var pageTmpl = template.Must(template.New("page").Funcs(template.FuncMap{
@@ -216,26 +241,23 @@ var pageTmpl = template.Must(template.New("page").Funcs(template.FuncMap{
 		}
 		return s
 	},
-}).Parse(pageHTML))
+	"pct":  func(f float64) string { return fmt.Sprintf("%.0f%%", f*100) },
+	"pct1": func(f float64) string { return fmt.Sprintf("%.1f%%", f*100) },
+	"msf": func(f float64) string {
+		if f >= 1000 {
+			return fmt.Sprintf("%.1f s", f/1000)
+		}
+		return fmt.Sprintf("%.0f ms", f)
+	},
+	"base": func(p string) string { return p[strings.LastIndex(p, "/")+1:] },
+	"sev":  severity,
+}).Parse(pageHTML + styleHTML + servicesHTML + serviceHTML))
 
-const pageHTML = `<!doctype html>
+const pageHTML = `{{define "rules"}}<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>{{.Product}} rules</title>
-<style>
-:root{--bg:#fafaf8;--fg:#1d1d1b;--muted:#6b6b66;--line:#e2e1dc;--card:#fff;--ok:#1f7a4d;--bad:#b3261e;--accent:#2f5bd3;--on-accent:#fff}
-@media (prefers-color-scheme:dark){:root{--bg:#161615;--fg:#ecebe7;--muted:#a3a29c;--line:#33322f;--card:#1f1f1d;--ok:#5cc28f;--bad:#f2867d;--accent:#8aa8ff;--on-accent:#10162b}}
-*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.5 system-ui,sans-serif}
-main{max-width:860px;margin:0 auto;padding:24px 16px 48px}h1{font-size:20px;margin:0 0 4px}h2{font-size:15px;margin:28px 0 8px}
-.muted{color:var(--muted)}.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:16px}
-dl{display:grid;grid-template-columns:max-content 1fr;gap:4px 16px;margin:0}dt{color:var(--muted)}dd{margin:0;overflow-wrap:anywhere}
-table{width:100%;border-collapse:collapse;font-size:13px}th,td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--line);vertical-align:top}
-.table{overflow-x:auto}.installed,.already-current{color:var(--ok)}.rejected{color:var(--bad)}.pending{color:var(--muted)}
-.banner{padding:12px 16px;border-radius:10px;margin:16px 0;border:1px solid}.banner.good{border-color:var(--ok)}.banner.bad{border-color:var(--bad)}
-form{display:grid;gap:10px}label{display:grid;gap:4px;font-size:13px;color:var(--muted)}input{font:inherit;color:var(--fg)}
-input[type=password]{padding:8px;border:1px solid var(--line);border-radius:6px;background:var(--bg)}
-button{font:inherit;padding:8px 14px;border-radius:6px;border:1px solid var(--accent);background:var(--accent);color:var(--on-accent);cursor:pointer;justify-self:start}
-button.secondary{background:transparent;color:var(--accent)}code{font-size:13px}
-</style></head><body><main>
+{{template "style"}}</head><body><main>
+{{if .Nav}}{{template "nav" "rules"}}{{end}}
 <h1>{{.Product}} rules</h1>
 <div class="muted">Local engine UI. Read-only except for the token-protected actions below.</div>
 {{with .Result}}<div class="banner {{if eq .Outcome "rejected"}}bad{{else}}good{{end}}"><strong class="{{.Outcome}}">{{.Outcome}}</strong>
@@ -274,4 +296,25 @@ button.secondary{background:transparent;color:var(--accent)}code{font-size:13px}
 {{range .Status.Attempts}}<tr><td>{{when .At}}</td><td>{{.Source}}</td><td class="{{.Outcome}}">{{.Outcome}}</td>
 <td>{{if .Version}}{{.Channel}} {{.Version}}{{else}}{{.Name}}{{end}}</td><td>{{.Reason}}</td></tr>{{end}}</table>
 {{else}}<span class="muted">None yet.</span>{{end}}</div>
-</main></body></html>`
+</main></body></html>{{end}}`
+
+const styleHTML = `{{define "style"}}<style>
+:root{--bg:#fafaf8;--fg:#1d1d1b;--muted:#6b6b66;--line:#e2e1dc;--card:#fff;--ok:#1f7a4d;--bad:#b3261e;--accent:#2f5bd3;--on-accent:#fff}
+@media (prefers-color-scheme:dark){:root{--bg:#161615;--fg:#ecebe7;--muted:#a3a29c;--line:#33322f;--card:#1f1f1d;--ok:#5cc28f;--bad:#f2867d;--accent:#8aa8ff;--on-accent:#10162b}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.5 system-ui,sans-serif}
+main{max-width:860px;margin:0 auto;padding:24px 16px 48px}h1{font-size:20px;margin:0 0 4px}h2{font-size:15px;margin:28px 0 8px}
+.muted{color:var(--muted)}.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:16px}
+dl{display:grid;grid-template-columns:max-content 1fr;gap:4px 16px;margin:0}dt{color:var(--muted)}dd{margin:0;overflow-wrap:anywhere}
+table{width:100%;border-collapse:collapse;font-size:13px}th,td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--line);vertical-align:top}
+.table{overflow-x:auto}.installed,.already-current{color:var(--ok)}.rejected{color:var(--bad)}.pending{color:var(--muted)}
+.banner{padding:12px 16px;border-radius:10px;margin:16px 0;border:1px solid}.banner.good{border-color:var(--ok)}.banner.bad{border-color:var(--bad)}
+form{display:grid;gap:10px}label{display:grid;gap:4px;font-size:13px;color:var(--muted)}input{font:inherit;color:var(--fg)}
+input[type=password]{padding:8px;border:1px solid var(--line);border-radius:6px;background:var(--bg)}
+button{font:inherit;padding:8px 14px;border-radius:6px;border:1px solid var(--accent);background:var(--accent);color:var(--on-accent);cursor:pointer;justify-self:start}
+button.secondary{background:transparent;color:var(--accent)}code{font-size:13px}
+nav{display:flex;gap:16px;margin:0 0 20px;font-size:14px;flex-wrap:wrap}nav a{color:var(--accent);text-decoration:none}nav a.on{color:var(--fg);font-weight:600}
+.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}.code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px}
+.chips{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0}.chip{border:1px solid var(--line);border-radius:999px;padding:2px 10px;font-size:13px;background:var(--card)}
+.warn{color:var(--bad)}.conf{font-size:12px;color:var(--muted)}a{color:var(--accent)}
+</style>{{end}}
+{{define "nav"}}<nav><a href="/" {{if eq . "services"}}class="on"{{end}}>Services</a><a href="/rules" {{if eq . "rules"}}class="on"{{end}}>Rules</a></nav>{{end}}`

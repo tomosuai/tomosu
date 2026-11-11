@@ -1,0 +1,227 @@
+// Package codestore holds the code indexes the running engine links
+// production data to (CLAUDE.md §5.2 item 2). Indexes are built in CI or
+// locally (`index`) and delivered to a folder, so the engine never needs
+// repository credentials. Storage sits behind this package so object stores
+// (S3, GCS) can be added later; v1 reads a local folder.
+package codestore
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/tomosuai/tomosu/engine/indexer"
+	"github.com/tomosuai/tomosu/engine/link"
+)
+
+// Entry is one loaded index.
+type Entry struct {
+	Path     string
+	Repo     string
+	Commit   string
+	Version  string
+	Services []string
+	Files    int
+	Loaded   time.Time
+	ModTime  time.Time
+	View     *link.View
+}
+
+// Resolution says which index applies to a running service version.
+type Resolution struct {
+	Entry *Entry
+	// Match is "commit", "version" or "latest".
+	Match string
+	// Factor scales link confidence: 1 for an exact match, lower when the
+	// running version could not be matched to an indexed commit.
+	Factor float64
+	Reason string
+}
+
+// Store loads indexes from a folder.
+type Store struct {
+	dir     string
+	maps    map[string]string // service -> repo
+	mu      sync.RWMutex
+	entries map[string]*Entry // by path
+	errs    map[string]string
+}
+
+// Open returns a Store for dir. maps assigns services to repositories
+// explicitly (service name -> repo name or URL).
+func Open(dir string, maps map[string]string) *Store {
+	return &Store{dir: dir, maps: maps, entries: map[string]*Entry{}, errs: map[string]string{}}
+}
+
+// Reload loads new or changed index files and forgets deleted ones.
+func (s *Store) Reload() error {
+	if err := os.MkdirAll(s.dir, 0o755); err != nil {
+		return err
+	}
+	seen := map[string]bool{}
+	err := filepath.WalkDir(s.dir, func(p string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() || !strings.HasSuffix(p, ".json") || strings.HasPrefix(d.Name(), ".") {
+			return err
+		}
+		seen[p] = true
+		fi, err := d.Info()
+		if err != nil {
+			return nil
+		}
+		s.mu.RLock()
+		cur := s.entries[p]
+		s.mu.RUnlock()
+		if cur != nil && cur.ModTime.Equal(fi.ModTime()) {
+			return nil
+		}
+		e, lerr := load(p, fi.ModTime())
+		s.mu.Lock()
+		if lerr != nil {
+			s.errs[p] = lerr.Error()
+		} else {
+			delete(s.errs, p)
+			s.entries[p] = e
+		}
+		s.mu.Unlock()
+		return nil
+	})
+	s.mu.Lock()
+	for p := range s.entries {
+		if !seen[p] {
+			delete(s.entries, p)
+		}
+	}
+	s.mu.Unlock()
+	return err
+}
+
+func load(p string, mod time.Time) (*Entry, error) {
+	data, err := os.ReadFile(p)
+	if err != nil {
+		return nil, err
+	}
+	var idx indexer.Index
+	if err := json.Unmarshal(data, &idx); err != nil {
+		return nil, fmt.Errorf("not a code index: %w", err)
+	}
+	if idx.SchemaVersion != indexer.SchemaVersion {
+		return nil, fmt.Errorf("index schema %d, engine reads %d; rebuild it", idx.SchemaVersion, indexer.SchemaVersion)
+	}
+	return &Entry{Path: p, Repo: idx.Repo, Commit: idx.Commit, Version: idx.Version, Services: idx.Services,
+		Files: len(idx.Files), Loaded: time.Now(), ModTime: mod, View: link.NewView(&idx)}, nil
+}
+
+// Watch reloads every interval until stop is closed.
+func (s *Store) Watch(stop <-chan struct{}, interval time.Duration) {
+	t := time.NewTicker(interval)
+	defer t.Stop()
+	for {
+		select {
+		case <-stop:
+			return
+		case <-t.C:
+			_ = s.Reload()
+		}
+	}
+}
+
+func norm(s string) string {
+	s = strings.ToLower(strings.TrimSuffix(s, ".git"))
+	s = s[strings.LastIndexAny(s, "/:")+1:]
+	return strings.NewReplacer("-", "", "_", "", ".", "").Replace(s)
+}
+
+// candidates returns the indexes of the repository a service is built from.
+func (s *Store) candidates(service string) []*Entry {
+	var out []*Entry
+	want := s.maps[service]
+	for _, e := range s.entries {
+		switch {
+		case want != "":
+			if e.Repo == want || norm(e.Repo) == norm(want) {
+				out = append(out, e)
+			}
+		default:
+			named := false
+			for _, sv := range e.Services {
+				if sv == service {
+					named = true
+				}
+			}
+			if named || (len(e.Services) == 0 && e.Repo != "" && norm(e.Repo) == norm(service)) {
+				out = append(out, e)
+			}
+		}
+	}
+	return out
+}
+
+var hexRe = regexp.MustCompile(`^[0-9a-fA-F]{7,40}$`)
+
+// Resolve picks the index for a service at a running version. It never
+// guesses across repositories: with no index for the service, Entry is nil.
+func (s *Store) Resolve(service, version string) Resolution {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	cs := s.candidates(service)
+	if len(cs) == 0 {
+		return Resolution{Reason: "no code index for service " + service + " (build one with `index --service " + service + "` and put it in the index folder)"}
+	}
+	if version != "" {
+		v := strings.ToLower(strings.TrimPrefix(version, "v"))
+		for _, e := range cs {
+			if hexRe.MatchString(version) && e.Commit != "" && strings.HasPrefix(strings.ToLower(e.Commit), strings.ToLower(version)) {
+				return Resolution{Entry: e, Match: "commit", Factor: 1, Reason: "service.version matches indexed commit"}
+			}
+			if e.Version != "" && strings.ToLower(strings.TrimPrefix(e.Version, "v")) == v {
+				return Resolution{Entry: e, Match: "version", Factor: 1, Reason: "service.version matches the index's version label"}
+			}
+		}
+	}
+	sort.Slice(cs, func(i, j int) bool { return cs[i].ModTime.After(cs[j].ModTime) })
+	reason := "service.version is missing, so the newest index is used"
+	if version != "" {
+		reason = fmt.Sprintf("service.version %q matches no indexed commit or label, so the newest index is used", version)
+	}
+	return Resolution{Entry: cs[0], Match: "latest", Factor: 0.7, Reason: reason}
+}
+
+// Summary describes the loaded indexes and load errors.
+type Summary struct {
+	Indexes []IndexInfo       `json:"indexes"`
+	Errors  map[string]string `json:"errors,omitempty"`
+	Dir     string            `json:"dir"`
+}
+
+// IndexInfo describes one index.
+type IndexInfo struct {
+	File     string    `json:"file"`
+	Repo     string    `json:"repo"`
+	Commit   string    `json:"commit"`
+	Version  string    `json:"version,omitempty"`
+	Services []string  `json:"services,omitempty"`
+	Files    int       `json:"files"`
+	Loaded   time.Time `json:"loaded"`
+}
+
+// Summary lists loaded indexes.
+func (s *Store) Summary() Summary {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	out := Summary{Dir: s.dir, Errors: map[string]string{}}
+	for _, e := range s.entries {
+		out.Indexes = append(out.Indexes, IndexInfo{File: filepath.Base(e.Path), Repo: e.Repo, Commit: e.Commit, Version: e.Version,
+			Services: e.Services, Files: e.Files, Loaded: e.Loaded})
+	}
+	sort.Slice(out.Indexes, func(i, j int) bool { return out.Indexes[i].File < out.Indexes[j].File })
+	for k, v := range s.errs {
+		out.Errors[filepath.Base(k)] = v
+	}
+	return out
+}

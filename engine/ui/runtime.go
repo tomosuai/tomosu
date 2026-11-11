@@ -1,0 +1,195 @@
+package ui
+
+import (
+	"database/sql"
+	"errors"
+	"net/http"
+	"strconv"
+
+	"github.com/tomosuai/tomosu/engine/graph"
+	"github.com/tomosuai/tomosu/engine/internal/brand"
+)
+
+// Runtime is what `run` exposes to the UI. Everything it returns is already
+// redacted (§9).
+type Runtime interface {
+	Services() ([]graph.ServiceSummary, error)
+	Service(id int64) (*graph.ServiceDetail, error)
+	// Status describes ingest, load mode, drops, storage and code indexes.
+	Status() RuntimeStatus
+}
+
+// RuntimeStatus is the engine's health as shown on every page.
+type RuntimeStatus struct {
+	Mode         string  `json:"mode"`
+	WarmingUp    bool    `json:"warming_up"`
+	Uptime       string  `json:"uptime"`
+	Received     uint64  `json:"items_received"`
+	Accepted     uint64  `json:"items_accepted"`
+	Dropped      uint64  `json:"items_dropped"`
+	QueueFill    float64 `json:"queue_fill"`
+	LastReceived string  `json:"last_received,omitempty"`
+	Indexes      int     `json:"code_indexes"`
+	IndexErrors  int     `json:"code_index_errors"`
+	Detail       any     `json:"detail"`
+}
+
+func severity(n int) string {
+	switch {
+	case n >= 21:
+		return "fatal"
+	case n >= 17:
+		return "error"
+	case n >= 13:
+		return "warn"
+	case n >= 9:
+		return "info"
+	case n >= 5:
+		return "debug"
+	}
+	return "trace"
+}
+
+func (s *server) home(w http.ResponseWriter, r *http.Request) {
+	if s.cfg.Runtime == nil {
+		s.page(w, r)
+		return
+	}
+	svcs, err := s.cfg.Runtime.Services()
+	data := map[string]any{"Product": brand.DisplayName, "Services": svcs, "Status": s.cfg.Runtime.Status(), "Error": errString(err)}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	_ = pageTmpl.ExecuteTemplate(w, "services", data)
+}
+
+func (s *server) servicePage(w http.ResponseWriter, r *http.Request) {
+	if s.cfg.Runtime == nil {
+		http.NotFound(w, r)
+		return
+	}
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	d, err := s.cfg.Runtime.Service(id)
+	if errors.Is(err, sql.ErrNoRows) {
+		http.NotFound(w, r)
+		return
+	}
+	data := map[string]any{"Product": brand.DisplayName, "D": d, "Status": s.cfg.Runtime.Status(), "Error": errString(err)}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	_ = pageTmpl.ExecuteTemplate(w, "service", data)
+}
+
+func errString(err error) string {
+	if err == nil {
+		return ""
+	}
+	return err.Error()
+}
+
+func (s *server) runtimeStatus(w http.ResponseWriter, r *http.Request) {
+	if s.cfg.Runtime == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "runtime is not running (start the engine with run)"})
+		return
+	}
+	writeJSON(w, http.StatusOK, s.cfg.Runtime.Status())
+}
+
+func (s *server) runtimeServices(w http.ResponseWriter, r *http.Request) {
+	if s.cfg.Runtime == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "runtime is not running"})
+		return
+	}
+	svcs, err := s.cfg.Runtime.Services()
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	if svcs == nil {
+		svcs = []graph.ServiceSummary{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"services": svcs})
+}
+
+func (s *server) runtimeService(w http.ResponseWriter, r *http.Request) {
+	if s.cfg.Runtime == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "runtime is not running"})
+		return
+	}
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "no such service"})
+		return
+	}
+	d, err := s.cfg.Runtime.Service(id)
+	if errors.Is(err, sql.ErrNoRows) {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "no such service"})
+		return
+	}
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, d)
+}
+
+const statusBar = `{{define "statusbar"}}<div class="chips">
+<span class="chip">load mode: <strong class="{{if ne .Mode "normal"}}warn{{end}}">{{.Mode}}</strong></span>
+{{if .WarmingUp}}<span class="chip">warming up</span>{{end}}
+<span class="chip">received {{.Received}} · accepted {{.Accepted}}{{if .Dropped}} · <span class="warn">dropped {{.Dropped}}</span>{{end}}</span>
+<span class="chip">last data {{if .LastReceived}}{{.LastReceived}}{{else}}never{{end}}</span>
+<span class="chip">{{.Indexes}} code index{{if ne .Indexes 1}}es{{end}}{{if .IndexErrors}} · <span class="warn">{{.IndexErrors}} unreadable</span>{{end}}</span>
+<span class="chip">up {{.Uptime}}</span></div>{{end}}`
+
+const linkCell = `{{define "link"}}{{if .}}{{if .File}}<span class="code">{{base .File}}:{{.Line}}</span> <strong>{{.Symbol}}</strong>{{else}}<span class="muted">service code only</span>{{end}}<div class="conf">{{.Method}} · confidence {{pct .Confidence}}{{if .Detail}} · {{.Detail}}{{end}}</div>{{else}}<span class="muted">not linked</span>{{end}}{{end}}`
+
+var servicesHTML = statusBar + linkCell + `{{define "services"}}<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="refresh" content="15"><title>{{.Product}} services</title>{{template "style"}}</head><body><main style="max-width:1100px">
+{{template "nav" "services"}}
+<h1>Services</h1>
+<div class="muted">Live from OpenTelemetry. Last 15 minutes. Refreshes every 15 seconds.</div>
+{{template "statusbar" .Status}}
+{{with .Error}}<div class="banner bad">{{.}}</div>{{end}}
+<div class="card table">{{if .Services}}<table>
+<tr><th>Service</th><th class="num">Instances</th><th>Versions</th><th class="num">Requests</th><th class="num">Errors</th><th class="num">p95</th><th>Endpoints linked to code</th><th>Code index</th></tr>
+{{range .Services}}<tr>
+<td><a href="/services/{{.ID}}">{{.ServiceKeyString}}</a>{{range .Warnings}}<div class="conf warn">{{.}}</div>{{end}}</td>
+<td class="num">{{.Instances}}</td><td class="code">{{range $i, $v := .Versions}}{{if $i}}, {{end}}{{if $v}}{{$v}}{{else}}(none){{end}}{{end}}</td>
+<td class="num">{{.Requests}}</td><td class="num">{{pct1 .ErrorRate}}</td><td class="num">{{msf .P95Ms}}</td>
+<td>{{.LinkedEndpoints}} of {{.Endpoints}}</td>
+<td>{{if .Code.Indexed}}<span class="code">{{base .Code.Repo}}@{{printf "%.7s" .Code.Commit}}</span><div class="conf">{{.Code.Match}}</div>{{else}}<span class="conf warn">{{.Code.Reason}}</span>{{end}}</td>
+</tr>{{end}}</table>
+{{else}}<span class="muted">No telemetry yet. Point an OpenTelemetry Collector or SDK at this engine's OTLP ports.</span>{{end}}</div>
+</main></body></html>{{end}}`
+
+var serviceHTML = `{{define "optable"}}{{if .}}<table><tr><th>Operation</th><th class="num">Calls</th><th class="num">Errors</th><th class="num">p50</th><th class="num">p95</th><th class="num">p99</th><th>Status codes</th><th>Code</th></tr>
+{{range .}}<tr><td class="code">{{.Name}}{{if .Peer}} → {{.Peer}}{{end}}{{if .System}}<div class="conf">{{.System}}</div>{{end}}</td>
+<td class="num">{{.Count}}</td><td class="num">{{pct1 .ErrorRate}}</td><td class="num">{{msf .P50Ms}}</td><td class="num">{{msf .P95Ms}}</td><td class="num">{{msf .P99Ms}}</td>
+<td class="code">{{range $k, $v := .Codes}}{{$k}}:{{$v}} {{end}}</td><td>{{template "link" .Link}}</td></tr>{{end}}</table>{{else}}<span class="muted">None in this window.</span>{{end}}{{end}}
+{{define "service"}}<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="refresh" content="15"><title>{{.Product}} service</title>{{template "style"}}</head><body><main style="max-width:1100px">
+{{template "nav" "services"}}
+{{with .Error}}<div class="banner bad">{{.}}</div>{{end}}
+{{with .D}}{{$s := .Summary}}
+<h1>{{$s.ServiceKeyString}}</h1>
+<div class="chips"><span class="chip">{{$s.Requests}} requests</span><span class="chip">{{pct1 $s.ErrorRate}} errors</span><span class="chip">p95 {{msf $s.P95Ms}}</span>
+<span class="chip">{{$s.Instances}} instance{{if ne $s.Instances 1}}s{{end}}</span>
+<span class="chip">{{if $s.Code.Indexed}}code <span class="code">{{$s.Code.Repo}}@{{printf "%.7s" $s.Code.Commit}}</span> ({{$s.Code.Match}}){{else}}<span class="warn">{{$s.Code.Reason}}</span>{{end}}</span></div>
+{{range $s.Warnings}}<div class="conf warn">{{.}}</div>{{end}}
+<h2>Endpoints</h2><div class="card table">{{template "optable" .Endpoints}}</div>
+<h2>Dependencies it calls</h2><div class="card table">{{template "optable" .Dependencies}}</div>
+<h2>Exceptions</h2><div class="card table">{{if .Exceptions}}<table><tr><th>Exception</th><th>Where</th><th class="num">Count</th><th>Code</th></tr>
+{{range .Exceptions}}<tr><td class="code">{{.Type}}<div class="conf">{{.Message}}</div></td><td class="code">{{.Operation}}</td><td class="num">{{.Count}}</td><td>{{template "link" .Link}}</td></tr>{{end}}</table>{{else}}<span class="muted">None in this window.</span>{{end}}</div>
+<h2>Log messages (redacted templates)</h2><div class="card table">{{if .Logs}}<table><tr><th>Level</th><th>Message</th><th class="num">Count</th><th class="num">With trace id</th><th>Code</th></tr>
+{{range .Logs}}<tr><td>{{sev .Severity}}</td><td class="code">{{.Template}}</td><td class="num">{{.Count}}</td><td class="num">{{.WithTrace}}</td><td>{{template "link" .Link}}</td></tr>{{end}}</table>{{else}}<span class="muted">None in this window.</span>{{end}}</div>
+<h2>Instances</h2><div class="card table"><table><tr><th>Instance</th><th>Version</th><th>Last seen</th></tr>
+{{range .Instances}}<tr><td class="code">{{if .Instance}}{{.Instance}}{{else}}(unnamed){{end}}</td><td class="code">{{if .Version}}{{.Version}}{{else}}(none){{end}}</td><td>{{when .LastSeen}}</td></tr>{{end}}</table></div>
+{{if .Metrics}}<h2>Metrics</h2><div class="card table"><table><tr><th>Metric</th><th class="num">Last</th><th class="num">Max</th></tr>
+{{range .Metrics}}<tr><td class="code">{{.Name}}{{if .Unit}} ({{.Unit}}){{end}}</td><td class="num">{{printf "%.4g" .Last}}</td><td class="num">{{printf "%.4g" .Max}}</td></tr>{{end}}</table></div>{{end}}
+<h2>Internal operations</h2><div class="card table">{{template "optable" .Internal}}</div>
+{{end}}
+<p class="muted">{{template "statusbar" .Status}}</p>
+</main></body></html>{{end}}`

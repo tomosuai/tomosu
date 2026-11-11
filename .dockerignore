@@ -1,0 +1,8 @@
+bin
+dist
+.dev-keys
+engine/go.sum
+engine/internal/snapshot/data/bundle.json
+engine/internal/snapshot/data/bundle.json.sig
+engine/internal/snapshot/data/trust.pub.json
+**/__pycache__

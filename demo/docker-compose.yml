@@ -1,0 +1,76 @@
+# Live demo: an instrumented shop and its partner services, a load generator,
+# an OpenTelemetry Collector and the engine. See docs/try-it/.
+#
+#   docker compose -f demo/docker-compose.yml up -d --build
+#   open http://localhost:7600
+#   docker compose -f demo/docker-compose.yml down -v
+name: tomosu-demo
+
+x-otel: &otel
+  OTEL_EXPORTER_OTLP_ENDPOINT: http://collector:4318
+  OTEL_EXPORTER_OTLP_PROTOCOL: http/protobuf
+  OTEL_TRACES_EXPORTER: otlp
+  OTEL_METRICS_EXPORTER: otlp
+  OTEL_LOGS_EXPORTER: otlp
+  OTEL_METRIC_EXPORT_INTERVAL: "10000"
+  OTEL_PYTHON_LOGGING_AUTO_INSTRUMENTATION_ENABLED: "true"
+  OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT: "false"
+
+services:
+  engine:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    # Index the demo's code (in real use CI does this per commit), then run.
+    entrypoint: ["sh", "-c"]
+    command:
+      - >-
+        tomosu index /src/shop --repo demo/shop --commit demo-1 --service shop --version demo-1 --out /data/indexes/shop.json &&
+        tomosu index /src/partners --repo demo/partners --commit demo-1 --service partners --version demo-1 --out /data/indexes/partners.json &&
+        exec tomosu run --listen 0.0.0.0 --ui 0.0.0.0:7600 --data-dir /data
+    volumes:
+      - ./shop:/src/shop:ro
+      - ./partners:/src/partners:ro
+      - engine-data:/data
+    ports:
+      - "127.0.0.1:7600:7600"
+
+  collector:
+    image: otel/opentelemetry-collector-contrib:0.115.1
+    command: ["--config=/etc/otelcol/config.yaml"]
+    volumes:
+      - ./collector/config.yaml:/etc/otelcol/config.yaml:ro
+    depends_on: [engine]
+
+  partners:
+    build: .
+    working_dir: /app/partners
+    command: ["opentelemetry-instrument", "uvicorn", "app:app", "--host", "0.0.0.0", "--port", "8001"]
+    environment:
+      <<: *otel
+      OTEL_SERVICE_NAME: partners
+      OTEL_RESOURCE_ATTRIBUTES: service.version=demo-1,deployment.environment.name=demo
+    depends_on: [collector]
+
+  shop:
+    build: .
+    working_dir: /app/shop
+    command: ["opentelemetry-instrument", "uvicorn", "app:app", "--host", "0.0.0.0", "--port", "8000"]
+    environment:
+      <<: *otel
+      OTEL_SERVICE_NAME: shop
+      OTEL_RESOURCE_ATTRIBUTES: service.version=demo-1,deployment.environment.name=demo
+      PARTNERS_URL: http://partners:8001
+    ports:
+      - "127.0.0.1:8000:8000"
+    depends_on: [collector, partners]
+
+  loadgen:
+    build: .
+    command: ["python", "-u", "/app/loadgen/loadgen.py"]
+    environment:
+      SHOP_URL: http://shop:8000
+    depends_on: [shop]
+
+volumes:
+  engine-data:

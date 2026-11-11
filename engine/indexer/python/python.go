@@ -486,6 +486,8 @@ type argFacts struct {
 	kwSplat, argSplat   bool
 	firstString         string
 	firstStringIsString bool
+	anyString           string // first string literal among the positionals
+	anyStringFound      bool
 }
 
 func (w *walker) args(al *node) argFacts {
@@ -509,10 +511,12 @@ func (w *walker) args(al *node) argFacts {
 		case "comment":
 		default:
 			a.nargs++
-			if first {
-				if s, ok := w.stringValue(c); ok {
-					a.firstString, a.firstStringIsString = s, true
-				}
+			s, ok := w.stringValue(c)
+			if first && ok {
+				a.firstString, a.firstStringIsString = s, true
+			}
+			if ok && !a.anyStringFound {
+				a.anyString, a.anyStringFound = s, true
 			}
 			first = false
 		}
@@ -595,6 +599,34 @@ func (w *walker) call(n *node) {
 	f["in_route"] = fc.route
 	f["function"] = fc.name
 	w.add(indexer.SiteCall, n, f)
+	if lvl := logLevel(f); lvl != "" && a.anyStringFound {
+		w.add(indexer.SiteLog, n, map[string]any{
+			"level": lvl, "template": a.anyString, "logger": f["receiver"], "function": fc.name,
+			"in_except": w.excDepth > 0,
+		})
+	}
+}
+
+var logLevels = map[string]string{"debug": "debug", "info": "info", "warning": "warning", "warn": "warning",
+	"error": "error", "exception": "error", "critical": "critical", "fatal": "critical", "log": "log"}
+
+var loggerName = regexp.MustCompile(`(?i)(^|[._])(log|logger|logging|_log|_logger|structlog)$`)
+
+// logLevel reports the level of a logging call, or "" if it is not one.
+func logLevel(f map[string]any) string {
+	name, _ := f["name"].(string)
+	lvl, ok := logLevels[name]
+	if !ok {
+		return ""
+	}
+	callee, _ := f["callee"].(string)
+	rtype, _ := f["receiver_type"].(string)
+	recv, _ := f["receiver"].(string)
+	if strings.HasPrefix(callee, "logging.") || strings.HasPrefix(rtype, "logging.") || strings.HasPrefix(rtype, "structlog.") ||
+		strings.HasPrefix(callee, "structlog.") || loggerName.MatchString(recv) {
+		return lvl
+	}
+	return ""
 }
 
 // chain lists the methods called on a call's result, in order:
