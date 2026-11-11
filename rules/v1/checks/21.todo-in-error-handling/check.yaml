@@ -1,0 +1,23 @@
+# Detection logic for one check. Overlays the catalogue entry with the same id.
+# Examples in tests/ are written from scratch for this repository.
+checks:
+  - id: 21.todo-in-error-handling
+    category: "21"
+    kind: pre-merge
+    name: 'To-do placeholder left in error handling'
+    version: 1
+    status: active
+    weight: 0.5
+    scope: {languages: [python]}
+    detect:
+      analyzer: cel
+      target: except
+      condition: |-
+        !site.raises && site.comments.exists(c, c.matches(params.todo)) &&
+          !site.calls.exists(c, c.matches(params.signal))
+      params:
+        signal: '(?i)((^|\.)(log|logger|logging|_log|_logger|structlog|sentry_sdk|statsd|metrics?)\.|\.(debug|info|warning|warn|error|exception|critical|fatal|inc|increment|observe|capture_exception|capture_message)$|^print$)'
+        todo: '\b(todo|fixme|xxx|hack)\b'
+    risk: 'An error handler is marked as unfinished and does not re-raise, so the failure it was meant to handle is currently ignored.'
+    remediation:
+      summary: 'Finish the handler: log the error with context and re-raise, return an explicit error, or narrow the exception type.'

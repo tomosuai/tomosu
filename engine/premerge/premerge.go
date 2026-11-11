@@ -1,0 +1,487 @@
+// Package premerge runs pre-merge checks against indexed code and produces
+// findings labeled "Pre-merge review" (CLAUDE.md §5.2 item 4, §6.3).
+package premerge
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"os"
+	"path"
+	"path/filepath"
+	"runtime"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/tomosuai/tomosu/engine/finding"
+	"github.com/tomosuai/tomosu/engine/indexer"
+	_ "github.com/tomosuai/tomosu/engine/indexer/python" // registers the Python indexer
+	"github.com/tomosuai/tomosu/engine/rules"
+)
+
+// DefaultExcludes are directory names never scanned.
+var DefaultExcludes = []string{".git", ".hg", ".svn", "node_modules", "__pycache__", ".venv", "venv", "env",
+	".tox", ".nox", ".mypy_cache", ".pytest_cache", "site-packages", "dist", "build", ".eggs"}
+
+// IndexOptions configure IndexRepo.
+type IndexOptions struct {
+	Repo, Commit string
+	// Files restricts indexing to these slash-separated paths (relative to root).
+	Files    []string
+	Excludes []string
+	Workers  int
+	// SkipTests leaves test files out of the index entirely (they are not
+	// reported by default, so there is no point parsing them).
+	SkipTests bool
+}
+
+// IndexRepo indexes every supported file under root.
+func IndexRepo(ctx context.Context, root string, o IndexOptions) (*indexer.Index, error) {
+	files := o.Files
+	if files == nil {
+		var err error
+		if files, err = listFiles(root, append(DefaultExcludes, o.Excludes...)); err != nil {
+			return nil, err
+		}
+	}
+	type job struct{ rel, lang string }
+	var jobs []job
+	idx := &indexer.Index{SchemaVersion: indexer.SchemaVersion, Repo: o.Repo, Commit: o.Commit}
+	for _, rel := range files {
+		lang, ok := langFor(path.Ext(rel))
+		if !ok || (o.SkipTests && indexer.IsTestPath(rel)) {
+			continue
+		}
+		jobs = append(jobs, job{rel, lang})
+	}
+	workers := o.Workers
+	if workers <= 0 {
+		workers = runtime.GOMAXPROCS(0)
+	}
+	if workers > len(jobs) {
+		workers = len(jobs)
+	}
+	results := make([]*indexer.File, len(jobs))
+	skips := make([]*indexer.Skip, len(jobs))
+	var wg sync.WaitGroup
+	next := make(chan int)
+	var firstErr error
+	var errOnce sync.Once
+	for w := 0; w < workers; w++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			ixs := map[string]indexer.Language{}
+			defer func() {
+				for _, ix := range ixs {
+					ix.Close()
+				}
+			}()
+			for i := range next {
+				j := jobs[i]
+				ix, ok := ixs[j.lang]
+				if !ok {
+					var err error
+					if ix, err = indexer.New(j.lang); err != nil {
+						errOnce.Do(func() { firstErr = err })
+						continue
+					}
+					ixs[j.lang] = ix
+				}
+				src, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(j.rel)))
+				if err != nil {
+					skips[i] = &indexer.Skip{Path: j.rel, Reason: err.Error()}
+					continue
+				}
+				f, err := ix.Index(j.rel, src)
+				if err != nil {
+					skips[i] = &indexer.Skip{Path: j.rel, Reason: err.Error()}
+					continue
+				}
+				results[i] = &f
+			}
+		}()
+	}
+	for i := range jobs {
+		if ctx.Err() != nil {
+			break
+		}
+		next <- i
+	}
+	close(next)
+	wg.Wait()
+	if firstErr != nil {
+		return nil, firstErr
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	for i := range jobs {
+		if results[i] != nil {
+			idx.Files = append(idx.Files, *results[i])
+		}
+		if skips[i] != nil {
+			idx.Skipped = append(idx.Skipped, *skips[i])
+		}
+	}
+	return idx, nil
+}
+
+var (
+	extMu    sync.Mutex
+	extCache = map[string]struct {
+		lang string
+		ok   bool
+	}{}
+)
+
+// langFor caches indexer.ForExtension, which builds a parser to ask.
+func langFor(ext string) (string, bool) {
+	extMu.Lock()
+	defer extMu.Unlock()
+	if v, ok := extCache[ext]; ok {
+		return v.lang, v.ok
+	}
+	l, ok := indexer.ForExtension(ext)
+	extCache[ext] = struct {
+		lang string
+		ok   bool
+	}{l, ok}
+	return l, ok
+}
+
+func listFiles(root string, excludes []string) ([]string, error) {
+	ex := map[string]bool{}
+	for _, e := range excludes {
+		ex[e] = true
+	}
+	var out []string
+	err := filepath.WalkDir(root, func(p string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			if p != root && (ex[d.Name()] || strings.HasPrefix(d.Name(), ".")) {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if d.Type()&os.ModeSymlink != 0 {
+			return nil
+		}
+		rel, err := filepath.Rel(root, p)
+		if err != nil {
+			return err
+		}
+		out = append(out, filepath.ToSlash(rel))
+		return nil
+	})
+	sort.Strings(out)
+	return out, err
+}
+
+// Options configure Evaluate.
+type Options struct {
+	// IncludeTests also reports findings in test files.
+	IncludeTests bool
+	// Changed, if set, keeps only findings on changed lines (diff mode).
+	Changed Changes
+	// RulesVersion is recorded on every finding.
+	RulesVersion string
+	// SourceRoot, if set, is used to read the flagged lines for Fix.Before.
+	SourceRoot string
+	Now        func() time.Time
+}
+
+// Result of an evaluation.
+type Result struct {
+	Findings []finding.Finding `json:"findings"`
+	Stats    Stats             `json:"stats"`
+}
+
+// Stats summarize a run.
+type Stats struct {
+	Files         int            `json:"files"`
+	Sites         int            `json:"sites"`
+	ChecksRun     int            `json:"checks_run"`
+	ShadowMatches map[string]int `json:"shadow_matches,omitempty"`
+	CheckErrors   map[string]int `json:"check_errors,omitempty"`
+	SkippedFiles  int            `json:"skipped_files"`
+	TestFiles     int            `json:"test_files_skipped,omitempty"`
+}
+
+// Applicable returns the pre-merge checks that are implemented and either
+// reported (active, trusted) or shadowed. Candidates without detection logic
+// are never run.
+func Applicable(checks []*rules.Check) (report, shadow []*rules.Check) {
+	for _, c := range checks {
+		if c.Kind != rules.KindPreMerge || !c.Implemented() {
+			continue
+		}
+		switch c.Status {
+		case rules.StatusActive, rules.StatusTrusted:
+			report = append(report, c)
+		case rules.StatusShadow:
+			shadow = append(shadow, c)
+		}
+	}
+	return report, shadow
+}
+
+// Evaluate runs checks over an index.
+func Evaluate(ctx context.Context, ev *rules.Evaluator, checks []*rules.Check, idx *indexer.Index, o Options) (*Result, error) {
+	if o.Now == nil {
+		o.Now = time.Now
+	}
+	report, shadow := Applicable(checks)
+	res := &Result{Findings: []finding.Finding{}, Stats: Stats{ShadowMatches: map[string]int{}, CheckErrors: map[string]int{}, SkippedFiles: len(idx.Skipped)}}
+	res.Stats.ChecksRun = len(report)
+	now := o.Now().UTC()
+	for fi := range idx.Files {
+		f := &idx.Files[fi]
+		if is, _ := f.Facts["is_test"].(bool); is && !o.IncludeTests {
+			res.Stats.TestFiles++
+			continue
+		}
+		if o.Changed != nil && !o.Changed.HasFile(f.Path) {
+			continue
+		}
+		res.Stats.Files++
+		res.Stats.Sites += len(f.Sites)
+		var lines []string
+		occ := map[string]int{}
+		for _, group := range []struct {
+			checks []*rules.Check
+			shadow bool
+		}{{report, false}, {shadow, true}} {
+			for _, c := range group.checks {
+				if !applies(c, f) {
+					continue
+				}
+				// One time budget per check per file (§14 per-check budgets).
+				cctx, cancel := context.WithTimeout(ctx, rules.DefaultLimits.Timeout*time.Duration(1+len(f.Sites)/50))
+				for si := range f.Sites {
+					s := &f.Sites[si]
+					if c.Detect.Target != "" && c.Detect.Target != s.Kind {
+						continue
+					}
+					if err := ctx.Err(); err != nil {
+						cancel()
+						return nil, err
+					}
+					m, err := ev.Eval(cctx, c, rules.Facts{Site: s.Facts, Code: f.Facts})
+					if err != nil {
+						if !errors.Is(err, rules.ErrNotImplemented) {
+							res.Stats.CheckErrors[c.ID]++
+						}
+						continue
+					}
+					if !m.Matched {
+						continue
+					}
+					if group.shadow {
+						res.Stats.ShadowMatches[c.ID]++
+						continue
+					}
+					if o.Changed != nil && !o.Changed.Touches(f.Path, siteSpan(s)) {
+						continue
+					}
+					if lines == nil && o.SourceRoot != "" {
+						if b, err := os.ReadFile(filepath.Join(o.SourceRoot, filepath.FromSlash(f.Path))); err == nil {
+							lines = strings.Split(string(b), "\n")
+						}
+					}
+					key := fmt.Sprintf("%s|%s|%s|%s|%s", c.ID, f.Path, s.Symbol, s.Kind, siteKey(s))
+					occ[key]++
+					res.Findings = append(res.Findings, build(c, f, s, m, idx, o, now, key, occ[key], lines))
+				}
+				cancel()
+			}
+		}
+	}
+	if len(res.Stats.ShadowMatches) == 0 {
+		res.Stats.ShadowMatches = nil
+	}
+	if len(res.Stats.CheckErrors) == 0 {
+		res.Stats.CheckErrors = nil
+	}
+	Sort(res.Findings)
+	return res, nil
+}
+
+// applies is the scope pre-filter: language and, if the check names
+// frameworks, at least one of them imported by the file.
+func applies(c *rules.Check, f *indexer.File) bool {
+	if len(c.Scope.Languages) > 0 {
+		ok := false
+		for _, l := range c.Scope.Languages {
+			if l == f.Language {
+				ok = true
+			}
+		}
+		if !ok {
+			return false
+		}
+	}
+	if len(c.Scope.Frameworks) == 0 {
+		return true
+	}
+	imports, _ := f.Facts["imports"].([]any)
+	for _, fw := range c.Scope.Frameworks {
+		for _, im := range imports {
+			if s, _ := im.(string); s == fw || strings.HasPrefix(s, fw+".") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func siteSpan(s *indexer.Site) [2]int {
+	if s.Kind == indexer.SiteFunction || s.Kind == indexer.SiteLoop {
+		return [2]int{s.Line, s.Line}
+	}
+	return [2]int{s.Line, s.EndLine}
+}
+
+// siteKey identifies a site independent of its line number, so finding IDs
+// survive unrelated edits above it.
+func siteKey(s *indexer.Site) string {
+	for _, k := range []string{"callee", "qualname", "var", "verb"} {
+		if v, ok := s.Facts[k].(string); ok && v != "" {
+			return v
+		}
+	}
+	if t, ok := s.Facts["types"].([]any); ok {
+		return fmt.Sprint(t...)
+	}
+	if k, ok := s.Facts["kind"].(string); ok {
+		return k
+	}
+	return ""
+}
+
+func build(c *rules.Check, f *indexer.File, s *indexer.Site, m rules.Match, idx *indexer.Index, o Options, now time.Time, key string, n int, lines []string) finding.Finding {
+	h := sha256.Sum256([]byte(fmt.Sprintf("%s|%s|%d", idx.Repo, key, n)))
+	weight := c.Weight
+	if weight == 0 {
+		weight = 0.5
+	}
+	what := append([]string{Describe(s)}, m.Evidence...)
+	fd := finding.Finding{
+		ID: "f-" + hex.EncodeToString(h[:6]), CheckID: c.ID, CheckVersion: c.Version, Category: c.Category,
+		Origin: finding.OriginPreMerge, Risk: firstNonEmpty(c.Risk, c.Prevents),
+		Location: finding.Location{Repo: idx.Repo, Commit: idx.Commit, File: f.Path, StartLine: s.Line, EndLine: s.EndLine, Symbol: s.Symbol},
+		Weight:   weight,
+		Reasoning: finding.Reasoning{
+			WhatMatched:  what,
+			WhyItMatters: c.Prevents,
+			WhyThisFix:   c.Remediation.Summary,
+			Ranking:      fmt.Sprintf("%s · weight %.2f", finding.OriginPreMerge.Label(), weight),
+		},
+		RulesVersion: o.RulesVersion, CreatedAt: now,
+	}
+	if c.Remediation.Summary != "" || lines != nil {
+		fx := &finding.Fix{BehaviorNote: c.Remediation.BehaviorNote}
+		if lines != nil && s.Line-1 < len(lines) {
+			end := s.Line
+			if s.Kind != indexer.SiteFunction && s.Kind != indexer.SiteLoop && s.EndLine > s.Line {
+				end = min(s.EndLine, s.Line+4)
+			}
+			fx.Before = strings.Join(lines[s.Line-1:min(end, len(lines))], "\n")
+		}
+		fd.Fix = fx
+	}
+	return fd
+}
+
+// Describe states, in words, the code fact a finding is about. It never
+// includes check logic.
+func Describe(s *indexer.Site) string {
+	str := func(k string) string { v, _ := s.Facts[k].(string); return v }
+	switch s.Kind {
+	case indexer.SiteCall:
+		d := "call to " + str("callee")
+		if kw, ok := s.Facts["kwargs"].([]any); ok {
+			if len(kw) == 0 {
+				d += " with no keyword arguments"
+			} else {
+				d += fmt.Sprintf(" with keyword arguments %v", kw)
+			}
+		}
+		if ld, _ := s.Facts["loop_depth"].(int64); ld > 0 {
+			d += ", inside a loop"
+		}
+		if a, _ := s.Facts["in_async"].(bool); a {
+			d += ", inside an async function"
+		}
+		return d
+	case indexer.SiteExcept:
+		t, _ := s.Facts["types"].([]any)
+		if len(t) == 0 {
+			return "bare except handler"
+		}
+		return fmt.Sprintf("except handler catching %v", t)
+	case indexer.SiteLoop:
+		d := str("kind") + " loop"
+		if tc, ok := s.Facts["try_calls"].([]any); ok && len(tc) > 0 {
+			d += fmt.Sprintf(" retrying %v", uniq(tc))
+		}
+		return d
+	case indexer.SiteFunction:
+		return "function " + str("qualname")
+	case indexer.SiteIfNone:
+		src, _ := s.Facts["source"].(map[string]any)
+		cal, _ := src["callee"].(string)
+		return fmt.Sprintf("branch taken when %q from %s is missing", str("var"), cal)
+	case indexer.SiteSQL:
+		return "SQL " + str("verb") + " statement"
+	}
+	return s.Kind
+}
+
+func uniq(l []any) []any {
+	seen := map[any]bool{}
+	var out []any
+	for _, x := range l {
+		if !seen[x] {
+			seen[x] = true
+			out = append(out, x)
+		}
+	}
+	return out
+}
+
+func firstNonEmpty(v ...string) string {
+	for _, s := range v {
+		if s != "" {
+			return s
+		}
+	}
+	return ""
+}
+
+// Sort orders findings: seen-in-production first, then by weight, then by
+// location.
+func Sort(fs []finding.Finding) {
+	sort.SliceStable(fs, func(i, j int) bool {
+		a, b := fs[i], fs[j]
+		if a.Origin.Rank() != b.Origin.Rank() {
+			return a.Origin.Rank() < b.Origin.Rank()
+		}
+		if a.Weight != b.Weight {
+			return a.Weight > b.Weight
+		}
+		if a.Location.File != b.Location.File {
+			return a.Location.File < b.Location.File
+		}
+		if a.Location.StartLine != b.Location.StartLine {
+			return a.Location.StartLine < b.Location.StartLine
+		}
+		return a.CheckID < b.CheckID
+	})
+}

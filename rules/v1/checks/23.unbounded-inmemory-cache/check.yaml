@@ -1,0 +1,25 @@
+# Detection logic for one check. Overlays the catalogue entry with the same id.
+# Examples in tests/ are written from scratch for this repository.
+checks:
+  - id: 23.unbounded-inmemory-cache
+    category: "23"
+    kind: pre-merge
+    name: 'In-memory map or cache grows without limit'
+    version: 1
+    # Shadow: on real projects most unbounded caches have a small, fixed argument
+    # domain (enum names, platforms), which code alone cannot tell apart from
+    # per-user or per-request keys. Counted, not shown, until evidence says otherwise.
+    status: shadow
+    weight: 0.6
+    scope: {languages: [python]}
+    detect:
+      analyzer: cel
+      target: function
+      condition: |-
+        size(site.params) > (site.is_method ? 1 : 0) &&
+          site.decorators.exists(d, d.name == "functools.cache" ||
+            (d.name == "functools.lru_cache" && "maxsize" in d.kwargs && d.kwarg["maxsize"] == "None"))
+    risk: 'This cache has no size limit, so it keeps one entry per distinct argument for the life of the process and memory grows until the process is killed.'
+    remediation:
+      summary: 'Give it a bound (functools.lru_cache(maxsize=1024)) or use a cache with expiry such as cachetools.TTLCache.'
+      behavior_note: 'Rarely used entries are evicted and recomputed on next use.'

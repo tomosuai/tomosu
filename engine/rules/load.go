@@ -87,9 +87,10 @@ const (
 )
 
 // LoadPaths loads every *.yaml / *.yml file under the given files or directories.
-// Files are applied in lexical order; an entry whose ID already exists is merged
-// over the earlier one (so implementation files can add detection logic to
-// catalogue entries without editing the catalogue).
+// Shallower files are applied first, then deeper ones, each level in lexical
+// order. An entry whose ID already exists is merged over the earlier one, so
+// implementation files (rules/v1/checks/<id>/check.yaml) add detection logic
+// to catalogue entries (rules/v1/*.yaml) without editing the catalogue.
 func LoadPaths(paths ...string) (*Set, error) {
 	var files []string
 	for _, p := range paths {
@@ -117,7 +118,13 @@ func LoadPaths(paths ...string) (*Set, error) {
 			return nil, err
 		}
 	}
-	sort.Strings(files)
+	sort.SliceStable(files, func(i, j int) bool {
+		di, dj := strings.Count(filepath.ToSlash(files[i]), "/"), strings.Count(filepath.ToSlash(files[j]), "/")
+		if di != dj {
+			return di < dj
+		}
+		return files[i] < files[j]
+	})
 	set := NewSet()
 	for _, f := range files {
 		if err := set.loadFile(f); err != nil {

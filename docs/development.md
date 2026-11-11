@@ -13,6 +13,10 @@
 | `engine/registry` | `rules pull` client and a folder-backed development registry |
 | `engine/ui` | Local web UI: bundle status and token-protected upload/rollback |
 | `engine/finding` | Recommendation model: origin labels, evidence, reasoning, fixes |
+| `engine/indexer` | Language-neutral code index (files, sites, facts); `indexer/python` parses Python with tree-sitter |
+| `engine/premerge` | Indexes a repository, runs pre-merge checks, builds findings; git diff support |
+| `engine/report` | Text, JSON and SARIF 2.1.0 output |
+| `engine/internal/snapshot` | Signed rules bundle embedded in the binary (filled by `make snapshot`) |
 | `rules/` | Rules matrix data. **Private**: every check is `tier: unassigned` until tiers are final. |
 | `branding.yaml` | The product name and URLs, in one place |
 
@@ -26,9 +30,13 @@ make dev-keys        # throwaway signing key in .dev-keys/ (gitignored, never co
 make rules-validate  # validate the rules matrix
 make rules-test      # run check examples
 make bundle-dev      # build, sign and verify a dev-channel bundle
+make snapshot        # embed that bundle in bin/<binary_name> so scan works with no setup
+make scan-smoke      # the built binary flags the planted lines in every check example
 make rename-test     # prove the product can be renamed in one step
 make ci              # everything CI runs
 ```
+
+Building needs a C compiler, because the Python parser (tree-sitter) is C. GitHub's Ubuntu runners and most Linux and macOS machines have one.
 
 ## Naming
 

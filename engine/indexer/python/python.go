@@ -1,0 +1,1068 @@
+// Package python indexes Python source with tree-sitter.
+//
+// It records neutral facts about calls, error handlers, loops, functions,
+// missing-value branches and SQL strings. Names are resolved through imports
+// and simple local assignments, so `rq.post(...)` after `import requests as rq`
+// is reported as `requests.post`, and `s.get(...)` after
+// `s = requests.Session()` as `requests.Session.get`. Python is dynamic, so
+// resolution is best effort and says so (`resolved: false`).
+package python
+
+import (
+	"errors"
+	"regexp"
+	"sort"
+	"strings"
+
+	sitter "github.com/tree-sitter/go-tree-sitter"
+	tspython "github.com/tree-sitter/tree-sitter-python/bindings/go"
+
+	"github.com/tomosuai/tomosu/engine/indexer"
+)
+
+func init() {
+	indexer.Register("python", func() indexer.Language { return New() })
+}
+
+// Limits on what facts may carry, so an index never holds large source text.
+const (
+	maxFrag    = 120 // argument expressions, receivers
+	maxString  = 300 // SQL and first-string arguments
+	maxList    = 200 // entries in any list fact
+	maxFileLen = 2 << 20
+)
+
+// Indexer is a Python indexer. Not safe for concurrent use.
+type Indexer struct {
+	p     *sitter.Parser
+	kinds *kindTable
+}
+
+// New returns a Python indexer.
+func New() *Indexer {
+	p := sitter.NewParser()
+	lang := sitter.NewLanguage(tspython.Language())
+	if err := p.SetLanguage(lang); err != nil {
+		panic("python grammar: " + err.Error())
+	}
+	return &Indexer{p: p, kinds: newKindTable(lang)}
+}
+
+// Name implements indexer.Language.
+func (*Indexer) Name() string { return "python" }
+
+// Extensions implements indexer.Language.
+func (*Indexer) Extensions() []string { return []string{".py"} }
+
+// Close implements indexer.Language.
+func (ix *Indexer) Close() { ix.p.Close() }
+
+// ErrTooLarge is returned for files the indexer skips by size.
+var ErrTooLarge = errors.New("file too large to index")
+
+// Index implements indexer.Language.
+func (ix *Indexer) Index(p string, src []byte) (indexer.File, error) {
+	f := indexer.File{Path: p, Language: "python", SHA256: indexer.Sum(src), Lines: strings.Count(string(src), "\n") + 1}
+	if len(src) > maxFileLen {
+		return f, ErrTooLarge
+	}
+	tree := ix.p.Parse(src, nil)
+	if tree == nil {
+		return f, errors.New("parser returned no tree")
+	}
+	root := copyTree(tree, src, ix.kinds)
+	tree.Close()
+	w := &walker{src: src, imports: map[string]string{}}
+	w.fns = []*fnCtx{{vars: map[string]string{}, assigned: map[string]map[string]any{}}}
+	w.collectImports(root)
+	w.errors = countErrors(root)
+	w.visit(root)
+
+	mods := map[string]bool{}
+	for _, target := range w.imports {
+		mods[strings.SplitN(target, ".", 2)[0]] = true
+		mods[target] = true
+	}
+	f.Facts = map[string]any{
+		"path":         p,
+		"language":     "python",
+		"imports":      sortedKeys(mods),
+		"is_test":      isTestPath(p),
+		"has_main":     w.hasMain,
+		"parse_errors": int64(w.errors),
+	}
+	f.ParseErrors = w.errors
+	f.Sites = w.sites
+	return f, nil
+}
+
+func isTestPath(p string) bool { return indexer.IsTestPath(p) }
+
+type fnCtx struct {
+	name, qual string
+	async      bool
+	route      bool
+	vars       map[string]string         // local name -> resolved type/callee it was assigned from
+	assigned   map[string]map[string]any // local name -> facts of the call that produced it
+	calls      []any                     // every resolved call in the function (excluding nested defs)
+	strings    []any                     // lowercased string literals in the function
+	names      []any                     // identifiers used in the function
+}
+
+type walker struct {
+	src       []byte
+	imports   map[string]string // local alias -> dotted import target
+	fns       []*fnCtx
+	classes   []string
+	loopDepth int
+	compDepth int
+	tryDepth  int
+	excDepth  int
+	withCalls map[uint]bool // start byte of calls used as context managers
+	decCalls  map[uint]bool // start byte of calls used as decorators
+	sites     []indexer.Site
+	errors    int
+	hasMain   bool
+}
+
+func (w *walker) text(n *node) string { return n.Utf8Text(w.src) }
+
+func (w *walker) frag(n *node) string {
+	return indexer.Truncate(collapse(w.text(n)), maxFrag)
+}
+
+var spaces = regexp.MustCompile(`\s+`)
+
+func collapse(s string) string { return strings.TrimSpace(spaces.ReplaceAllString(s, " ")) }
+
+func sameNode(a, b *node) bool { return a != nil && a == b }
+
+func line(n *node) int { return int(n.row) + 1 }
+
+func (w *walker) fn() *fnCtx { return w.fns[len(w.fns)-1] }
+
+func (w *walker) symbol() string { return w.fn().qual }
+
+func (w *walker) add(kind string, n *node, facts map[string]any) {
+	w.sites = append(w.sites, indexer.Site{
+		Kind: kind, Line: line(n), EndLine: int(n.endRow) + 1, Col: int(n.col) + 1,
+		Symbol: w.symbol(), Facts: facts,
+	})
+}
+
+func children(n *node) []*node { return n.kids }
+
+func named(n *node) []*node { return n.namedKids }
+
+// --- imports ---
+
+func (w *walker) collectImports(n *node) {
+	switch n.Kind() {
+	case "import_statement":
+		for _, c := range named(n) {
+			switch c.Kind() {
+			case "dotted_name":
+				full := w.text(c)
+				w.imports[strings.SplitN(full, ".", 2)[0]] = strings.SplitN(full, ".", 2)[0]
+				w.imports[full] = full
+			case "aliased_import":
+				if nm, al := c.ChildByFieldName("name"), c.ChildByFieldName("alias"); nm != nil && al != nil {
+					w.imports[w.text(al)] = w.text(nm)
+				}
+			}
+		}
+		return
+	case "import_from_statement":
+		mod := ""
+		if m := n.ChildByFieldName("module_name"); m != nil {
+			mod = w.text(m)
+		}
+		for _, c := range named(n) {
+			if c == nil || (n.ChildByFieldName("module_name") != nil && c.StartByte() == n.ChildByFieldName("module_name").StartByte()) {
+				continue
+			}
+			switch c.Kind() {
+			case "dotted_name":
+				nm := w.text(c)
+				w.imports[nm] = strings.TrimPrefix(mod+"."+nm, ".")
+			case "aliased_import":
+				if nm, al := c.ChildByFieldName("name"), c.ChildByFieldName("alias"); nm != nil && al != nil {
+					w.imports[w.text(al)] = strings.TrimPrefix(mod+"."+w.text(nm), ".")
+				}
+			}
+		}
+		return
+	}
+	for _, c := range named(n) {
+		w.collectImports(c)
+	}
+}
+
+// resolve returns the dotted name an expression refers to, using imports and
+// tracked local assignments, and whether its base was resolved.
+func (w *walker) resolve(n *node) (string, bool) {
+	if n == nil {
+		return "", false
+	}
+	switch n.Kind() {
+	case "identifier":
+		name := w.text(n)
+		for i := len(w.fns) - 1; i >= 0; i-- {
+			if t, ok := w.fns[i].vars[name]; ok {
+				return t, true
+			}
+		}
+		if t, ok := w.imports[name]; ok {
+			return t, true
+		}
+		return name, false
+	case "attribute":
+		base, ok := w.resolve(n.ChildByFieldName("object"))
+		attr := ""
+		if a := n.ChildByFieldName("attribute"); a != nil {
+			attr = w.text(a)
+		}
+		return base + "." + attr, ok
+	case "call":
+		return w.resolve(n.ChildByFieldName("function"))
+	case "await", "parenthesized_expression":
+		if c := n.NamedChild(0); c != nil {
+			return w.resolve(c)
+		}
+	}
+	return w.frag(n), false
+}
+
+// --- traversal ---
+
+func countErrors(n *node) int {
+	c := 0
+	if n.IsError() || n.IsMissing() {
+		c++
+	}
+	if !n.HasError() {
+		return c
+	}
+	for _, x := range children(n) {
+		c += countErrors(x)
+	}
+	return c
+}
+
+func (w *walker) visit(n *node) {
+	switch n.Kind() {
+	case "decorated_definition":
+		var decs []*node
+		for _, c := range named(n) {
+			if c.Kind() == "decorator" {
+				decs = append(decs, c)
+				w.markDecorator(c)
+				w.visit(c)
+			}
+		}
+		if def := n.ChildByFieldName("definition"); def != nil {
+			if def.Kind() == "function_definition" {
+				w.function(def, decs)
+			} else {
+				w.visit(def)
+			}
+		}
+		return
+	case "function_definition":
+		w.function(n, nil)
+		return
+	case "class_definition":
+		name := ""
+		if nm := n.ChildByFieldName("name"); nm != nil {
+			name = w.text(nm)
+		}
+		w.classes = append(w.classes, name)
+		for _, c := range named(n) {
+			w.visit(c)
+		}
+		w.classes = w.classes[:len(w.classes)-1]
+		return
+	case "for_statement", "while_statement":
+		w.loop(n)
+		// The iterable of a for loop is evaluated once; only the body (and a
+		// while condition) runs per iteration.
+		for _, c := range named(n) {
+			once := n.Kind() == "for_statement" && (sameNode(c, n.ChildByFieldName("left")) || sameNode(c, n.ChildByFieldName("right")))
+			if !once {
+				w.loopDepth++
+			}
+			w.visit(c)
+			if !once {
+				w.loopDepth--
+			}
+		}
+		return
+	case "list_comprehension", "set_comprehension", "dictionary_comprehension", "generator_expression":
+		// The first iterable is evaluated once; the rest runs per item.
+		var first *node
+		for _, c := range named(n) {
+			if c.Kind() == "for_in_clause" {
+				first = c.ChildByFieldName("right")
+				break
+			}
+		}
+		if first != nil {
+			w.visit(first)
+		}
+		w.loopDepth++
+		w.compDepth++
+		var walkRest func(*node)
+		walkRest = func(x *node) {
+			for _, c := range named(x) {
+				if sameNode(c, first) {
+					continue
+				}
+				if c.Kind() == "for_in_clause" {
+					walkRest(c)
+					continue
+				}
+				w.visit(c)
+			}
+		}
+		walkRest(n)
+		w.compDepth--
+		w.loopDepth--
+		return
+	case "try_statement":
+		for _, c := range named(n) {
+			switch c.Kind() {
+			case "block":
+				w.tryDepth++
+				w.visit(c)
+				w.tryDepth--
+			case "except_clause", "except_group_clause":
+				w.except(c, n)
+				w.excDepth++
+				for _, cc := range named(c) {
+					w.visit(cc)
+				}
+				w.excDepth--
+			default:
+				w.visit(c)
+			}
+		}
+		return
+	case "with_statement":
+		w.withItems(n)
+	case "assignment":
+		w.assignment(n)
+	case "if_statement":
+		w.ifNone(n)
+		if c := n.ChildByFieldName("condition"); c != nil && isMainGuard(w.text(c)) {
+			w.hasMain = true
+		}
+	case "call":
+		w.call(n)
+	case "string", "concatenated_string":
+		w.sqlString(n)
+	}
+	for _, c := range named(n) {
+		w.visit(c)
+	}
+}
+
+func isMainGuard(cond string) bool {
+	c := strings.ReplaceAll(collapse(cond), "'", "\"")
+	return c == `__name__ == "__main__"` || c == `"__main__" == __name__`
+}
+
+func (w *walker) markDecorator(dec *node) {
+	for _, c := range named(dec) {
+		if c.Kind() == "call" {
+			if w.decCalls == nil {
+				w.decCalls = map[uint]bool{}
+			}
+			w.decCalls[c.StartByte()] = true
+		}
+	}
+}
+
+// --- functions ---
+
+var routeVerbs = map[string]string{
+	"get": "GET", "post": "POST", "put": "PUT", "patch": "PATCH", "delete": "DELETE",
+	"head": "HEAD", "options": "OPTIONS", "route": "ANY", "api_route": "ANY", "websocket": "WEBSOCKET",
+}
+
+func (w *walker) function(n *node, decs []*node) {
+	name := ""
+	if nm := n.ChildByFieldName("name"); nm != nil {
+		name = w.text(nm)
+	}
+	async := false
+	for _, c := range children(n) {
+		if c.Kind() == "async" {
+			async = true
+		}
+	}
+	parts := append([]string{}, w.classes...)
+	if outer := w.fn().qual; outer != "" {
+		parts = []string{outer}
+	}
+	qual := strings.Join(append(parts, name), ".")
+
+	var decFacts []any
+	var route map[string]any
+	for _, d := range decs {
+		expr := d.NamedChild(0)
+		if expr == nil {
+			continue
+		}
+		df := map[string]any{"kwargs": []any{}, "kwarg": map[string]any{}, "nargs": int64(0)}
+		target := expr
+		if expr.Kind() == "call" {
+			target = expr.ChildByFieldName("function")
+			a := w.args(expr.ChildByFieldName("arguments"))
+			df["kwargs"], df["kwarg"], df["nargs"] = a.kwargs, a.kwarg, a.nargs
+			if target != nil && target.Kind() == "attribute" {
+				verb := w.text(target.ChildByFieldName("attribute"))
+				if m, ok := routeVerbs[verb]; ok && strings.HasPrefix(a.firstString, "/") {
+					route = map[string]any{"method": m, "path": a.firstString}
+				}
+			}
+		}
+		res, _ := w.resolve(target)
+		df["name"] = res
+		decFacts = append(decFacts, df)
+	}
+	var params []any
+	if ps := n.ChildByFieldName("parameters"); ps != nil {
+		for _, p := range named(ps) {
+			id := p
+			if p.Kind() != "identifier" {
+				if c := p.ChildByFieldName("name"); c != nil {
+					id = c
+				} else if c := p.NamedChild(0); c != nil {
+					id = c
+				}
+			}
+			params = append(params, w.text(id))
+		}
+	}
+
+	ctx := &fnCtx{name: name, qual: qual, async: async, route: route != nil,
+		vars: map[string]string{}, assigned: map[string]map[string]any{}}
+	body := n.ChildByFieldName("body")
+	w.fns = append(w.fns, ctx)
+	if body != nil {
+		sum := w.summarize(body)
+		ctx.calls, ctx.strings, ctx.names = sum.calls, sum.strings, sum.names
+	}
+	facts := map[string]any{
+		"name": name, "qualname": qual, "async": async, "is_method": len(w.classes) > 0,
+		"decorators": orEmpty(decFacts), "params": orEmpty(params), "calls": orEmpty(ctx.calls),
+	}
+	if route != nil {
+		facts["route"] = route
+	}
+	w.add(indexer.SiteFunction, n, facts)
+	saved := [4]int{w.loopDepth, w.compDepth, w.tryDepth, w.excDepth}
+	w.loopDepth, w.compDepth, w.tryDepth, w.excDepth = 0, 0, 0, 0
+	if body != nil {
+		w.visit(body)
+	}
+	w.loopDepth, w.compDepth, w.tryDepth, w.excDepth = saved[0], saved[1], saved[2], saved[3]
+	w.fns = w.fns[:len(w.fns)-1]
+}
+
+func orEmpty(l []any) []any {
+	if l == nil {
+		return []any{}
+	}
+	return l
+}
+
+// --- calls ---
+
+type argFacts struct {
+	kwargs              []any
+	kwarg               map[string]any
+	nargs               int64
+	kwSplat, argSplat   bool
+	firstString         string
+	firstStringIsString bool
+}
+
+func (w *walker) args(al *node) argFacts {
+	a := argFacts{kwargs: []any{}, kwarg: map[string]any{}}
+	if al == nil {
+		return a
+	}
+	first := true
+	for _, c := range named(al) {
+		switch c.Kind() {
+		case "keyword_argument":
+			k := w.text(c.ChildByFieldName("name"))
+			a.kwargs = append(a.kwargs, k)
+			if v := c.ChildByFieldName("value"); v != nil {
+				a.kwarg[k] = w.frag(v)
+			}
+		case "dictionary_splat":
+			a.kwSplat = true
+		case "list_splat":
+			a.argSplat = true
+		case "comment":
+		default:
+			a.nargs++
+			if first {
+				if s, ok := w.stringValue(c); ok {
+					a.firstString, a.firstStringIsString = s, true
+				}
+			}
+			first = false
+		}
+	}
+	return a
+}
+
+// stringValue returns the content of a string literal (interpolations shown
+// as {}), or of implicitly concatenated literals.
+func (w *walker) stringValue(n *node) (string, bool) {
+	switch n.Kind() {
+	case "string":
+		var b strings.Builder
+		for _, c := range named(n) {
+			switch c.Kind() {
+			case "string_content", "escape_sequence":
+				b.WriteString(w.text(c))
+			case "interpolation":
+				b.WriteString("{}")
+			}
+		}
+		return indexer.Truncate(b.String(), maxString), true
+	case "concatenated_string":
+		var parts []string
+		for _, c := range named(n) {
+			if s, ok := w.stringValue(c); ok {
+				parts = append(parts, s)
+			}
+		}
+		return indexer.Truncate(strings.Join(parts, ""), maxString), true
+	}
+	return "", false
+}
+
+func (w *walker) callInfo(n *node) map[string]any {
+	fnode := n.ChildByFieldName("function")
+	callee, ok := w.resolve(fnode)
+	name, receiver, rtype := callee, "", ""
+	if fnode != nil && fnode.Kind() == "attribute" {
+		name = w.text(fnode.ChildByFieldName("attribute"))
+		obj := fnode.ChildByFieldName("object")
+		receiver = w.frag(obj)
+		if t, rok := w.resolve(obj); rok {
+			rtype = t
+		}
+	} else if fnode != nil && fnode.Kind() == "identifier" {
+		name = w.text(fnode)
+	}
+	return map[string]any{"callee": callee, "resolved": ok, "name": name, "receiver": receiver, "receiver_type": rtype}
+}
+
+func (w *walker) call(n *node) {
+	f := w.callInfo(n)
+	a := w.args(n.ChildByFieldName("arguments"))
+	parent := n.Parent()
+	awaited := parent != nil && parent.Kind() == "await"
+	stmt := parent
+	if awaited {
+		stmt = parent.Parent()
+	}
+	discarded := stmt != nil && stmt.Kind() == "expression_statement"
+	fc := w.fn()
+	f["kwargs"], f["kwarg"], f["nargs"] = a.kwargs, a.kwarg, a.nargs
+	f["has_kwargs_splat"], f["has_args_splat"] = a.kwSplat, a.argSplat
+	f["first_string"] = a.firstString
+	f["sql_verb"] = ""
+	if a.firstStringIsString {
+		f["sql_verb"] = sqlVerb(a.firstString)
+	}
+	f["awaited"], f["discarded"] = awaited, discarded
+	f["chain"] = w.chain(n)
+	f["is_decorator"] = w.decCalls[n.StartByte()]
+	f["context_manager"] = w.withCalls[n.StartByte()]
+	f["in_async"] = fc.async
+	f["loop_depth"] = int64(w.loopDepth)
+	f["in_comprehension"] = w.compDepth > 0
+	f["in_try"] = w.tryDepth > 0
+	f["in_except"] = w.excDepth > 0
+	f["in_function"] = len(w.fns) > 1
+	f["in_route"] = fc.route
+	f["function"] = fc.name
+	w.add(indexer.SiteCall, n, f)
+}
+
+// chain lists the methods called on a call's result, in order:
+// `Model.objects.filter(x).update(y)` gives ["update"] for the filter call.
+func (w *walker) chain(n *node) []any {
+	out := []any{}
+	cur := n
+	for len(out) < 10 {
+		attr := cur.Parent()
+		if attr == nil || attr.Kind() != "attribute" || !sameNode(attr.ChildByFieldName("object"), cur) {
+			break
+		}
+		call := attr.Parent()
+		if call == nil || call.Kind() != "call" || !sameNode(call.ChildByFieldName("function"), attr) {
+			break
+		}
+		out = append(out, w.text(attr.ChildByFieldName("attribute")))
+		cur = call
+	}
+	return out
+}
+
+// --- with / assignment tracking ---
+
+func (w *walker) withItems(n *node) {
+	var walk func(*node)
+	walk = func(x *node) {
+		switch x.Kind() {
+		case "with_item":
+			v := x.ChildByFieldName("value")
+			if v == nil {
+				return
+			}
+			call, alias := v, (*node)(nil)
+			if v.Kind() == "as_pattern" {
+				call = v.NamedChild(0)
+				if t := v.ChildByFieldName("alias"); t != nil && t.NamedChild(0) != nil {
+					alias = t.NamedChild(0)
+				}
+			}
+			if call != nil && call.Kind() == "await" && call.NamedChild(0) != nil {
+				call = call.NamedChild(0)
+			}
+			if call != nil && call.Kind() == "call" {
+				if w.withCalls == nil {
+					w.withCalls = map[uint]bool{}
+				}
+				w.withCalls[call.StartByte()] = true
+				if alias != nil && alias.Kind() == "identifier" {
+					t, _ := w.resolve(call)
+					w.fn().vars[w.text(alias)] = t
+				}
+			}
+			return
+		case "block":
+			return
+		}
+		for _, c := range named(x) {
+			walk(c)
+		}
+	}
+	walk(n)
+}
+
+func (w *walker) assignment(n *node) {
+	left, right := n.ChildByFieldName("left"), n.ChildByFieldName("right")
+	if left == nil || right == nil || left.Kind() != "identifier" {
+		return
+	}
+	awaited := false
+	if right.Kind() == "await" && right.NamedChild(0) != nil {
+		right, awaited = right.NamedChild(0), true
+	}
+	name := w.text(left)
+	if right.Kind() != "call" {
+		delete(w.fn().vars, name)
+		delete(w.fn().assigned, name)
+		return
+	}
+	t, _ := w.resolve(right)
+	w.fn().vars[name] = t
+	info := w.callInfo(right)
+	info["awaited"] = awaited
+	info["line"] = int64(line(right))
+	w.fn().assigned[name] = info
+}
+
+// --- missing-value branches ---
+
+func (w *walker) ifNone(n *node) {
+	cond := n.ChildByFieldName("condition")
+	if cond == nil {
+		return
+	}
+	v := w.noneTestedVar(cond)
+	if v == "" {
+		return
+	}
+	src, ok := w.fn().assigned[v]
+	if !ok {
+		return
+	}
+	cons := n.ChildByFieldName("consequence")
+	var bodyCalls []any
+	if cons != nil {
+		for _, c := range w.callNodes(cons) {
+			info := w.callInfo(c)
+			bodyCalls = append(bodyCalls, map[string]any{"callee": info["callee"], "name": info["name"], "receiver": info["receiver"]})
+		}
+	}
+	w.add(indexer.SiteIfNone, n, map[string]any{
+		"var": v, "source": src, "body_calls": orEmpty(bodyCalls),
+		"function_calls": orEmpty(w.fn().calls), "in_async": w.fn().async, "loop_depth": int64(w.loopDepth),
+	})
+}
+
+// noneTestedVar returns x for `x is None`, `not x`, `x == None` and the same
+// inside `or`.
+func (w *walker) noneTestedVar(c *node) string {
+	switch c.Kind() {
+	case "parenthesized_expression":
+		if x := c.NamedChild(0); x != nil {
+			return w.noneTestedVar(x)
+		}
+	case "not_operator":
+		if a := c.ChildByFieldName("argument"); a != nil && a.Kind() == "identifier" {
+			return w.text(a)
+		}
+	case "comparison_operator":
+		ns := named(c)
+		if len(ns) == 2 && ns[0].Kind() == "identifier" && ns[1].Kind() == "none" {
+			op := collapse(w.text(c)[len(w.text(ns[0])):int(ns[1].StartByte()-c.StartByte())])
+			if op == "is" || op == "==" {
+				return w.text(ns[0])
+			}
+		}
+	case "boolean_operator":
+		if strings.Contains(w.text(c), " or ") {
+			if l := c.ChildByFieldName("left"); l != nil {
+				if v := w.noneTestedVar(l); v != "" {
+					return v
+				}
+			}
+			if r := c.ChildByFieldName("right"); r != nil {
+				return w.noneTestedVar(r)
+			}
+		}
+	}
+	return ""
+}
+
+// --- SQL strings ---
+
+var sqlStart = regexp.MustCompile(`(?is)^\s*(select\s.+\sfrom\s|insert\s+into\s|update\s+\S+\s+set\s|delete\s+from\s|with\s+\S+\s+as\s*\()`)
+
+func sqlVerb(s string) string {
+	if m := sqlStart.FindStringSubmatch(s); m != nil {
+		return strings.ToUpper(strings.Fields(m[1])[0])
+	}
+	return ""
+}
+
+func (w *walker) sqlString(n *node) {
+	if p := n.Parent(); p != nil && p.Kind() == "concatenated_string" {
+		return
+	}
+	s, _ := w.stringValue(n)
+	verb := sqlVerb(s)
+	if verb == "" {
+		return
+	}
+	facts := map[string]any{"text": collapse(s), "verb": verb, "loop_depth": int64(w.loopDepth), "in_call": ""}
+	if p := n.Parent(); p != nil && p.Kind() == "argument_list" && p.Parent() != nil && p.Parent().Kind() == "call" {
+		c, _ := w.resolve(p.Parent().ChildByFieldName("function"))
+		facts["in_call"] = c
+	}
+	w.add(indexer.SiteSQL, n, facts)
+}
+
+// --- subtree summaries for loops and handlers ---
+
+type summary struct {
+	calls                                      []any
+	strings                                    []any
+	names                                      []any
+	hasBreak, hasContinue, hasReturn, hasRaise bool
+	returnKinds                                []any
+	comments                                   []any
+}
+
+// summarize collects facts from a subtree without descending into nested
+// function or class definitions.
+func (w *walker) summarize(n *node) summary {
+	var s summary
+	seenNames := map[string]bool{}
+	var walk func(*node)
+	walk = func(x *node) {
+		switch x.Kind() {
+		case "function_definition", "class_definition", "lambda":
+			return
+		case "call":
+			c, _ := w.resolve(x.ChildByFieldName("function"))
+			if len(s.calls) < maxList {
+				s.calls = append(s.calls, c)
+			}
+		case "string":
+			if v, ok := w.stringValue(x); ok && len(s.strings) < maxList {
+				s.strings = append(s.strings, strings.ToLower(indexer.Truncate(v, maxFrag)))
+			}
+		case "identifier":
+			if t := w.text(x); !seenNames[t] && len(s.names) < maxList {
+				seenNames[t] = true
+				s.names = append(s.names, t)
+			}
+		case "comment":
+			if len(s.comments) < maxList {
+				s.comments = append(s.comments, strings.ToLower(indexer.Truncate(w.text(x), maxFrag)))
+			}
+		case "break_statement":
+			s.hasBreak = true
+		case "continue_statement":
+			s.hasContinue = true
+		case "raise_statement":
+			s.hasRaise = true
+		case "return_statement":
+			s.hasReturn = true
+			s.returnKinds = append(s.returnKinds, returnKind(x))
+		}
+		for _, c := range children(x) {
+			walk(c)
+		}
+	}
+	walk(n)
+	return s
+}
+
+func returnKind(r *node) string {
+	v := r.NamedChild(0)
+	if v == nil {
+		return "bare"
+	}
+	switch v.Kind() {
+	case "none":
+		return "none"
+	case "true", "false":
+		return v.Kind()
+	case "integer", "float":
+		return "number"
+	case "string":
+		return "string"
+	case "list", "dictionary", "tuple", "set":
+		if v.NamedChildCount() == 0 {
+			return "empty_" + v.Kind()
+		}
+		return v.Kind()
+	}
+	return "other"
+}
+
+func (w *walker) callNodes(n *node) []*node {
+	var out []*node
+	var walk func(*node)
+	walk = func(x *node) {
+		switch x.Kind() {
+		case "function_definition", "class_definition", "lambda":
+			return
+		case "call":
+			out = append(out, x)
+		}
+		for _, c := range named(x) {
+			walk(c)
+		}
+	}
+	walk(n)
+	return out
+}
+
+func (w *walker) exceptTypes(c *node) (types []any, alias string) {
+	v := c.ChildByFieldName("value")
+	if v == nil {
+		for _, x := range named(c) {
+			if x.Kind() != "block" && x.Kind() != "comment" {
+				v = x
+				break
+			}
+		}
+	}
+	if v == nil {
+		return []any{}, ""
+	}
+	if v.Kind() == "as_pattern" {
+		if t := v.ChildByFieldName("alias"); t != nil {
+			alias = w.text(t)
+		}
+		v = v.NamedChild(0)
+	}
+	if v == nil {
+		return []any{}, alias
+	}
+	if v.Kind() == "tuple" || v.Kind() == "parenthesized_expression" {
+		for _, x := range named(v) {
+			r, _ := w.resolve(x)
+			types = append(types, r)
+		}
+		return orEmpty(types), alias
+	}
+	r, _ := w.resolve(v)
+	return []any{r}, alias
+}
+
+func isBroad(types []any) bool {
+	if len(types) == 0 {
+		return true
+	}
+	for _, t := range types {
+		s := t.(string)
+		last := s[strings.LastIndex(s, ".")+1:]
+		if last == "Exception" || last == "BaseException" {
+			return true
+		}
+	}
+	return false
+}
+
+func (w *walker) handlerFacts(c *node) map[string]any {
+	types, alias := w.exceptTypes(c)
+	var body *node
+	for _, x := range named(c) {
+		if x.Kind() == "block" {
+			body = x
+		}
+	}
+	s := summary{}
+	onlyPass := true
+	nstmts := 0
+	if body != nil {
+		s = w.summarize(body)
+		for _, st := range named(body) {
+			if st.Kind() == "comment" {
+				continue
+			}
+			nstmts++
+			switch st.Kind() {
+			case "pass_statement", "continue_statement":
+			case "expression_statement":
+				if x := st.NamedChild(0); x == nil || x.Kind() != "ellipsis" {
+					onlyPass = false
+				}
+			default:
+				onlyPass = false
+			}
+		}
+	}
+	// Comments between the except line and its block belong to it too.
+	for _, x := range named(c) {
+		if x.Kind() == "comment" {
+			s.comments = append(s.comments, strings.ToLower(indexer.Truncate(w.text(x), maxFrag)))
+		}
+	}
+	usesAlias := false
+	if alias != "" {
+		for _, nm := range s.names {
+			if nm == alias {
+				usesAlias = true
+			}
+		}
+	}
+	return map[string]any{
+		"types": orEmpty(types), "bare": len(types) == 0, "broad": isBroad(types), "alias": alias, "uses_alias": usesAlias,
+		"only_pass": onlyPass && nstmts > 0, "statements": int64(nstmts),
+		"raises": s.hasRaise, "returns": s.hasReturn, "return_kinds": orEmpty(s.returnKinds),
+		"continues": s.hasContinue, "breaks": s.hasBreak,
+		"calls": orEmpty(s.calls), "comments": orEmpty(s.comments), "names": orEmpty(s.names),
+	}
+}
+
+func (w *walker) except(c, try *node) {
+	f := w.handlerFacts(c)
+	var tryCalls []any
+	if b := try.ChildByFieldName("body"); b != nil {
+		tryCalls = w.summarize(b).calls
+	}
+	f["try_calls"] = orEmpty(tryCalls)
+	f["loop_depth"] = int64(w.loopDepth)
+	f["in_async"] = w.fn().async
+	f["in_function"] = len(w.fns) > 1
+	f["in_route"] = w.fn().route
+	f["function"] = w.fn().name
+	w.add(indexer.SiteExcept, c, f)
+}
+
+func (w *walker) loop(n *node) {
+	kind := "for"
+	if n.Kind() == "while_statement" {
+		kind = "while"
+	}
+	async := false
+	for _, c := range children(n) {
+		if c.Kind() == "async" {
+			async = true
+		}
+	}
+	body := n.ChildByFieldName("body")
+	if body == nil {
+		return
+	}
+	s := w.summarize(body)
+	infinite := false
+	iterCall := ""
+	if kind == "while" {
+		if c := n.ChildByFieldName("condition"); c != nil && c.Kind() == "true" {
+			infinite = true
+		}
+	} else if r := n.ChildByFieldName("right"); r != nil && r.Kind() == "call" {
+		iterCall, _ = w.resolve(r.ChildByFieldName("function"))
+	}
+	// Try statements that belong to this loop (not to a nested loop).
+	var handlers, tryCalls []any
+	tryExits := false
+	var findTries func(*node)
+	findTries = func(x *node) {
+		switch x.Kind() {
+		case "function_definition", "class_definition", "lambda", "for_statement", "while_statement":
+			return
+		case "try_statement":
+			if b := x.ChildByFieldName("body"); b != nil {
+				ts := w.summarize(b)
+				tryCalls = append(tryCalls, ts.calls...)
+				if ts.hasBreak || ts.hasReturn {
+					tryExits = true
+				}
+			}
+			for _, c := range named(x) {
+				switch c.Kind() {
+				case "except_clause", "except_group_clause":
+					handlers = append(handlers, w.handlerFacts(c))
+				case "else_clause":
+					es := w.summarize(c)
+					if es.hasBreak || es.hasReturn {
+						tryExits = true
+					}
+				}
+			}
+		}
+		for _, c := range named(x) {
+			findTries(c)
+		}
+	}
+	findTries(body)
+	w.add(indexer.SiteLoop, n, map[string]any{
+		"kind": kind, "async": async, "infinite": infinite, "iter_call": iterCall,
+		"calls": orEmpty(s.calls), "try_calls": orEmpty(tryCalls), "handlers": orEmpty(handlers),
+		"try_exits": tryExits, "breaks": s.hasBreak, "returns": s.hasReturn,
+		"strings": orEmpty(s.strings), "names": orEmpty(s.names),
+		"in_async": w.fn().async, "loop_depth": int64(w.loopDepth), "function": w.fn().name,
+		"fn_strings": orEmpty(w.fn().strings), "fn_names": orEmpty(w.fn().names),
+	})
+}
+
+func sortedKeys(m map[string]bool) []any {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	out := make([]any, len(keys))
+	for i, k := range keys {
+		out[i] = k
+	}
+	return out
+}

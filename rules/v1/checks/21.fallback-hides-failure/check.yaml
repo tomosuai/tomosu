@@ -1,0 +1,27 @@
+# Detection logic for one check. Overlays the catalogue entry with the same id.
+# Examples in tests/ are written from scratch for this repository.
+checks:
+  - id: 21.fallback-hides-failure
+    category: "21"
+    kind: pre-merge
+    name: 'Fallback value hides failure as valid answer'
+    version: 1
+    status: active
+    weight: 0.75
+    scope: {languages: [python]}
+    detect:
+      analyzer: cel
+      target: except
+      condition: |-
+        site.broad && site.returns && !site.raises &&
+          site.return_kinds.all(k, k in params.default_kinds) &&
+          site.try_calls.exists(c, c.matches(params.remote_call)) &&
+          !site.calls.exists(c, c.matches(params.signal))
+      params:
+        default_kinds: ['none', 'empty_list', 'empty_dictionary', 'empty_tuple', 'empty_set', 'false', 'true', 'number', 'string', 'bare']
+        remote_call: '^(requests|httpx|aiohttp\.(ClientSession|request)|urllib|urllib3|grpc|boto3|botocore|redis|psycopg|psycopg2|asyncpg|pymongo|openai|anthropic|google\.genai|google\.generativeai)\.'
+        signal: '(?i)((^|\.)(log|logger|logging|_log|_logger|structlog|sentry_sdk|statsd|metrics?)\.|\.(debug|info|warning|warn|error|exception|critical|fatal|inc|increment|observe|capture_exception|capture_message)$|^print$)'
+    risk: 'When the dependency fails, this returns a default value that callers cannot tell apart from a real answer, and nothing records the failure.'
+    remediation:
+      summary: 'Log or count the failure before falling back, and make the fallback distinguishable (raise, return an explicit error, or mark the result as degraded).'
+      behavior_note: 'Failures now leave a signal; the returned value is unchanged unless you choose to make it explicit.'

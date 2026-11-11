@@ -66,6 +66,11 @@ Usage:
   %[1]s rules verify [flags] <bundle>    verify a signed bundle
   %[1]s keys generate --out <dir>        create a development signing key
 
+Pre-merge analysis (see docs/scan.md):
+  %[1]s scan [flags] [path]              find reliability risks in code (text, json, sarif)
+  %[1]s scan --diff origin/main          only lines changed in this branch
+  %[1]s index [--out file] [path]        build a code index (for CI and the running engine)
+
 Rule delivery (online and air-gapped; see docs/air-gapped.md):
   %[1]s rules pull [flags]               download the latest bundle into an outbox
   %[1]s rules import [flags] <path>...   verify and install a bundle, set or folder
@@ -101,6 +106,10 @@ func run(args []string, out, errw io.Writer) error {
 			return usageError{usage()}
 		}
 		return runRules(args[1], args[2:], out, errw)
+	case "scan":
+		return runScan(args[1:], out, errw)
+	case "index":
+		return runIndex(args[1:], out)
 	case "ui":
 		return runUI(args[1:], out, errw)
 	case "dev":
@@ -250,6 +259,18 @@ func rulesNew(args []string, out io.Writer) error {
 	}
 	if err := os.WriteFile(p, []byte(tmpl), 0o644); err != nil {
 		return err
+	}
+	if *kind != "runtime" {
+		examples := map[string]string{
+			"positive": "# Code the check must flag. Mark every flagged line with a trailing comment:\n" +
+				"def example():\n    risky_call()  # expect-finding\n",
+			"negative": "# Similar code the check must NOT flag.\ndef example():\n    safe_call()\n",
+		}
+		for sub, body := range examples {
+			if err := os.WriteFile(filepath.Join(root, "tests", sub, "example.py"), []byte(body), 0o644); err != nil {
+				return err
+			}
+		}
 	}
 	fmt.Fprintf(out, "created %s\nadd examples under %s and %s, then run: %s rules test %s\n",
 		p, filepath.Join(root, "tests", "positive"), filepath.Join(root, "tests", "negative"), brand.BinaryName, root)

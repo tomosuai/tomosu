@@ -1,0 +1,21 @@
+# Detection logic for one check. Overlays the catalogue entry with the same id.
+# Examples in tests/ are written from scratch for this repository.
+checks:
+  - id: 18.blocking-on-event-loop
+    category: "18"
+    kind: pre-merge
+    name: 'Blocking work on the event loop'
+    version: 1
+    status: active
+    weight: 0.8
+    scope: {languages: [python]}
+    detect:
+      analyzer: cel
+      target: call
+      condition: |-
+        site.in_async && site.callee.matches(params.blocking)
+      params:
+        blocking: '^(time\.sleep|requests\.((Session|session)\.)?(get|post|put|patch|delete|head|options|request|send)|urllib\.request\.urlopen|subprocess\.(run|call|check_call|check_output)|socket\.create_connection)$'
+    risk: 'A blocking call inside an async function stops the event loop, so every other request on this worker waits until it finishes.'
+    remediation:
+      summary: 'Use the async equivalent (await asyncio.sleep, httpx.AsyncClient, asyncio.create_subprocess_exec) or move the call off the loop with await asyncio.to_thread(...).'

@@ -3,12 +3,16 @@
 // Layout for a check under development:
 //
 //	<dir>/check.yaml              one or more checks in the full format
-//	<dir>/tests/positive/*.json   facts that MUST match
-//	<dir>/tests/negative/*.json   facts that must NOT match
+//	<dir>/tests/positive/*.py     source the check MUST flag
+//	<dir>/tests/negative/*.py     source the check must NOT flag
+//	<dir>/tests/{positive,negative}/*.json   raw facts, for runtime signals
 //
-// Each test file is a rules.Facts object, optionally with "check": "<id>" when
-// check.yaml holds several checks. Python source examples are added once the
-// code indexer exists (milestone 2).
+// Source examples mark every line the check must flag with a trailing
+// "# expect-finding" comment. A positive example passes only if the check
+// flags exactly the marked lines; a negative example passes only if it flags
+// nothing. A first-line comment "# check: <id>" picks the check when
+// check.yaml holds several. JSON examples are rules.Facts objects, optionally
+// with "check": "<id>".
 package ruletest
 
 import (
@@ -21,8 +25,91 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/tomosuai/tomosu/engine/indexer"
+	"github.com/tomosuai/tomosu/engine/indexer/python"
+	"github.com/tomosuai/tomosu/engine/premerge"
 	"github.com/tomosuai/tomosu/engine/rules"
 )
+
+// ExpectMarker marks a line a source example must have flagged.
+const ExpectMarker = "# expect-finding"
+
+// runSource indexes one source example and compares flagged lines with the
+// lines marked ExpectMarker.
+func runSource(ctx context.Context, ev *rules.Evaluator, set *rules.Set, def *rules.Check, dir, file string, want bool) Result {
+	r := Result{Dir: dir, File: filepath.Join("tests", filepath.Base(filepath.Dir(file)), filepath.Base(file)), Want: want}
+	src, err := os.ReadFile(file)
+	if err != nil {
+		r.Err = err
+		return r
+	}
+	lines := strings.Split(string(src), "\n")
+	c := def
+	if len(lines) > 0 {
+		if id, ok := strings.CutPrefix(strings.TrimSpace(lines[0]), "# check:"); ok {
+			if c = set.Checks[strings.TrimSpace(id)]; c == nil {
+				r.Err = fmt.Errorf("unknown check %q", strings.TrimSpace(id))
+				return r
+			}
+		}
+	}
+	r.CheckID = c.ID
+	expected := map[int]bool{}
+	for i, l := range lines {
+		if strings.Contains(l, ExpectMarker) {
+			expected[i+1] = true
+		}
+	}
+	ix := python.New()
+	defer ix.Close()
+	f, err := ix.Index(filepath.Base(file), src)
+	if err != nil {
+		r.Err = err
+		return r
+	}
+	// Examples are judged as if the check were active.
+	probe := *c
+	probe.Status = rules.StatusActive
+	res, err := premerge.Evaluate(ctx, ev, []*rules.Check{&probe}, &indexer.Index{Files: []indexer.File{f}}, premerge.Options{IncludeTests: true})
+	if err != nil {
+		r.Err = err
+		return r
+	}
+	got := map[int]bool{}
+	for _, fd := range res.Findings {
+		got[fd.Location.StartLine] = true
+	}
+	for id, n := range res.Stats.CheckErrors {
+		r.Err = fmt.Errorf("check %s failed to evaluate %d times", id, n)
+		return r
+	}
+	r.Got = len(got) > 0
+	if want && len(expected) == 0 {
+		r.Err = fmt.Errorf("positive example marks no line with %q", ExpectMarker)
+		return r
+	}
+	if !want && len(expected) > 0 {
+		r.Err = fmt.Errorf("negative example must not mark lines with %q", ExpectMarker)
+		return r
+	}
+	var missing, extra []int
+	for l := range expected {
+		if !got[l] {
+			missing = append(missing, l)
+		}
+	}
+	for l := range got {
+		if !expected[l] {
+			extra = append(extra, l)
+		}
+	}
+	sort.Ints(missing)
+	sort.Ints(extra)
+	if len(missing) > 0 || len(extra) > 0 {
+		r.Err = fmt.Errorf("flagged lines differ: missed %v, unexpected %v", missing, extra)
+	}
+	return r
+}
 
 // Case is one example.
 type Case struct {
@@ -97,6 +184,21 @@ func Run(ctx context.Context, ev *rules.Evaluator, dirs ...string) ([]Result, er
 			sub := "negative"
 			if want {
 				sub = "positive"
+			}
+			srcs, _ := filepath.Glob(filepath.Join(dir, "tests", sub, "*.py"))
+			sort.Strings(srcs)
+			for _, f := range srcs {
+				r := runSource(ctx, ev, set, checks[0], dir, f, want)
+				out = append(out, r)
+				if r.CheckID != "" {
+					n := counts[r.CheckID]
+					if want {
+						n[0]++
+					} else {
+						n[1]++
+					}
+					counts[r.CheckID] = n
+				}
 			}
 			files, _ := filepath.Glob(filepath.Join(dir, "tests", sub, "*.json"))
 			sort.Strings(files)

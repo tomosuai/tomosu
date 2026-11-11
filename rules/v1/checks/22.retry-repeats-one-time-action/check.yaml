@@ -1,0 +1,27 @@
+# Detection logic for one check. Overlays the catalogue entry with the same id.
+# Examples in tests/ are written from scratch for this repository.
+checks:
+  - id: 22.retry-repeats-one-time-action
+    category: "22"
+    kind: pre-merge
+    name: 'Retry repeats payments or other one-time actions'
+    version: 1
+    status: active
+    weight: 0.9
+    scope: {languages: [python]}
+    detect:
+      analyzer: cel
+      target: loop
+      condition: |-
+        (site.infinite || site.iter_call in ["range", "itertools.count"]) && site.try_exits &&
+          site.handlers.exists(h, !h.raises && !h.returns && !h.breaks) &&
+          site.try_calls.exists(c, c.matches(params.mutating_call)) &&
+          !site.fn_strings.exists(s, s.matches(params.idempotency)) &&
+          !site.fn_names.exists(n, n.matches(params.idempotency))
+      params:
+        mutating_call: '^(requests|httpx|aiohttp)(\.[A-Za-z]+)*\.(post|patch)$'
+        idempotency: '(?i)idempot'
+    risk: 'A POST or PATCH is retried without an idempotency key, so if the first attempt succeeded but its reply was lost, the action happens twice.'
+    remediation:
+      summary: 'Generate one idempotency key before the loop and send it on every attempt (for example headers={''Idempotency-Key'': key}), or only retry errors that prove the request was not processed.'
+      behavior_note: 'The server can now recognise repeats; no change for servers that ignore the header.'
