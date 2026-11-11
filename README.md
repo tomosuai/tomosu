@@ -6,7 +6,9 @@ The name is a placeholder; see `branding.yaml` and `scripts/rename.sh`.
 
 - Build brief and decisions: [`CLAUDE.md`](CLAUDE.md)
 - Development guide: [`docs/development.md`](docs/development.md)
+- **Try it yourself (no programming needed):** [`docs/try-it/`](docs/try-it/README.md)
 - Scanning code: [`docs/scan.md`](docs/scan.md)
+- Running the engine on live OpenTelemetry data: [`docs/runtime.md`](docs/runtime.md)
 - Rules format and the code facts checks see: [`docs/rules-format.md`](docs/rules-format.md)
 - Rule updates, including air-gapped installs: [`docs/air-gapped.md`](docs/air-gapped.md)
 

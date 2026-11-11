@@ -71,6 +71,9 @@ Pre-merge analysis (see docs/scan.md):
   %[1]s scan --diff origin/main          only lines changed in this branch
   %[1]s index [--out file] [path]        build a code index (for CI and the running engine)
 
+Runtime (see docs/runtime.md):
+  %[1]s run [flags]                      receive OpenTelemetry, link it to code, serve the local UI
+
 Rule delivery (online and air-gapped; see docs/air-gapped.md):
   %[1]s rules pull [flags]               download the latest bundle into an outbox
   %[1]s rules import [flags] <path>...   verify and install a bundle, set or folder
@@ -106,6 +109,8 @@ func run(args []string, out, errw io.Writer) error {
 			return usageError{usage()}
 		}
 		return runRules(args[1], args[2:], out, errw)
+	case "run":
+		return runEngine(args[1:], out, errw)
 	case "scan":
 		return runScan(args[1:], out, errw)
 	case "index":

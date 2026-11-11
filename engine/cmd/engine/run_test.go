@@ -1,0 +1,106 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strconv"
+	"sync"
+	"testing"
+	"time"
+
+	commonpb "go.opentelemetry.io/proto/slim/otlp/common/v1"
+	tracepb "go.opentelemetry.io/proto/slim/otlp/trace/v1"
+
+	"github.com/tomosuai/tomosu/engine/internal/otlptest"
+)
+
+func freePort(t *testing.T) string {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	return strconv.Itoa(ln.Addr().(*net.TCPAddr).Port)
+}
+
+type syncBuf struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (s *syncBuf) Write(p []byte) (int, error) { s.mu.Lock(); defer s.mu.Unlock(); return s.b.Write(p) }
+func (s *syncBuf) String() string              { s.mu.Lock(); defer s.mu.Unlock(); return s.b.String() }
+
+// TestRunReceivesAndLinks starts the engine, indexes a service, sends it
+// OTLP/HTTP and checks the UI API shows the endpoint linked to its handler.
+func TestRunReceivesAndLinks(t *testing.T) {
+	src := t.TempDir()
+	os.WriteFile(filepath.Join(src, "app.py"), []byte("from fastapi import FastAPI\napp = FastAPI()\n\n\n@app.post(\"/pay\")\ndef pay():\n    return 1\n"), 0o644)
+	data := t.TempDir()
+	if _, err := cli(t, "index", src, "--service", "shop", "--version", "v7", "--out", filepath.Join(data, "indexes", "shop.json")); err != nil {
+		t.Fatal(err)
+	}
+	hp, gp, up := freePort(t), freePort(t), freePort(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	out := &syncBuf{}
+	done := make(chan error, 1)
+	go func() {
+		done <- runEngineCtx(ctx, []string{"--data-dir", data, "--otlp-http-port", hp, "--otlp-grpc-port", gp, "--ui", "127.0.0.1:" + up, "--trust", "/nonexistent"}, out, io.Discard)
+	}()
+	ui := "http://127.0.0.1:" + up
+	waitFor(t, func() bool { r, err := http.Get(ui + "/api/runtime/status"); return err == nil && r.StatusCode == 200 })
+
+	body := otlptest.Traces(otlptest.Res{Service: "shop", Version: "v7", Env: "test"}, otlptest.SpanSpec{Name: "POST /pay", Kind: tracepb.Span_SPAN_KIND_SERVER,
+		Dur: 20 * time.Millisecond, Attrs: []*commonpb.KeyValue{otlptest.KV("http.request.method", "POST"), otlptest.KV("http.route", "/pay")}})
+	resp, err := http.Post("http://127.0.0.1:"+hp+"/v1/traces", "application/x-protobuf", bytes.NewReader(body))
+	if err != nil || resp.StatusCode != 200 {
+		t.Fatalf("export: %v %v", err, resp)
+	}
+	var svcs struct {
+		Services []struct {
+			ID              int64
+			Name            string
+			LinkedEndpoints int `json:"linked_endpoints"`
+			Code            struct{ Match string }
+		}
+	}
+	waitFor(t, func() bool {
+		r, err := http.Get(ui + "/api/runtime/services")
+		if err != nil {
+			return false
+		}
+		defer r.Body.Close()
+		json.NewDecoder(r.Body).Decode(&svcs)
+		return len(svcs.Services) == 1 && svcs.Services[0].LinkedEndpoints == 1
+	})
+	if svcs.Services[0].Code.Match != "version" {
+		t.Errorf("code match %q", svcs.Services[0].Code.Match)
+	}
+	page, _ := http.Get(ui + fmt.Sprintf("/services/%d", svcs.Services[0].ID))
+	b, _ := io.ReadAll(page.Body)
+	if !bytes.Contains(b, []byte("pay</strong>")) {
+		t.Errorf("service page does not show the linked handler")
+	}
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+}
+
+func waitFor(t *testing.T, ok func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(20 * time.Second)
+	for !ok() {
+		if time.Now().After(deadline) {
+			t.Fatal("timed out")
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+}

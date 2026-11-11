@@ -311,6 +311,9 @@ func runIndex(args []string, out io.Writer) error {
 	outFile := fs.String("out", "code-index.json", "where to write the index")
 	repoFlag := fs.String("repo", "", "repository name to record (default: git origin URL)")
 	commitFlag := fs.String("commit", "", "commit to record (default: git HEAD)")
+	versionFlag := fs.String("version", "", "release label this commit is deployed as, if service.version is not the commit")
+	var services listFlag
+	fs.Var(&services, "service", "service.name of a service built from this code (repeatable)")
 	var excludes listFlag
 	fs.Var(&excludes, "exclude", "directory names to skip")
 	pos, err := parseAnywhere(fs, args)
@@ -330,8 +333,12 @@ func runIndex(args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
+	idx.Version, idx.Services = *versionFlag, services
 	b, err := json.Marshal(idx)
 	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(*outFile), 0o755); err != nil {
 		return err
 	}
 	if err := os.WriteFile(*outFile, append(b, '\n'), 0o644); err != nil {

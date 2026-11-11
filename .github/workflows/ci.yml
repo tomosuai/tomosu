@@ -22,3 +22,33 @@ jobs:
         run: make deps
       - name: Format, vet, unit tests, rules, signed bundle, rename
         run: make ci
+
+  # Follows docs/try-it on a clean machine: builds and starts the whole demo
+  # with Docker Compose and checks the engine links live traffic to code.
+  try-it:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Start the demo as the guide describes
+        run: docker compose -f demo/docker-compose.yml up -d --build
+      - name: The engine links live traffic to code
+        run: scripts/check-demo.sh
+      - name: Scanning the demo code finds the planted problems
+        run: |
+          out=$(docker compose -f demo/docker-compose.yml run --rm --entrypoint tomosu engine scan /src/shop)
+          echo "$out"
+          echo "$out" | grep -q "9 findings"
+      - name: Stopping the engine does not stop the shop
+        run: |
+          docker compose -f demo/docker-compose.yml stop engine
+          sleep 20
+          curl -fsS http://127.0.0.1:8000/health
+          docker compose -f demo/docker-compose.yml start engine
+          sleep 20
+          curl -fsS http://127.0.0.1:7600/api/runtime/services > /dev/null
+      - name: Show logs if anything failed
+        if: failure()
+        run: docker compose -f demo/docker-compose.yml logs --tail 100
+      - name: Remove everything
+        if: always()
+        run: docker compose -f demo/docker-compose.yml down -v

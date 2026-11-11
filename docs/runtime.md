@@ -1,0 +1,118 @@
+# Running the engine (runtime)
+
+`tomosu run` receives a copy of your OpenTelemetry data, builds a picture of your services, and links what happens in production to the code that runs it. It works alongside your existing observability tools and never replaces them.
+
+```bash
+tomosu run --data-dir /var/lib/tomosu --index-dir /var/lib/tomosu/indexes
+```
+
+It listens on:
+
+| Port | What |
+|---|---|
+| 4317 | OTLP over gRPC (traces, metrics, logs) |
+| 4318 | OTLP over HTTP (`/v1/traces`, `/v1/metrics`, `/v1/logs`; protobuf or JSON; gzip) |
+| 7600 | The local UI and its JSON API |
+
+By default the ports bind to `127.0.0.1` only. In a container or Kubernetes, pass `--listen 0.0.0.0 --ui 0.0.0.0:7600`, and restrict who can reach the ports with a network policy or `--ingest-token-file`.
+
+## What it does with the data
+
+| Step | What happens |
+|---|---|
+| **Accept** | Each request is decoded and handed to a bounded queue. The sender always gets an immediate success, even when the engine is shedding load, so the collector never retries or backs up because of the engine. |
+| **Shed under load** | Errors, slow spans and warnings travel in their own queue and are dropped last. As the ordinary queue fills, the engine moves from *normal* to *reduced* (keeps 1 in 4 ordinary traces, whole traces at a time) to *protective* (keeps only errors, slow spans and warnings). It also turns protective near the Go memory limit (`GOMEMLIMIT`). Every drop is counted and shown in the UI. |
+| **Redact** | Only an allowlist of attributes is kept. URLs lose their query strings. SQL loses its literal values. Log messages and exception messages become templates (`payment failed for <email> after <num> attempts`). Raw log lines, request payloads, headers, user ids and GenAI prompt or response content are never stored. |
+| **Reduce** | Every span is counted in per-minute aggregates per service, version and operation (count, errors, latency histogram, status codes). Errors, slow spans and the rest of their traces are kept in detail, along with 1 in 20 ordinary traces (`--sample`). Spans exported twice, for example by two collectors, are counted once. |
+| **Link** | Endpoints, exceptions and log messages are linked to functions in the code index (see below). |
+| **Store** | Embedded SQLite in `<data-dir>/graph/`. Detail is kept for 24 hours (`--retain-detail`) and aggregates for 7 days (`--retain-aggregates`). After a restart everything resumes from disk. |
+
+Services are identified by environment (`deployment.environment.name`), cluster (`k8s.cluster.name`), namespace and name. So two services called `checkout` in staging and production stay separate. The version is tracked **per instance**, so canary and rolling deploys are seen as they happen.
+
+## Code indexes
+
+The engine links production to code using code indexes, never your repository. Build one per commit, in CI or locally:
+
+```bash
+tomosu index services/shop --service shop --out indexes/shop-$(git rev-parse --short HEAD).json
+```
+
+Put index files in the index folder (`--index-dir`, default `<data-dir>/indexes`). New or changed files are picked up every 15 seconds without a restart.
+
+**Which index applies to a service:**
+1. The index lists the service with `--service <name>`, or `--map service=repo` assigns it, or the repository name equals the service name.
+2. The running `service.version` matches the index's commit (prefix), or its `--version` label. That's an exact match.
+3. Otherwise the newest index for that service is used, and every link's confidence is lowered and says why.
+
+If no index covers a service, nothing is linked. The UI says so instead of guessing.
+
+## How production is linked to code
+
+| Method | Uses | Confidence |
+|---|---|---|
+| `code-attributes` | `code.function`, `code.filepath`, `code.lineno` on a span | 95% |
+| `log-attributes` | the same attributes on a log record (Python's OpenTelemetry logging adds them) | 95% |
+| `http-route` | `http.route` and method of a server span, matched to the handler that declares that route | 90% |
+| `stack-trace` | the innermost application frame of a recorded exception (library frames are skipped) | 85% |
+| `log-template` | a log message's text matched to a log statement in the code | 60%, or 40% if several match |
+| `time-window` | service and version only; no function | 20% |
+
+Confidence is multiplied by 0.7 when the running version could not be matched to an indexed commit. Ambiguous matches are refused rather than guessed, for example two files named `app.py`, or the same route in two places.
+
+## The local UI
+
+Open `http://localhost:7600`.
+
+- **Services:** every service, its instances and versions, requests, error rate and p95 over the last 15 minutes. It also shows how many endpoints are linked to code and which code index applies. It warns when `service.version` or the environment is missing, or when logs carry no trace ids.
+- **A service:** endpoints, dependencies it calls, exceptions, log message templates, instances and metrics. Each item shows its linked code, the method used and the confidence.
+- **Engine health,** on every page: load mode, items received, accepted and dropped, when data last arrived, code indexes, uptime.
+
+The same data is available as JSON at `/api/runtime/status`, `/api/runtime/services` and `/api/runtime/services/{id}`.
+
+## Collector settings
+
+Send the engine a copy of what your collector already exports, with these **safe settings**: a small bounded queue, short retries and a short timeout. Then a stopped or overloaded engine can never back up your pipeline.
+
+```yaml
+exporters:
+  otlp/engine:
+    endpoint: tomosu-engine:4317
+    tls: { insecure: true }
+    compression: gzip
+    timeout: 2s
+    sending_queue: { enabled: true, num_consumers: 2, queue_size: 100 }
+    retry_on_failure: { enabled: true, initial_interval: 1s, max_interval: 2s, max_elapsed_time: 5s }
+service:
+  pipelines:
+    traces:  { receivers: [otlp], processors: [batch], exporters: [your-backend, otlp/engine] }
+    metrics: { receivers: [otlp], processors: [batch], exporters: [your-backend, otlp/engine] }
+    logs:    { receivers: [otlp], processors: [batch], exporters: [your-backend, otlp/engine] }
+```
+
+[`demo/collector/config.yaml`](../demo/collector/config.yaml) is a complete working example. `doctor` will check these settings when it lands (milestone 9).
+
+## Options
+
+| Flag | Default | What it does |
+|---|---|---|
+| `--data-dir` | `~/.tomosu/data` | Where the graph, installed rules and indexes live |
+| `--index-dir` | `<data-dir>/indexes` | Folder of code indexes |
+| `--map service=repo` | — | Assign a service to a repository (repeatable) |
+| `--listen` | `127.0.0.1` | Address the OTLP ports listen on |
+| `--otlp-grpc-port`, `--otlp-http-port` | `4317`, `4318` | Ports; empty disables |
+| `--ui` | `127.0.0.1:7600` | UI address; empty disables |
+| `--ingest-token-file` | — | Require collectors to send `Authorization: Bearer <token>` (also `TOMOSU_INGEST_TOKEN`) |
+| `--source-limit` | `0` | Max ordinary items per second per source; 0 means no limit |
+| `--queue` | `2048` | Ingest queue size, in batches |
+| `--sample` | `20` | Keep 1 in N ordinary traces in detail |
+| `--retain-detail`, `--retain-aggregates` | `24h`, `168h` | Retention |
+| `--window` | `15m` | Window the UI summarizes |
+| `--trust`, `--license-id`, `--ui-token-file` | — | Rule bundle management in the UI (see [air-gapped.md](air-gapped.md)) |
+
+## Not yet
+
+These come in later milestones:
+- Runtime signals evaluated over these windows (milestone 4).
+- Linking calls to dependencies back to the function that makes them (milestone 4).
+- Pre-merge + Runtime correlation (milestone 5).
+- Deploy and Kubernetes events, `doctor`, the engine's own telemetry, the Helm chart.

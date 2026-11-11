@@ -16,6 +16,13 @@
 | `engine/indexer` | Language-neutral code index (files, sites, facts); `indexer/python` parses Python with tree-sitter |
 | `engine/premerge` | Indexes a repository, runs pre-merge checks, builds findings; git diff support |
 | `engine/report` | Text, JSON and SARIF 2.1.0 output |
+| `engine/telemetry` | Normalized event model; OTLP decoding with attribute allowlist and redaction |
+| `engine/redact` | Turns free text, SQL and URLs into value-free templates |
+| `engine/ingest` | OTLP/gRPC and OTLP/HTTP receivers, bounded queues, load modes, per-source limits |
+| `engine/graph` | Context graph in SQLite: services, instances, versions, aggregates, kept spans, logs, links |
+| `engine/link` | Linking strategies from runtime events to code, with confidence |
+| `engine/codestore` | Loads code indexes from a folder and picks the one for a running service version |
+| `demo/` | Instrumented demo shop, partner services, load generator, collector config, Compose file |
 | `engine/internal/snapshot` | Signed rules bundle embedded in the binary (filled by `make snapshot`) |
 | `rules/` | Rules matrix data. **Private**: every check is `tier: unassigned` until tiers are final. |
 | `branding.yaml` | The product name and URLs, in one place |
@@ -32,6 +39,7 @@ make rules-test      # run check examples
 make bundle-dev      # build, sign and verify a dev-channel bundle
 make snapshot        # embed that bundle in bin/<binary_name> so scan works with no setup
 make scan-smoke      # the built binary flags the planted lines in every check example
+docker compose -f demo/docker-compose.yml up -d --build   # live demo (docs/try-it); scripts/check-demo.sh checks it
 make rename-test     # prove the product can be renamed in one step
 make ci              # everything CI runs
 ```

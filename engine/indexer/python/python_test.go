@@ -180,3 +180,27 @@ func TestTestPaths(t *testing.T) {
 		}
 	}
 }
+
+func TestLogStatements(t *testing.T) {
+	f := index(t, `import logging
+log = logging.getLogger(__name__)
+
+def pay(order_id):
+    log.info("charging order %s", order_id)
+    logging.warning(f"retry {order_id} after error")
+    self.logger.error("payment failed for %s: %s", order_id, err)
+    data.get("x")
+    print("not a log")
+`)
+	logs := sites(f, indexer.SiteLog)
+	want := map[int][2]string{5: {"info", "charging order %s"}, 6: {"warning", "retry {} after error"}, 7: {"error", "payment failed for %s: %s"}}
+	if len(logs) != 3 {
+		t.Fatalf("log sites %+v", logs)
+	}
+	for _, l := range logs {
+		w := want[l.Line]
+		if l.Facts["level"] != w[0] || l.Facts["template"] != w[1] || l.Symbol != "pay" {
+			t.Errorf("line %d: %v", l.Line, l.Facts)
+		}
+	}
+}
