@@ -1,0 +1,19 @@
+# Detection logic for one runtime signal. Overlays the catalogue entry with the same id.
+# Thresholds live in params so they can be tuned without code changes.
+checks:
+  - id: R17.secrets-pii-in-logs
+    category: "R17"
+    kind: runtime
+    version: 1
+    status: active
+    weight: 0.7
+    detect:
+      analyzer: cel
+      target: log
+      condition: |-
+        runtime.placeholders.exists(p, p in params.sensitive)
+      params:
+        sensitive: ['email', 'secret', 'jwt']
+    remediation:
+      summary: 'Stop logging the value (log an id or a hash instead) and scrub it at the source; the engine already drops it from its own store.'
+    notes: 'Evidence shows only the redacted template; the value itself never reaches the engine''s store.'

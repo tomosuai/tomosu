@@ -72,6 +72,16 @@ type Evidence struct {
 	LinkMethod LinkMethod `json:"link_method,omitempty"`
 	// Confidence of the code link, 0..1.
 	Confidence float64 `json:"confidence,omitempty"`
+	// Subject names what the signal fired on, e.g. "POST /checkout → payments".
+	Subject string `json:"subject,omitempty"`
+	// Window is the period the numbers cover, e.g. "last 5m vs previous 60m".
+	Window string `json:"window,omitempty"`
+	// Stats are the measured values behind the signal (already redacted).
+	Stats map[string]any `json:"stats,omitempty"`
+	// Status is "active" while the signal fires and "resolved" after.
+	Status string `json:"status,omitempty"`
+	// LinkDetail says how the code location was reached.
+	LinkDetail string `json:"link_detail,omitempty"`
 }
 
 // Reasoning is the deterministic trail behind a finding (§6.4a).

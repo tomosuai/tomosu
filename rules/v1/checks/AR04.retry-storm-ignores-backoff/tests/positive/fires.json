@@ -1,0 +1,7 @@
+{
+  "runtime": {
+    "is_genai": true,
+    "fast_retries": 12,
+    "share_429": 0.3
+  }
+}

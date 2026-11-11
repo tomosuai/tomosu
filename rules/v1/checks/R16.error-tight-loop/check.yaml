@@ -1,0 +1,18 @@
+# Detection logic for one runtime signal. Overlays the catalogue entry with the same id.
+# Thresholds live in params so they can be tuned without code changes.
+checks:
+  - id: R16.error-tight-loop
+    category: "R16"
+    kind: runtime
+    version: 1
+    status: active
+    weight: 0.7
+    detect:
+      analyzer: cel
+      target: log
+      condition: |-
+        runtime.is_error && runtime.peak_per_min >= params.min_per_min
+      params:
+        min_per_min: 300
+    remediation:
+      summary: 'Find the loop that repeats the failing operation without waiting and add backoff or a stop condition.'

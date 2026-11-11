@@ -1,0 +1,7 @@
+{
+  "runtime": {
+    "base_logs": 600,
+    "log_rate_per_min": 12.0,
+    "base_log_rate_per_min": 10.0
+  }
+}

@@ -37,4 +37,35 @@ for e in d["endpoints"]:
 linked = [g for g in d["logs"] if (g.get("link") or {}).get("file")]
 print("  %d of %d log messages linked to the line that wrote them" % (len(linked), len(d["logs"])))
 PY
+
+# Runtime findings: the planted problems must show up as signals from the
+# rules matrix, each traced to the function that causes it.
+echo "waiting for runtime findings (up to ${LIMIT}s)..."
+expect='R11.dependency-error-share:checkout R11.retry-amplification:checkout E18.openai-429-rate.runtime:summarize R08.repeated-query-per-request:orders E02.http-500.runtime:charge'
+start=$(date +%s)
+while true; do
+  out=$(curl -fsS "$UI/api/runtime/findings?status=active" 2>/dev/null || echo '{"findings":[]}')
+  if missing=$(python3 - "$out" "$expect" <<'PY'
+import json, sys
+fs = json.loads(sys.argv[1])["findings"] or []
+got = {f["check_id"] + ":" + f["location"].get("symbol", "") for f in fs}
+missing = [e for e in sys.argv[2].split() if e not in got]
+print(" ".join(missing))
+sys.exit(1 if missing else 0)
+PY
+  ); then break; fi
+  if (( $(date +%s) - start > LIMIT )); then
+    echo "FAILED: runtime findings missing after ${LIMIT}s: $missing"; exit 1
+  fi
+  sleep 10
+done
+python3 - "$(curl -fsS "$UI/api/runtime/findings?status=active")" <<'PY'
+import json, sys
+fs = json.loads(sys.argv[1])["findings"] or []
+print("%d active runtime findings, for example:" % len(fs))
+for f in fs:
+    e = f["evidence"][0]
+    print("  %-40s %-45s -> %s:%s %s (%s, %.0f%%)" % (f["check_id"], e["subject"][:45], f["location"].get("file", "-"),
+          f["location"].get("start_line", ""), f["location"].get("symbol", ""), e.get("link_method", ""), 100 * e.get("confidence", 0)))
+PY
 echo "OK"

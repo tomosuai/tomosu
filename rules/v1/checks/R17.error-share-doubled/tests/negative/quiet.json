@@ -1,0 +1,8 @@
+{
+  "runtime": {
+    "logs": 300,
+    "base_logs": 3000,
+    "error_log_share": 0.05,
+    "base_error_log_share": 0.04
+  }
+}

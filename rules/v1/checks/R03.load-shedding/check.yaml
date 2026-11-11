@@ -1,0 +1,19 @@
+# Detection logic for one runtime signal. Overlays the catalogue entry with the same id.
+# Thresholds live in params so they can be tuned without code changes.
+checks:
+  - id: R03.load-shedding
+    category: "R03"
+    kind: runtime
+    version: 1
+    status: active
+    weight: 0.6
+    detect:
+      analyzer: cel
+      target: endpoint
+      condition: |-
+        runtime.count >= params.min_count && runtime.share_503 + runtime.share_429 >= params.min_share
+      params:
+        min_count: 20
+        min_share: 0.05
+    remediation:
+      summary: 'Check the service''s capacity and limits; callers should back off on 429/503 and honour Retry-After.'

@@ -1,0 +1,18 @@
+# Detection logic for one runtime signal. Overlays the catalogue entry with the same id.
+# Thresholds live in params so they can be tuned without code changes.
+checks:
+  - id: R11.dns-resolution-failing
+    category: "R11"
+    kind: runtime
+    version: 1
+    status: active
+    weight: 0.7
+    detect:
+      analyzer: cel
+      target: call
+      condition: |-
+        runtime.dns_failures >= params.min_failures
+      params:
+        min_failures: 3
+    remediation:
+      summary: 'Check the dependency''s DNS name and the resolver; cache resolutions sensibly and fail fast with a clear error.'

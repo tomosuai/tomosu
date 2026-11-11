@@ -1,0 +1,8 @@
+{
+  "runtime": {
+    "base_rate_per_min": 50.0,
+    "rate_per_min": 400.0,
+    "error_rate": 0.12,
+    "base_error_rate": 0.01
+  }
+}

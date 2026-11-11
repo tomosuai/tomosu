@@ -1,0 +1,19 @@
+# Detection logic for one runtime signal. Overlays the catalogue entry with the same id.
+# Thresholds live in params so they can be tuned without code changes.
+checks:
+  - id: R16.fallback-mode-flood
+    category: "R16"
+    kind: runtime
+    version: 1
+    status: active
+    weight: 0.6
+    detect:
+      analyzer: cel
+      target: log
+      condition: |-
+        (runtime.is_warning || runtime.is_error) && runtime.template.matches(params.fallback) && runtime.per_min >= params.min_per_min
+      params:
+        fallback: '(?i)fallback|falling back|degraded|using cached|serving stale|default value'
+        min_per_min: 5.0
+    remediation:
+      summary: 'The service is answering from fallbacks: fix the failing primary path and make degraded answers visible to callers.'

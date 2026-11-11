@@ -1,0 +1,19 @@
+# Detection logic for one runtime signal. Overlays the catalogue entry with the same id.
+# Thresholds live in params so they can be tuned without code changes.
+checks:
+  - id: R17.errors-missing-request-ref
+    category: "R17"
+    kind: runtime
+    version: 1
+    status: active
+    weight: 0.45
+    detect:
+      analyzer: cel
+      target: log
+      condition: |-
+        runtime.is_error && runtime.count >= params.min_count && runtime.trace_share < params.min_trace_share
+      params:
+        min_count: 20
+        min_trace_share: 0.5
+    remediation:
+      summary: 'Log inside the request context with OpenTelemetry''s logging integration so every error carries its trace id.'

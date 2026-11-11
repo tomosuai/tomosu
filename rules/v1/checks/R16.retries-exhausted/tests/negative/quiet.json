@@ -1,0 +1,6 @@
+{
+  "runtime": {
+    "is_error": true,
+    "template": "payment failed: card declined"
+  }
+}

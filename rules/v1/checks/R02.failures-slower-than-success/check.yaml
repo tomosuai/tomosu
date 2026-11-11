@@ -1,0 +1,21 @@
+# Detection logic for one runtime signal. Overlays the catalogue entry with the same id.
+# Thresholds live in params so they can be tuned without code changes.
+checks:
+  - id: R02.failures-slower-than-success
+    category: "R02"
+    kind: runtime
+    version: 1
+    status: active
+    weight: 0.65
+    detect:
+      analyzer: cel
+      target: endpoint
+      condition: |-
+        runtime.errors >= params.min_errors && runtime.err_avg_ms >= params.min_err_ms &&
+        runtime.err_avg_ms >= params.factor * runtime.ok_avg_ms
+      params:
+        min_errors: 10
+        min_err_ms: 500
+        factor: 3.0
+    remediation:
+      summary: 'Fail fast: put a short timeout on what failing requests wait for, so each failure stops holding a worker for the whole wait.'

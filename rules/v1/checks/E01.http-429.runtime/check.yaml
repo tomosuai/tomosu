@@ -1,0 +1,20 @@
+# Detection logic for one runtime signal. Overlays the catalogue entry with the same id.
+# Thresholds live in params so they can be tuned without code changes.
+checks:
+  - id: E01.http-429.runtime
+    category: "E01"
+    kind: runtime
+    version: 1
+    status: active
+    weight: 0.75
+    detect:
+      analyzer: cel
+      target: call
+      condition: |-
+        !runtime.is_genai && runtime.calls >= params.min_calls && runtime.share_429 >= params.min_share && runtime.fast_retries >= params.min_fast_retries
+      params:
+        min_calls: 10
+        min_share: 0.05
+        min_fast_retries: 1
+    remediation:
+      summary: 'Wait for the Retry-After delay before retrying a 429, cap the attempts, and spread retries with jitter.'

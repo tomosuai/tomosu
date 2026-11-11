@@ -1,0 +1,19 @@
+# Detection logic for one runtime signal. Overlays the catalogue entry with the same id.
+# Thresholds live in params so they can be tuned without code changes.
+checks:
+  - id: R05.cpu-saturated
+    category: "R05"
+    kind: runtime
+    version: 1
+    status: active
+    weight: 0.6
+    detect:
+      analyzer: cel
+      target: metric
+      condition: |-
+        runtime.name.matches(params.cpu_metric) && runtime.avg >= params.min_utilization
+      params:
+        cpu_metric: '(?i)cpu\.utilization'
+        min_utilization: 0.9
+    remediation:
+      summary: 'Profile what uses the processor, move heavy work off the request path, and add capacity or limits before latency climbs.'

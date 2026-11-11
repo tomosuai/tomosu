@@ -1,0 +1,20 @@
+# Detection logic for one runtime signal. Overlays the catalogue entry with the same id.
+# Thresholds live in params so they can be tuned without code changes.
+checks:
+  - id: R11.calls-timing-out
+    category: "R11"
+    kind: runtime
+    version: 1
+    status: active
+    weight: 0.75
+    detect:
+      analyzer: cel
+      target: call
+      condition: |-
+        runtime.calls >= params.min_calls && runtime.timeouts >= params.min_timeouts && runtime.timeout_share >= params.min_share
+      params:
+        min_calls: 10
+        min_timeouts: 3
+        min_share: 0.02
+    remediation:
+      summary: 'Check the timeout fits the dependency''s normal latency, and do not retry timed-out writes without checking whether they already happened.'

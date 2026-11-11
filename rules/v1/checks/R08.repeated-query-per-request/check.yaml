@@ -1,0 +1,20 @@
+# Detection logic for one runtime signal. Overlays the catalogue entry with the same id.
+# Thresholds live in params so they can be tuned without code changes.
+checks:
+  - id: R08.repeated-query-per-request
+    category: "R08"
+    kind: runtime
+    version: 1
+    status: active
+    weight: 0.75
+    detect:
+      analyzer: cel
+      target: call
+      condition: |-
+        runtime.is_db && runtime.in_request && runtime.requests >= params.min_requests &&
+        runtime.calls_per_request >= params.min_queries_per_request
+      params:
+        min_requests: 5
+        min_queries_per_request: 10.0
+    remediation:
+      summary: 'Load the rows in one query (IN / ANY, a join, or the ORM''s select_related / prefetch) instead of one query per item.'

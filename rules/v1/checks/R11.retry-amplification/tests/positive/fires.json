@@ -1,0 +1,8 @@
+{
+  "runtime": {
+    "requests": 200,
+    "repeat_share": 0.15,
+    "calls_per_request": 1.2,
+    "error_rate": 0.14
+  }
+}

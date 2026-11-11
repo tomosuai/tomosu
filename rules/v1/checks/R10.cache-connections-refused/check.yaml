@@ -1,0 +1,18 @@
+# Detection logic for one runtime signal. Overlays the catalogue entry with the same id.
+# Thresholds live in params so they can be tuned without code changes.
+checks:
+  - id: R10.cache-connections-refused
+    category: "R10"
+    kind: runtime
+    version: 1
+    status: active
+    weight: 0.65
+    detect:
+      analyzer: cel
+      target: call
+      condition: |-
+        runtime.is_cache && runtime.refused >= params.min_refused
+      params:
+        min_refused: 3
+    remediation:
+      summary: 'Check the cache''s connection limit and health; reuse a shared client pool and degrade to the source of truth with a timeout.'

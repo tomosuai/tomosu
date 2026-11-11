@@ -1,0 +1,8 @@
+{
+  "runtime": {
+    "placeholders": [
+      "num",
+      "email"
+    ]
+  }
+}

@@ -1,0 +1,8 @@
+{
+  "runtime": {
+    "is_genai": true,
+    "provider": "gemini",
+    "calls": 80,
+    "share_429": 0.0
+  }
+}

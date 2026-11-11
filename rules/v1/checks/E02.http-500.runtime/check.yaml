@@ -1,0 +1,19 @@
+# Detection logic for one runtime signal. Overlays the catalogue entry with the same id.
+# Thresholds live in params so they can be tuned without code changes.
+checks:
+  - id: E02.http-500.runtime
+    category: "E02"
+    kind: runtime
+    version: 1
+    status: active
+    weight: 0.7
+    detect:
+      analyzer: cel
+      target: endpoint
+      condition: |-
+        runtime.count >= params.min_count && runtime.share_5xx >= params.min_share
+      params:
+        min_count: 20
+        min_share: 0.05
+    remediation:
+      summary: 'Look at the kept error traces and exceptions for this endpoint; fix the cause, and make sure callers do not replay unsafe operations on 5xx.'
