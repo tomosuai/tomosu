@@ -1,0 +1,26 @@
+# Detection logic for one check. The JavaScript and TypeScript counterpart of
+# 27.failure-branch-no-signal. A JavaScript catch cannot select by type, so
+# every catch is broad and an empty one swallows everything.
+# Examples in tests/ are written from scratch.
+checks:
+  - id: 27.failure-branch-no-signal.js
+    category: "27"
+    kind: pre-merge
+    name: 'Failure branch emits no log or metric (JavaScript)'
+    prevents: 'Operations fail with no dashboard change; customers report it first.'
+    version: 1
+    status: active
+    weight: 0.7
+    scope: {languages: [javascript, typescript]}
+    detect:
+      analyzer: cel
+      target: except
+      condition: |-
+        site.only_pass &&
+          !(size(site.try_calls) > 0 && site.try_calls.all(c, c.matches(params.cleanup)))
+      params:
+        cleanup: '(?i)(^|\.)(close|end|destroy|disconnect|release|unref|unlink|rm|rmdir|rmSync|unlinkSync|abort|cancel|kill|terminate|quit|flush|stop|dispose|clearTimeout|clearInterval)$'
+    risk: 'Every error in this block is swallowed silently: nothing is logged, counted or rethrown, so failures are invisible in production.'
+    remediation:
+      summary: 'Log the error with context (logger.error({ err }, "...")) or count it, and rethrow when the caller cannot continue without the result.'
+      behavior_note: 'Failures now leave a log line or metric; control flow is unchanged.'

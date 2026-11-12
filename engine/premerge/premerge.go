@@ -19,7 +19,8 @@ import (
 
 	"github.com/tomosuai/tomosu/engine/finding"
 	"github.com/tomosuai/tomosu/engine/indexer"
-	_ "github.com/tomosuai/tomosu/engine/indexer/python" // registers the Python indexer
+	_ "github.com/tomosuai/tomosu/engine/indexer/javascript" // registers the JavaScript and TypeScript indexers
+	_ "github.com/tomosuai/tomosu/engine/indexer/python"     // registers the Python indexer
 	"github.com/tomosuai/tomosu/engine/rules"
 )
 

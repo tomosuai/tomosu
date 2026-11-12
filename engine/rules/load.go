@@ -86,6 +86,26 @@ const (
 	ErrorCodeRuntimeSuffix  = ".runtime"
 )
 
+// LanguageVariantSuffixes name the language-specific variants of a catalogue
+// check. Most checks describe one risk that is detectable the same way in
+// every language, so one id carries every language in scope.languages. Where
+// the detection genuinely differs — JavaScript takes named settings in an
+// options object, and cannot catch by type — the variant ships as
+// "<catalogue id><suffix>" and keeps the category, risk and pairings of the
+// row it varies.
+var LanguageVariantSuffixes = []string{".js"}
+
+// VariantBase returns the catalogue id a language variant varies, and whether
+// the id is such a variant.
+func VariantBase(id string) (string, bool) {
+	for _, suffix := range LanguageVariantSuffixes {
+		if base, ok := strings.CutSuffix(id, suffix); ok {
+			return base, true
+		}
+	}
+	return "", false
+}
+
 // LoadPaths loads every *.yaml / *.yml file under the given files or directories.
 // Shallower files are applied first, then deeper ones, each level in lexical
 // order. An entry whose ID already exists is merged over the earlier one, so

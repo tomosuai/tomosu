@@ -135,16 +135,29 @@ func ForExtension(ext string) (string, bool) {
 	return "", false
 }
 
-// IsTestPath reports whether a slash-separated path looks like test code:
-// test_*.py, *_test.py, conftest.py, or anything under a tests/, test/ or
-// testing/ directory.
+// IsTestPath reports whether a slash-separated path looks like test code.
+//
+// Python: test_*.py, *_test.py, conftest.py. JavaScript and TypeScript:
+// *.test.*, *.spec.*, *_test.*, setupTests.*. Any language: anything under a
+// tests/, test/, testing/, __tests__/ or __mocks__/ directory.
 func IsTestPath(p string) bool {
 	base := path.Base(p)
-	if strings.HasPrefix(base, "test_") || strings.HasSuffix(base, "_test.py") || base == "conftest.py" {
+	name := base
+	if i := strings.LastIndex(base, "."); i > 0 {
+		name = base[:i]
+	}
+	switch {
+	case strings.HasPrefix(base, "test_"), base == "conftest.py":
+		return true
+	case strings.HasSuffix(name, "_test"), strings.HasSuffix(name, ".test"),
+		strings.HasSuffix(name, ".spec"), strings.HasSuffix(name, "-test"), strings.HasSuffix(name, "-spec"):
+		return true
+	case name == "setupTests", name == "jest.setup", name == "jest.config", name == "vitest.config":
 		return true
 	}
 	for _, part := range strings.Split(path.Dir(p), "/") {
-		if part == "tests" || part == "test" || part == "testing" {
+		switch part {
+		case "tests", "test", "testing", "__tests__", "__mocks__":
 			return true
 		}
 	}

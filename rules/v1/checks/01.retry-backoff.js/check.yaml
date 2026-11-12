@@ -1,0 +1,28 @@
+# Detection logic for one check. The JavaScript and TypeScript counterpart of
+# 01.retry-backoff. Examples in tests/ are written from scratch.
+checks:
+  - id: 01.retry-backoff.js
+    category: "01"
+    kind: pre-merge
+    name: 'Retry policy with backoff (JavaScript)'
+    prevents: 'Immediate retries multiply load on a dependency that is already failing.'
+    version: 1
+    status: active
+    weight: 0.7
+    scope: {languages: [javascript, typescript]}
+    pairs_with: [R11.retry-amplification]
+    detect:
+      analyzer: cel
+      target: loop
+      condition: |-
+        (site.infinite || site.counted) && site.try_exits &&
+          site.handlers.exists(h, !h.raises && !h.returns && !h.breaks) &&
+          site.try_calls.exists(c, c.matches(params.remote_call)) &&
+          !site.calls.exists(c, c.matches(params.wait))
+      params:
+        remote_call: '^(fetch|node-fetch|cross-fetch|undici\.fetch)$|^(axios|got|ky|superagent|request|needle|http|https|node:http|node:https|pg|mysql|mysql2|redis|ioredis|mongodb|mongoose|knex|sequelize|prisma|openai|@anthropic-ai/sdk|@google/generative-ai|@aws-sdk/[\w-]+|aws-sdk)\.'
+        wait: '(?i)(^|\.)(sleep|delay|wait|pause|backoff|setTimeout|setInterval|scheduler\.wait|retryWithBackoff)$'
+    risk: 'This loop retries a remote call immediately after a failure, with no wait between attempts.'
+    remediation:
+      summary: 'Wait between attempts with capped exponential backoff and jitter, for example await new Promise((r) => setTimeout(r, Math.min(2 ** attempt * 100, 30_000) * Math.random())), or use a retry library with a wait policy.'
+      behavior_note: 'Retries are spaced out, so a failing request takes longer to give up.'

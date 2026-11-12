@@ -3,14 +3,18 @@
 // Layout for a check under development:
 //
 //	<dir>/check.yaml              one or more checks in the full format
-//	<dir>/tests/positive/*.py     source the check MUST flag
-//	<dir>/tests/negative/*.py     source the check must NOT flag
+//	<dir>/tests/positive/*         source the check MUST flag
+//	<dir>/tests/negative/*         source the check must NOT flag
 //	<dir>/tests/{positive,negative}/*.json   raw facts, for runtime signals
 //
+// An example is indexed by the language registered for its extension, so a
+// check that applies to several languages carries one example per language.
+//
 // Source examples mark every line the check must flag with a trailing
-// "# expect-finding" comment. A positive example passes only if the check
+// "expect-finding" comment, in that language's comment syntax ("# " for
+// Python, "// " for JavaScript). A positive example passes only if the check
 // flags exactly the marked lines; a negative example passes only if it flags
-// nothing. A first-line comment "# check: <id>" picks the check when
+// nothing. A first-line comment "check: <id>" picks the check when
 // check.yaml holds several. JSON examples are rules.Facts objects, optionally
 // with "check": "<id>".
 package ruletest
@@ -26,13 +30,29 @@ import (
 	"strings"
 
 	"github.com/tomosuai/tomosu/engine/indexer"
-	"github.com/tomosuai/tomosu/engine/indexer/python"
 	"github.com/tomosuai/tomosu/engine/premerge"
 	"github.com/tomosuai/tomosu/engine/rules"
 )
 
-// ExpectMarker marks a line a source example must have flagged.
-const ExpectMarker = "# expect-finding"
+// ExpectMarker marks a line a source example must have flagged. It is matched
+// without its comment prefix, so "# expect-finding" and "// expect-finding"
+// both count.
+const ExpectMarker = "expect-finding"
+
+// checkDirective reads a leading "check: <id>" comment, whatever the comment
+// syntax, and returns the id it names.
+func checkDirective(firstLine string) (string, bool) {
+	l := strings.TrimSpace(firstLine)
+	for _, prefix := range []string{"#", "//", "/*", "--"} {
+		l = strings.TrimSpace(strings.TrimPrefix(l, prefix))
+	}
+	l = strings.TrimSuffix(strings.TrimSpace(l), "*/")
+	id, ok := strings.CutPrefix(strings.TrimSpace(l), "check:")
+	if !ok {
+		return "", false
+	}
+	return strings.TrimSpace(id), true
+}
 
 // runSource indexes one source example and compares flagged lines with the
 // lines marked ExpectMarker.
@@ -46,9 +66,9 @@ func runSource(ctx context.Context, ev *rules.Evaluator, set *rules.Set, def *ru
 	lines := strings.Split(string(src), "\n")
 	c := def
 	if len(lines) > 0 {
-		if id, ok := strings.CutPrefix(strings.TrimSpace(lines[0]), "# check:"); ok {
-			if c = set.Checks[strings.TrimSpace(id)]; c == nil {
-				r.Err = fmt.Errorf("unknown check %q", strings.TrimSpace(id))
+		if id, ok := checkDirective(lines[0]); ok {
+			if c = set.Checks[id]; c == nil {
+				r.Err = fmt.Errorf("unknown check %q", id)
 				return r
 			}
 		}
@@ -60,7 +80,16 @@ func runSource(ctx context.Context, ev *rules.Evaluator, set *rules.Set, def *ru
 			expected[i+1] = true
 		}
 	}
-	ix := python.New()
+	lang, ok := indexer.ForExtension(filepath.Ext(file))
+	if !ok {
+		r.Err = fmt.Errorf("no indexer for %q", filepath.Ext(file))
+		return r
+	}
+	ix, err := indexer.New(lang)
+	if err != nil {
+		r.Err = err
+		return r
+	}
 	defer ix.Close()
 	f, err := ix.Index(filepath.Base(file), src)
 	if err != nil {
@@ -185,7 +214,11 @@ func Run(ctx context.Context, ev *rules.Evaluator, dirs ...string) ([]Result, er
 			if want {
 				sub = "positive"
 			}
-			srcs, _ := filepath.Glob(filepath.Join(dir, "tests", sub, "*.py"))
+			var srcs []string
+			for _, ext := range SourceExtensions {
+				found, _ := filepath.Glob(filepath.Join(dir, "tests", sub, "*"+ext))
+				srcs = append(srcs, found...)
+			}
 			sort.Strings(srcs)
 			for _, f := range srcs {
 				r := runSource(ctx, ev, set, checks[0], dir, f, want)
@@ -253,3 +286,7 @@ func Run(ctx context.Context, ev *rules.Evaluator, dirs ...string) ([]Result, er
 	}
 	return out, nil
 }
+
+// SourceExtensions are the example file extensions Run looks for, in addition
+// to the JSON fact files. Each must have a registered language indexer.
+var SourceExtensions = []string{".py", ".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts"}

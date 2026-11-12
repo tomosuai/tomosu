@@ -27,9 +27,24 @@ func TestCatalogueLoadsAndValidates(t *testing.T) {
 		}
 	}
 	st := Summarize(set)
-	// 102 runtime signals + 151 pre-merge checks + 87 error-code rows x 2.
-	if st.Total != 102+151+87*2 {
-		t.Errorf("total = %d", st.Total)
+	// 102 runtime signals + 151 pre-merge checks + 87 error-code rows x 2,
+	// plus one check per language variant an implementation file adds. Every
+	// variant must vary a row that exists, so a typo cannot smuggle in a
+	// check the catalogue never approved.
+	const catalogue = 102 + 151 + 87*2
+	variants := 0
+	for id := range set.Checks {
+		base, ok := VariantBase(id)
+		if !ok {
+			continue
+		}
+		variants++
+		if set.Checks[base] == nil {
+			t.Errorf("%s varies %s, which is not in the catalogue", id, base)
+		}
+	}
+	if st.Total != catalogue+variants {
+		t.Errorf("total = %d, want %d catalogue checks + %d language variants", st.Total, catalogue, variants)
 	}
 	if st.ByTier[TierUnassigned] != st.Total {
 		t.Errorf("every catalogue check must be tier unassigned; got %v", st.ByTier)
