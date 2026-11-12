@@ -13,7 +13,7 @@
 | `engine/registry` | `rules pull` client and a folder-backed development registry |
 | `engine/ui` | Local web UI: bundle status and token-protected upload/rollback |
 | `engine/finding` | Recommendation model: origin labels, evidence, reasoning, fixes |
-| `engine/indexer` | Language-neutral code index (files, sites, facts); `indexer/python` parses Python with tree-sitter |
+| `engine/indexer` | Language-neutral code index (files, sites, facts). `indexer/tsnode` copies a tree-sitter parse tree once per file; `indexer/python` and `indexer/javascript` extract the facts. A new language implements `indexer.Language` and calls `indexer.Register`, and nothing else changes |
 | `engine/premerge` | Indexes a repository, runs pre-merge checks, builds findings; git diff support |
 | `engine/report` | Text, JSON and SARIF 2.1.0 output |
 | `engine/telemetry` | Normalized event model; OTLP decoding with attribute allowlist and redaction |
@@ -44,7 +44,7 @@ make rename-test     # prove the product can be renamed in one step
 make ci              # everything CI runs
 ```
 
-Building needs a C compiler, because the Python parser (tree-sitter) is C. GitHub's Ubuntu runners and most Linux and macOS machines have one.
+Building needs a C compiler, because the language parsers (tree-sitter) are C. GitHub's Ubuntu runners and most Linux and macOS machines have one.
 
 ## Naming
 

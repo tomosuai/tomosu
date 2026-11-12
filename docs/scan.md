@@ -1,6 +1,8 @@
 # Scanning code (pre-merge)
 
-`tomosu scan` reads Python code and reports reliability risks before they reach production. Examples: an outbound call that can hang forever, a payment retried without an idempotency key, a query run once per row, an error swallowed in silence. It needs no account and no network, and source code never leaves the machine.
+`tomosu scan` reads your code and reports reliability risks before they reach production.
+Python, JavaScript and TypeScript are indexed (`.py`, `.js`, `.jsx`, `.mjs`, `.cjs`, `.ts`,
+`.tsx`, `.mts`, `.cts`); files in other languages are skipped. Examples: an outbound call that can hang forever, a payment retried without an idempotency key, a query run once per row, an error swallowed in silence. It needs no account and no network, and source code never leaves the machine.
 
 ```bash
 tomosu scan .                          # the current directory

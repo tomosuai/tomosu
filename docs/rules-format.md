@@ -58,7 +58,7 @@ Conditions are [CEL](https://cel.dev) expressions that return a boolean. They se
 
 Evaluation is sandboxed: only CEL's standard library, no I/O, a cost limit and a time budget. A condition that refers to a fact that isn't present simply doesn't match. `params` are compiled in as constants, so regular expressions in params are compiled once. Keep patterns in `params` rather than inline in the condition.
 
-`detect.target` picks the kind of site the condition runs against. The Python indexer produces the sites below. Names are resolved through imports and simple assignments: after `import requests as rq` and `s = rq.Session()`, the call `s.post(...)` has callee `requests.Session.post`. Python is dynamic, so resolution is best effort, and `resolved` says whether the base name was found.
+`detect.target` picks the kind of site the condition runs against. The indexers produce the sites below. Names are resolved through imports and simple assignments: after `import requests as rq` and `s = rq.Session()`, the call `s.post(...)` has callee `requests.Session.post`. Python is dynamic, so resolution is best effort, and `resolved` says whether the base name was found.
 
 **`code` (every site):** `path`, `language`, `imports` (modules imported, top-level and dotted), `is_test`, `has_main`, `parse_errors`.
 
@@ -72,6 +72,34 @@ Evaluation is sandboxed: only CEL's standard library, no I/O, a cost limit and a
 | `sql` | `text` (whitespace collapsed, up to 300 chars), `verb`, `loop_depth`, `in_call` |
 
 The indexer describes code neutrally. Deciding what is risky belongs in the check, not the indexer.
+
+### Languages
+
+Python, JavaScript and TypeScript are indexed, and every indexer emits the same field names, so
+most conditions need no change to cover a new language: list it in `scope.languages`.
+
+The JavaScript indexer (`.js`, `.jsx`, `.mjs`, `.cjs`, `.ts`, `.tsx`, `.mts`, `.cts`) maps the
+language's own shapes onto those fields:
+
+| Field | In JavaScript and TypeScript |
+|---|---|
+| `kwargs`, `kwarg` | The keys of the **options object** — the last object literal argument — because that is how JavaScript APIs take named settings. `fetch(url, { signal })` has `kwargs: ["signal"]`. A spread in that object sets `has_kwargs_splat`. |
+| `callee` | Resolved through `import`, `require` and simple assignments: `ax.get(...)` after `import ax from "axios"` is `axios.get`; a method on `new Client()` is `pg.Client.query`. `resolved` says whether the base name was found. |
+| `broad` (`except`) | Always true: a `catch` cannot select by type. `bare` means it does not bind the error (`catch { }`), and `empty` that its body is empty. |
+| `only_pass` (`except`) | An empty body, or only `continue`/`break` — the equivalent of Python's `pass`. |
+| `return_kinds` | The same vocabulary as Python: `null` and `undefined` are `none`, `[]` is `empty_list`, `{}` is `empty_dictionary`. |
+| `infinite`, `counted` (`loop`) | `while (true)` and `for (;;)` are `infinite`; a counted `for` and `for...of` are `counted`. Python sets `counted` for `range` and `itertools.count`. |
+| `is_new` (`call`) | True for `new Client(...)`. |
+| `handled` (`call`) | True when a rejection is handled: the call is awaited inside `try`, or the chain includes `.catch(...)`. |
+| `is_decorator`, `context_manager`, `in_comprehension` | Always false; the language has no equivalent. |
+
+Where detection genuinely differs by language, the check ships as a **language variant**:
+`<catalogue id>.js` keeps the category, risk and pairings of the catalogue row it varies, and
+carries its own condition and params. `01.external-call-timeouts.js` is the JavaScript variant of
+`01.external-call-timeouts`; a test asserts every variant varies a row that exists.
+
+A new language implements `indexer.Language` and calls `indexer.Register`; the scanner, the rule
+loader and the test harness pick it up by file extension with no further change.
 
 ### Runtime signal targets
 
@@ -108,11 +136,14 @@ Each implemented check needs at least one positive and one negative example:
 
 ```
 rules/v1/checks/<id>/check.yaml
-rules/v1/checks/<id>/tests/positive/*.py   # code the check must flag
-rules/v1/checks/<id>/tests/negative/*.py   # similar code it must not flag
+rules/v1/checks/<id>/tests/positive/*   # code the check must flag
+rules/v1/checks/<id>/tests/negative/*   # similar code it must not flag
 ```
 
-In a positive example, mark **every** line that must be flagged with a trailing `# expect-finding` comment. The example passes only if the check flags exactly those lines: no misses, no extras. A negative example passes only if nothing is flagged. Put a first line `# check: <id>` when `check.yaml` holds several checks. Runtime signals use `.json` facts files (`{"site": {...}, "runtime": {...}}`) in the same folders: `fires.json` must match, `quiet.json` must not.
+Each example is indexed by the language registered for its extension, so a check that applies to
+several languages carries one example per language (`example.py`, `example.js`, `example.ts`).
+
+In a positive example, mark **every** line that must be flagged with a trailing `expect-finding` comment, in that language's comment syntax (`# expect-finding`, `// expect-finding`). The example passes only if the check flags exactly those lines: no misses, no extras. A negative example passes only if nothing is flagged. Put a first line `check: <id>` comment when `check.yaml` holds several checks. Runtime signals use `.json` facts files (`{"site": {...}, "runtime": {...}}`) in the same folders: `fires.json` must match, `quiet.json` must not.
 
 Write examples from scratch. When a real-world false positive is found, add it to the negative examples so it stays fixed.
 
