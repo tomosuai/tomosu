@@ -1,0 +1,153 @@
+package ui
+
+import (
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"testing"
+
+	"github.com/tomosuai/tomosu/engine/finding"
+	"github.com/tomosuai/tomosu/engine/graph"
+	"github.com/tomosuai/tomosu/engine/internal/booktest"
+	"github.com/tomosuai/tomosu/engine/rules"
+)
+
+const testToken = "test-token-0123456789"
+
+func recsServer(t *testing.T) (*httptest.Server, []*rules.Check) {
+	t.Helper()
+	b, _, checks := booktest.Setup(t, "../..", true)
+	// Recommendations live in the engine, which always has a runtime view.
+	h, err := Handler(Config{Recs: b, Runtime: stubRuntime{}, Token: testToken})
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(h)
+	t.Cleanup(srv.Close)
+	return srv, checks
+}
+
+func get(t *testing.T, u string) string {
+	t.Helper()
+	resp, err := http.Get(u)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	b, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET %s: %s %s", u, resp.Status, b)
+	}
+	return string(b)
+}
+
+func findingID(t *testing.T, srv *httptest.Server, check, symbol string) string {
+	var out struct {
+		Findings []struct {
+			ID       string `json:"id"`
+			CheckID  string `json:"check_id"`
+			Origin   string `json:"origin"`
+			Location struct {
+				Symbol string `json:"symbol"`
+			} `json:"location"`
+		} `json:"findings"`
+	}
+	if err := json.Unmarshal([]byte(get(t, srv.URL+"/api/findings")), &out); err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range out.Findings {
+		if f.CheckID == check && f.Location.Symbol == symbol {
+			return f.ID
+		}
+	}
+	t.Fatalf("no %s in %s", check, symbol)
+	return ""
+}
+
+func TestAcceptAndRejectNeedTheToken(t *testing.T) {
+	srv, _ := recsServer(t)
+	id := findingID(t, srv, "01.retry-backoff", "checkout")
+	resp, _ := http.PostForm(srv.URL+"/api/findings/"+id+"/accept", url.Values{"token": {"wrong-token-000000000"}})
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("accept without the right token: %s", resp.Status)
+	}
+	resp, _ = http.PostForm(srv.URL+"/api/findings/"+id+"/accept", url.Values{"token": {testToken}})
+	var acc struct {
+		Patch string `json:"patch"`
+	}
+	json.NewDecoder(resp.Body).Decode(&acc)
+	if resp.StatusCode != http.StatusOK || !strings.Contains(acc.Patch, "time.sleep(") {
+		t.Fatalf("accept: %s, patch %q", resp.Status, acc.Patch)
+	}
+	rid := findingID(t, srv, "24.expiry-stampede", "top_products")
+	resp, _ = http.PostForm(srv.URL+"/api/findings/"+rid+"/reject", url.Values{"token": {testToken}, "reason": {"bogus"}})
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("unknown reason: %s", resp.Status)
+	}
+	resp, _ = http.PostForm(srv.URL+"/api/findings/"+rid+"/reject", url.Values{"token": {testToken}, "reason": {"false-positive"}, "format": {"html"}})
+	if resp.Request.URL.Query().Get("done") != "rejected" {
+		t.Fatalf("an HTML reject redirects back with done=rejected, got %s", resp.Request.URL)
+	}
+	if strings.Contains(get(t, srv.URL+"/api/findings"), rid) {
+		t.Fatal("rejected finding still open")
+	}
+	if !strings.Contains(get(t, srv.URL+"/api/findings?view=rejected"), rid) {
+		t.Fatal("rejected finding missing from the rejected view")
+	}
+	if p := get(t, srv.URL+"/api/findings/"+id+"/patch"); !strings.HasPrefix(p, "--- a/app.py") {
+		t.Fatalf("patch download: %q", p)
+	}
+}
+
+// No surface may show detection logic (§23): conditions and parameter values
+// stay inside the engine. Pro bundles depend on this; it is checked here for
+// every check, community or not.
+func TestNoSurfaceShowsCheckLogic(t *testing.T) {
+	srv, checks := recsServer(t)
+	id := findingID(t, srv, "22.retry-repeats-one-time-action", "checkout")
+	pages := []string{"/findings", "/findings?view=seen", "/findings/" + id, "/api/findings", "/api/findings/" + id}
+	var all strings.Builder
+	for _, p := range pages {
+		all.WriteString(get(t, srv.URL+p))
+	}
+	out := all.String()
+	for _, c := range checks {
+		if c.Detect == nil {
+			continue
+		}
+		var secrets []string
+		for _, line := range strings.Split(c.Detect.Condition, "\n") {
+			if l := strings.TrimSpace(line); len(l) >= 12 {
+				secrets = append(secrets, l)
+			}
+		}
+		for _, v := range c.Detect.Params {
+			if s := fmt.Sprint(v); len(s) >= 12 {
+				secrets = append(secrets, s)
+			}
+		}
+		for _, s := range secrets {
+			if strings.Contains(out, s) || strings.Contains(out, jsonEscape(s)) {
+				t.Fatalf("check logic of %s appears in an output: %q", c.ID, s)
+			}
+		}
+	}
+}
+
+func jsonEscape(s string) string {
+	b, _ := json.Marshal(s)
+	return strings.Trim(string(b), `"`)
+}
+
+type stubRuntime struct{}
+
+func (stubRuntime) Services() ([]graph.ServiceSummary, error)   { return nil, nil }
+func (stubRuntime) Service(int64) (*graph.ServiceDetail, error) { return nil, nil }
+func (stubRuntime) Findings(string, int64) ([]finding.Finding, error) {
+	return nil, nil
+}
+func (stubRuntime) Status() RuntimeStatus { return RuntimeStatus{Mode: "normal"} }

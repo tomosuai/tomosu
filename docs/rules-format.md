@@ -40,8 +40,12 @@ checks:
     prevents: A slow dependency cascading into a full outage.
     remediation:
       summary: Pass an explicit timeout suited to the dependency's SLO.
-      template: ""
-      behavior_note: ""
+      behavior_note: Calls slower than the timeout now fail with a timeout error.
+      fix:                     # optional drop-in fix template (see below)
+        steps:
+          - action: add-kwarg
+            kwarg: timeout
+            values: [{when: '^requests\.', value: '(3.05, 10)'}]
     weight: 0.8
 ```
 
@@ -85,6 +89,25 @@ Runtime signals see the same facts as `site` and `runtime`. Shares are fractions
 | `service` | a whole service | `name`, `requests`, `spans`, `rate_per_min`, `error_rate`, `logs`, `log_rate_per_min`, `error_logs`, `error_log_share`, and `base_` versions |
 | `metric` | one metric of a service, over the long window | `avg`, `last`, `max`, `first`, `growth`, `rising_share`, `minutes` |
 
+### Fix templates
+
+A pre-merge check may carry `remediation.fix`: a short list of steps that only ever **add** text, so a fix can never delete or rewrite existing logic. A template is data, not code; bundles still cannot run anything.
+
+| Action | Site | What it adds |
+|---|---|---|
+| `add-kwarg` | call, or loop (calls in its `try` blocks whose callee matches `calls`) | A keyword argument. `values` picks the value by callee (first `when` regex that matches). Refused when the argument is already passed or the call uses `**kwargs`. |
+| `insert-in-handler` | except, or loop (its handlers that keep looping) | A statement in the error handler, before a final `pass`/`continue`/`return`/`raise`/`break`, otherwise at the end. Refused for one-line handlers. |
+| `insert-before` | any statement site | A statement on its own line just before the site. |
+
+Other fields:
+
+- `statement`, and `async_statement` for code inside `async def` (without it, a `sleep(` template refuses async code).
+- `imports` / `async_imports`: lines such as `import time`, added after the file's imports when missing. Refused when the name is already bound to something else.
+- `requires_unused`: names the fix introduces, which must not already appear in the function.
+- Placeholders: `{loop_var}` (the loop's variable; refused for `while` loops or `_`), `{logger}` (the module's `getLogger` variable, else `logging.getLogger(__name__)` plus the import) and `{function}` (the enclosing function's name).
+
+Every result is verified before it is shown: it only adds code, parses, keeps every function signature, and the check no longer matches. A template that cannot be applied safely to a particular piece of code is refused for that code, and the finding keeps its written guidance.
+
 ### Go analyzers
 
 Analyses CEL can't express well (for example, "the lock is released on every exit path") are implemented as Go analyzers compiled into the engine and referenced as `analyzer: go:<name>`. Bundles can only refer to analyzers by name; they never carry code.
@@ -113,6 +136,15 @@ rules/v1/checks/<id>/tests/negative/*.py   # similar code it must not flag
 ```
 
 In a positive example, mark **every** line that must be flagged with a trailing `# expect-finding` comment. The example passes only if the check flags exactly those lines: no misses, no extras. A negative example passes only if nothing is flagged. Put a first line `# check: <id>` when `check.yaml` holds several checks. Runtime signals use `.json` facts files (`{"site": {...}, "runtime": {...}}`) in the same folders: `fires.json` must match, `quiet.json` must not.
+
+A check with a fix template also needs fix examples:
+
+```
+rules/v1/checks/<id>/tests/fixes/<name>.py         # code the check flags
+rules/v1/checks/<id>/tests/fixes/<name>.py.fixed   # exactly what the fix must produce
+```
+
+Without a `.fixed` file the template must **refuse** to change that code; use this for the cases where a drop-in change would not be safe.
 
 Write examples from scratch. When a real-world false positive is found, add it to the negative examples so it stays fixed.
 

@@ -39,7 +39,7 @@ Open <http://localhost:7600/findings>. The page refreshes by itself.
 - **Why it matters** and **What to do.**
 - **Evidence:** the numbers from the last 5 minutes. They are counts and percentages only; no customer data or message contents are ever shown.
 
-**Find these six.** They are the problems planted in the shop:
+**Find these six.** They are the problems planted in the shop. Since milestone 5, a signal that matches a weakness in the code is shown **together with it**, labelled **Pre-merge + Runtime**, with the signal's numbers in a red "Seen in production" box ([guide 3](03-fixes-and-labels.md) is about that). So look on both the **Pre-merge + Runtime** and **Runtime** tabs:
 
 | Look for | Function | What the evidence shows |
 |---|---|---|
@@ -62,7 +62,7 @@ You'll also see findings on the **partners** service, such as `E02.http-500.runt
 docker compose -f demo/docker-compose.yml stop loadgen
 ```
 
-Keep the Findings page open. After about 6 minutes, once the last 5 minutes contain no traffic, the problem findings disappear from **Active**. Click **Resolved** to see them there, with when they were last seen. Two new findings appear instead: **`R03.traffic-drop`** for each service. The engine noticed that traffic fell to nothing, which is exactly what happened.
+Keep the Findings page open. After about 6 minutes, once the last 5 minutes contain no traffic, the production problems stop firing: **Runtime** findings disappear, and **Pre-merge + Runtime** findings drop back to **Pre-merge review** (the weakness is still in the code, it just isn't hurting right now). Click **Resolved signals** to see the signals that stopped, with when they were last seen. Two new findings appear instead: **`R03.traffic-drop`** for each service. The engine noticed that traffic fell to nothing, which is exactly what happened.
 
 Bring the customers back:
 

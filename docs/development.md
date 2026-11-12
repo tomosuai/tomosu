@@ -11,7 +11,7 @@
 | `engine/transfer` | Transfer manifests (file list, sizes, SHA-256) and atomic writes for moving bundles across an air gap |
 | `engine/install` | The one install path behind CLI import, the inbox watcher and the UI upload: verify, no-downgrade, rollback, status |
 | `engine/registry` | `rules pull` client and a folder-backed development registry |
-| `engine/ui` | Local web UI: bundle status and token-protected upload/rollback |
+| `engine/ui` | Local web UI: services, findings with fixes and reasoning, token-protected Accept/Reject, bundle status and upload/rollback |
 | `engine/finding` | Recommendation model: origin labels, evidence, reasoning, fixes |
 | `engine/indexer` | Language-neutral code index (files, sites, facts); `indexer/python` parses Python with tree-sitter |
 | `engine/premerge` | Indexes a repository, runs pre-merge checks, builds findings; git diff support |
@@ -22,6 +22,12 @@
 | `engine/graph` | Context graph in SQLite: services, instances, versions, aggregates, kept spans, logs, links |
 | `engine/link` | Linking strategies from runtime events to code, with confidence |
 | `engine/codestore` | Loads code indexes from a folder and picks the one for a running service version |
+| `engine/runtime` | Windowed evaluation of runtime signals; active and resolved runtime findings |
+| `engine/fixspec` | Fix template format (insert-only actions) shared by the rules and the language fixers |
+| `engine/fixes` | Applies a fix template and verifies it: additive only, parses, signatures unchanged, resolves the finding; patch and edits |
+| `engine/correlate` | Joins pre-merge and runtime findings by pairing and code location; origin labels and ranking |
+| `engine/book` | The engine's recommendations: pre-merge checks on received indexes, joined with runtime findings, minus rejected ones |
+| `engine/explain` | The reasoning trail behind a finding, shared by the CLI and the UI |
 | `demo/` | Instrumented demo shop, partner services, load generator, collector config, Compose file |
 | `engine/internal/snapshot` | Signed rules bundle embedded in the binary (filled by `make snapshot`) |
 | `rules/` | Rules matrix data. **Private**: every check is `tier: unassigned` until tiers are final. |

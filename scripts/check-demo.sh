@@ -59,13 +59,50 @@ PY
   fi
   sleep 10
 done
-python3 - "$(curl -fsS "$UI/api/runtime/findings?status=active")" <<'PY'
+# Recommendations: code findings joined with production. Each planted
+# problem that has a paired production signal must be labeled
+# Pre-merge + Runtime; drop-in fixes must be ready where a template exists.
+echo "waiting for Pre-merge + Runtime findings (up to ${LIMIT}s)..."
+want='pre-merge+runtime:01.retry-backoff:checkout:template pre-merge+runtime:22.retry-repeats-one-time-action:checkout:template pre-merge+runtime:13.n-plus-one:orders:guidance pre-merge+runtime:E18.openai-429-rate.pre-merge:summarize:guidance pre-merge:01.external-call-timeouts:quote:template pre-merge:27.failure-branch-no-signal:notify:template runtime:E02.http-500.runtime:charge:-'
+start=$(date +%s)
+while true; do
+  out=$(curl -fsS "$UI/api/findings" 2>/dev/null || echo '{"findings":[]}')
+  if missing=$(python3 - "$out" "$want" <<'PY'
 import json, sys
 fs = json.loads(sys.argv[1])["findings"] or []
-print("%d active runtime findings, for example:" % len(fs))
-for f in fs:
-    e = f["evidence"][0]
-    print("  %-40s %-45s -> %s:%s %s (%s, %.0f%%)" % (f["check_id"], e["subject"][:45], f["location"].get("file", "-"),
-          f["location"].get("start_line", ""), f["location"].get("symbol", ""), e.get("link_method", ""), 100 * e.get("confidence", 0)))
+got = {"%s:%s:%s:%s" % (f["origin"], f["check_id"], f["location"].get("symbol", ""), (f.get("fix") or {}).get("kind", "-")) for f in fs}
+missing = [e for e in sys.argv[2].split() if e not in got]
+print(" ".join(missing))
+sys.exit(1 if missing else 0)
 PY
+  ); then break; fi
+  if (( $(date +%s) - start > LIMIT )); then
+    echo "FAILED: findings missing after ${LIMIT}s: $missing"; exit 1
+  fi
+  sleep 10
+done
+python3 - "$(curl -fsS "$UI/api/findings")" <<'PY'
+import json, sys
+fs = json.loads(sys.argv[1])["findings"] or []
+labels = {}
+for f in fs:
+    labels[f["origin"]] = labels.get(f["origin"], 0) + 1
+print("%d open findings: %s" % (len(fs), ", ".join("%d %s" % (n, o) for o, n in sorted(labels.items()))))
+for f in fs:
+    if f["origin"] != "runtime":
+        fix = (f.get("fix") or {}).get("kind", "-")
+        print("  %-18s %-36s %-14s fix: %s" % (f["origin"], f["check_id"], f["location"].get("symbol", ""), fix))
+PY
+
+# Accept needs the UI token and returns the change; Reject hides a finding.
+TOKEN="${TOKEN:-demo-token-change-me}"
+id=$(curl -fsS "$UI/api/findings?view=seen" | python3 -c 'import json,sys; print([f["id"] for f in json.load(sys.stdin)["findings"] if f["check_id"]=="01.retry-backoff" and f["location"]["symbol"]=="checkout"][0])')
+code=$(curl -s -o /dev/null -w '%{http_code}' -X POST "$UI/api/findings/$id/accept" -d token=wrong-token-0000000)
+[ "$code" = 401 ] || { echo "FAILED: accept without the token answered $code"; exit 1; }
+curl -fsS -X POST "$UI/api/findings/$id/accept" -H "Authorization: Bearer $TOKEN" | grep -q 'time.sleep(' || { echo "FAILED: accept did not return the change"; exit 1; }
+rid=$(curl -fsS "$UI/api/findings?view=all-with-rejected" | python3 -c 'import json,sys; print([f["id"] for f in json.load(sys.stdin)["findings"] if f["check_id"]=="24.expiry-stampede"][0])')
+curl -fsS -X POST "$UI/api/findings/$rid/reject" -H "Authorization: Bearer $TOKEN" -d reason=handled-elsewhere >/dev/null
+if curl -fsS "$UI/api/findings" | grep -q "$rid"; then echo "FAILED: rejected finding still open"; exit 1; fi
+curl -fsS "$UI/api/findings?view=rejected" | grep -q "$rid" || { echo "FAILED: rejected finding not in the rejected view"; exit 1; }
+echo "accept and reject work"
 echo "OK"

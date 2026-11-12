@@ -32,13 +32,21 @@ jobs:
       - uses: actions/checkout@v4
       - name: Start the demo as the guide describes
         run: docker compose -f demo/docker-compose.yml up -d --build
-      - name: The engine links live traffic to code and spots the planted problems
+      - name: The engine links live traffic to code, labels findings, writes fixes, accepts and rejects
         run: scripts/check-demo.sh
+      - name: explain works from the terminal (guide 3, step 6)
+        run: |
+          id=$(curl -fsS 'http://127.0.0.1:7600/api/findings?view=seen' | python3 -c 'import json,sys; print(json.load(sys.stdin)["findings"][0]["id"])')
+          out=$(docker compose -f demo/docker-compose.yml exec -T engine tomosu explain "$id" --engine http://localhost:7600)
+          echo "$out"
+          echo "$out" | grep -q "Pre-merge + Runtime"
+          echo "$out" | grep -q "3. How code and production were linked"
       - name: Scanning the demo code finds the planted problems
         run: |
           out=$(docker compose -f demo/docker-compose.yml run --rm --entrypoint tomosu engine scan /src/shop)
           echo "$out"
           echo "$out" | grep -q "9 findings"
+          echo "$out" | grep -q "Fix (drop-in, unverified until your tests run)"
       - name: Stopping the engine does not stop the shop
         run: |
           docker compose -f demo/docker-compose.yml stop engine
