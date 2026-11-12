@@ -82,6 +82,9 @@ type Evidence struct {
 	Status string `json:"status,omitempty"`
 	// LinkDetail says how the code location was reached.
 	LinkDetail string `json:"link_detail,omitempty"`
+	// Dependency is the kind of dependency a call signal is about: http, db,
+	// cache, genai, rpc or messaging ("" when not a call).
+	Dependency string `json:"dependency,omitempty"`
 }
 
 // Reasoning is the deterministic trail behind a finding (§6.4a).
@@ -152,4 +155,7 @@ type Finding struct {
 	Reasoning    Reasoning  `json:"reasoning"`
 	RulesVersion string     `json:"rules_version"`
 	CreatedAt    time.Time  `json:"created_at"`
+	// Dependencies are the kinds of dependency the flagged code calls (http,
+	// db, cache, genai), used to match it with production signals.
+	Dependencies []string `json:"dependencies,omitempty"`
 }

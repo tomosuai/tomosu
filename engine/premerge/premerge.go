@@ -17,6 +17,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/tomosuai/tomosu/engine/correlate"
 	"github.com/tomosuai/tomosu/engine/finding"
 	"github.com/tomosuai/tomosu/engine/fixes"
 	"github.com/tomosuai/tomosu/engine/fixspec"
@@ -393,7 +394,7 @@ func build(c *rules.Check, f *indexer.File, s *indexer.Site, m rules.Match, idx 
 			WhyThisFix:   c.Remediation.Summary,
 			Ranking:      fmt.Sprintf("%s · weight %.2f", finding.OriginPreMerge.Label(), weight),
 		},
-		RulesVersion: o.RulesVersion, CreatedAt: now,
+		RulesVersion: o.RulesVersion, CreatedAt: now, Dependencies: dependencies(s),
 	}
 	if c.Remediation.Summary != "" || lines != nil {
 		fx := &finding.Fix{Kind: finding.FixGuidance, Guidance: c.Remediation.Summary, BehaviorNote: c.Remediation.BehaviorNote}
@@ -407,6 +408,31 @@ func build(c *rules.Check, f *indexer.File, s *indexer.Site, m rules.Match, idx 
 		fd.Fix = fx
 	}
 	return fd
+}
+
+// dependencies lists the kinds of dependency the site calls.
+func dependencies(s *indexer.Site) []string {
+	var callees []any
+	switch s.Kind {
+	case indexer.SiteCall:
+		callees = []any{s.Facts["callee"]}
+	case indexer.SiteLoop, indexer.SiteExcept:
+		callees, _ = s.Facts["try_calls"].([]any)
+	case indexer.SiteIfNone:
+		if src, ok := s.Facts["source"].(map[string]any); ok {
+			callees = []any{src["callee"]}
+		}
+	}
+	seen := map[string]bool{}
+	var out []string
+	for _, c := range callees {
+		if k := correlate.CalleeKind(fmt.Sprint(c)); k != "" && !seen[k] {
+			seen[k] = true
+			out = append(out, k)
+		}
+	}
+	sort.Strings(out)
+	return out
 }
 
 // attachFix replaces the guidance with a verified drop-in change when the

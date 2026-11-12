@@ -1,0 +1,77 @@
+package graph
+
+import (
+	"fmt"
+	"time"
+)
+
+// Reactions people can give a recommendation (§6.4c, §10).
+const (
+	ReactionAccepted = "accepted"
+	ReactionRejected = "rejected"
+)
+
+// RejectReasons are the reason categories a Reject may carry. Only the
+// category ever leaves the organization as a learning signal; a free-text
+// note stays here.
+var RejectReasons = []string{"not-applicable", "handled-elsewhere", "fix-wrong", "false-positive", "other"}
+
+// ValidReason reports whether r is a known reject reason ("" is allowed).
+func ValidReason(r string) bool {
+	if r == "" {
+		return true
+	}
+	for _, x := range RejectReasons {
+		if x == r {
+			return true
+		}
+	}
+	return false
+}
+
+// Reaction is one recorded Accept or Reject.
+type Reaction struct {
+	FindingID string    `json:"finding_id"`
+	CheckID   string    `json:"check_id"`
+	Reaction  string    `json:"reaction"`
+	Reason    string    `json:"reason,omitempty"`
+	Note      string    `json:"note,omitempty"`
+	Source    string    `json:"source,omitempty"` // ui, cli, api
+	At        time.Time `json:"at"`
+}
+
+// AddReaction records a reaction.
+func (s *Store) AddReaction(r Reaction) error {
+	if r.Reaction != ReactionAccepted && r.Reaction != ReactionRejected {
+		return fmt.Errorf("reaction must be %q or %q", ReactionAccepted, ReactionRejected)
+	}
+	if !ValidReason(r.Reason) {
+		return fmt.Errorf("unknown reason %q", r.Reason)
+	}
+	if r.At.IsZero() {
+		r.At = time.Now()
+	}
+	_, err := s.db.Exec(`INSERT INTO reactions(finding_id, check_id, reaction, reason, note, source, at) VALUES(?,?,?,?,?,?,?)`,
+		r.FindingID, r.CheckID, r.Reaction, r.Reason, r.Note, r.Source, r.At.UnixMilli())
+	return err
+}
+
+// LatestReactions returns the latest reaction per finding.
+func (s *Store) LatestReactions() (map[string]Reaction, error) {
+	rows, err := s.db.Query(`SELECT finding_id, check_id, reaction, reason, note, source, at FROM reactions ORDER BY at, rowid`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]Reaction{}
+	for rows.Next() {
+		var r Reaction
+		var at int64
+		if err := rows.Scan(&r.FindingID, &r.CheckID, &r.Reaction, &r.Reason, &r.Note, &r.Source, &at); err != nil {
+			return nil, err
+		}
+		r.At = time.UnixMilli(at).UTC()
+		out[r.FindingID] = r
+	}
+	return out, rows.Err()
+}

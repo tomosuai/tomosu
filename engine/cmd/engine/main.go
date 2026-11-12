@@ -70,6 +70,9 @@ Pre-merge analysis (see docs/scan.md):
   %[1]s scan [flags] [path]              find reliability risks in code (text, json, sarif)
   %[1]s scan --diff origin/main          only lines changed in this branch
   %[1]s index [--out file] [path]        build a code index (for CI and the running engine)
+  %[1]s explain <finding-id> [path]      the full reasoning behind a finding (--engine URL to ask an engine)
+  %[1]s fix accept <finding-id> [path]   write a finding's drop-in fix into your checkout
+  %[1]s fix reject <finding-id> --reason <r>   dismiss a finding for this code
 
 Runtime (see docs/runtime.md):
   %[1]s run [flags]                      receive OpenTelemetry, link it to code, serve the local UI
@@ -115,6 +118,10 @@ func run(args []string, out, errw io.Writer) error {
 		return runScan(args[1:], out, errw)
 	case "index":
 		return runIndex(args[1:], out)
+	case "explain":
+		return runExplain(args[1:], out, errw)
+	case "fix":
+		return runFix(args[1:], out, errw)
 	case "ui":
 		return runUI(args[1:], out, errw)
 	case "dev":

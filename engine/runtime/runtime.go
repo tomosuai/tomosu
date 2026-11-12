@@ -26,6 +26,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/tomosuai/tomosu/engine/correlate"
 	"github.com/tomosuai/tomosu/engine/finding"
 	"github.com/tomosuai/tomosu/engine/graph"
 	"github.com/tomosuai/tomosu/engine/rules"
@@ -299,6 +300,9 @@ func (e *Evaluator) fire(c *rules.Check, s *graph.Subject, win graph.Window, ver
 	ev := finding.Evidence{
 		SignalID: c.ID, Summary: name + ": " + s.Label, Service: s.Service.Label(), Version: strings.Join(s.Versions, ", "),
 		FirstSeen: time.UnixMilli(first).UTC(), LastSeen: now, Subject: s.Label, Window: win.Describe(), Stats: stats(s), Status: "active",
+	}
+	if sys, ok := s.Facts["system"].(string); ok {
+		ev.Dependency = correlate.SystemKind(sys)
 	}
 	f := finding.Finding{
 		ID: findingID(c.ID, s), CheckID: c.ID, CheckVersion: c.Version, Category: c.Category, Origin: finding.OriginRuntime,
