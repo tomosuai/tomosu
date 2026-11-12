@@ -170,7 +170,16 @@ func runFix(ctx context.Context, ev *rules.Evaluator, set *rules.Set, def *rules
 		}
 	}
 	r.CheckID = c.ID
-	ix := python.New()
+	lang, ok := indexer.ForExtension(filepath.Ext(file))
+	if !ok {
+		r.Err = fmt.Errorf("no indexer for %q", filepath.Ext(file))
+		return r
+	}
+	ix, err := indexer.New(lang)
+	if err != nil {
+		r.Err = err
+		return r
+	}
 	f, err := ix.Index(filepath.Base(file), src)
 	ix.Close()
 	if err != nil {
