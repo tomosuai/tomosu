@@ -480,3 +480,108 @@ func TestMinifiedFilesAreSkipped(t *testing.T) {
 		t.Errorf("ordinary source: err = %v, want nil", err)
 	}
 }
+
+// A framework puts meaning in the path and in directives, and a check needs
+// to know an endpoint from a component.
+func TestFrameworkFacts(t *testing.T) {
+	route := index(t, "src/app/api/orders/[id]/route.ts", `
+import { PrismaClient } from "@prisma/client";
+
+export const runtime = "edge";
+export const maxDuration = 30;
+
+export async function GET(req) {
+  const db = new PrismaClient();
+  return Response.json(await db.order.findMany());
+}
+export async function POST(req) {
+  return Response.json({ ok: true });
+}
+`)
+	want := map[string]any{
+		"route_kind": "app_route", "route_path": "/api/orders/{id}", "framework": "next",
+		"edge_runtime": true, "max_duration": int64(30), "is_server": true, "is_client": false,
+	}
+	for k, v := range want {
+		if got := route.Facts[k]; got != v {
+			t.Errorf("%s = %#v, want %#v", k, got, v)
+		}
+	}
+	methods, _ := route.Facts["http_methods"].([]any)
+	if !has(methods, "GET") || !has(methods, "POST") {
+		t.Errorf("http_methods = %v, want GET and POST", methods)
+	}
+	// A call inside an exported handler runs per request.
+	if !boolean(callAt(t, route, 8), "in_route") {
+		t.Error("new PrismaClient() inside an exported GET must be in_route")
+	}
+
+	client := index(t, "src/app/dashboard/page.tsx", `
+"use client";
+import { useState } from "react";
+export default function Page() {
+  const [v] = useState(process.env.NEXT_PUBLIC_API_KEY);
+  return <div>{v}</div>;
+}
+`)
+	if client.Facts["directive"] != "use client" || client.Facts["is_client"] != true {
+		t.Errorf("client file facts = %#v / %#v", client.Facts["directive"], client.Facts["is_client"])
+	}
+	if client.Facts["is_server"] != false {
+		t.Error("a \"use client\" file is not server code")
+	}
+	if pub, _ := client.Facts["public_env"].([]any); !has(pub, "NEXT_PUBLIC_API_KEY") {
+		t.Errorf("public_env = %v, want NEXT_PUBLIC_API_KEY", pub)
+	}
+}
+
+func TestServerLifecycleFacts(t *testing.T) {
+	bad := index(t, "server.js", `
+import express from "express";
+const app = express();
+app.get("/health", (req, res) => res.json({ ok: true }));
+app.listen(3000);
+`)
+	if bad.Facts["listens"] != true {
+		t.Error("want listens")
+	}
+	if bad.Facts["has_shutdown_handler"] != false {
+		t.Error("no SIGTERM handler, so has_shutdown_handler must be false")
+	}
+	if bad.Facts["has_rate_limit"] != false {
+		t.Error("no limiter imported, so has_rate_limit must be false")
+	}
+
+	good := index(t, "server.js", `
+import express from "express";
+import rateLimit from "express-rate-limit";
+const app = express();
+app.use(rateLimit({ windowMs: 60000, max: 100 }));
+const server = app.listen(3000);
+process.on("SIGTERM", () => server.close());
+`)
+	if good.Facts["has_shutdown_handler"] != true || good.Facts["has_rate_limit"] != true {
+		t.Errorf("facts = %#v %#v", good.Facts["has_shutdown_handler"], good.Facts["has_rate_limit"])
+	}
+}
+
+// Existing facts must keep their old values: checks already shipped read them.
+func TestFrameworkFactsAreAdditive(t *testing.T) {
+	f := index(t, "src/app.js", `
+import axios from "axios";
+async function run(url) {
+  await axios.get(url);
+}
+`)
+	for _, k := range []string{"path", "language", "imports", "is_test", "has_main", "parse_errors"} {
+		if _, ok := f.Facts[k]; !ok {
+			t.Errorf("file fact %q disappeared", k)
+		}
+	}
+	if str(callAt(t, f, 4), "callee") != "axios.get" {
+		t.Error("call facts must be unchanged")
+	}
+	if f.Facts["route_kind"] != "" {
+		t.Errorf("a plain module has no route kind, got %v", f.Facts["route_kind"])
+	}
+}

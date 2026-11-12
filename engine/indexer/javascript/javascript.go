@@ -21,6 +21,7 @@ import (
 	"path"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 
 	sitter "github.com/tree-sitter/go-tree-sitter"
@@ -183,6 +184,9 @@ func (ix *Indexer) Index(p string, src []byte) (indexer.File, error) {
 	w.fns = []*fnCtx{{vars: map[string]string{}}}
 	w.collectImports(root)
 	w.collectRoutes(root)
+	// Before the walk: this marks the exported route handlers, which call
+	// sites inside them report as in_route.
+	fw := w.framework(root, p)
 	w.errors = tsnode.CountErrors(root)
 	w.visit(root)
 
@@ -193,6 +197,14 @@ func (ix *Indexer) Index(p string, src []byte) (indexer.File, error) {
 		"is_test":      indexer.IsTestPath(p),
 		"has_main":     false,
 		"parse_errors": int64(w.errors),
+	}
+	// Framework facts are added, never substituted: a check that reads only the
+	// facts above behaves exactly as before.
+	for k, v := range fw {
+		f.Facts[k] = v
+	}
+	for k, v := range fw {
+		f.Facts[k] = v
 	}
 	f.ParseErrors = w.errors
 	f.Sites = w.sites
@@ -712,6 +724,7 @@ func (w *walker) call(n *node) {
 	f["in_route"] = fc.route
 	f["function"] = fc.name
 	f["handled"] = w.promiseHandled(n)
+	f["arg_calls"] = w.argCalls(n)
 	w.add(indexer.SiteCall, n, f)
 	if lvl := logLevel(f); lvl != "" && a.anyStringFound {
 		w.add(indexer.SiteLog, n, map[string]any{
@@ -1167,4 +1180,331 @@ func (w *walker) collectRoutes(n *node) {
 	for _, c := range children(n) {
 		w.collectRoutes(c)
 	}
+}
+
+// ---------------------------------------------------------------- framework facts
+
+// Web frameworks put meaning in file paths and directives, not only in calls:
+// in Next.js app/api/orders/route.ts is an HTTP endpoint, "use client" puts a
+// file in the browser bundle, and an exported GET is a handler. A check that
+// cannot tell an endpoint from a component has little useful to say about
+// either, so the indexer reports what the file is.
+var (
+	appRoutePath   = regexp.MustCompile(`(^|/)app/(.*/)?route\.[mc]?[jt]sx?$`)
+	pagesAPIPath   = regexp.MustCompile(`(^|/)pages/api/`)
+	middlewarePath = regexp.MustCompile(`(^|/)middleware\.[mc]?[jt]s$`)
+	appPagePath    = regexp.MustCompile(`(^|/)app/(.*/)?(page|layout|template|loading|error)\.[mc]?[jt]sx?$`)
+	routeFileTrim  = regexp.MustCompile(`/route\.[mc]?[jt]sx?$`)
+	pageFileTrim   = regexp.MustCompile(`\.[mc]?[jt]sx?$`)
+	catchAllSeg    = regexp.MustCompile(`\[\.\.\.([^\]]+)\]`)
+	dynamicSeg     = regexp.MustCompile(`\[([^\]]+)\]`)
+	routeGroupSeg  = regexp.MustCompile(`/\([^)]+\)`)
+	httpMethods    = map[string]bool{"GET": true, "POST": true, "PUT": true, "PATCH": true,
+		"DELETE": true, "HEAD": true, "OPTIONS": true}
+	tracingModule   = regexp.MustCompile(`(?i)(^|/)(@opentelemetry|opentelemetry|langfuse|langsmith|braintrust|@sentry|helicone|traceloop|@vercel/otel|dd-trace|newrelic)`)
+	rateLimitModule = regexp.MustCompile(`(?i)(rate.?limit|throttle|bottleneck|@upstash/ratelimit|p-limit|p-queue)`)
+	rateLimitCall   = regexp.MustCompile(`(?i)(rate.?limit|throttle|limiter)`)
+	listenCall      = regexp.MustCompile(`(^|\.)(listen|createServer)$`)
+	publicEnvPrefix = []string{"NEXT_PUBLIC_", "VITE_", "REACT_APP_", "PUBLIC_", "GATSBY_", "EXPO_PUBLIC_"}
+	frameworkModule = []struct {
+		re   *regexp.Regexp
+		name string
+	}{
+		{regexp.MustCompile(`^next(/|$)`), "next"},
+		{regexp.MustCompile(`^@nestjs(/|$)`), "nest"},
+		{regexp.MustCompile(`^fastify(/|$)`), "fastify"},
+		{regexp.MustCompile(`^express(/|$)`), "express"},
+		{regexp.MustCompile(`^(koa|hapi|@hapi)(/|$)`), "koa"},
+		{regexp.MustCompile(`^hono(/|$)`), "hono"},
+		{regexp.MustCompile(`^(vue|svelte|@sveltejs)(/|$)`), "vue"},
+		{regexp.MustCompile(`^react(-dom)?(/|$)`), "react"},
+	}
+)
+
+// framework returns the file-level facts a framework-aware check reads.
+func (w *walker) framework(root *node, p string) map[string]any {
+	directive := w.directive(root)
+	kind := routeKind(p, directive)
+
+	// A route file's exported handlers run per request, exactly as an Express
+	// handler does, so a call inside one reports in_route either way.
+	methods, edge, maxDur := w.exports(root, kind)
+
+	envReads, publicEnv := w.envReads(root)
+	name := ""
+	for _, fw := range frameworkModule {
+		if name != "" {
+			break
+		}
+		for mod := range w.modules {
+			if fw.re.MatchString(mod) {
+				name = fw.name
+				break
+			}
+		}
+	}
+	if name == "" {
+		switch kind {
+		case "app_route", "pages_api", "page", "middleware":
+			name = "next" // these path conventions are Next's own
+		}
+	}
+	serverSide := kind == "app_route" || kind == "pages_api" || kind == "server_action" || kind == "middleware"
+	return map[string]any{
+		"framework":            name,
+		"directive":            directive,
+		"is_client":            directive == "use client" || (!serverSide && (kind == "component" || kind == "page")),
+		"is_server":            serverSide || name == "express" || name == "fastify" || name == "nest" || name == "koa" || name == "hono",
+		"route_kind":           kind,
+		"route_path":           routePath(p, kind),
+		"http_methods":         methods,
+		"edge_runtime":         edge,
+		"max_duration":         maxDur,
+		"route_count":          int64(len(methods) + len(w.routeFns)),
+		"env_reads":            envReads,
+		"public_env":           publicEnv,
+		"has_tracing":          w.anyModule(tracingModule),
+		"has_rate_limit":       w.anyModule(rateLimitModule) || w.hasCall(root, rateLimitCall),
+		"has_shutdown_handler": w.hasSignalHandler(root),
+		"listens":              w.hasCall(root, listenCall),
+	}
+}
+
+// directive reads a leading "use client" or "use server".
+func (w *walker) directive(root *node) string {
+	for _, st := range named(root) {
+		if st.Kind() == "comment" {
+			continue
+		}
+		if st.Kind() != "expression_statement" {
+			return ""
+		}
+		if v, ok := w.stringValue(st.NamedChild(0)); ok {
+			switch strings.TrimSpace(v) {
+			case "use client", "use server":
+				return strings.TrimSpace(v)
+			}
+		}
+		return ""
+	}
+	return ""
+}
+
+// routeKind says what role the framework gives a file.
+func routeKind(p, directive string) string {
+	switch {
+	case middlewarePath.MatchString(p):
+		return "middleware"
+	case appRoutePath.MatchString(p):
+		return "app_route"
+	case pagesAPIPath.MatchString(p):
+		return "pages_api"
+	case appPagePath.MatchString(p):
+		return "page"
+	case directive == "use server":
+		return "server_action"
+	case strings.HasSuffix(p, ".tsx"), strings.HasSuffix(p, ".jsx"):
+		return "component"
+	}
+	return ""
+}
+
+// exports reads a route file's exported handlers and its route configuration,
+// and marks the handlers so calls inside them report in_route.
+func (w *walker) exports(root *node, kind string) (methods []any, edge bool, maxDur int64) {
+	methods = []any{}
+	routeFile := kind == "app_route" || kind == "pages_api" || kind == "server_action" || kind == "middleware"
+	for _, st := range named(root) {
+		if st.Kind() != "export_statement" {
+			continue
+		}
+		for _, d := range named(st) {
+			switch d.Kind() {
+			case "function_declaration", "generator_function_declaration":
+				if httpMethods[w.text(d.ChildByFieldName("name"))] {
+					methods = append(methods, w.text(d.ChildByFieldName("name")))
+				}
+			case "lexical_declaration", "variable_declaration":
+				for _, v := range named(d) {
+					if v.Kind() != "variable_declarator" {
+						continue
+					}
+					lhs := w.text(v.ChildByFieldName("name"))
+					rhs := strings.Trim(collapse(w.text(v.ChildByFieldName("value"))), "\"'`")
+					switch {
+					case httpMethods[lhs]:
+						methods = append(methods, lhs)
+					case lhs == "runtime" && strings.Contains(rhs, "edge"):
+						edge = true
+					case lhs == "maxDuration":
+						if n, err := strconv.ParseInt(rhs, 10, 64); err == nil {
+							maxDur = n
+						}
+					}
+				}
+			}
+		}
+		if routeFile {
+			w.markHandlers(st)
+		}
+	}
+	return methods, edge, maxDur
+}
+
+// markHandlers records every function in an export, so a call inside an
+// exported route handler reports in_route.
+func (w *walker) markHandlers(n *node) {
+	if n == nil {
+		return
+	}
+	switch n.Kind() {
+	case "function_declaration", "generator_function_declaration", "arrow_function", "function_expression":
+		w.routeFns[n.StartByte()] = true
+	}
+	for _, c := range children(n) {
+		w.markHandlers(c)
+	}
+}
+
+// routePath turns a file path into the URL it serves, so a finding can name
+// the endpoint: app/api/orders/[id]/route.ts -> /api/orders/{id}.
+func routePath(p, kind string) string {
+	switch kind {
+	case "app_route":
+		i := strings.LastIndex(p, "app/")
+		if i < 0 {
+			return ""
+		}
+		rest := routeFileTrim.ReplaceAllString(strings.TrimPrefix(p[i:], "app"), "")
+		rest = catchAllSeg.ReplaceAllString(rest, "{$1...}")
+		rest = dynamicSeg.ReplaceAllString(rest, "{$1}")
+		rest = routeGroupSeg.ReplaceAllString(rest, "")
+		if rest == "" {
+			return "/"
+		}
+		return rest
+	case "pages_api":
+		i := strings.LastIndex(p, "pages/")
+		if i < 0 {
+			return ""
+		}
+		rest := pageFileTrim.ReplaceAllString(strings.TrimPrefix(p[i:], "pages"), "")
+		rest = strings.TrimSuffix(rest, "/index")
+		return dynamicSeg.ReplaceAllString(rest, "{$1}")
+	}
+	return ""
+}
+
+// envReads lists the environment variables a file reads, and which of them the
+// bundler exposes to the browser by their prefix.
+func (w *walker) envReads(root *node) ([]any, []any) {
+	names, public := []any{}, []any{}
+	seen := map[string]bool{}
+	var rec func(n *node)
+	rec = func(n *node) {
+		if n == nil {
+			return
+		}
+		if n.Kind() == "member_expression" {
+			if name, ok := strings.CutPrefix(collapse(w.text(n)), "process.env."); ok && name != "" && !seen[name] {
+				seen[name] = true
+				if len(names) < maxList {
+					names = append(names, name)
+				}
+				for _, pre := range publicEnvPrefix {
+					if strings.HasPrefix(name, pre) && len(public) < maxList {
+						public = append(public, name)
+					}
+				}
+			}
+		}
+		for _, c := range children(n) {
+			rec(c)
+		}
+	}
+	rec(root)
+	return names, public
+}
+
+func (w *walker) anyModule(re *regexp.Regexp) bool {
+	for mod := range w.modules {
+		if re.MatchString(mod) {
+			return true
+		}
+	}
+	return false
+}
+
+// hasCall reports whether the file calls anything matching re.
+func (w *walker) hasCall(root *node, re *regexp.Regexp) bool {
+	found := false
+	var rec func(n *node)
+	rec = func(n *node) {
+		if n == nil || found {
+			return
+		}
+		if n.Kind() == "call_expression" && re.MatchString(collapse(w.text(n.ChildByFieldName("function")))) {
+			found = true
+			return
+		}
+		for _, c := range children(n) {
+			rec(c)
+		}
+	}
+	rec(root)
+	return found
+}
+
+// hasSignalHandler reports whether the file installs a SIGTERM or SIGINT
+// handler, which is what lets a deploy drain instead of dropping work.
+func (w *walker) hasSignalHandler(root *node) bool {
+	found := false
+	var rec func(n *node)
+	rec = func(n *node) {
+		if n == nil || found {
+			return
+		}
+		if n.Kind() == "call_expression" {
+			if fn := collapse(w.text(n.ChildByFieldName("function"))); fn == "process.on" || fn == "process.once" {
+				for _, a := range named(n.ChildByFieldName("arguments")) {
+					if v, ok := w.stringValue(a); ok && (v == "SIGTERM" || v == "SIGINT") {
+						found = true
+						return
+					}
+				}
+			}
+		}
+		for _, c := range children(n) {
+			rec(c)
+		}
+	}
+	rec(root)
+	return found
+}
+
+// argCalls lists the calls that appear inside a call's arguments, so a check
+// can judge a composed expression as one shape: Promise.all(ids.map(id =>
+// axios.get(id))) reports both "ids.map" and "axios.get".
+func (w *walker) argCalls(n *node) []any {
+	out := []any{}
+	args := n.ChildByFieldName("arguments")
+	if args == nil {
+		return out
+	}
+	var rec func(x *node)
+	rec = func(x *node) {
+		if x == nil || len(out) >= maxList {
+			return
+		}
+		if x.Kind() == "call_expression" || x.Kind() == "new_expression" {
+			if callee, _ := w.callInfo(x)["callee"].(string); callee != "" {
+				out = append(out, callee)
+			}
+		}
+		for _, c := range children(x) {
+			rec(c)
+		}
+	}
+	rec(args)
+	return out
 }

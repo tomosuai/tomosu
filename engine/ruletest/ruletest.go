@@ -56,8 +56,8 @@ func checkDirective(firstLine string) (string, bool) {
 
 // runSource indexes one source example and compares flagged lines with the
 // lines marked ExpectMarker.
-func runSource(ctx context.Context, ev *rules.Evaluator, set *rules.Set, def *rules.Check, dir, file string, want bool) Result {
-	r := Result{Dir: dir, File: filepath.Join("tests", filepath.Base(filepath.Dir(file)), filepath.Base(file)), Want: want}
+func runSource(ctx context.Context, ev *rules.Evaluator, set *rules.Set, def *rules.Check, dir, file, rel string, want bool) Result {
+	r := Result{Dir: dir, File: filepath.Join("tests", rel), Want: want}
 	src, err := os.ReadFile(file)
 	if err != nil {
 		r.Err = err
@@ -91,7 +91,14 @@ func runSource(ctx context.Context, ev *rules.Evaluator, set *rules.Set, def *ru
 		return r
 	}
 	defer ix.Close()
-	f, err := ix.Index(filepath.Base(file), src)
+	// Indexed under the path the example declares, so "positive/app/api/x/
+	// route.ts" is seen as "app/api/x/route.ts": the framework conventions a
+	// check reads live in the path.
+	indexPath := filepath.ToSlash(rel)
+	if i := strings.Index(indexPath, "/"); i >= 0 {
+		indexPath = indexPath[i+1:]
+	}
+	f, err := ix.Index(indexPath, src)
 	if err != nil {
 		r.Err = err
 		return r
@@ -214,14 +221,16 @@ func Run(ctx context.Context, ev *rules.Evaluator, dirs ...string) ([]Result, er
 			if want {
 				sub = "positive"
 			}
-			var srcs []string
-			for _, ext := range SourceExtensions {
-				found, _ := filepath.Glob(filepath.Join(dir, "tests", sub, "*"+ext))
-				srcs = append(srcs, found...)
+			srcs, err := sourceExamples(filepath.Join(dir, "tests", sub))
+			if err != nil {
+				return nil, err
 			}
-			sort.Strings(srcs)
 			for _, f := range srcs {
-				r := runSource(ctx, ev, set, checks[0], dir, f, want)
+				rel, relErr := filepath.Rel(filepath.Join(dir, "tests"), f)
+				if relErr != nil {
+					rel = filepath.Base(f)
+				}
+				r := runSource(ctx, ev, set, checks[0], dir, f, rel, want)
 				out = append(out, r)
 				if r.CheckID != "" {
 					n := counts[r.CheckID]
@@ -290,3 +299,33 @@ func Run(ctx context.Context, ev *rules.Evaluator, dirs ...string) ([]Result, er
 // SourceExtensions are the example file extensions Run looks for, in addition
 // to the JSON fact files. Each must have a registered language indexer.
 var SourceExtensions = []string{".py", ".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts"}
+
+// sourceExamples returns every source example under root, including ones in
+// subdirectories: an example may place itself at the path its framework
+// requires, such as positive/app/api/orders/route.ts.
+func sourceExamples(root string) ([]string, error) {
+	var out []string
+	err := filepath.WalkDir(root, func(p string, d os.DirEntry, err error) error {
+		if err != nil {
+			if os.IsNotExist(err) {
+				return nil
+			}
+			return err
+		}
+		if d.IsDir() {
+			return nil
+		}
+		for _, ext := range SourceExtensions {
+			if strings.EqualFold(filepath.Ext(p), ext) {
+				out = append(out, p)
+				return nil
+			}
+		}
+		return nil
+	})
+	if err != nil && !os.IsNotExist(err) {
+		return nil, err
+	}
+	sort.Strings(out)
+	return out, nil
+}
