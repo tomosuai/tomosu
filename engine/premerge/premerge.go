@@ -22,7 +22,8 @@ import (
 	"github.com/tomosuai/tomosu/engine/fixes"
 	"github.com/tomosuai/tomosu/engine/fixspec"
 	"github.com/tomosuai/tomosu/engine/indexer"
-	_ "github.com/tomosuai/tomosu/engine/indexer/python" // registers the Python indexer
+	_ "github.com/tomosuai/tomosu/engine/indexer/javascript" // registers the JavaScript and TypeScript indexers
+	_ "github.com/tomosuai/tomosu/engine/indexer/python"     // registers the Python indexer
 	"github.com/tomosuai/tomosu/engine/rules"
 )
 

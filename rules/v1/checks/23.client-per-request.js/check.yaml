@@ -1,0 +1,26 @@
+# Detection logic for one check. The JavaScript and TypeScript counterpart of
+# 23.client-per-request: a client built inside a route handler. Examples
+# written from scratch.
+checks:
+  - id: 23.client-per-request.js
+    category: "23"
+    kind: pre-merge
+    name: 'New client or pool created per request (JavaScript)'
+    prevents: 'Socket and connection exhaustion under load, and a connection setup paid on every request.'
+    version: 1
+    status: active
+    weight: 0.65
+    scope: {languages: [javascript, typescript]}
+    detect:
+      analyzer: cel
+      target: call
+      condition: |-
+        site.in_route && (site.callee in params.clients || site.callee.matches(params.client_factories))
+      params:
+        clients: ['pg.Client', 'pg.Pool', 'ioredis', 'redis', 'mongodb.MongoClient', 'openai', 'openai.OpenAI',
+                  '@anthropic-ai/sdk', '@prisma/client.PrismaClient', 'sequelize.Sequelize', 'sequelize',
+                  'mysql2.createConnection', 'mysql2.createPool', 'mysql2/promise.createPool', 'knex']
+        client_factories: '^(redis\.createClient|mysql\.create(Connection|Pool)|mongoose\.createConnection|axios\.create|got\.extend|knex)$'
+    risk: 'A new client or connection pool is created on every request, so connections are never reused and each request pays connection setup; under load this exhausts sockets or database connections.'
+    remediation:
+      summary: 'Create the client once at startup (module scope, or the framework''s lifecycle hook) and reuse it across requests.'

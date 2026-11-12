@@ -1,0 +1,25 @@
+# Detection logic for one check. The JavaScript and TypeScript counterpart of
+# 18.unawaited-async-call: a promise nobody waits for. Examples written from
+# scratch.
+checks:
+  - id: 18.unawaited-async-call.js
+    category: "18"
+    kind: pre-merge
+    name: 'Unawaited async call loses work or crashes the process (JavaScript)'
+    prevents: 'Work silently dropped, and unhandled rejections that terminate the process on Node 15 and later.'
+    version: 1
+    status: active
+    weight: 0.7
+    scope: {languages: [javascript, typescript]}
+    detect:
+      analyzer: cel
+      target: call
+      condition: |-
+        site.discarded && !site.awaited && site.callee.matches(params.async_api) &&
+          !site.chain.exists(c, c in ["then", "catch", "finally"])
+      params:
+        async_api: '^(fetch|node-fetch|cross-fetch|undici\.fetch)$|^(axios|got|ky|superagent|needle|openai|@anthropic-ai/sdk|@google/generative-ai|@aws-sdk/[\w-]+|pg|mysql2|redis|ioredis|mongodb|mongoose|knex|prisma|fs\.promises|fsPromises|fs/promises)(\.[A-Za-z_$][\w$]*)*\.(get|post|put|patch|delete|del|head|options|request|send|query|execute|create|update|insert|save|set|writeFile|readFile|appendFile|rm|unlink|mkdir)$'
+    risk: 'This promise is started and then dropped: no await, no .then and no .catch. If it rejects, Node raises an unhandled rejection and ends the process by default; if the caller returns first, the work may never finish.'
+    remediation:
+      summary: 'Await the call, or attach a .catch that logs the failure, or collect the promise and await it with Promise.all before returning.'
+      behavior_note: 'The caller now waits for work it previously left running, so ordering and timing change.'

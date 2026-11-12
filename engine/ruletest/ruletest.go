@@ -3,17 +3,21 @@
 // Layout for a check under development:
 //
 //	<dir>/check.yaml              one or more checks in the full format
-//	<dir>/tests/positive/*.py     source the check MUST flag
-//	<dir>/tests/negative/*.py     source the check must NOT flag
+//	<dir>/tests/positive/*         source the check MUST flag
+//	<dir>/tests/negative/*         source the check must NOT flag
 //	<dir>/tests/{positive,negative}/*.json   raw facts, for runtime signals
 //	<dir>/tests/fixes/*.py         source the fix template applies to; the result
 //	                               must equal <name>.py.fixed (no .fixed file: the
 //	                               template must refuse to change the code)
 //
+// An example is indexed by the language registered for its extension, so a
+// check that applies to several languages carries one example per language.
+//
 // Source examples mark every line the check must flag with a trailing
-// "# expect-finding" comment. A positive example passes only if the check
+// "expect-finding" comment, in that language's comment syntax ("# " for
+// Python, "// " for JavaScript). A positive example passes only if the check
 // flags exactly the marked lines; a negative example passes only if it flags
-// nothing. A first-line comment "# check: <id>" picks the check when
+// nothing. A first-line comment "check: <id>" picks the check when
 // check.yaml holds several. JSON examples are rules.Facts objects, optionally
 // with "check": "<id>".
 package ruletest
@@ -31,18 +35,34 @@ import (
 	"github.com/tomosuai/tomosu/engine/fixes"
 	"github.com/tomosuai/tomosu/engine/fixspec"
 	"github.com/tomosuai/tomosu/engine/indexer"
-	"github.com/tomosuai/tomosu/engine/indexer/python"
 	"github.com/tomosuai/tomosu/engine/premerge"
 	"github.com/tomosuai/tomosu/engine/rules"
 )
 
-// ExpectMarker marks a line a source example must have flagged.
-const ExpectMarker = "# expect-finding"
+// ExpectMarker marks a line a source example must have flagged. It is matched
+// without its comment prefix, so "# expect-finding" and "// expect-finding"
+// both count.
+const ExpectMarker = "expect-finding"
+
+// checkDirective reads a leading "check: <id>" comment, whatever the comment
+// syntax, and returns the id it names.
+func checkDirective(firstLine string) (string, bool) {
+	l := strings.TrimSpace(firstLine)
+	for _, prefix := range []string{"#", "//", "/*", "--"} {
+		l = strings.TrimSpace(strings.TrimPrefix(l, prefix))
+	}
+	l = strings.TrimSuffix(strings.TrimSpace(l), "*/")
+	id, ok := strings.CutPrefix(strings.TrimSpace(l), "check:")
+	if !ok {
+		return "", false
+	}
+	return strings.TrimSpace(id), true
+}
 
 // runSource indexes one source example and compares flagged lines with the
 // lines marked ExpectMarker.
-func runSource(ctx context.Context, ev *rules.Evaluator, set *rules.Set, def *rules.Check, dir, file string, want bool) Result {
-	r := Result{Dir: dir, File: filepath.Join("tests", filepath.Base(filepath.Dir(file)), filepath.Base(file)), Want: want}
+func runSource(ctx context.Context, ev *rules.Evaluator, set *rules.Set, def *rules.Check, dir, file, rel string, want bool) Result {
+	r := Result{Dir: dir, File: filepath.Join("tests", rel), Want: want}
 	src, err := os.ReadFile(file)
 	if err != nil {
 		r.Err = err
@@ -51,9 +71,9 @@ func runSource(ctx context.Context, ev *rules.Evaluator, set *rules.Set, def *ru
 	lines := strings.Split(string(src), "\n")
 	c := def
 	if len(lines) > 0 {
-		if id, ok := strings.CutPrefix(strings.TrimSpace(lines[0]), "# check:"); ok {
-			if c = set.Checks[strings.TrimSpace(id)]; c == nil {
-				r.Err = fmt.Errorf("unknown check %q", strings.TrimSpace(id))
+		if id, ok := checkDirective(lines[0]); ok {
+			if c = set.Checks[id]; c == nil {
+				r.Err = fmt.Errorf("unknown check %q", id)
 				return r
 			}
 		}
@@ -65,9 +85,25 @@ func runSource(ctx context.Context, ev *rules.Evaluator, set *rules.Set, def *ru
 			expected[i+1] = true
 		}
 	}
-	ix := python.New()
+	lang, ok := indexer.ForExtension(filepath.Ext(file))
+	if !ok {
+		r.Err = fmt.Errorf("no indexer for %q", filepath.Ext(file))
+		return r
+	}
+	ix, err := indexer.New(lang)
+	if err != nil {
+		r.Err = err
+		return r
+	}
 	defer ix.Close()
-	f, err := ix.Index(filepath.Base(file), src)
+	// Indexed under the path the example declares, so "positive/app/api/x/
+	// route.ts" is seen as "app/api/x/route.ts": the framework conventions a
+	// check reads live in the path.
+	indexPath := filepath.ToSlash(rel)
+	if i := strings.Index(indexPath, "/"); i >= 0 {
+		indexPath = indexPath[i+1:]
+	}
+	f, err := ix.Index(indexPath, src)
 	if err != nil {
 		r.Err = err
 		return r
@@ -134,7 +170,16 @@ func runFix(ctx context.Context, ev *rules.Evaluator, set *rules.Set, def *rules
 		}
 	}
 	r.CheckID = c.ID
-	ix := python.New()
+	lang, ok := indexer.ForExtension(filepath.Ext(file))
+	if !ok {
+		r.Err = fmt.Errorf("no indexer for %q", filepath.Ext(file))
+		return r
+	}
+	ix, err := indexer.New(lang)
+	if err != nil {
+		r.Err = err
+		return r
+	}
 	f, err := ix.Index(filepath.Base(file), src)
 	ix.Close()
 	if err != nil {
@@ -249,10 +294,16 @@ func Run(ctx context.Context, ev *rules.Evaluator, dirs ...string) ([]Result, er
 			if want {
 				sub = "positive"
 			}
-			srcs, _ := filepath.Glob(filepath.Join(dir, "tests", sub, "*.py"))
-			sort.Strings(srcs)
+			srcs, err := sourceExamples(filepath.Join(dir, "tests", sub))
+			if err != nil {
+				return nil, err
+			}
 			for _, f := range srcs {
-				r := runSource(ctx, ev, set, checks[0], dir, f, want)
+				rel, relErr := filepath.Rel(filepath.Join(dir, "tests"), f)
+				if relErr != nil {
+					rel = filepath.Base(f)
+				}
+				r := runSource(ctx, ev, set, checks[0], dir, f, rel, want)
 				out = append(out, r)
 				if r.CheckID != "" {
 					n := counts[r.CheckID]
@@ -327,5 +378,39 @@ func Run(ctx context.Context, ev *rules.Evaluator, dirs ...string) ([]Result, er
 			}
 		}
 	}
+	return out, nil
+}
+
+// SourceExtensions are the example file extensions Run looks for, in addition
+// to the JSON fact files. Each must have a registered language indexer.
+var SourceExtensions = []string{".py", ".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts"}
+
+// sourceExamples returns every source example under root, including ones in
+// subdirectories: an example may place itself at the path its framework
+// requires, such as positive/app/api/orders/route.ts.
+func sourceExamples(root string) ([]string, error) {
+	var out []string
+	err := filepath.WalkDir(root, func(p string, d os.DirEntry, err error) error {
+		if err != nil {
+			if os.IsNotExist(err) {
+				return nil
+			}
+			return err
+		}
+		if d.IsDir() {
+			return nil
+		}
+		for _, ext := range SourceExtensions {
+			if strings.EqualFold(filepath.Ext(p), ext) {
+				out = append(out, p)
+				return nil
+			}
+		}
+		return nil
+	})
+	if err != nil && !os.IsNotExist(err) {
+		return nil, err
+	}
+	sort.Strings(out)
 	return out, nil
 }

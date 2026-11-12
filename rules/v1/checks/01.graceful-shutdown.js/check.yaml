@@ -1,0 +1,23 @@
+# Detection logic for one check. The JavaScript and TypeScript counterpart of
+# 01.graceful-shutdown. Examples written from scratch.
+checks:
+  - id: 01.graceful-shutdown.js
+    category: "01"
+    kind: pre-merge
+    name: 'Graceful shutdown handler (JavaScript)'
+    prevents: 'Deploys and restarts drop in-flight requests.'
+    version: 1
+    status: active
+    weight: 0.75
+    scope: {languages: [javascript, typescript]}
+    pairs_with: [R03.client-gave-up]
+    detect:
+      analyzer: cel
+      target: call
+      condition: |-
+        site.name in ["listen"] && site.nargs > 0 &&
+          !code.has_shutdown_handler && !code.is_test
+    risk: 'This process starts a server but installs no SIGTERM handler, so on every deploy, scale-down or restart the container is killed with requests still in flight: those callers see a connection reset, and any work the handler had started is lost.'
+    remediation:
+      summary: 'On SIGTERM, stop accepting new connections (server.close()), wait for in-flight requests with a deadline, close the database pool and other clients, then exit. Make sure the process receives the signal: a container whose PID 1 is a shell will not pass it on.'
+      behavior_note: 'Shutdown now takes as long as the in-flight requests need, up to the deadline.'

@@ -1,0 +1,31 @@
+# Detection logic for one check. The JavaScript and TypeScript counterpart of
+# 21.fallback-hides-failure. Examples in tests/ are written from scratch.
+checks:
+  - id: 21.fallback-hides-failure.js
+    category: "21"
+    kind: pre-merge
+    name: 'Fallback value hides failure as valid answer (JavaScript)'
+    prevents: 'A failed dependency is served to users as an empty or default answer, with nothing recording it.'
+    version: 1
+    status: active
+    weight: 0.75
+    scope: {languages: [javascript, typescript]}
+    detect:
+      analyzer: cel
+      target: except
+      condition: |-
+        site.returns && !site.raises &&
+          size(site.return_kinds) > 0 &&
+          site.return_kinds.all(k, k in params.default_kinds) &&
+          site.try_calls.exists(c, c.matches(params.remote_call)) &&
+          !site.calls.exists(c, c.matches(params.signal))
+      params:
+        default_kinds: ['none', 'empty_list', 'empty_dictionary', 'empty_string', 'false', 'true', 'number', 'string', 'bare']
+        remote_call: '^(fetch|node-fetch|cross-fetch|undici\.fetch)$|^(axios|got|ky|superagent|request|needle|http|https|node:http|node:https|pg|mysql|mysql2|redis|ioredis|mongodb|mongoose|knex|sequelize|prisma|openai|@anthropic-ai/sdk|@google/generative-ai|@aws-sdk/[\w-]+|aws-sdk)\.'
+        # Telling the user counts: in a component there is no logger, and a
+        # toast carrying the error message is how the failure is reported.
+        signal: '(?i)((^|\.)(log|logger|logging|_log|_logger|console|winston|pino|bunyan|signale|sentry|Sentry|statsd|metrics?|datadog|dd)\.|\.(debug|info|warn|warning|error|exception|fatal|critical|captureException|captureMessage|increment|inc|observe|add)$|^(toast|notify|alert|showError|showToast|enqueueSnackbar|message)$|^set[A-Z]\w*(Error|Status|Failed|Failure|State|Message)$)'
+    risk: 'When the dependency fails, this returns a default value that callers cannot tell apart from a real answer, and nothing records the failure.'
+    remediation:
+      summary: 'Log or count the failure before falling back, and make the fallback distinguishable (rethrow, return an explicit error, or mark the result as degraded).'
+      behavior_note: 'Failures now leave a signal; the returned value is unchanged unless you choose to make it explicit.'

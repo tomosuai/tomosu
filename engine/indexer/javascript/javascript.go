@@ -1,0 +1,1510 @@
+// Package javascript indexes JavaScript and TypeScript source with tree-sitter.
+//
+// It records the same neutral facts as the Python indexer — calls, error
+// handlers, loops, functions, SQL strings and log statements — so a check
+// reads the same field names whatever the language. Names are resolved
+// through imports, `require` calls and simple local assignments, so
+// `ax.get(...)` after `import ax from "axios"` is reported as `axios.get`,
+// and `c.query(...)` after `const c = new Client()` as `pg.Client.query`.
+// JavaScript is dynamic, so resolution is best effort and says so
+// (`resolved: false`).
+//
+// Where JavaScript has no equivalent of a Python construct the fact is still
+// present with a neutral value, so one condition can serve both languages:
+// a call's `kwargs` are the keys of its options object (the last object
+// literal argument), and a `catch` clause is always `broad`, because
+// JavaScript cannot catch by type.
+package javascript
+
+import (
+	"errors"
+	"path"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+
+	sitter "github.com/tree-sitter/go-tree-sitter"
+	tsjs "github.com/tree-sitter/tree-sitter-javascript/bindings/go"
+	tsts "github.com/tree-sitter/tree-sitter-typescript/bindings/go"
+
+	"github.com/tomosuai/tomosu/engine/indexer"
+	"github.com/tomosuai/tomosu/engine/indexer/tsnode"
+)
+
+func init() {
+	indexer.Register(LangJS, func() indexer.Language { return New(LangJS) })
+	indexer.Register(LangTS, func() indexer.Language { return New(LangTS) })
+}
+
+// Language names, as a check's scope.languages names them.
+const (
+	LangJS = "javascript"
+	LangTS = "typescript"
+)
+
+// Limits on what facts may carry, so an index never holds large source text.
+const (
+	maxFrag    = 120 // argument expressions, receivers
+	maxString  = 300 // SQL and first-string arguments
+	maxList    = 200 // entries in any list fact
+	maxFileLen = 2 << 20
+)
+
+type node = tsnode.Node
+
+// Indexer indexes JavaScript or TypeScript. Not safe for concurrent use.
+//
+// TypeScript and TSX are separate grammars, and JSX is part of the JavaScript
+// one, so parsers are built on first use for the grammar a file needs.
+type Indexer struct {
+	lang    string
+	parsers map[string]*parser
+}
+
+type parser struct {
+	p     *sitter.Parser
+	kinds *tsnode.KindTable
+}
+
+// New returns an indexer for "javascript" or "typescript".
+func New(lang string) *Indexer {
+	return &Indexer{lang: lang, parsers: map[string]*parser{}}
+}
+
+// Name implements indexer.Language.
+func (ix *Indexer) Name() string { return ix.lang }
+
+// Extensions implements indexer.Language.
+func (ix *Indexer) Extensions() []string {
+	if ix.lang == LangTS {
+		return []string{".ts", ".tsx", ".mts", ".cts"}
+	}
+	return []string{".js", ".jsx", ".mjs", ".cjs"}
+}
+
+// Close implements indexer.Language.
+func (ix *Indexer) Close() {
+	for _, pr := range ix.parsers {
+		pr.p.Close()
+	}
+	ix.parsers = map[string]*parser{}
+}
+
+// ErrTooLarge is returned for files the indexer skips by size.
+var ErrTooLarge = errors.New("file too large to index")
+
+// ErrMinified is returned for build output: a bundle parses perfectly well and
+// produces findings in code nobody wrote and nobody can edit.
+var ErrMinified = errors.New("minified or bundled file, not source")
+
+// maxLine is the longest line ordinary source keeps to. Minified output runs
+// everything together, so one very long line is the reliable signal.
+const maxLine = 2000
+
+// minified reports whether a file looks like build output, by name or shape.
+func minified(p string, src []byte) bool {
+	base := strings.ToLower(path.Base(p))
+	for _, suffix := range []string{".min.js", ".min.mjs", ".min.cjs", ".bundle.js", ".min.ts"} {
+		if strings.HasSuffix(base, suffix) {
+			return true
+		}
+	}
+	longest, start := 0, 0
+	for i, b := range src {
+		if b == '\n' {
+			if i-start > longest {
+				longest = i - start
+			}
+			start = i + 1
+		}
+	}
+	if len(src)-start > longest {
+		longest = len(src) - start
+	}
+	return longest > maxLine
+}
+
+// grammar names the grammar a path needs.
+func (ix *Indexer) grammar(p string) string {
+	switch strings.ToLower(path.Ext(p)) {
+	case ".tsx":
+		return "tsx"
+	case ".ts", ".mts", ".cts":
+		return "typescript"
+	default:
+		return "javascript"
+	}
+}
+
+func (ix *Indexer) parserFor(g string) (*parser, error) {
+	if pr, ok := ix.parsers[g]; ok {
+		return pr, nil
+	}
+	var lang *sitter.Language
+	switch g {
+	case "typescript":
+		lang = sitter.NewLanguage(tsts.LanguageTypescript())
+	case "tsx":
+		lang = sitter.NewLanguage(tsts.LanguageTSX())
+	default:
+		lang = sitter.NewLanguage(tsjs.Language())
+	}
+	p := sitter.NewParser()
+	if err := p.SetLanguage(lang); err != nil {
+		return nil, errors.New(g + " grammar: " + err.Error())
+	}
+	pr := &parser{p: p, kinds: tsnode.NewKindTable(lang)}
+	ix.parsers[g] = pr
+	return pr, nil
+}
+
+// Index implements indexer.Language.
+func (ix *Indexer) Index(p string, src []byte) (indexer.File, error) {
+	f := indexer.File{Path: p, Language: ix.lang, SHA256: indexer.Sum(src), Lines: strings.Count(string(src), "\n") + 1}
+	if len(src) > maxFileLen {
+		return f, ErrTooLarge
+	}
+	if minified(p, src) {
+		return f, ErrMinified
+	}
+	pr, err := ix.parserFor(ix.grammar(p))
+	if err != nil {
+		return f, err
+	}
+	tree := pr.p.Parse(src, nil)
+	if tree == nil {
+		return f, errors.New("parser returned no tree")
+	}
+	root := tsnode.CopyTree(tree, src, pr.kinds)
+	tree.Close()
+
+	w := &walker{src: src, lang: ix.lang, imports: map[string]string{}, modules: map[string]bool{},
+		routeFns: map[uint]bool{}}
+	w.fns = []*fnCtx{{vars: map[string]string{}}}
+	w.collectImports(root)
+	w.collectRoutes(root)
+	// Before the walk: this marks the exported route handlers, which call
+	// sites inside them report as in_route.
+	fw := w.framework(root, p)
+	w.errors = tsnode.CountErrors(root)
+	w.visit(root)
+
+	f.Facts = map[string]any{
+		"path":         p,
+		"language":     ix.lang,
+		"imports":      sortedKeys(w.modules),
+		"is_test":      indexer.IsTestPath(p),
+		"has_main":     false,
+		"parse_errors": int64(w.errors),
+	}
+	// Framework facts are added, never substituted: a check that reads only the
+	// facts above behaves exactly as before.
+	for k, v := range fw {
+		f.Facts[k] = v
+	}
+	for k, v := range fw {
+		f.Facts[k] = v
+	}
+	f.ParseErrors = w.errors
+	f.Sites = w.sites
+	return f, nil
+}
+
+type fnCtx struct {
+	name, qual string
+	async      bool
+	route      bool
+	vars       map[string]string // local name -> resolved callee or type it came from
+	strings    []any             // lowercased string literals in the function
+	names      []any             // identifiers used in the function
+}
+
+type walker struct {
+	src       []byte
+	lang      string
+	imports   map[string]string // local alias -> dotted module target
+	modules   map[string]bool   // every module specifier seen
+	routeFns  map[uint]bool     // start byte of every function that handles a route
+	fns       []*fnCtx
+	classes   []string
+	loopDepth int
+	tryDepth  int
+	catchDpth int
+	errors    int
+	sites     []indexer.Site
+}
+
+func (w *walker) text(n *node) string {
+	if n == nil {
+		return ""
+	}
+	return n.Utf8Text(w.src)
+}
+
+var spaces = regexp.MustCompile(`\s+`)
+
+func (w *walker) frag(n *node) string {
+	return indexer.Truncate(collapse(w.text(n)), maxFrag)
+}
+
+func collapse(s string) string { return strings.TrimSpace(spaces.ReplaceAllString(s, " ")) }
+
+func line(n *node) int { return int(n.Row()) + 1 }
+
+func (w *walker) fn() *fnCtx { return w.fns[len(w.fns)-1] }
+
+func (w *walker) add(kind string, n *node, facts map[string]any) {
+	w.sites = append(w.sites, indexer.Site{
+		Kind: kind, Line: line(n), EndLine: int(n.EndRow()) + 1, Col: int(n.Col()) + 1,
+		Symbol: w.fn().qual, Facts: facts,
+	})
+}
+
+func named(n *node) []*node {
+	if n == nil {
+		return nil
+	}
+	return n.NamedKids()
+}
+
+func children(n *node) []*node {
+	if n == nil {
+		return nil
+	}
+	return n.Kids()
+}
+
+// ---------------------------------------------------------------- imports
+
+// moduleName strips the quotes from a module specifier and keeps a relative
+// path as written, so a local module never looks like a package.
+func (w *walker) moduleName(n *node) string {
+	s := strings.Trim(w.text(n), "\"'`")
+	return indexer.Truncate(s, maxFrag)
+}
+
+// collectImports records import statements and top-level `require` bindings.
+func (w *walker) collectImports(n *node) {
+	if n == nil {
+		return
+	}
+	switch n.Kind() {
+	case "import_statement":
+		src := w.moduleName(n.ChildByFieldName("source"))
+		if src == "" {
+			return
+		}
+		w.modules[src] = true
+		for _, c := range named(n) {
+			if c.Kind() != "import_clause" {
+				continue
+			}
+			for _, k := range named(c) {
+				switch k.Kind() {
+				case "identifier": // import ax from "axios"
+					w.imports[w.text(k)] = src
+				case "namespace_import": // import * as ax from "axios"
+					for _, id := range named(k) {
+						if id.Kind() == "identifier" {
+							w.imports[w.text(id)] = src
+						}
+					}
+				case "named_imports": // import { get as g } from "axios"
+					for _, spec := range named(k) {
+						if spec.Kind() != "import_specifier" {
+							continue
+						}
+						name := w.text(spec.ChildByFieldName("name"))
+						local := name
+						if a := spec.ChildByFieldName("alias"); a != nil {
+							local = w.text(a)
+						}
+						if local != "" && name != "" {
+							w.imports[local] = src + "." + name
+						}
+					}
+				}
+			}
+		}
+	case "variable_declarator":
+		// const ax = require("axios"), const { get } = require("axios")
+		val := n.ChildByFieldName("value")
+		if src, ok := w.requireTarget(val); ok {
+			w.modules[src] = true
+			nameNode := n.ChildByFieldName("name")
+			switch nameNode.Kind() {
+			case "identifier":
+				w.imports[w.text(nameNode)] = src
+			case "object_pattern":
+				for _, p := range named(nameNode) {
+					switch p.Kind() {
+					case "shorthand_property_identifier_pattern", "shorthand_property_identifier":
+						w.imports[w.text(p)] = src + "." + w.text(p)
+					case "pair_pattern":
+						key := w.text(p.ChildByFieldName("key"))
+						local := w.text(p.ChildByFieldName("value"))
+						if key != "" && local != "" {
+							w.imports[local] = src + "." + key
+						}
+					}
+				}
+			}
+		}
+	}
+	for _, c := range children(n) {
+		w.collectImports(c)
+	}
+}
+
+// requireTarget reports the module of a require("x") call, including
+// require("x").y and await import("x").
+func (w *walker) requireTarget(n *node) (string, bool) {
+	if n == nil {
+		return "", false
+	}
+	switch n.Kind() {
+	case "await_expression", "parenthesized_expression":
+		if c := n.NamedChild(0); c != nil {
+			return w.requireTarget(c)
+		}
+	case "member_expression":
+		if t, ok := w.requireTarget(n.ChildByFieldName("object")); ok {
+			return t, true
+		}
+	case "call_expression":
+		fn := n.ChildByFieldName("function")
+		if fn == nil {
+			return "", false
+		}
+		if k := fn.Kind(); k == "identifier" && w.text(fn) == "require" || k == "import" {
+			args := n.ChildByFieldName("arguments")
+			for _, a := range named(args) {
+				if a.Kind() == "string" || a.Kind() == "template_string" {
+					return w.moduleName(a), true
+				}
+			}
+		}
+	}
+	return "", false
+}
+
+// ---------------------------------------------------------------- name resolution
+
+// resolve returns the dotted name an expression refers to, and whether it was
+// resolved through an import or a known local assignment.
+func (w *walker) resolve(n *node) (string, bool) {
+	if n == nil {
+		return "", false
+	}
+	switch n.Kind() {
+	case "identifier", "shorthand_property_identifier":
+		name := w.text(n)
+		if t, ok := w.imports[name]; ok {
+			return t, true
+		}
+		for i := len(w.fns) - 1; i >= 0; i-- {
+			if t, ok := w.fns[i].vars[name]; ok {
+				return t, true
+			}
+		}
+		if globals[name] {
+			return name, true
+		}
+		return name, false
+	case "this":
+		if len(w.classes) > 0 {
+			return w.classes[len(w.classes)-1], true
+		}
+		return "this", false
+	case "member_expression":
+		obj, ok := w.resolve(n.ChildByFieldName("object"))
+		prop := w.text(n.ChildByFieldName("property"))
+		if obj == "" {
+			return prop, false
+		}
+		if prop == "" {
+			return obj, ok
+		}
+		return obj + "." + prop, ok
+	case "call_expression":
+		// axios.create().get(...) -> axios.create.get
+		if t, ok := w.resolve(n.ChildByFieldName("function")); ok {
+			return t, true
+		}
+	case "await_expression", "parenthesized_expression", "non_null_expression", "as_expression", "satisfies_expression":
+		if c := n.NamedChild(0); c != nil {
+			return w.resolve(c)
+		}
+	case "new_expression":
+		if t, ok := w.resolve(n.ChildByFieldName("constructor")); ok {
+			return t, true
+		}
+	}
+	return indexer.Truncate(collapse(w.text(n)), maxFrag), false
+}
+
+// globals are standard runtime names that need no import.
+var globals = map[string]bool{"fetch": true, "setTimeout": true, "setInterval": true, "console": true,
+	"process": true, "JSON": true, "Promise": true, "AbortController": true, "AbortSignal": true, "XMLHttpRequest": true}
+
+// ---------------------------------------------------------------- walking
+
+func (w *walker) visit(n *node) {
+	if n == nil {
+		return
+	}
+	switch n.Kind() {
+	case "function_declaration", "function_expression", "generator_function_declaration", "method_definition":
+		w.function(n)
+		return
+	case "arrow_function":
+		w.function(n)
+		return
+	case "class_declaration", "class":
+		name := w.text(n.ChildByFieldName("name"))
+		w.classes = append(w.classes, name)
+		for _, c := range children(n) {
+			w.visit(c)
+		}
+		w.classes = w.classes[:len(w.classes)-1]
+		return
+	case "variable_declarator":
+		w.declarator(n)
+	case "assignment_expression":
+		w.assignment(n)
+	case "call_expression", "new_expression":
+		w.call(n)
+	case "try_statement":
+		w.try(n)
+		return
+	case "for_statement", "for_in_statement", "while_statement", "do_statement":
+		w.loop(n)
+		return
+	case "string", "template_string":
+		w.sqlString(n)
+	}
+	for _, c := range children(n) {
+		w.visit(c)
+	}
+}
+
+// function records a function site and walks its body in a new scope.
+func (w *walker) function(n *node) {
+	name := w.text(n.ChildByFieldName("name"))
+	if name == "" {
+		if p := n.Parent(); p != nil && p.Kind() == "variable_declarator" {
+			name = w.text(p.ChildByFieldName("name"))
+		}
+	}
+	if name == "" {
+		name = "(anonymous)"
+	}
+	qual := name
+	if len(w.classes) > 0 && w.classes[len(w.classes)-1] != "" {
+		qual = w.classes[len(w.classes)-1] + "." + name
+	}
+	async := false
+	for _, c := range children(n) {
+		if c.Kind() == "async" {
+			async = true
+		}
+	}
+	params := n.ChildByFieldName("parameters")
+	nparams := 0
+	for _, p := range named(params) {
+		if p.Kind() != "comment" {
+			nparams++
+		}
+	}
+	body := n.ChildByFieldName("body")
+	s := w.summarize(body)
+	w.add(indexer.SiteFunction, n, map[string]any{
+		"name": name, "qualified": qual, "async": async, "is_async": async,
+		"params": int64(nparams), "in_class": len(w.classes) > 0,
+		"is_route": w.routeFns[n.StartByte()], "is_test": false,
+		"calls": orEmpty(s.calls), "names": orEmpty(s.names), "strings": orEmpty(s.strings),
+		"raises": s.hasThrow, "returns": s.hasReturn,
+	})
+	w.fns = append(w.fns, &fnCtx{name: name, qual: qual, async: async, route: w.routeFns[n.StartByte()],
+		vars: map[string]string{}, strings: orEmpty(s.strings), names: orEmpty(s.names)})
+	for _, c := range children(n) {
+		w.visit(c)
+	}
+	w.fns = w.fns[:len(w.fns)-1]
+}
+
+// declarator records what a local name was assigned from, for resolution.
+func (w *walker) declarator(n *node) {
+	nameNode := n.ChildByFieldName("name")
+	if nameNode == nil || nameNode.Kind() != "identifier" {
+		return
+	}
+	val := n.ChildByFieldName("value")
+	if val == nil {
+		return
+	}
+	if t, ok := w.resolve(val); ok && t != "" {
+		w.fn().vars[w.text(nameNode)] = t
+	}
+}
+
+func (w *walker) assignment(n *node) {
+	left := n.ChildByFieldName("left")
+	right := n.ChildByFieldName("right")
+	if left == nil || left.Kind() != "identifier" || right == nil {
+		return
+	}
+	if t, ok := w.resolve(right); ok && t != "" {
+		w.fn().vars[w.text(left)] = t
+	}
+}
+
+// ---------------------------------------------------------------- calls
+
+type argFacts struct {
+	nargs               int64
+	kwargs              []any
+	kwarg               map[string]any
+	kwSplat, argSplat   bool
+	firstString         string
+	firstStringIsString bool
+	anyString           string
+	anyStringFound      bool
+}
+
+// args reads a call's arguments. The keys of the options object — the last
+// object literal argument — stand in for Python's keyword arguments, because
+// that is how JavaScript APIs take named settings.
+func (w *walker) args(al *node) argFacts {
+	a := argFacts{kwargs: []any{}, kwarg: map[string]any{}}
+	if al == nil {
+		return a
+	}
+	var objects []*node
+	for _, c := range named(al) {
+		if c.Kind() == "comment" {
+			continue
+		}
+		a.nargs++
+		switch c.Kind() {
+		case "spread_element":
+			a.argSplat = true
+		case "object":
+			objects = append(objects, c)
+		case "string", "template_string":
+			s, ok := w.stringValue(c)
+			if ok && !a.anyStringFound {
+				a.anyString, a.anyStringFound = s, true
+			}
+			if a.nargs == 1 {
+				a.firstString, a.firstStringIsString = s, ok
+			}
+		}
+		if a.nargs == 1 && a.firstString == "" && !a.firstStringIsString {
+			if s, ok := w.stringValue(c); ok {
+				a.firstString, a.firstStringIsString = s, true
+			}
+		}
+	}
+	if len(objects) == 0 {
+		return a
+	}
+	opts := objects[len(objects)-1]
+	for _, p := range named(opts) {
+		switch p.Kind() {
+		case "pair":
+			key := strings.Trim(w.text(p.ChildByFieldName("key")), "\"'`")
+			if key == "" {
+				continue
+			}
+			if len(a.kwargs) < maxList {
+				a.kwargs = append(a.kwargs, key)
+				a.kwarg[key] = w.frag(p.ChildByFieldName("value"))
+			}
+		case "shorthand_property_identifier":
+			key := w.text(p)
+			if len(a.kwargs) < maxList {
+				a.kwargs = append(a.kwargs, key)
+				a.kwarg[key] = key
+			}
+		case "spread_element":
+			a.kwSplat = true
+		}
+	}
+	return a
+}
+
+// stringValue returns the text of a string or a template string with no
+// substitutions, so a check sees a literal or nothing.
+func (w *walker) stringValue(n *node) (string, bool) {
+	if n == nil {
+		return "", false
+	}
+	switch n.Kind() {
+	case "string":
+		var b strings.Builder
+		for _, c := range named(n) {
+			if c.Kind() == "string_fragment" || c.Kind() == "escape_sequence" {
+				b.WriteString(w.text(c))
+			}
+		}
+		return indexer.Truncate(b.String(), maxString), true
+	case "template_string":
+		var b strings.Builder
+		for _, c := range children(n) {
+			switch c.Kind() {
+			case "string_fragment":
+				b.WriteString(w.text(c))
+			case "template_substitution":
+				b.WriteString("?")
+			}
+		}
+		return indexer.Truncate(b.String(), maxString), true
+	}
+	return "", false
+}
+
+func (w *walker) callInfo(n *node) map[string]any {
+	fnode := n.ChildByFieldName("function")
+	if n.Kind() == "new_expression" {
+		fnode = n.ChildByFieldName("constructor")
+	}
+	callee, ok := w.resolve(fnode)
+	name, receiver, rtype := callee, "", ""
+	if fnode != nil && fnode.Kind() == "member_expression" {
+		name = w.text(fnode.ChildByFieldName("property"))
+		obj := fnode.ChildByFieldName("object")
+		receiver = w.frag(obj)
+		if t, rok := w.resolve(obj); rok {
+			rtype = t
+		}
+	} else if fnode != nil {
+		name = w.text(fnode)
+	}
+	return map[string]any{"callee": callee, "resolved": ok, "name": name, "receiver": receiver, "receiver_type": rtype}
+}
+
+func (w *walker) call(n *node) {
+	f := w.callInfo(n)
+	a := w.args(n.ChildByFieldName("arguments"))
+	parent := n.Parent()
+	awaited := false
+	for p := parent; p != nil; p = p.Parent() {
+		if p.Kind() == "await_expression" {
+			awaited = true
+		}
+		break
+	}
+	stmt := parent
+	if awaited && parent != nil {
+		stmt = parent.Parent()
+	}
+	discarded := stmt != nil && stmt.Kind() == "expression_statement"
+	fc := w.fn()
+	f["kwargs"], f["kwarg"], f["nargs"] = a.kwargs, a.kwarg, a.nargs
+	f["has_kwargs_splat"], f["has_args_splat"] = a.kwSplat, a.argSplat
+	f["first_string"] = a.firstString
+	f["sql_verb"] = ""
+	if a.firstStringIsString {
+		f["sql_verb"] = sqlVerb(a.firstString)
+	}
+	f["awaited"], f["discarded"] = awaited, discarded
+	f["is_new"] = n.Kind() == "new_expression"
+	f["chain"] = w.chain(n)
+	f["is_decorator"] = false
+	f["context_manager"] = false
+	f["in_async"] = fc.async
+	f["loop_depth"] = int64(w.loopDepth)
+	f["in_comprehension"] = false
+	f["in_try"] = w.tryDepth > 0
+	f["in_except"] = w.catchDpth > 0
+	f["in_catch"] = w.catchDpth > 0
+	f["in_function"] = len(w.fns) > 1
+	f["in_route"] = fc.route
+	f["function"] = fc.name
+	f["handled"] = w.promiseHandled(n)
+	f["arg_calls"] = w.argCalls(n)
+	w.add(indexer.SiteCall, n, f)
+	if lvl := logLevel(f); lvl != "" && a.anyStringFound {
+		w.add(indexer.SiteLog, n, map[string]any{
+			"level": lvl, "template": a.anyString, "logger": f["receiver"], "function": fc.name,
+			"in_except": w.catchDpth > 0, "in_catch": w.catchDpth > 0,
+		})
+	}
+	// Children are walked by visit, which falls through after calling this.
+}
+
+// promiseHandled reports whether a call is part of a chain that handles
+// rejection with .catch(...) or is awaited inside a try.
+func (w *walker) promiseHandled(n *node) bool {
+	if w.tryDepth > 0 {
+		return true
+	}
+	for p := n.Parent(); p != nil; p = p.Parent() {
+		switch p.Kind() {
+		case "member_expression":
+			if w.text(p.ChildByFieldName("property")) == "catch" {
+				return true
+			}
+		case "call_expression", "await_expression", "parenthesized_expression":
+		default:
+			return false
+		}
+	}
+	return false
+}
+
+// chain names the method calls applied to a call's result, e.g.
+// fetch(...).then(...).catch(...) -> ["then", "catch"].
+func (w *walker) chain(n *node) []any {
+	out := []any{}
+	cur := n
+	for p := cur.Parent(); p != nil; p = p.Parent() {
+		if p.Kind() != "member_expression" {
+			if p.Kind() == "await_expression" || p.Kind() == "parenthesized_expression" {
+				continue
+			}
+			break
+		}
+		prop := w.text(p.ChildByFieldName("property"))
+		if prop != "" && len(out) < maxList {
+			out = append(out, prop)
+		}
+		p = p.Parent()
+		if p == nil || p.Kind() != "call_expression" {
+			break
+		}
+	}
+	return out
+}
+
+var logLevels = map[string]string{"debug": "debug", "info": "info", "log": "info", "warn": "warning",
+	"warning": "warning", "error": "error", "exception": "error", "fatal": "critical", "critical": "critical",
+	"trace": "debug", "verbose": "debug", "silly": "debug"}
+
+var loggerName = regexp.MustCompile(`(?i)(^|[._])(log|logger|logging|_log|_logger|console|winston|pino|bunyan|signale|loglevel)$`)
+
+// logLevel reports the level of a logging call, or "" if it is not one.
+func logLevel(f map[string]any) string {
+	name, _ := f["name"].(string)
+	lvl, ok := logLevels[strings.ToLower(name)]
+	if !ok {
+		return ""
+	}
+	callee, _ := f["callee"].(string)
+	recv, _ := f["receiver"].(string)
+	base := callee
+	if i := strings.LastIndex(callee, "."); i >= 0 {
+		base = callee[:i]
+	}
+	if loggerName.MatchString(base) || loggerName.MatchString(recv) {
+		return lvl
+	}
+	return ""
+}
+
+// ---------------------------------------------------------------- SQL
+
+var sqlStart = regexp.MustCompile(`(?is)^\s*(with|select|insert|update|delete|merge|create|alter|drop|truncate)\b`)
+var sqlShape = regexp.MustCompile(`(?is)\b(from|into|set|values|where|join|table)\b`)
+
+// sqlVerb names the statement a string reads as, upper-case, as the Python
+// indexer reports it, so one condition can judge either language.
+func sqlVerb(s string) string {
+	m := sqlStart.FindStringSubmatch(s)
+	if m == nil {
+		return ""
+	}
+	verb := strings.ToUpper(m[1])
+	if verb == "WITH" {
+		return "SELECT"
+	}
+	if !sqlShape.MatchString(s) && verb != "TRUNCATE" {
+		return ""
+	}
+	return verb
+}
+
+func (w *walker) sqlString(n *node) {
+	s, ok := w.stringValue(n)
+	if !ok {
+		return
+	}
+	verb := sqlVerb(s)
+	if verb == "" {
+		return
+	}
+	low := strings.ToLower(s)
+	w.add(indexer.SiteSQL, n, map[string]any{
+		"verb": verb, "text": indexer.Truncate(collapse(s), maxString),
+		"interpolated": strings.Contains(w.text(n), "${"),
+		"select_star":  strings.Contains(low, "select *"),
+		"has_where":    strings.Contains(low, " where "),
+		"has_limit":    strings.Contains(low, " limit "),
+		"loop_depth":   int64(w.loopDepth),
+		"function":     w.fn().name,
+	})
+}
+
+// ---------------------------------------------------------------- blocks
+
+type summary struct {
+	calls       []any
+	strings     []any
+	names       []any
+	comments    []any
+	hasThrow    bool
+	hasReturn   bool
+	returnKinds []any
+	hasContinue bool
+	hasBreak    bool
+	hasAwait    bool
+}
+
+// summarize describes a block without recording source text: which calls it
+// makes, what it returns, and whether it throws, continues or breaks.
+func (w *walker) summarize(n *node) summary {
+	var s summary
+	if n == nil {
+		return s
+	}
+	var rec func(x *node, depth int)
+	rec = func(x *node, depth int) {
+		if x == nil {
+			return
+		}
+		switch x.Kind() {
+		case "function_declaration", "function_expression", "arrow_function", "method_definition", "class_declaration":
+			if depth > 0 {
+				return // a nested function's body is its own
+			}
+		case "call_expression", "new_expression":
+			info := w.callInfo(x)
+			if len(s.calls) < maxList {
+				s.calls = append(s.calls, info["callee"])
+			}
+		case "throw_statement":
+			s.hasThrow = true
+		case "return_statement":
+			s.hasReturn = true
+			if len(s.returnKinds) < maxList {
+				s.returnKinds = append(s.returnKinds, w.returnKind(x))
+			}
+		case "continue_statement":
+			s.hasContinue = true
+		case "break_statement":
+			s.hasBreak = true
+		case "await_expression":
+			s.hasAwait = true
+		case "identifier", "shorthand_property_identifier":
+			if len(s.names) < maxList {
+				s.names = append(s.names, w.text(x))
+			}
+		case "comment":
+			if len(s.comments) < maxList {
+				s.comments = append(s.comments, strings.ToLower(indexer.Truncate(w.text(x), maxFrag)))
+			}
+		case "string", "template_string":
+			if v, ok := w.stringValue(x); ok && len(s.strings) < maxList {
+				s.strings = append(s.strings, strings.ToLower(v))
+			}
+		}
+		for _, c := range children(x) {
+			rec(c, depth+1)
+		}
+	}
+	rec(n, 0)
+	return s
+}
+
+// returnKind names what a return statement yields, using the same vocabulary
+// as the Python indexer so one condition can judge both.
+func (w *walker) returnKind(r *node) string {
+	v := r.NamedChild(0)
+	if v == nil {
+		return "bare"
+	}
+	switch v.Kind() {
+	case "null":
+		return "none"
+	case "undefined":
+		return "none"
+	case "identifier":
+		if w.text(v) == "undefined" {
+			return "none"
+		}
+		return "name"
+	case "false":
+		return "false"
+	case "true":
+		return "true"
+	case "number", "unary_expression":
+		return "number"
+	case "string", "template_string":
+		if s, _ := w.stringValue(v); s == "" {
+			return "empty_string"
+		}
+		return "string"
+	case "array":
+		if countReal(v) == 0 {
+			return "empty_list"
+		}
+		return "list"
+	case "object":
+		if countReal(v) == 0 {
+			return "empty_dictionary"
+		}
+		return "dictionary"
+	case "call_expression", "new_expression", "await_expression":
+		return "call"
+	case "member_expression", "subscript_expression":
+		return "attribute"
+	}
+	return v.Kind()
+}
+
+func countReal(n *node) int {
+	c := 0
+	for _, k := range named(n) {
+		if k.Kind() != "comment" {
+			c++
+		}
+	}
+	return c
+}
+
+// ---------------------------------------------------------------- try / catch
+
+// handlerFacts describes a catch clause. A JavaScript catch cannot select by
+// type, so it is always broad; `bare` means it does not even bind the error.
+func (w *walker) handlerFacts(c *node) map[string]any {
+	param := c.ChildByFieldName("parameter")
+	alias := ""
+	if param != nil {
+		alias = w.text(param)
+	}
+	body := c.ChildByFieldName("body")
+	s := w.summarize(body)
+	nstmts := 0
+	onlyPass := true
+	for _, st := range named(body) {
+		switch st.Kind() {
+		case "comment", "empty_statement":
+			continue
+		}
+		nstmts++
+		switch st.Kind() {
+		case "continue_statement", "break_statement":
+		default:
+			onlyPass = false
+		}
+	}
+	if nstmts == 0 {
+		onlyPass = true // catch {} swallows just as silently
+	}
+	usesAlias := false
+	if alias != "" {
+		for _, nm := range s.names {
+			if nm == alias {
+				usesAlias = true
+			}
+		}
+	}
+	return map[string]any{
+		"types": []any{}, "bare": param == nil, "broad": true, "alias": alias, "uses_alias": usesAlias,
+		"only_pass": onlyPass, "empty": nstmts == 0, "statements": int64(nstmts),
+		"raises": s.hasThrow, "returns": s.hasReturn, "return_kinds": orEmpty(s.returnKinds),
+		"continues": s.hasContinue, "breaks": s.hasBreak,
+		"calls": orEmpty(s.calls), "comments": orEmpty(s.comments), "names": orEmpty(s.names),
+	}
+}
+
+func (w *walker) try(n *node) {
+	body := n.ChildByFieldName("body")
+	var handler, finalizer *node
+	for _, c := range named(n) {
+		switch c.Kind() {
+		case "catch_clause":
+			handler = c
+		case "finally_clause":
+			finalizer = c
+		}
+	}
+	tryCalls := orEmpty(w.summarize(body).calls)
+
+	w.tryDepth++
+	w.visit(body)
+	w.tryDepth--
+
+	if handler != nil {
+		f := w.handlerFacts(handler)
+		f["try_calls"] = tryCalls
+		f["has_finally"] = finalizer != nil
+		f["loop_depth"] = int64(w.loopDepth)
+		f["in_async"] = w.fn().async
+		f["in_function"] = len(w.fns) > 1
+		f["in_route"] = w.fn().route
+		f["function"] = w.fn().name
+		w.add(indexer.SiteExcept, handler, f)
+		w.catchDpth++
+		w.visit(handler.ChildByFieldName("body"))
+		w.catchDpth--
+	}
+	if finalizer != nil {
+		w.visit(finalizer)
+	}
+}
+
+// ---------------------------------------------------------------- loops
+
+func (w *walker) loop(n *node) {
+	infinite, counted, iterates, iterCall := false, false, false, ""
+	switch n.Kind() {
+	case "while_statement", "do_statement":
+		cond := collapse(w.text(n.ChildByFieldName("condition")))
+		infinite = cond == "(true)" || cond == "true" || cond == "(1)"
+	case "for_statement":
+		if n.ChildByFieldName("condition") == nil {
+			infinite = true // for (;;)
+		} else {
+			counted = true // for (let i = 0; i < n; i++): an attempt counter
+		}
+	case "for_in_statement":
+		iterates = true // for...of / for...in: one pass per item, not a retry
+		if r := n.ChildByFieldName("right"); r != nil {
+			if t, ok := w.resolve(r); ok {
+				iterCall = t
+			}
+		}
+	}
+
+	body := n.ChildByFieldName("body")
+	s := w.summarize(body)
+	var tryCalls, handlers []any
+	tryExits := false
+	var findTry func(x *node, depth int)
+	findTry = func(x *node, depth int) {
+		if x == nil {
+			return
+		}
+		if x.Kind() == "try_statement" {
+			tryExits = true
+			tryCalls = append(tryCalls, w.summarize(x.ChildByFieldName("body")).calls...)
+			for _, c := range named(x) {
+				if c.Kind() == "catch_clause" {
+					handlers = append(handlers, w.handlerFacts(c))
+				}
+			}
+			return
+		}
+		switch x.Kind() {
+		case "function_declaration", "function_expression", "arrow_function", "method_definition":
+			if depth > 0 {
+				return
+			}
+		}
+		for _, c := range children(x) {
+			findTry(c, depth+1)
+		}
+	}
+	findTry(body, 0)
+
+	w.add(indexer.SiteLoop, n, map[string]any{
+		"kind": n.Kind(), "infinite": infinite, "counted": counted, "iterates": iterates, "iter_call": iterCall,
+		"depth": int64(w.loopDepth), "in_async": w.fn().async, "in_function": len(w.fns) > 1,
+		"try_exits": tryExits, "awaits": s.hasAwait,
+		"calls": orEmpty(s.calls), "try_calls": orEmpty(tryCalls), "handlers": orEmpty(handlers),
+		"strings": orEmpty(s.strings), "names": orEmpty(s.names),
+		"fn_strings": orEmpty(w.fn().strings), "fn_names": orEmpty(w.fn().names),
+		"in_route": w.fn().route, "function": w.fn().name,
+	})
+
+	w.loopDepth++
+	for _, c := range children(n) {
+		w.visit(c)
+	}
+	w.loopDepth--
+}
+
+// ---------------------------------------------------------------- helpers
+
+func orEmpty(l []any) []any {
+	if l == nil {
+		return []any{}
+	}
+	if len(l) > maxList {
+		return l[:maxList]
+	}
+	return l
+}
+
+func sortedKeys(m map[string]bool) []any {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	out := make([]any, 0, len(keys))
+	for i, k := range keys {
+		if i >= maxList {
+			break
+		}
+		out = append(out, k)
+	}
+	return out
+}
+
+// routeMethod matches the registration of a web route: app.get("/x", handler),
+// router.post(...), server.route(...). The receiver is matched by name,
+// because this pass runs before local assignments are resolved.
+var routeMethod = regexp.MustCompile(`(?i)^(app|router|api|server|r|express\(\))\.(get|post|put|patch|delete|del|head|options|all|use|route)$`)
+
+// collectRoutes records every function passed to a route registration, so a
+// call inside one knows it runs per request (`in_route`).
+func (w *walker) collectRoutes(n *node) {
+	if n == nil {
+		return
+	}
+	if n.Kind() == "call_expression" {
+		fn := n.ChildByFieldName("function")
+		if fn != nil && fn.Kind() == "member_expression" && routeMethod.MatchString(collapse(w.text(fn))) {
+			for _, a := range named(n.ChildByFieldName("arguments")) {
+				switch a.Kind() {
+				case "arrow_function", "function_expression", "function_declaration":
+					w.routeFns[a.StartByte()] = true
+				}
+			}
+		}
+	}
+	for _, c := range children(n) {
+		w.collectRoutes(c)
+	}
+}
+
+// ---------------------------------------------------------------- framework facts
+
+// Web frameworks put meaning in file paths and directives, not only in calls:
+// in Next.js app/api/orders/route.ts is an HTTP endpoint, "use client" puts a
+// file in the browser bundle, and an exported GET is a handler. A check that
+// cannot tell an endpoint from a component has little useful to say about
+// either, so the indexer reports what the file is.
+var (
+	appRoutePath   = regexp.MustCompile(`(^|/)app/(.*/)?route\.[mc]?[jt]sx?$`)
+	pagesAPIPath   = regexp.MustCompile(`(^|/)pages/api/`)
+	middlewarePath = regexp.MustCompile(`(^|/)middleware\.[mc]?[jt]s$`)
+	appPagePath    = regexp.MustCompile(`(^|/)app/(.*/)?(page|layout|template|loading|error)\.[mc]?[jt]sx?$`)
+	routeFileTrim  = regexp.MustCompile(`/route\.[mc]?[jt]sx?$`)
+	pageFileTrim   = regexp.MustCompile(`\.[mc]?[jt]sx?$`)
+	catchAllSeg    = regexp.MustCompile(`\[\.\.\.([^\]]+)\]`)
+	dynamicSeg     = regexp.MustCompile(`\[([^\]]+)\]`)
+	routeGroupSeg  = regexp.MustCompile(`/\([^)]+\)`)
+	httpMethods    = map[string]bool{"GET": true, "POST": true, "PUT": true, "PATCH": true,
+		"DELETE": true, "HEAD": true, "OPTIONS": true}
+	tracingModule   = regexp.MustCompile(`(?i)(^|/)(@opentelemetry|opentelemetry|langfuse|langsmith|braintrust|@sentry|helicone|traceloop|@vercel/otel|dd-trace|newrelic)`)
+	rateLimitModule = regexp.MustCompile(`(?i)(rate.?limit|throttle|bottleneck|@upstash/ratelimit|p-limit|p-queue)`)
+	rateLimitCall   = regexp.MustCompile(`(?i)(rate.?limit|throttle|limiter)`)
+	listenCall      = regexp.MustCompile(`(^|\.)(listen|createServer)$`)
+	publicEnvPrefix = []string{"NEXT_PUBLIC_", "VITE_", "REACT_APP_", "PUBLIC_", "GATSBY_", "EXPO_PUBLIC_"}
+	frameworkModule = []struct {
+		re   *regexp.Regexp
+		name string
+	}{
+		{regexp.MustCompile(`^next(/|$)`), "next"},
+		{regexp.MustCompile(`^@nestjs(/|$)`), "nest"},
+		{regexp.MustCompile(`^fastify(/|$)`), "fastify"},
+		{regexp.MustCompile(`^express(/|$)`), "express"},
+		{regexp.MustCompile(`^(koa|hapi|@hapi)(/|$)`), "koa"},
+		{regexp.MustCompile(`^hono(/|$)`), "hono"},
+		{regexp.MustCompile(`^(vue|svelte|@sveltejs)(/|$)`), "vue"},
+		{regexp.MustCompile(`^react(-dom)?(/|$)`), "react"},
+	}
+)
+
+// framework returns the file-level facts a framework-aware check reads.
+func (w *walker) framework(root *node, p string) map[string]any {
+	directive := w.directive(root)
+	kind := routeKind(p, directive)
+
+	// A route file's exported handlers run per request, exactly as an Express
+	// handler does, so a call inside one reports in_route either way.
+	methods, edge, maxDur := w.exports(root, kind)
+
+	envReads, publicEnv := w.envReads(root)
+	name := ""
+	for _, fw := range frameworkModule {
+		if name != "" {
+			break
+		}
+		for mod := range w.modules {
+			if fw.re.MatchString(mod) {
+				name = fw.name
+				break
+			}
+		}
+	}
+	if name == "" {
+		switch kind {
+		case "app_route", "pages_api", "page", "middleware":
+			name = "next" // these path conventions are Next's own
+		}
+	}
+	serverSide := kind == "app_route" || kind == "pages_api" || kind == "server_action" || kind == "middleware"
+	return map[string]any{
+		"framework":            name,
+		"directive":            directive,
+		"is_client":            directive == "use client" || (!serverSide && (kind == "component" || kind == "page")),
+		"is_server":            serverSide || name == "express" || name == "fastify" || name == "nest" || name == "koa" || name == "hono",
+		"route_kind":           kind,
+		"route_path":           routePath(p, kind),
+		"http_methods":         methods,
+		"edge_runtime":         edge,
+		"max_duration":         maxDur,
+		"route_count":          int64(len(methods) + len(w.routeFns)),
+		"env_reads":            envReads,
+		"public_env":           publicEnv,
+		"has_tracing":          w.anyModule(tracingModule),
+		"has_rate_limit":       w.anyModule(rateLimitModule) || w.hasCall(root, rateLimitCall),
+		"has_shutdown_handler": w.hasSignalHandler(root),
+		"listens":              w.hasCall(root, listenCall),
+	}
+}
+
+// directive reads a leading "use client" or "use server".
+func (w *walker) directive(root *node) string {
+	for _, st := range named(root) {
+		if st.Kind() == "comment" {
+			continue
+		}
+		if st.Kind() != "expression_statement" {
+			return ""
+		}
+		if v, ok := w.stringValue(st.NamedChild(0)); ok {
+			switch strings.TrimSpace(v) {
+			case "use client", "use server":
+				return strings.TrimSpace(v)
+			}
+		}
+		return ""
+	}
+	return ""
+}
+
+// routeKind says what role the framework gives a file.
+func routeKind(p, directive string) string {
+	switch {
+	case middlewarePath.MatchString(p):
+		return "middleware"
+	case appRoutePath.MatchString(p):
+		return "app_route"
+	case pagesAPIPath.MatchString(p):
+		return "pages_api"
+	case appPagePath.MatchString(p):
+		return "page"
+	case directive == "use server":
+		return "server_action"
+	case strings.HasSuffix(p, ".tsx"), strings.HasSuffix(p, ".jsx"):
+		return "component"
+	}
+	return ""
+}
+
+// exports reads a route file's exported handlers and its route configuration,
+// and marks the handlers so calls inside them report in_route.
+func (w *walker) exports(root *node, kind string) (methods []any, edge bool, maxDur int64) {
+	methods = []any{}
+	routeFile := kind == "app_route" || kind == "pages_api" || kind == "server_action" || kind == "middleware"
+	for _, st := range named(root) {
+		if st.Kind() != "export_statement" {
+			continue
+		}
+		for _, d := range named(st) {
+			switch d.Kind() {
+			case "function_declaration", "generator_function_declaration":
+				if httpMethods[w.text(d.ChildByFieldName("name"))] {
+					methods = append(methods, w.text(d.ChildByFieldName("name")))
+				}
+			case "lexical_declaration", "variable_declaration":
+				for _, v := range named(d) {
+					if v.Kind() != "variable_declarator" {
+						continue
+					}
+					lhs := w.text(v.ChildByFieldName("name"))
+					rhs := strings.Trim(collapse(w.text(v.ChildByFieldName("value"))), "\"'`")
+					switch {
+					case httpMethods[lhs]:
+						methods = append(methods, lhs)
+					case lhs == "runtime" && strings.Contains(rhs, "edge"):
+						edge = true
+					case lhs == "maxDuration":
+						if n, err := strconv.ParseInt(rhs, 10, 64); err == nil {
+							maxDur = n
+						}
+					}
+				}
+			}
+		}
+		if routeFile {
+			w.markHandlers(st)
+		}
+	}
+	return methods, edge, maxDur
+}
+
+// markHandlers records every function in an export, so a call inside an
+// exported route handler reports in_route.
+func (w *walker) markHandlers(n *node) {
+	if n == nil {
+		return
+	}
+	switch n.Kind() {
+	case "function_declaration", "generator_function_declaration", "arrow_function", "function_expression":
+		w.routeFns[n.StartByte()] = true
+	}
+	for _, c := range children(n) {
+		w.markHandlers(c)
+	}
+}
+
+// routePath turns a file path into the URL it serves, so a finding can name
+// the endpoint: app/api/orders/[id]/route.ts -> /api/orders/{id}.
+func routePath(p, kind string) string {
+	switch kind {
+	case "app_route":
+		i := strings.LastIndex(p, "app/")
+		if i < 0 {
+			return ""
+		}
+		rest := routeFileTrim.ReplaceAllString(strings.TrimPrefix(p[i:], "app"), "")
+		rest = catchAllSeg.ReplaceAllString(rest, "{$1...}")
+		rest = dynamicSeg.ReplaceAllString(rest, "{$1}")
+		rest = routeGroupSeg.ReplaceAllString(rest, "")
+		if rest == "" {
+			return "/"
+		}
+		return rest
+	case "pages_api":
+		i := strings.LastIndex(p, "pages/")
+		if i < 0 {
+			return ""
+		}
+		rest := pageFileTrim.ReplaceAllString(strings.TrimPrefix(p[i:], "pages"), "")
+		rest = strings.TrimSuffix(rest, "/index")
+		return dynamicSeg.ReplaceAllString(rest, "{$1}")
+	}
+	return ""
+}
+
+// envReads lists the environment variables a file reads, and which of them the
+// bundler exposes to the browser by their prefix.
+func (w *walker) envReads(root *node) ([]any, []any) {
+	names, public := []any{}, []any{}
+	seen := map[string]bool{}
+	var rec func(n *node)
+	rec = func(n *node) {
+		if n == nil {
+			return
+		}
+		if n.Kind() == "member_expression" {
+			if name, ok := strings.CutPrefix(collapse(w.text(n)), "process.env."); ok && name != "" && !seen[name] {
+				seen[name] = true
+				if len(names) < maxList {
+					names = append(names, name)
+				}
+				for _, pre := range publicEnvPrefix {
+					if strings.HasPrefix(name, pre) && len(public) < maxList {
+						public = append(public, name)
+					}
+				}
+			}
+		}
+		for _, c := range children(n) {
+			rec(c)
+		}
+	}
+	rec(root)
+	return names, public
+}
+
+func (w *walker) anyModule(re *regexp.Regexp) bool {
+	for mod := range w.modules {
+		if re.MatchString(mod) {
+			return true
+		}
+	}
+	return false
+}
+
+// hasCall reports whether the file calls anything matching re.
+func (w *walker) hasCall(root *node, re *regexp.Regexp) bool {
+	found := false
+	var rec func(n *node)
+	rec = func(n *node) {
+		if n == nil || found {
+			return
+		}
+		if n.Kind() == "call_expression" && re.MatchString(collapse(w.text(n.ChildByFieldName("function")))) {
+			found = true
+			return
+		}
+		for _, c := range children(n) {
+			rec(c)
+		}
+	}
+	rec(root)
+	return found
+}
+
+// hasSignalHandler reports whether the file installs a SIGTERM or SIGINT
+// handler, which is what lets a deploy drain instead of dropping work.
+func (w *walker) hasSignalHandler(root *node) bool {
+	found := false
+	var rec func(n *node)
+	rec = func(n *node) {
+		if n == nil || found {
+			return
+		}
+		if n.Kind() == "call_expression" {
+			if fn := collapse(w.text(n.ChildByFieldName("function"))); fn == "process.on" || fn == "process.once" {
+				for _, a := range named(n.ChildByFieldName("arguments")) {
+					if v, ok := w.stringValue(a); ok && (v == "SIGTERM" || v == "SIGINT") {
+						found = true
+						return
+					}
+				}
+			}
+		}
+		for _, c := range children(n) {
+			rec(c)
+		}
+	}
+	rec(root)
+	return found
+}
+
+// argCalls lists the calls that appear inside a call's arguments, so a check
+// can judge a composed expression as one shape: Promise.all(ids.map(id =>
+// axios.get(id))) reports both "ids.map" and "axios.get".
+func (w *walker) argCalls(n *node) []any {
+	out := []any{}
+	args := n.ChildByFieldName("arguments")
+	if args == nil {
+		return out
+	}
+	var rec func(x *node)
+	rec = func(x *node) {
+		if x == nil || len(out) >= maxList {
+			return
+		}
+		if x.Kind() == "call_expression" || x.Kind() == "new_expression" {
+			if callee, _ := w.callInfo(x)["callee"].(string); callee != "" {
+				out = append(out, callee)
+			}
+		}
+		for _, c := range children(x) {
+			rec(c)
+		}
+	}
+	rec(args)
+	return out
+}

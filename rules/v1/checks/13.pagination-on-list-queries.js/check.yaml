@@ -1,0 +1,30 @@
+# Detection logic for one check. The JavaScript and TypeScript counterpart of
+# 13.pagination-on-list-queries, for the ORM reads an agent-written app uses.
+# Examples written from scratch.
+checks:
+  - id: 13.pagination-on-list-queries.js
+    category: "13"
+    kind: pre-merge
+    name: 'Pagination enforced on list queries (JavaScript)'
+    prevents: 'Unbounded list queries grow with data and time out.'
+    version: 1
+    status: active
+    weight: 0.7
+    scope: {languages: [javascript, typescript]}
+    pairs_with: [R08.slow-queries-rising]
+    detect:
+      analyzer: cel
+      target: call
+      condition: |-
+        site.name in params.list_reads && !site.has_kwargs_splat &&
+          site.receiver_type.matches(params.orm) &&
+          !("take" in site.kwargs) && !("limit" in site.kwargs) &&
+          !("first" in site.kwargs) && !("perPage" in site.kwargs) &&
+          !("pageSize" in site.kwargs)
+      params:
+        list_reads: ['findMany', 'findAll', 'scan', 'findAndCountAll']
+        orm: '^(@prisma/client|prisma|mongoose|sequelize|knex|typeorm|@mikro-orm|drizzle-orm|@aws-sdk/lib-dynamodb|dynamoose)'
+    risk: 'This read has no row limit, so it returns the whole table: it is fast on a seeded database and times out once real data arrives, and the rows are held in memory in one go.'
+    remediation:
+      summary: 'Pass a page size and a cursor or offset (take and skip, limit and offset), cap the maximum page size the caller may ask for, and return a cursor for the next page.'
+      behavior_note: 'Callers now receive one page at a time and must follow the cursor for the rest.'

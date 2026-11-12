@@ -1,0 +1,24 @@
+# Detection logic for one check. The JavaScript and TypeScript counterpart of
+# 21.todo-in-error-handling. Examples written from scratch.
+checks:
+  - id: 21.todo-in-error-handling.js
+    category: "21"
+    kind: pre-merge
+    name: 'To-do placeholder left in error handling (JavaScript)'
+    prevents: 'An error path everyone believes is handled, which was never finished.'
+    version: 1
+    status: active
+    weight: 0.5
+    scope: {languages: [javascript, typescript]}
+    detect:
+      analyzer: cel
+      target: except
+      condition: |-
+        !site.raises && site.comments.exists(c, c.matches(params.todo)) &&
+          !site.calls.exists(c, c.matches(params.signal))
+      params:
+        todo: '\b(todo|fixme|xxx|hack)\b'
+        signal: '(?i)((^|\.)(log|logger|logging|_log|_logger|console|winston|pino|bunyan|signale|sentry|Sentry|statsd|metrics?|datadog|dd)\.|\.(debug|info|warn|warning|error|exception|fatal|critical|captureException|captureMessage|increment|inc|observe|add)$)'
+    risk: 'An error handler is marked as unfinished and does not rethrow, so the failure it was meant to handle is currently ignored.'
+    remediation:
+      summary: 'Finish the handler: log the error with context and rethrow, return an explicit error, or narrow what it catches.'

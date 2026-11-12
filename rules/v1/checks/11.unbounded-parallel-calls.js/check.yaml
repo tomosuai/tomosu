@@ -1,0 +1,30 @@
+# Detection logic for one check. The JavaScript and TypeScript counterpart of
+# 11.unbounded-parallel-calls: Promise.all over whatever the caller sent.
+# Examples written from scratch.
+checks:
+  - id: 11.unbounded-parallel-calls.js
+    category: "11"
+    kind: pre-merge
+    name: 'Unlimited parallel calls sized by input (JavaScript)'
+    prevents: 'A large input triggers thousands of simultaneous calls, exhausting connections and overloading the downstream.'
+    version: 1
+    status: active
+    weight: 0.75
+    scope: {languages: [javascript, typescript]}
+    pairs_with: [R11.dependency-error-share, R06.ephemeral-ports-exhausted]
+    detect:
+      analyzer: cel
+      target: call
+      condition: |-
+        site.callee in ["Promise.all", "Promise.allSettled"] &&
+          site.arg_calls.exists(c, c.matches(params.fan_out)) &&
+          site.arg_calls.exists(c, c.matches(params.remote_call)) &&
+          !code.imports.exists(i, i.matches(params.limiter))
+      params:
+        fan_out: '\.(map|flatMap)$'
+        remote_call: '^(fetch|node-fetch|cross-fetch|undici\.fetch)$|^(axios|got|ky|superagent|request|needle|http|https|pg|mysql2|redis|ioredis|mongodb|mongoose|knex|sequelize|prisma|@prisma/client|openai|@anthropic-ai/sdk|@google/generative-ai|@aws-sdk/[\w-]+)\.'
+        limiter: '(?i)(p-limit|p-map|p-queue|bottleneck|async-sema|fastq|promise-pool)'
+    risk: 'Every item the caller sent becomes a simultaneous outbound call: a request with ten thousand ids opens ten thousand connections at once, which exhausts the pool or the ports and takes the dependency down with it.'
+    remediation:
+      summary: 'Run the work in bounded batches, or with a concurrency limiter (p-limit, p-map with concurrency, a queue), and cap how many items one request may ask for.'
+      behavior_note: 'The work now proceeds in batches, so total latency rises while load on the dependency falls.'

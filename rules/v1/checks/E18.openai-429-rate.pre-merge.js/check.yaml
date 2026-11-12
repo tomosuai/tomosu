@@ -1,0 +1,29 @@
+# Detection logic for one check. The JavaScript and TypeScript counterpart of
+# E18.openai-429-rate.pre-merge. Examples written from scratch.
+checks:
+  - id: E18.openai-429-rate.pre-merge.js
+    category: "E18"
+    kind: pre-merge
+    name: 'OpenAI rate limit: retry ignores server delay (JavaScript)'
+    prevents: 'A retry storm on a throttled account, on top of the SDK''s own retries.'
+    version: 1
+    status: active
+    weight: 0.8
+    scope: {languages: [javascript, typescript]}
+    pairs_with: [R11.third-party-throttling]
+    detect:
+      analyzer: cel
+      target: loop
+      condition: |-
+        (site.infinite || site.counted) && site.try_exits &&
+          site.handlers.exists(h, !h.raises && !h.returns && !h.breaks) &&
+          site.try_calls.exists(c, c.matches(params.provider)) &&
+          !site.fn_names.exists(n, n.matches(params.retry_after)) &&
+          !site.fn_strings.exists(s, s.matches(params.retry_after))
+      params:
+        provider: '^openai\.'
+        retry_after: '(?i)retry.?after'
+    risk: 'This loop retries OpenAI calls without reading the server''s retry-after delay, on top of the SDK''s own retries, so rate-limit errors turn into a retry storm that keeps the account throttled.'
+    remediation:
+      summary: 'Rely on the SDK''s built-in retries (maxRetries), or read the retry-after header (falling back to capped backoff with jitter) and cap total attempts; treat quota and billing errors as permanent.'
+      behavior_note: 'Calls wait longer under throttling and stop retrying errors that cannot succeed.'

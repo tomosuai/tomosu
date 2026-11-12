@@ -137,7 +137,7 @@ func collapse(s string) string { return strings.TrimSpace(spaces.ReplaceAllStrin
 
 func sameNode(a, b *node) bool { return a != nil && a == b }
 
-func line(n *node) int { return int(n.row) + 1 }
+func line(n *node) int { return int(n.Row()) + 1 }
 
 func (w *walker) fn() *fnCtx { return w.fns[len(w.fns)-1] }
 
@@ -145,14 +145,14 @@ func (w *walker) symbol() string { return w.fn().qual }
 
 func (w *walker) add(kind string, n *node, facts map[string]any) {
 	w.sites = append(w.sites, indexer.Site{
-		Kind: kind, Line: line(n), EndLine: int(n.endRow) + 1, Col: int(n.col) + 1,
+		Kind: kind, Line: line(n), EndLine: int(n.EndRow()) + 1, Col: int(n.Col()) + 1,
 		Symbol: w.symbol(), Facts: facts,
 	})
 }
 
-func children(n *node) []*node { return n.kids }
+func children(n *node) []*node { return n.Kids() }
 
-func named(n *node) []*node { return n.namedKids }
+func named(n *node) []*node { return n.NamedKids() }
 
 // --- imports ---
 

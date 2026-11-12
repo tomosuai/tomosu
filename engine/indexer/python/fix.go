@@ -45,7 +45,7 @@ func (ix *Indexer) FixEdits(f *indexer.File, src []byte, site *indexer.Site, spe
 	}
 	root := copyTree(tree, src, ix.kinds)
 	tree.Close()
-	if root.hasError {
+	if root.HasError() {
 		return nil, fixspec.NotApplicable{Reason: "the file does not parse cleanly"}
 	}
 	n := findSite(root, src, site)
@@ -107,18 +107,18 @@ func findSite(root *node, src []byte, s *indexer.Site) *node {
 		if found != nil {
 			return
 		}
-		if int(n.row)+1 == s.Line && int(n.col)+1 == s.Col {
+		if int(n.Row())+1 == s.Line && int(n.Col())+1 == s.Col {
 			for _, k := range kinds {
-				if n.kind == k && (want == "" || calledName(n, src) == want) {
+				if n.Kind() == k && (want == "" || calledName(n, src) == want) {
 					found = n
 					return
 				}
 			}
 		}
-		if int(n.row)+1 > s.Line {
+		if int(n.Row())+1 > s.Line {
 			return
 		}
-		for _, c := range n.kids {
+		for _, c := range n.Kids() {
 			walk(c)
 		}
 	}
@@ -130,7 +130,7 @@ func findSite(root *node, src []byte, s *indexer.Site) *node {
 func calledName(call *node, src []byte) string {
 	fn := call.ChildByFieldName("function")
 	if fn != nil {
-		switch fn.kind {
+		switch fn.Kind() {
 		case "identifier":
 			return fn.Utf8Text(src)
 		case "attribute":
@@ -146,8 +146,8 @@ func calledName(call *node, src []byte) string {
 }
 
 func enclosing(n *node, kind string) *node {
-	for p := n.parent; p != nil; p = p.parent {
-		if p.kind == kind {
+	for p := n.Parent(); p != nil; p = p.Parent() {
+		if p.Kind() == kind {
 			return p
 		}
 	}
@@ -155,10 +155,10 @@ func enclosing(n *node, kind string) *node {
 }
 
 func collectIdents(n *node, src []byte, out map[string]bool) {
-	if n.kind == "identifier" {
+	if n.Kind() == "identifier" {
 		out[n.Utf8Text(src)] = true
 	}
-	for _, c := range n.kids {
+	for _, c := range n.Kids() {
 		collectIdents(c, src, out)
 	}
 }
@@ -190,7 +190,7 @@ func (fx *fixer) indentOf(off int) string {
 
 // startsLine reports whether only whitespace precedes n on its line.
 func (fx *fixer) startsLine(n *node) bool {
-	return strings.TrimSpace(string(fx.src[fx.lineStart(int(n.start)):n.start])) == ""
+	return strings.TrimSpace(string(fx.src[fx.lineStart(int(n.StartByte())):n.StartByte()])) == ""
 }
 
 func (fx *fixer) insert(off int, text string) {
@@ -216,14 +216,14 @@ func (fx *fixer) insideString(off int) bool {
 	var hit bool
 	var walk func(*node)
 	walk = func(n *node) {
-		if hit || int(n.start) >= off || int(n.end) <= off {
+		if hit || int(n.StartByte()) >= off || int(n.EndByte()) <= off {
 			return
 		}
-		if n.kind == "string" || n.kind == "concatenated_string" {
+		if n.Kind() == "string" || n.Kind() == "concatenated_string" {
 			hit = true
 			return
 		}
-		for _, c := range n.kids {
+		for _, c := range n.Kids() {
 			walk(c)
 		}
 	}
@@ -263,14 +263,14 @@ func (fx *fixer) fill(text string) (string, error) {
 
 func (fx *fixer) loopVar() (string, error) {
 	loop := fx.node
-	if loop.kind != "for_statement" {
+	if loop.Kind() != "for_statement" {
 		loop = enclosing(fx.node, "for_statement")
 	}
 	if loop == nil {
 		return "", fixspec.NotApplicable{Reason: "the loop has no counter to base the wait on"}
 	}
 	left := loop.ChildByFieldName("left")
-	if left == nil || left.kind != "identifier" || !idRe.MatchString(left.Utf8Text(fx.src)) || left.Utf8Text(fx.src) == "_" {
+	if left == nil || left.Kind() != "identifier" || !idRe.MatchString(left.Utf8Text(fx.src)) || left.Utf8Text(fx.src) == "_" {
 		return "", fixspec.NotApplicable{Reason: "the loop variable is not a simple name"}
 	}
 	return left.Utf8Text(fx.src), nil
@@ -279,13 +279,13 @@ func (fx *fixer) loopVar() (string, error) {
 // logger returns the module's logger variable, or logging.getLogger(__name__)
 // (adding the import).
 func (fx *fixer) logger() string {
-	for _, st := range fx.root.namedKids {
-		if st.kind != "expression_statement" || len(st.namedKids) == 0 || st.namedKids[0].kind != "assignment" {
+	for _, st := range fx.root.NamedKids() {
+		if st.Kind() != "expression_statement" || len(st.NamedKids()) == 0 || st.NamedKids()[0].Kind() != "assignment" {
 			continue
 		}
-		a := st.namedKids[0]
+		a := st.NamedKids()[0]
 		l, r := a.ChildByFieldName("left"), a.ChildByFieldName("right")
-		if l == nil || r == nil || l.kind != "identifier" || r.kind != "call" {
+		if l == nil || r == nil || l.Kind() != "identifier" || r.Kind() != "call" {
 			continue
 		}
 		if fn := r.ChildByFieldName("function"); fn != nil && strings.HasSuffix(fn.Utf8Text(fx.src), "getLogger") {
@@ -346,12 +346,12 @@ func (fx *fixer) addKwarg(st fixspec.Step) error {
 			return err
 		}
 		args := call.ChildByFieldName("arguments")
-		if args == nil || args.kind != "argument_list" {
+		if args == nil || args.Kind() != "argument_list" {
 			return fixspec.NotApplicable{Reason: "the call's arguments are not a plain list"}
 		}
 		var last *node
-		for _, a := range args.namedKids {
-			switch a.kind {
+		for _, a := range args.NamedKids() {
+			switch a.Kind() {
 			case "comment":
 				continue
 			case "dictionary_splat":
@@ -365,13 +365,13 @@ func (fx *fixer) addKwarg(st fixspec.Step) error {
 		}
 		switch {
 		case last == nil:
-			fx.insert(int(args.end)-1, st.Kwarg+"="+value)
-			fx.markLine(int(args.end) - 1)
-		case last.row > args.row && fx.startsLine(last):
+			fx.insert(int(args.EndByte())-1, st.Kwarg+"="+value)
+			fx.markLine(int(args.EndByte()) - 1)
+		case last.Row() > args.Row() && fx.startsLine(last):
 			// One argument per line: add ours on its own line, same style.
-			end := int(last.end)
+			end := int(last.EndByte())
 			trailing := false
-			for i := end; i < int(args.end)-1; i++ {
+			for i := end; i < int(args.EndByte())-1; i++ {
 				if fx.src[i] == ',' {
 					trailing, end = true, i+1
 					break
@@ -380,15 +380,15 @@ func (fx *fixer) addKwarg(st fixspec.Step) error {
 					break
 				}
 			}
-			line := "\n" + fx.indentOf(int(last.start)) + st.Kwarg + "=" + value
+			line := "\n" + fx.indentOf(int(last.StartByte())) + st.Kwarg + "=" + value
 			if trailing {
 				fx.insert(end, line+","+fx.marker)
 			} else {
 				fx.insert(end, ","+line+fx.marker)
 			}
 		default:
-			fx.insert(int(last.end), ", "+st.Kwarg+"="+value)
-			fx.markLine(int(args.end) - 1)
+			fx.insert(int(last.EndByte()), ", "+st.Kwarg+"="+value)
+			fx.markLine(int(args.EndByte()) - 1)
 		}
 	}
 	return nil
@@ -398,15 +398,15 @@ func (fx *fixer) addKwarg(st fixspec.Step) error {
 // belongs to loop (not to a nested loop or function).
 func withinTryOf(call, loop *node) bool {
 	inTryBody := false
-	for p := call.parent; p != nil; p = p.parent {
+	for p := call.Parent(); p != nil; p = p.Parent() {
 		if p == loop {
 			return inTryBody
 		}
-		switch p.kind {
+		switch p.Kind() {
 		case "function_definition", "lambda", "class_definition", "for_statement", "while_statement":
 			return false
 		case "block":
-			if p.parent != nil && p.parent.kind == "try_statement" && p.field == "body" {
+			if p.Parent() != nil && p.Parent().Kind() == "try_statement" && p.Field() == "body" {
 				inTryBody = true
 			}
 		}
@@ -433,8 +433,8 @@ func (fx *fixer) insertInHandlers(st fixspec.Step) error {
 	}
 	for _, h := range handlers {
 		var body *node
-		for _, c := range h.namedKids {
-			if c.kind == "block" {
+		for _, c := range h.NamedKids() {
+			if c.Kind() == "block" {
 				body = c
 			}
 		}
@@ -442,24 +442,24 @@ func (fx *fixer) insertInHandlers(st fixspec.Step) error {
 			return fixspec.NotApplicable{Reason: "the handler has no body"}
 		}
 		var stmts []*node
-		for _, c := range body.namedKids {
-			if c.kind != "comment" {
+		for _, c := range body.NamedKids() {
+			if c.Kind() != "comment" {
 				stmts = append(stmts, c)
 			}
 		}
-		if len(stmts) == 0 || stmts[0].row == h.row {
+		if len(stmts) == 0 || stmts[0].Row() == h.Row() {
 			return fixspec.NotApplicable{Reason: "the handler is written on one line"}
 		}
-		indent := fx.indentOf(int(stmts[0].start))
+		indent := fx.indentOf(int(stmts[0].StartByte()))
 		last := stmts[len(stmts)-1]
-		switch last.kind {
+		switch last.Kind() {
 		case "pass_statement", "continue_statement", "return_statement", "raise_statement", "break_statement":
 			if !fx.startsLine(last) {
 				return fixspec.NotApplicable{Reason: "the handler's last statement shares a line"}
 			}
-			fx.insert(fx.lineStart(int(last.start)), indent+text+fx.marker+"\n")
+			fx.insert(fx.lineStart(int(last.StartByte())), indent+text+fx.marker+"\n")
 		default:
-			fx.insert(fx.lineEnd(int(last.end)), "\n"+indent+text+fx.marker)
+			fx.insert(fx.lineEnd(int(last.EndByte())), "\n"+indent+text+fx.marker)
 		}
 	}
 	return nil
@@ -475,7 +475,7 @@ func loopHandlers(loop *node) []*node {
 	}
 	var walk func(*node)
 	walk = func(n *node) {
-		switch n.kind {
+		switch n.Kind() {
 		case "function_definition", "class_definition", "lambda", "for_statement", "while_statement":
 			return
 		case "except_clause", "except_group_clause":
@@ -483,7 +483,7 @@ func loopHandlers(loop *node) []*node {
 				out = append(out, n)
 			}
 		}
-		for _, c := range n.namedKids {
+		for _, c := range n.NamedKids() {
 			walk(c)
 		}
 	}
@@ -492,13 +492,13 @@ func loopHandlers(loop *node) []*node {
 }
 
 func exits(n *node) bool {
-	switch n.kind {
+	switch n.Kind() {
 	case "raise_statement", "return_statement", "break_statement":
 		return true
 	case "function_definition", "class_definition", "lambda", "for_statement", "while_statement":
 		return false
 	}
-	for _, c := range n.namedKids {
+	for _, c := range n.NamedKids() {
 		if exits(c) {
 			return true
 		}
@@ -514,7 +514,7 @@ func (fx *fixer) insertBefore(st fixspec.Step) error {
 	if err != nil {
 		return err
 	}
-	ls := fx.lineStart(int(fx.node.start))
+	ls := fx.lineStart(int(fx.node.StartByte()))
 	fx.insert(ls, fx.indentOf(ls)+text+fx.marker+"\n")
 	return nil
 }
@@ -527,15 +527,15 @@ func (fx *fixer) addImports() error {
 	bound := map[string]string{} // bound name -> the import that binds it
 	var lastImport *node
 	var docstring *node
-	for i, st := range fx.root.namedKids {
-		switch st.kind {
+	for i, st := range fx.root.NamedKids() {
+		switch st.Kind() {
 		case "import_statement", "import_from_statement", "future_import_statement":
 			lastImport = st
 			for _, im := range splitImports(st, fx.src) {
 				bound[bindingOf(im)] = im
 			}
 		case "expression_statement":
-			if i == 0 && len(st.namedKids) == 1 && st.namedKids[0].kind == "string" {
+			if i == 0 && len(st.NamedKids()) == 1 && st.NamedKids()[0].Kind() == "string" {
 				docstring = st
 			}
 		}
@@ -566,9 +566,9 @@ func (fx *fixer) addImports() error {
 	}
 	switch {
 	case lastImport != nil:
-		fx.insert(fx.lineEnd(int(lastImport.end)), "\n"+strings.Join(lines, "\n"))
+		fx.insert(fx.lineEnd(int(lastImport.EndByte())), "\n"+strings.Join(lines, "\n"))
 	case docstring != nil:
-		fx.insert(fx.lineEnd(int(docstring.end)), "\n"+strings.Join(lines, "\n"))
+		fx.insert(fx.lineEnd(int(docstring.EndByte())), "\n"+strings.Join(lines, "\n"))
 	default:
 		fx.insert(0, strings.Join(lines, "\n")+"\n")
 	}
