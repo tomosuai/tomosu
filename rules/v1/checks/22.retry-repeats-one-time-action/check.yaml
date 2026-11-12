@@ -25,3 +25,15 @@ checks:
     remediation:
       summary: 'Generate one idempotency key before the loop and send it on every attempt (for example headers={''Idempotency-Key'': key}), or only retry errors that prove the request was not processed.'
       behavior_note: 'The server can now recognise repeats; no change for servers that ignore the header.'
+      fix:
+        steps:
+          - action: insert-before
+            statement: 'idempotency_key = str(uuid.uuid4())'
+          - action: add-kwarg
+            kwarg: headers
+            calls: '^(requests|httpx|aiohttp)(\.[A-Za-z]+)*\.(post|patch)$'
+            values:
+              - when: '.'
+                value: '{"Idempotency-Key": idempotency_key}'
+        imports: ['import uuid']
+        requires_unused: [idempotency_key]

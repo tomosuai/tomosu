@@ -20,6 +20,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/tomosuai/tomosu/engine/book"
 	"github.com/tomosuai/tomosu/engine/bundle"
 	"github.com/tomosuai/tomosu/engine/codestore"
 	"github.com/tomosuai/tomosu/engine/finding"
@@ -132,7 +133,7 @@ func (m mapFlag) String() string { return fmt.Sprint(map[string]string(m)) }
 func (m mapFlag) Set(v string) error {
 	k, val, ok := strings.Cut(v, "=")
 	if !ok || k == "" || val == "" {
-		return fmt.Errorf("want service=repo, got %q", v)
+		return fmt.Errorf("want name=value, got %q", v)
 	}
 	m[k] = val
 	return nil
@@ -167,6 +168,8 @@ func runEngineCtx(ctx context.Context, args []string, out, errw io.Writer) error
 	evalBaseline := fs.Duration("eval-baseline", time.Hour, "the window before it, used for comparison")
 	maps := mapFlag{}
 	fs.Var(maps, "map", "assign a service to a repository: service=repo (repeatable)")
+	sources := mapFlag{}
+	fs.Var(sources, "source", "a local folder holding a repository's code at the indexed commit, so drop-in fixes can be written: repo=dir (repeatable)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -275,8 +278,25 @@ func runEngineCtx(ctx context.Context, args []string, out, errw io.Writer) error
 	go evaluator.Run(ctx)
 
 	view := &runtimeView{store: store, code: code, rcv: rcv, writer: writer, started: time.Now(), window: *window, eval: evaluator, rules: live}
+	recs := book.New(book.Config{Code: code, Rules: live, Eval: ev, Store: store, Sources: sources,
+		Runtime: func(status string) ([]finding.Finding, error) { return evaluator.Findings(rt.Filter{Status: status}) }})
+	go func() {
+		// Pre-merge checks re-run when an index or the rules change.
+		t := time.NewTicker(15 * time.Second)
+		defer t.Stop()
+		for {
+			if err := recs.Refresh(ctx); err != nil && ctx.Err() == nil {
+				fmt.Fprintln(errw, "warning:", err)
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+			}
+		}
+	}()
 	if *uiAddr != "" {
-		cfg := ui.Config{Runtime: view, Installer: inst}
+		cfg := ui.Config{Runtime: view, Installer: inst, Recs: recs}
 		tok, err := readToken(*uiTokenFile)
 		if err != nil {
 			return err
@@ -293,8 +313,8 @@ func runEngineCtx(ctx context.Context, args []string, out, errw io.Writer) error
 		if err := serve("UI", *uiAddr, h); err != nil {
 			return err
 		}
-		if cfg.Installer != nil && oneTime && os.Getenv(brand.Env("UI_TOKEN")) == "" {
-			fmt.Fprintf(out, "rule upload token (valid while this process runs): %s\n", tok)
+		if oneTime && os.Getenv(brand.Env("UI_TOKEN")) == "" {
+			fmt.Fprintf(out, "UI token for accept/reject and rule uploads (valid while this process runs): %s\n", tok)
 		}
 	}
 	_, rv := live.Current()

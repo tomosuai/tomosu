@@ -1,0 +1,14 @@
+import httpx
+import asyncio  # tomosu: 01.retry-backoff
+import random  # tomosu: 01.retry-backoff
+
+
+async def fetch_quote(client: httpx.AsyncClient, sku):
+    for attempt in range(3):
+        try:
+            resp = await httpx.AsyncClient().get(f"/quote/{sku}")
+            return resp.json()
+        except httpx.HTTPError:
+            await asyncio.sleep(min(30.0, 0.5 * 2 ** attempt) * random.random())  # tomosu: 01.retry-backoff
+            continue
+    return None

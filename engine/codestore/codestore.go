@@ -31,6 +31,8 @@ type Entry struct {
 	Loaded   time.Time
 	ModTime  time.Time
 	View     *link.View
+	// Index is the loaded index, for running pre-merge checks on it.
+	Index *indexer.Index
 }
 
 // Resolution says which index applies to a running service version.
@@ -114,7 +116,7 @@ func load(p string, mod time.Time) (*Entry, error) {
 		return nil, fmt.Errorf("index schema %d, engine reads %d; rebuild it", idx.SchemaVersion, indexer.SchemaVersion)
 	}
 	return &Entry{Path: p, Repo: idx.Repo, Commit: idx.Commit, Version: idx.Version, Services: idx.Services,
-		Files: len(idx.Files), Loaded: time.Now(), ModTime: mod, View: link.NewView(&idx)}, nil
+		Files: len(idx.Files), Loaded: time.Now(), ModTime: mod, View: link.NewView(&idx), Index: &idx}, nil
 }
 
 // Watch reloads every interval until stop is closed.
@@ -190,6 +192,29 @@ func (s *Store) Resolve(service, version string) Resolution {
 		reason = fmt.Sprintf("service.version %q matches no indexed commit or label, so the newest index is used", version)
 	}
 	return Resolution{Entry: cs[0], Match: "latest", Factor: 0.7, Reason: reason}
+}
+
+// Latest returns, per repository, the most recently delivered index: the
+// code the engine treats as current for pre-merge checks.
+func (s *Store) Latest() []*Entry {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	best := map[string]*Entry{}
+	for _, e := range s.entries {
+		k := norm(e.Repo)
+		if k == "" {
+			k = e.Path
+		}
+		if b := best[k]; b == nil || e.ModTime.After(b.ModTime) {
+			best[k] = e
+		}
+	}
+	out := make([]*Entry, 0, len(best))
+	for _, e := range best {
+		out = append(out, e)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Path < out[j].Path })
+	return out
 }
 
 // Summary describes the loaded indexes and load errors.

@@ -15,6 +15,9 @@ import (
 	"time"
 
 	"github.com/tomosuai/tomosu/engine/bundle"
+	"github.com/tomosuai/tomosu/engine/correlate"
+	"github.com/tomosuai/tomosu/engine/finding"
+	"github.com/tomosuai/tomosu/engine/graph"
 	"github.com/tomosuai/tomosu/engine/indexer"
 	"github.com/tomosuai/tomosu/engine/install"
 	"github.com/tomosuai/tomosu/engine/internal/brand"
@@ -170,6 +173,8 @@ func runScan(args []string, out, errw io.Writer) error {
 	includeTests := fs.Bool("include-tests", false, "also report findings in test files")
 	exitCode := fs.Bool("exit-code", false, fmt.Sprintf("exit %d when there are findings", exitFindings))
 	workers := fs.Int("workers", 0, "parallel indexing workers (default: CPU count)")
+	engine := fs.String("engine", "", "running engine (e.g. http://localhost:7600): findings it sees in production are labeled Pre-merge + Runtime")
+	repoFlag := fs.String("repo", "", "repository name to record (default: git origin); use the engine's name so ids and code links match")
 	var excludes listFlag
 	fs.Var(&excludes, "exclude", "directory names to skip (repeatable or comma-separated)")
 	pos, err := parseAnywhere(fs, args)
@@ -219,7 +224,7 @@ func runScan(args []string, out, errw io.Writer) error {
 			return usageError{"scan takes a directory"}
 		}
 		repo, commit := premerge.GitInfo(root)
-		o := premerge.IndexOptions{Repo: repo, Commit: commit, Excludes: excludes, Workers: *workers, SkipTests: !*includeTests}
+		o := premerge.IndexOptions{Repo: firstNonEmpty(*repoFlag, repo), Commit: commit, Excludes: excludes, Workers: *workers, SkipTests: !*includeTests}
 		if changes != nil {
 			o.Files = changedSupported(root, changes)
 		}
@@ -241,6 +246,26 @@ func runScan(args []string, out, errw io.Writer) error {
 	byID := map[string]*rules.Check{}
 	for _, c := range src.checks {
 		byID[c.ID] = c
+	}
+	// Findings rejected from this machine stay hidden until the code changes.
+	rejected := 0
+	reacts := localReactions(ef)
+	kept := res.Findings[:0]
+	for _, f := range res.Findings {
+		if r, ok := reacts[f.ID]; ok && r.Reaction == graph.ReactionRejected {
+			rejected++
+			continue
+		}
+		kept = append(kept, f)
+	}
+	res.Findings = kept
+	if *engine != "" {
+		rt, err := newEngineClient(*engine, "").runtimeFindings()
+		if err != nil {
+			fmt.Fprintf(errw, "warning: %v; showing code findings only\n", err)
+		} else {
+			res.Findings = joinPreMerge(res.Findings, rt, byID)
+		}
 	}
 	rep := &report.Report{Findings: res.Findings, Checks: byID, RulesVersion: src.version, Repo: idx.Repo, Commit: idx.Commit,
 		Summary: report.Summary{Files: res.Stats.Files, ChecksRun: res.Stats.ChecksRun, SkippedFiles: res.Stats.SkippedFiles,
@@ -267,6 +292,9 @@ func runScan(args []string, out, errw io.Writer) error {
 	if err != nil {
 		return fail(err)
 	}
+	if rejected > 0 && *format == "text" {
+		fmt.Fprintf(errw, "%d rejected finding(s) hidden\n", rejected)
+	}
 	if *outFile != "" && *format != "text" {
 		fmt.Fprintf(out, "%d findings written to %s (%s)\n", len(rep.Findings), *outFile, *format)
 	}
@@ -274,6 +302,18 @@ func runScan(args []string, out, errw io.Writer) error {
 		return codeError{code: exitFindings}
 	}
 	return nil
+}
+
+// joinPreMerge labels code findings seen in production; a scan only reports
+// its own code, so runtime findings no code finding absorbed are dropped.
+func joinPreMerge(pre, rt []finding.Finding, checks map[string]*rules.Check) []finding.Finding {
+	var out []finding.Finding
+	for _, f := range correlate.Join(pre, rt, checks) {
+		if f.Origin != finding.OriginRuntime {
+			out = append(out, f)
+		}
+	}
+	return out
 }
 
 // changedSupported keeps changed files the indexer understands and that
