@@ -78,6 +78,12 @@ var migrations = []string{
 		first_seen INTEGER NOT NULL, last_seen INTEGER NOT NULL, last_eval INTEGER NOT NULL,
 		evals_true INTEGER NOT NULL, false_streak INTEGER NOT NULL, finding TEXT NOT NULL,
 		PRIMARY KEY(check_id, subject));`,
+	// 3: Accept / Reject on recommendations (§6.4c). The latest reaction per
+	// finding wins; a reject hides the finding for that code location.
+	`CREATE TABLE IF NOT EXISTS reactions (
+		finding_id TEXT NOT NULL, check_id TEXT NOT NULL, reaction TEXT NOT NULL, reason TEXT NOT NULL DEFAULT '',
+		note TEXT NOT NULL DEFAULT '', source TEXT NOT NULL DEFAULT '', at INTEGER NOT NULL);
+	CREATE INDEX IF NOT EXISTS reactions_finding ON reactions(finding_id, at);`,
 }
 
 // Store is the context graph database.

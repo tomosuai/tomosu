@@ -11,18 +11,53 @@ tomosu scan . --diff origin/main       # only what this branch changes
 tomosu scan . --format sarif --out tomosu.sarif   # for GitHub code scanning or an IDE
 ```
 
-Each finding says what the code does, why it matters in production, and how to fix it:
+Each finding says what the code does, why it matters in production, and how to fix it. Where the check has a fix template, the fix is a ready, drop-in change to your code:
 
 ```
-1. [Pre-merge review] Retry repeats payments or other one-time actions (22.retry-repeats-one-time-action)
-   app.py:9  in pay
-   │     for attempt in range(3):
-   Risk: A POST or PATCH is retried without an idempotency key, so if the first attempt succeeded but its reply was lost, the action happens twice.
-   Fix:  Generate one idempotency key before the loop and send it on every attempt ...
-   id f-b3101c4812bd · weight 0.90
+1. [Pre-merge review] Retry policy with backoff (01.retry-backoff)
+   app.py:67  in checkout
+   Risk: This loop retries a remote call immediately after a failure, with no wait between attempts.
+   Fix (drop-in, unverified until your tests run):
+     @@ -71,7 +72,8 @@
+                  return {"status": "paid", "attempts": attempt + 1}
+              except requests.RequestException:
+                  log.warning("payment attempt %d failed", attempt + 1)
+     +            time.sleep(min(30.0, 0.5 * 2 ** attempt) * random.random())  # tomosu: 01.retry-backoff
+                  continue
+   Note: Retries are spaced out, so a failing request takes longer to give up.
+   id f-f69dd0cd993d · weight 0.70
 ```
 
-Findings are ranked by origin label, then by the check's weight. Every finding from `scan` carries the **Pre-merge review** label. **Runtime** and **Pre-merge + Runtime** findings come from the running engine (`tomosu run`, milestone 3 onward), which links production signals to the same code.
+Findings are ranked by origin label, then by the check's weight. A scan on its own labels everything **Pre-merge review**. Point it at a running engine with `--engine` and findings the engine sees in production become **Pre-merge + Runtime** and move to the top (see [runtime.md](runtime.md)).
+
+## Drop-in fixes
+
+Some checks carry a fix template (see [rules-format.md](rules-format.md#fix-templates)). For those, the scan writes the exact change for your code, without any AI. Before a fix is shown, it is checked automatically:
+
+- it only adds code: nothing is removed or rewritten;
+- the file still parses, with any imports the change needs;
+- function names, parameters and decorators are unchanged;
+- the check no longer matches the changed code.
+
+Every fix is labeled **unverified** until your own build and tests have run with it. Every changed line carries a marker comment (`# tomosu: <check-id>`) so applied fixes can be traced later. When a template does not fit the code safely (for example the argument is already passed, or `**kwargs` might already carry it), the finding keeps its written guidance and says why there is no drop-in change. Checks whose safe fix would change logic (such as N+1 queries or cache stampedes) have guidance only.
+
+In SARIF output, drop-in fixes are included as standard `fixes` (insertions), which editors can apply.
+
+## Accept, reject, explain
+
+```bash
+tomosu explain f-f69dd0cd993d           # the full reasoning behind a finding
+tomosu fix accept f-f69dd0cd993d        # write its drop-in fix into your checkout
+tomosu fix accept f-f69dd0cd993d --dry-run   # show the change, write nothing
+tomosu fix reject f-8d5091fb78a8 --reason handled-elsewhere
+```
+
+- `explain <id> [path]` prints the reasoning trail: what matched, the production evidence (if any), how code and production were linked and how confidently, why it matters, why this fix and which safety checks passed, the check's track record, and how it was ranked. `--json` prints it as JSON. `--engine <url>` asks a running engine instead of scanning.
+- `fix accept <id> [path]` re-scans the checkout, writes the fix into the file (atomically) and prints the change. Review it, run your tests and commit as usual. Findings with guidance only are recorded as accepted and their guidance printed.
+- `fix reject <id> [path] --reason <reason>` dismisses a finding. Reasons: `not-applicable`, `handled-elsewhere`, `fix-wrong`, `false-positive`, `other`. `--note` adds a note that stays with you. Later scans hide it until the code it points at changes (its id then changes).
+- Decisions are recorded in `<data-dir>/reactions.jsonl`. With `--engine <url> --token <ui token>` they are also recorded in the running engine, so its Findings page reflects them. Nothing is applied without your explicit accept.
+
+Finding ids depend on the repository name. To use ids from a running engine in a local checkout, `fix` takes the engine's repository name automatically; `scan` and `explain` take `--repo <name>` (for example `--repo demo/shop`).
 
 ## Options
 
@@ -37,6 +72,8 @@ Findings are ranked by origin label, then by the check's weight. Every finding f
 | `--rules <dir\|bundle>` | see below | Use these rules instead of the default source. |
 | `--index <file>` | — | Evaluate a prebuilt code index from `tomosu index` instead of reading source. |
 | `--workers <n>` | CPU count | Parallel indexing workers. |
+| `--engine <url>` | — | A running engine (for example `http://localhost:7600`). Code findings it has seen in production are labeled **Pre-merge + Runtime**, with the evidence. |
+| `--repo <name>` | git origin | Repository name to record. Use the name the engine knows the code by, so ids and links match. |
 | `--data-dir`, `--trust`, `--license-id` | — | Where installed bundles live, which keys to trust and which license to use (see [air-gapped.md](air-gapped.md)). |
 
 Flags may come before or after the path.

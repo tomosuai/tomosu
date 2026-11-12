@@ -25,3 +25,12 @@ checks:
     remediation:
       summary: 'Pass an explicit timeout sized to the dependency''s normal response time, for example timeout=(3.05, 10) for requests or timeout=10.0 for httpx.'
       behavior_note: 'Calls slower than the timeout now fail with a timeout error instead of waiting indefinitely.'
+      fix:
+        steps:
+          - action: add-kwarg
+            kwarg: timeout
+            values:
+              - when: '^requests\.'
+                value: '(3.05, 10)'
+              - when: '^urllib\.request\.urlopen$'
+                value: '10'

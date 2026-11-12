@@ -19,6 +19,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tomosuai/tomosu/engine/explain"
+	"github.com/tomosuai/tomosu/engine/graph"
 	"github.com/tomosuai/tomosu/engine/install"
 	"github.com/tomosuai/tomosu/engine/internal/brand"
 	"github.com/tomosuai/tomosu/engine/transfer"
@@ -34,6 +36,9 @@ type Config struct {
 	// Runtime, when set (by `run`), adds live services, endpoints and their
 	// links to code.
 	Runtime Runtime
+	// Recs, when set, adds the joined findings list with fixes, reasoning and
+	// Accept / Reject.
+	Recs Recs
 }
 
 // MinTokenLen is the shortest accepted token.
@@ -59,7 +64,17 @@ func Handler(cfg Config) (http.Handler, error) {
 	mux.HandleFunc("GET /{$}", s.home)
 	mux.HandleFunc("GET /rules", s.page)
 	mux.HandleFunc("GET /services/{id}", s.servicePage)
-	mux.HandleFunc("GET /findings", s.findingsPage)
+	if cfg.Recs != nil {
+		mux.HandleFunc("GET /findings", s.recsPage)
+		mux.HandleFunc("GET /findings/{id}", s.recPage)
+		mux.HandleFunc("GET /api/findings", s.apiRecs)
+		mux.HandleFunc("GET /api/findings/{id}", s.apiRec)
+		mux.HandleFunc("GET /api/findings/{id}/patch", s.apiPatch)
+		mux.HandleFunc("POST /api/findings/{id}/accept", s.react(graph.ReactionAccepted))
+		mux.HandleFunc("POST /api/findings/{id}/reject", s.react(graph.ReactionRejected))
+	} else {
+		mux.HandleFunc("GET /findings", s.findingsPage)
+	}
 	mux.HandleFunc("GET /api/runtime/findings", s.runtimeFindings)
 	mux.HandleFunc("GET /api/runtime/status", s.runtimeStatus)
 	mux.HandleFunc("GET /api/runtime/services", s.runtimeServices)
@@ -251,11 +266,16 @@ var pageTmpl = template.Must(template.New("page").Funcs(template.FuncMap{
 		}
 		return fmt.Sprintf("%.0f ms", f)
 	},
-	"base":  func(p string) string { return p[strings.LastIndex(p, "/")+1:] },
-	"sev":   severity,
-	"stats": statRows,
-	"ev0":   ev0,
-}).Parse(pageHTML + styleHTML + servicesHTML + serviceHTML + findingsHTML))
+	"base":        func(p string) string { return p[strings.LastIndex(p, "/")+1:] },
+	"sev":         severity,
+	"stats":       explain.StatRows,
+	"ev0":         ev0,
+	"diffrows":    diffRows,
+	"originclass": originClass,
+	"reasonlabel": reasonLabel,
+	"count":       countFor,
+	"sub":         func(a, b int) int { return a - b },
+}).Parse(pageHTML + styleHTML + servicesHTML + serviceHTML + findingsHTML + recsHTML))
 
 const pageHTML = `{{define "rules"}}<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -320,5 +340,14 @@ nav{display:flex;gap:16px;margin:0 0 20px;font-size:14px;flex-wrap:wrap}nav a{co
 .num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}.code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px}
 .chips{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0}.chip{border:1px solid var(--line);border-radius:999px;padding:2px 10px;font-size:13px;background:var(--card)}
 .warn{color:var(--bad)}.conf{font-size:12px;color:var(--muted)}a{color:var(--accent)}
+.rec{margin-bottom:12px}.rec h3{margin:6px 0 2px;font-size:15px}.rec h3 a{color:var(--fg);text-decoration:none}
+.origin.both{border-color:var(--bad);color:var(--bad)}.origin.rt{border-color:var(--accent);color:var(--accent)}
+.seen{border-left:3px solid var(--bad);padding:4px 10px;margin:8px 0;font-size:14px}
+pre.diff{background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:8px 0;overflow-x:auto;font:12px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;margin:8px 0}
+pre.diff span{display:block;padding:0 10px;white-space:pre;min-height:1.5em}pre.diff .add{background:color-mix(in srgb,var(--ok) 14%,transparent)}
+pre.diff .del{background:color-mix(in srgb,var(--bad) 14%,transparent)}pre.diff .hunk{color:var(--muted)}
+.tabs{gap:12px;border-bottom:1px solid var(--line);padding-bottom:8px}.grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:12px}
+input[type=text],select{font:inherit;padding:8px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--fg)}
+ol.trail{margin:0;padding-left:20px;display:grid;gap:10px}ol.trail div{overflow-wrap:anywhere}
 </style>{{end}}
 {{define "nav"}}<nav><a href="/" {{if eq . "services"}}class="on"{{end}}>Services</a><a href="/findings" {{if eq . "findings"}}class="on"{{end}}>Findings</a><a href="/rules" {{if eq . "rules"}}class="on"{{end}}>Rules</a></nav>{{end}}`

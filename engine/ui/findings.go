@@ -1,9 +1,7 @@
 package ui
 
 import (
-	"fmt"
 	"net/http"
-	"sort"
 	"strconv"
 
 	"github.com/tomosuai/tomosu/engine/finding"
@@ -48,77 +46,6 @@ func (s *server) runtimeFindings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"findings": fs})
-}
-
-// statRows renders evidence stats in a stable, readable order.
-func statRows(m map[string]any) [][2]string {
-	keys := make([]string, 0, len(m))
-	for k := range m {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	out := make([][2]string, 0, len(keys))
-	for _, k := range keys {
-		out = append(out, [2]string{statLabel(k), statValue(k, m[k])})
-	}
-	return out
-}
-
-var statLabels = map[string]string{
-	"count": "requests", "requests": "requests", "calls": "calls", "rate_per_min": "per minute", "base_rate_per_min": "per minute before",
-	"error_rate": "errors", "base_error_rate": "errors before", "p50_ms": "p50", "p95_ms": "p95", "p99_ms": "p99", "base_p99_ms": "p99 before",
-	"slow_share_1000": "slower than 1 s", "share_5xx": "5xx responses", "share_429": "429 responses", "err_avg_ms": "avg failed",
-	"ok_avg_ms": "avg succeeded", "calls_per_request": "calls per request", "repeat_share": "requests that repeated the call",
-	"fast_retries": "retries under 1 s after a failure", "timeout_share": "timed out", "refused": "refused or reset", "dns_failures": "DNS failures",
-	"second_mode_share": "share in the slow group", "second_mode_slower_x": "slow group is slower by", "severity": "level",
-	"per_min": "per minute", "base_per_min": "per minute before", "peak_per_min": "peak per minute", "trace_share": "with trace id",
-	"logs": "log lines", "base_logs": "log lines before", "error_log_share": "error lines", "base_error_log_share": "error lines before",
-	"first": "first", "last": "last", "max": "max", "avg": "average", "growth": "growth", "rising_share": "minutes rising", "minutes": "minutes",
-}
-
-func statLabel(k string) string {
-	if l, ok := statLabels[k]; ok {
-		return l
-	}
-	return k
-}
-
-func statValue(k string, v any) string {
-	f, isNum := toFloat(v)
-	if !isNum {
-		return fmt.Sprint(v)
-	}
-	switch {
-	case len(k) > 3 && k[len(k)-3:] == "_ms":
-		if f >= 1000 {
-			return fmt.Sprintf("%.1f s", f/1000)
-		}
-		return fmt.Sprintf("%.0f ms", f)
-	case k == "error_rate" || k == "base_error_rate" || k == "repeat_share" || k == "timeout_share" || k == "trace_share" || k == "growth" ||
-		k == "rising_share" || k == "error_log_share" || k == "base_error_log_share" || k == "second_mode_share" ||
-		(len(k) > 6 && k[:6] == "share_") || (len(k) > 11 && k[:11] == "slow_share_"):
-		return fmt.Sprintf("%.1f%%", f*100)
-	case k == "second_mode_slower_x":
-		return fmt.Sprintf("%.0f×", f)
-	case k == "severity":
-		return severity(int(f))
-	}
-	if f == float64(int64(f)) {
-		return fmt.Sprintf("%d", int64(f))
-	}
-	return fmt.Sprintf("%.2f", f)
-}
-
-func toFloat(v any) (float64, bool) {
-	switch n := v.(type) {
-	case float64:
-		return n, true
-	case int64:
-		return float64(n), true
-	case int:
-		return float64(n), true
-	}
-	return 0, false
 }
 
 func ev0(f finding.Finding) finding.Evidence {

@@ -1,0 +1,17 @@
+import logging
+
+import requests
+import random  # tomosu: 01.retry-backoff
+import time  # tomosu: 01.retry-backoff
+
+log = logging.getLogger(__name__)
+
+
+def fetch_profile(user_id):
+    for attempt in range(5):
+        try:
+            return requests.get(f"https://profiles.example.invalid/{user_id}", timeout=5).json()
+        except requests.RequestException as exc:
+            log.warning("profile fetch failed: %s", exc)
+            time.sleep(min(30.0, 0.5 * 2 ** attempt) * random.random())  # tomosu: 01.retry-backoff
+    return None

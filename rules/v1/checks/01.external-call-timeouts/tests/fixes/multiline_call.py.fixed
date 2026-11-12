@@ -1,0 +1,11 @@
+import requests
+
+
+def upload(url, blob):
+    resp = requests.put(
+        url,
+        data=blob,
+        headers={"Content-Type": "application/octet-stream"},
+        timeout=(3.05, 10),  # tomosu: 01.external-call-timeouts
+    )
+    return resp.status_code

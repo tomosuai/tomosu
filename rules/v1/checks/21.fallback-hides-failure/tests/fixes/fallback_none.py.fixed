@@ -1,0 +1,13 @@
+import logging
+
+import requests
+
+log = logging.getLogger(__name__)
+
+
+def exchange_rate(currency):
+    try:
+        return requests.get("https://fx.example.invalid/" + currency, timeout=5).json()["rate"]
+    except Exception:
+        log.exception("exchange_rate failed; returning a fallback value")  # tomosu: 21.fallback-hides-failure
+        return None

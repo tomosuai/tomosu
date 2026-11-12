@@ -2,7 +2,11 @@
 // (both the full check format and the v1 catalogue files) and validates them.
 package rules
 
-import "fmt"
+import (
+	"fmt"
+
+	"github.com/tomosuai/tomosu/engine/fixspec"
+)
 
 // Kind says where a check runs.
 type Kind string
@@ -53,6 +57,9 @@ type Remediation struct {
 	Summary      string `yaml:"summary,omitempty" json:"summary,omitempty"`
 	Template     string `yaml:"template,omitempty" json:"template,omitempty"`
 	BehaviorNote string `yaml:"behavior_note,omitempty" json:"behavior_note,omitempty"`
+	// Fix is the drop-in fix template. Without one, findings carry the
+	// written guidance only.
+	Fix *fixspec.Spec `yaml:"fix,omitempty" json:"fix,omitempty"`
 }
 
 // Scope limits where a check applies.

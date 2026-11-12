@@ -25,3 +25,7 @@ checks:
     remediation:
       summary: 'Log or count the failure before falling back, and make the fallback distinguishable (raise, return an explicit error, or mark the result as degraded).'
       behavior_note: 'Failures now leave a signal; the returned value is unchanged unless you choose to make it explicit.'
+      fix:
+        steps:
+          - action: insert-in-handler
+            statement: '{logger}.exception("{function} failed; returning a fallback value")'

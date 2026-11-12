@@ -6,6 +6,9 @@
 //	<dir>/tests/positive/*         source the check MUST flag
 //	<dir>/tests/negative/*         source the check must NOT flag
 //	<dir>/tests/{positive,negative}/*.json   raw facts, for runtime signals
+//	<dir>/tests/fixes/*.py         source the fix template applies to; the result
+//	                               must equal <name>.py.fixed (no .fixed file: the
+//	                               template must refuse to change the code)
 //
 // An example is indexed by the language registered for its extension, so a
 // check that applies to several languages carries one example per language.
@@ -29,6 +32,8 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/tomosuai/tomosu/engine/fixes"
+	"github.com/tomosuai/tomosu/engine/fixspec"
 	"github.com/tomosuai/tomosu/engine/indexer"
 	"github.com/tomosuai/tomosu/engine/premerge"
 	"github.com/tomosuai/tomosu/engine/rules"
@@ -144,6 +149,65 @@ func runSource(ctx context.Context, ev *rules.Evaluator, set *rules.Set, def *ru
 	if len(missing) > 0 || len(extra) > 0 {
 		r.Err = fmt.Errorf("flagged lines differ: missed %v, unexpected %v", missing, extra)
 	}
+	return r
+}
+
+// runFix checks a fix example: tests/fixes/x.py must be flagged by the check,
+// and its drop-in fix must produce exactly tests/fixes/x.py.fixed. Without a
+// .fixed file the template must refuse to change the code.
+func runFix(ctx context.Context, ev *rules.Evaluator, set *rules.Set, def *rules.Check, dir, file string) Result {
+	r := Result{Dir: dir, File: filepath.Join("tests", "fixes", filepath.Base(file)), Want: true}
+	src, err := os.ReadFile(file)
+	if err != nil {
+		r.Err = err
+		return r
+	}
+	c := def
+	if id, ok := strings.CutPrefix(strings.TrimSpace(strings.SplitN(string(src), "\n", 2)[0]), "# check:"); ok {
+		if c = set.Checks[strings.TrimSpace(id)]; c == nil {
+			r.Err = fmt.Errorf("unknown check %q", strings.TrimSpace(id))
+			return r
+		}
+	}
+	r.CheckID = c.ID
+	ix := python.New()
+	f, err := ix.Index(filepath.Base(file), src)
+	ix.Close()
+	if err != nil {
+		r.Err = err
+		return r
+	}
+	var site *indexer.Site
+	for i := range f.Sites {
+		s := &f.Sites[i]
+		if c.Detect == nil || (c.Detect.Target != "" && c.Detect.Target != s.Kind) {
+			continue
+		}
+		if m, err := ev.Eval(ctx, c, rules.Facts{Site: s.Facts, Code: f.Facts}); err == nil && m.Matched {
+			site = s
+			break
+		}
+	}
+	if site == nil {
+		r.Err = errors.New("the check does not flag this fix example")
+		return r
+	}
+	want, wantErr := os.ReadFile(file + ".fixed")
+	a, err := fixes.Generate(ctx, ev, c, &f, src, site)
+	switch {
+	case wantErr != nil && err == nil:
+		r.Err = fmt.Errorf("expected no drop-in fix (there is no %s.fixed), but got:\n%s", filepath.Base(file), a.Fix.Patch)
+	case wantErr != nil:
+		var na fixspec.NotApplicable
+		if !errors.As(err, &na) {
+			r.Err = fmt.Errorf("expected the template to refuse, got error: %v", err)
+		}
+	case err != nil:
+		r.Err = fmt.Errorf("no fix produced: %v", err)
+	case string(a.NewSource) != string(want):
+		r.Err = fmt.Errorf("fixed source differs from %s.fixed; got:\n%s", filepath.Base(file), a.NewSource)
+	}
+	r.Got = r.Err == nil
 	return r
 }
 
@@ -278,9 +342,21 @@ func Run(ctx context.Context, ev *rules.Evaluator, dirs ...string) ([]Result, er
 				counts[c.ID] = n
 			}
 		}
+		fixSrcs, _ := filepath.Glob(filepath.Join(dir, "tests", "fixes", "*.py"))
+		sort.Strings(fixSrcs)
+		fixCount := map[string]int{}
+		for _, f := range fixSrcs {
+			r := runFix(ctx, ev, set, checks[0], dir, f)
+			out = append(out, r)
+			fixCount[r.CheckID]++
+		}
 		for _, c := range checks {
 			if !c.Implemented() {
 				continue
+			}
+			if c.Remediation.Fix != nil && fixCount[c.ID] == 0 {
+				out = append(out, Result{Dir: dir, File: "tests/fixes/", CheckID: c.ID, Want: true,
+					Err: errors.New("a check with a fix template needs at least one example in tests/fixes")})
 			}
 			if err := ev.Compile(c); err != nil {
 				out = append(out, Result{Dir: dir, File: "check.yaml", CheckID: c.ID, Want: true, Err: err})

@@ -77,7 +77,28 @@ Retries are detected from the traces themselves: the engine groups each request'
 
 When a signal's condition holds, it becomes an **active finding** with origin **Runtime**, traced to code through the links above. It shows the evidence numbers (requests, error share, latency, calls per request and so on), never raw payloads. When the condition stops holding for 3 evaluations in a row it becomes **resolved**. Signals removed from the rules, or switched off in a bundle's disabled list, resolve at the next evaluation; new bundles apply without a restart. Signals with `status: shadow` are evaluated and counted, never shown.
 
-Findings are listed on the UI's **Findings** page and at `/api/runtime/findings?status=active|resolved` (add `&service=<id>` to filter). Joining them with pre-merge findings ("Pre-merge + Runtime") is milestone 5.
+Runtime findings on their own are at `/api/runtime/findings?status=active|resolved` (add `&service=<id>` to filter).
+
+## Code and production together
+
+The engine also runs the **pre-merge checks** on the latest code index of each repository, and re-runs them when a new index arrives or the rules change. It then joins the two kinds of finding and gives each recommendation exactly one label:
+
+| Label | Meaning |
+|---|---|
+| **Pre-merge + Runtime** | A code check matched, and its paired production signal is firing on the same code. Ranked first. |
+| **Runtime** | A production signal is firing and was traced to code, but no code check matched there. |
+| **Pre-merge review** | A code check matched; no paired production signal is firing. |
+
+A code finding and a production finding are joined when **both** hold:
+
+1. **The checks are paired** in the rules matrix: either lists the other in `pairs_with`, or they are the two halves of one error-code row (`E18.x.pre-merge` and `E18.x.runtime`). Pairings are data in the rules, so they change without code changes.
+2. **They point at the same code:** the same file and function in the same repository. When both sides know the kind of dependency (HTTP, database, cache, AI provider…), it must agree; the HTTP view of an AI provider's calls counts as the same calls. When one side does not know, the join is made by function and the link confidence is lowered (×0.8). The finding says which.
+
+A joined finding keeps the code finding's location and fix and carries the production evidence. A production signal that joins a code finding is not listed again on its own.
+
+**Drop-in fixes need the code.** The engine never needs repository credentials, so by default its findings carry written guidance only. Give it a folder holding the same commit with `--source repo=dir` and it writes drop-in fixes too (the file's checksum must match the index, so stale code is never patched). Without that, developers get the change from their own checkout with `tomosu fix accept <id>` ([scan.md](scan.md#accept-reject-explain)).
+
+**Accept and Reject** work on every recommendation, on the Findings page or through the API, and need the UI token. Accept records the decision and hands over the change (a patch to download, or `tomosu fix accept` in a checkout); opening a pull request for you comes with the GitHub App. Reject takes a reason (`not-applicable`, `handled-elsewhere`, `fix-wrong`, `false-positive`, `other`) and an optional note that stays in the engine; the finding leaves the open list and comes back only if the code changes. Decisions are stored in the engine's database.
 
 ## The local UI
 
@@ -85,10 +106,21 @@ Open `http://localhost:7600`.
 
 - **Services:** every service, its instances and versions, requests, error rate and p95 over the last 15 minutes. It also shows how many endpoints are linked to code and which code index applies. It warns when `service.version` or the environment is missing, or when logs carry no trace ids.
 - **A service:** endpoints, dependencies it calls, exceptions, log message templates, instances and metrics. Each item shows its linked code, the method used and the confidence.
-- **Findings:** active and resolved runtime findings, each with its code location, link method and confidence, why it matters, what to do, and the evidence numbers.
+- **Findings:** every open recommendation, seen-in-production first, with tabs per label and for accepted, rejected and resolved ones. Each card shows the code location, the production evidence, and the drop-in change or the written guidance. Each finding's own page shows the full reasoning (the same as `tomosu explain`), a patch download, and Accept / Reject.
 - **Engine health,** on every page: load mode, items received, accepted and dropped, when data last arrived, code indexes, uptime.
 
-The same data is available as JSON at `/api/runtime/status`, `/api/runtime/services`, `/api/runtime/services/{id}` and `/api/runtime/findings`.
+The same data is available as JSON:
+
+| Endpoint | What |
+|---|---|
+| `GET /api/runtime/status`, `/api/runtime/services`, `/api/runtime/services/{id}` | Engine health and services |
+| `GET /api/runtime/findings?status=active\|resolved` | Runtime findings only |
+| `GET /api/findings?view=open\|seen\|runtime\|pre-merge\|accepted\|rejected\|resolved` | Recommendations, labeled and ranked |
+| `GET /api/findings/{id}` | One recommendation with its reasoning trail |
+| `GET /api/findings/{id}/patch` | Its drop-in change as a unified diff |
+| `POST /api/findings/{id}/accept`, `/reject` (`reason`, `note`) | Record a decision; needs `Authorization: Bearer <UI token>` |
+
+The UI token is printed when the engine starts, or set with `--ui-token-file` or `TOMOSU_UI_TOKEN` (at least 16 characters).
 
 ## Collector settings
 
@@ -119,6 +151,7 @@ service:
 | `--data-dir` | `~/.tomosu/data` | Where the graph, installed rules and indexes live |
 | `--index-dir` | `<data-dir>/indexes` | Folder of code indexes |
 | `--map service=repo` | — | Assign a service to a repository (repeatable) |
+| `--source repo=dir` | — | A folder with a repository's code at the indexed commit, so drop-in fixes can be written (repeatable) |
 | `--listen` | `127.0.0.1` | Address the OTLP ports listen on |
 | `--otlp-grpc-port`, `--otlp-http-port` | `4317`, `4318` | Ports; empty disables |
 | `--ui` | `127.0.0.1:7600` | UI address; empty disables |
@@ -131,10 +164,12 @@ service:
 | `--rules` | installed bundle, then the embedded snapshot | Rules directory or signed bundle to evaluate |
 | `--eval-interval` | `1m` | How often runtime signals are evaluated |
 | `--eval-window`, `--eval-baseline` | `5m`, `1h` | The recent window signals judge, and the window before it used for comparison |
-| `--trust`, `--license-id`, `--ui-token-file` | — | Rule bundle management in the UI (see [air-gapped.md](air-gapped.md)) |
+| `--ui-token-file` | one-time token | Fixed UI token for Accept / Reject and rule uploads |
+| `--trust`, `--license-id` | — | Rule bundle management in the UI (see [air-gapped.md](air-gapped.md)) |
 
 ## Not yet
 
 These come in later milestones:
-- Pre-merge + Runtime correlation, and fixes on runtime findings (milestone 5).
+- Accept opening a pull request through the GitHub App (milestone 9), and AI-drafted fixes with your own model key (milestone 5b).
+- Tracking whether accepted fixes are kept and improve production (milestone 7).
 - Deploy and Kubernetes events, `doctor`, the engine's own telemetry, the Helm chart.

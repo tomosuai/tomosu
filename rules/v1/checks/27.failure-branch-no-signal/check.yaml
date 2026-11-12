@@ -21,3 +21,7 @@ checks:
     remediation:
       summary: 'Log the exception with context (logger.exception(...)) or count it, and narrow the handler to the errors you expect.'
       behavior_note: 'Failures now leave a log line or metric; control flow is unchanged.'
+      fix:
+        steps:
+          - action: insert-in-handler
+            statement: '{logger}.exception("{function} failed; continuing without it")'
