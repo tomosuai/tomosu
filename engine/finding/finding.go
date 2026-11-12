@@ -95,13 +95,47 @@ type Reasoning struct {
 	AISummary string `json:"ai_summary,omitempty"`
 }
 
-// Fix is a proposed drop-in change. It is never applied automatically.
+// Fix kinds.
+const (
+	// FixTemplate is a drop-in change written from the check's template.
+	FixTemplate = "template"
+	// FixGuidance is written guidance only: no safe drop-in change exists.
+	FixGuidance = "guidance"
+)
+
+// Fix is a proposed change or written guidance. It is never applied without
+// an explicit Accept (§6.4c).
 type Fix struct {
+	// Kind is "template" (a drop-in change) or "guidance" (words only).
+	Kind string `json:"kind"`
+	// Guidance is the written remediation, always present.
+	Guidance string `json:"guidance,omitempty"`
+	// NoDropIn says why there is no drop-in change, for guidance fixes.
+	NoDropIn     string `json:"no_drop_in,omitempty"`
 	Before       string `json:"before,omitempty"`
 	After        string `json:"after,omitempty"`
 	BehaviorNote string `json:"behavior_note,omitempty"`
-	Verified     bool   `json:"verified"`
+	// Patch is a unified diff of the change (template fixes).
+	Patch string `json:"patch,omitempty"`
+	// Edits are the insertions, 1-based line and byte column in the
+	// original file (template fixes).
+	Edits []TextEdit `json:"edits,omitempty"`
+	// Safety lists the guarantees checked automatically (§6.4).
+	Safety []string `json:"safety,omitempty"`
+	// Verified is true only once the project's own build and tests have
+	// passed with the fix; until then the fix is labeled unverified.
+	Verified bool `json:"verified"`
 }
+
+// TextEdit is one insertion.
+type TextEdit struct {
+	Line int    `json:"line"`
+	Col  int    `json:"col"`
+	Text string `json:"text"`
+}
+
+// DropIn reports whether the fix carries a code change.
+func (f *Fix) DropIn() bool { return f != nil && f.Kind == FixTemplate && f.Patch != "" }
 
 // Finding is one recommendation.
 type Finding struct {

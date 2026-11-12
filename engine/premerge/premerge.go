@@ -18,6 +18,8 @@ import (
 	"time"
 
 	"github.com/tomosuai/tomosu/engine/finding"
+	"github.com/tomosuai/tomosu/engine/fixes"
+	"github.com/tomosuai/tomosu/engine/fixspec"
 	"github.com/tomosuai/tomosu/engine/indexer"
 	_ "github.com/tomosuai/tomosu/engine/indexer/python" // registers the Python indexer
 	"github.com/tomosuai/tomosu/engine/rules"
@@ -192,9 +194,12 @@ type Options struct {
 	Changed Changes
 	// RulesVersion is recorded on every finding.
 	RulesVersion string
-	// SourceRoot, if set, is used to read the flagged lines for Fix.Before.
+	// SourceRoot, if set, is used to read the flagged lines and to write
+	// drop-in fixes. Without source, findings carry written guidance only.
 	SourceRoot string
-	Now        func() time.Time
+	// NoFixes skips drop-in fix generation.
+	NoFixes bool
+	Now     func() time.Time
 }
 
 // Result of an evaluation.
@@ -253,6 +258,7 @@ func Evaluate(ctx context.Context, ev *rules.Evaluator, checks []*rules.Check, i
 		res.Stats.Files++
 		res.Stats.Sites += len(f.Sites)
 		var lines []string
+		var src []byte
 		occ := map[string]int{}
 		for _, group := range []struct {
 			checks []*rules.Check
@@ -292,12 +298,16 @@ func Evaluate(ctx context.Context, ev *rules.Evaluator, checks []*rules.Check, i
 					}
 					if lines == nil && o.SourceRoot != "" {
 						if b, err := os.ReadFile(filepath.Join(o.SourceRoot, filepath.FromSlash(f.Path))); err == nil {
-							lines = strings.Split(string(b), "\n")
+							src, lines = b, strings.Split(string(b), "\n")
 						}
 					}
 					key := fmt.Sprintf("%s|%s|%s|%s|%s", c.ID, f.Path, s.Symbol, s.Kind, siteKey(s))
 					occ[key]++
-					res.Findings = append(res.Findings, build(c, f, s, m, idx, o, now, key, occ[key], lines))
+					fd := build(c, f, s, m, idx, o, now, key, occ[key], lines)
+					if !o.NoFixes {
+						attachFix(ctx, ev, c, f, src, s, &fd)
+					}
+					res.Findings = append(res.Findings, fd)
 				}
 				cancel()
 			}
@@ -386,7 +396,7 @@ func build(c *rules.Check, f *indexer.File, s *indexer.Site, m rules.Match, idx 
 		RulesVersion: o.RulesVersion, CreatedAt: now,
 	}
 	if c.Remediation.Summary != "" || lines != nil {
-		fx := &finding.Fix{BehaviorNote: c.Remediation.BehaviorNote}
+		fx := &finding.Fix{Kind: finding.FixGuidance, Guidance: c.Remediation.Summary, BehaviorNote: c.Remediation.BehaviorNote}
 		if lines != nil && s.Line-1 < len(lines) {
 			end := s.Line
 			if s.Kind != indexer.SiteFunction && s.Kind != indexer.SiteLoop && s.EndLine > s.Line {
@@ -397,6 +407,34 @@ func build(c *rules.Check, f *indexer.File, s *indexer.Site, m rules.Match, idx 
 		fd.Fix = fx
 	}
 	return fd
+}
+
+// attachFix replaces the guidance with a verified drop-in change when the
+// check has a template that fits this code.
+func attachFix(ctx context.Context, ev *rules.Evaluator, c *rules.Check, f *indexer.File, src []byte, s *indexer.Site, fd *finding.Finding) {
+	if c.Remediation.Fix == nil || fd.Fix == nil {
+		return
+	}
+	if src == nil {
+		fd.Fix.NoDropIn = "the source is not available here, so no drop-in change was written"
+		return
+	}
+	a, err := fixes.Generate(ctx, ev, c, f, src, s)
+	if err != nil {
+		var na fixspec.NotApplicable
+		if errors.As(err, &na) {
+			fd.Fix.NoDropIn = na.Reason
+		} else {
+			fd.Fix.NoDropIn = "no safe drop-in change could be written (" + err.Error() + ")"
+		}
+		return
+	}
+	before := fd.Fix.Before
+	*fd.Fix = *a.Fix
+	if fd.Fix.Before == "" {
+		fd.Fix.Before = before
+	}
+	fd.Reasoning.SafetyChecks = append(append([]string{}, a.Fix.Safety...), fixes.Unverified)
 }
 
 // Describe states, in words, the code fact a finding is about. It never

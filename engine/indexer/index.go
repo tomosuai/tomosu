@@ -20,6 +20,8 @@ import (
 	"sort"
 	"strings"
 	"sync"
+
+	"github.com/tomosuai/tomosu/engine/fixspec"
 )
 
 // SchemaVersion of the index format. Bump on incompatible changes.
@@ -170,3 +172,9 @@ func Truncate(s string, n int) string {
 }
 
 func utf8Start(b byte) bool { return b&0xC0 != 0x80 }
+
+// Fixer is implemented by languages that can apply fix templates. It returns
+// insertions only; package fixes applies and verifies them.
+type Fixer interface {
+	FixEdits(f *File, src []byte, site *Site, spec *fixspec.Spec, marker string) ([]fixspec.Edit, error)
+}

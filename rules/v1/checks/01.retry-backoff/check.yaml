@@ -24,3 +24,10 @@ checks:
     remediation:
       summary: 'Wait between attempts with capped exponential backoff and jitter, for example time.sleep(min(2 ** attempt, 30) * random.random()), or use a retry library with a wait policy.'
       behavior_note: 'Retries are spaced out, so a failing request takes longer to give up.'
+      fix:
+        steps:
+          - action: insert-in-handler
+            statement: 'time.sleep(min(30.0, 0.5 * 2 ** {loop_var}) * random.random())'
+            async_statement: 'await asyncio.sleep(min(30.0, 0.5 * 2 ** {loop_var}) * random.random())'
+        imports: ['import random', 'import time']
+        async_imports: ['import asyncio', 'import random']

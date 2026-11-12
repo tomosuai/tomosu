@@ -277,6 +277,9 @@ func merge(dst, src *Check) {
 	if src.Remediation.Template != "" {
 		dst.Remediation.Template = src.Remediation.Template
 	}
+	if src.Remediation.Fix != nil {
+		dst.Remediation.Fix = src.Remediation.Fix
+	}
 	if src.Remediation.BehaviorNote != "" {
 		dst.Remediation.BehaviorNote = src.Remediation.BehaviorNote
 	}

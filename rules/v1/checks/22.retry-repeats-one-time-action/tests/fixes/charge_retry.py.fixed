@@ -1,0 +1,16 @@
+import requests
+import uuid  # tomosu: 22.retry-repeats-one-time-action
+
+PAYMENTS = "https://payments.example.invalid"
+
+
+def charge(order):
+    idempotency_key = str(uuid.uuid4())  # tomosu: 22.retry-repeats-one-time-action
+    for attempt in range(3):
+        try:
+            resp = requests.post(PAYMENTS + "/charges", json=order, timeout=10, headers={"Idempotency-Key": idempotency_key})  # tomosu: 22.retry-repeats-one-time-action
+            resp.raise_for_status()
+            return resp.json()
+        except requests.RequestException:
+            continue
+    raise RuntimeError("charge failed")

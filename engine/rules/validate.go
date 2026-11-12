@@ -97,6 +97,13 @@ func Validate(s *Set, ev *Evaluator) []Problem {
 				warnf(c.ID, "implemented pre-merge check has no remediation")
 			}
 		}
+		if c.Remediation.Fix != nil {
+			if c.Kind != KindPreMerge {
+				errf(c.ID, "remediation.fix is only for pre-merge checks")
+			} else if err := c.Remediation.Fix.Validate(); err != nil {
+				errf(c.ID, "%v", err)
+			}
+		}
 	}
 	sort.SliceStable(ps, func(i, j int) bool { return ps[i].Error && !ps[j].Error })
 	return ps

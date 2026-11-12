@@ -66,13 +66,32 @@ func Text(w io.Writer, r *Report) error {
 		}
 		fmt.Fprintf(w, "%d. [%s] %s (%s)\n", i+1, f.Origin.Label(), name, f.CheckID)
 		fmt.Fprintf(w, "   %s\n", loc)
-		if f.Fix != nil && f.Fix.Before != "" {
+		if f.Fix != nil && f.Fix.Before != "" && !f.Fix.DropIn() {
 			for _, l := range strings.Split(strings.TrimRight(f.Fix.Before, "\n"), "\n") {
 				fmt.Fprintf(w, "   │ %s\n", l)
 			}
 		}
 		fmt.Fprintf(w, "   Risk: %s\n", f.Risk)
-		if f.Reasoning.WhyThisFix != "" {
+		for _, e := range f.Evidence {
+			fmt.Fprintf(w, "   Seen in production: %s\n", e.Summary)
+			detail := e.Service
+			if e.Window != "" {
+				detail += " · " + e.Window
+			}
+			if e.LinkMethod != "" {
+				detail += fmt.Sprintf(" · linked by %s, confidence %.0f%%", e.LinkMethod, e.Confidence*100)
+			}
+			fmt.Fprintf(w, "     %s\n", strings.TrimPrefix(detail, " · "))
+		}
+		if f.Fix.DropIn() {
+			fmt.Fprintf(w, "   Fix (drop-in, unverified until your tests run):\n")
+			for _, l := range strings.Split(strings.TrimRight(f.Fix.Patch, "\n"), "\n") {
+				if strings.HasPrefix(l, "---") || strings.HasPrefix(l, "+++") {
+					continue
+				}
+				fmt.Fprintf(w, "     %s\n", l)
+			}
+		} else if f.Reasoning.WhyThisFix != "" {
 			fmt.Fprintf(w, "   Fix:  %s\n", f.Reasoning.WhyThisFix)
 		}
 		if f.Fix != nil && f.Fix.BehaviorNote != "" {
@@ -153,7 +172,27 @@ type sarifResult struct {
 	Message             sarifText         `json:"message"`
 	Locations           []sarifLocation   `json:"locations"`
 	PartialFingerprints map[string]string `json:"partialFingerprints"`
+	Fixes               []sarifFix        `json:"fixes,omitempty"`
 	Properties          map[string]any    `json:"properties"`
+}
+
+type sarifFix struct {
+	Description     sarifText     `json:"description"`
+	ArtifactChanges []sarifChange `json:"artifactChanges"`
+}
+
+type sarifChange struct {
+	ArtifactLocation sarifArtifact      `json:"artifactLocation"`
+	Replacements     []sarifReplacement `json:"replacements"`
+}
+
+type sarifReplacement struct {
+	DeletedRegion   sarifRegion   `json:"deletedRegion"`
+	InsertedContent *sarifContent `json:"insertedContent,omitempty"`
+}
+
+type sarifContent struct {
+	Text string `json:"text"`
 }
 
 type sarifLocation struct {
@@ -171,8 +210,10 @@ type sarifArtifact struct {
 }
 
 type sarifRegion struct {
-	StartLine int `json:"startLine"`
-	EndLine   int `json:"endLine,omitempty"`
+	StartLine   int `json:"startLine"`
+	StartColumn int `json:"startColumn,omitempty"`
+	EndLine     int `json:"endLine,omitempty"`
+	EndColumn   int `json:"endColumn,omitempty"`
 }
 
 // Level maps a check weight to a SARIF level.
@@ -237,6 +278,7 @@ func SARIF(w io.Writer, r *Report) error {
 				Region:           sarifRegion{StartLine: f.Location.StartLine, EndLine: f.Location.EndLine},
 			}}},
 			PartialFingerprints: map[string]string{"findingId/v1": f.ID},
+			Fixes:               sarifFixes(f),
 			Properties: map[string]any{
 				"origin": string(f.Origin), "origin_label": f.Origin.Label(), "weight": f.Weight,
 				"category": f.Category, "symbol": f.Location.Symbol, "rules_version": f.RulesVersion,
@@ -254,6 +296,21 @@ func SARIF(w io.Writer, r *Report) error {
 	enc := json.NewEncoder(w)
 	enc.SetIndent("", "  ")
 	return enc.Encode(sarifLog{Schema: "https://json.schemastore.org/sarif-2.1.0.json", Version: "2.1.0", Runs: []sarifRun{run}})
+}
+
+// sarifFixes renders a drop-in fix as SARIF replacements (insertions).
+func sarifFixes(f finding.Finding) []sarifFix {
+	if !f.Fix.DropIn() {
+		return nil
+	}
+	ch := sarifChange{ArtifactLocation: sarifArtifact{URI: f.Location.File, URIBaseID: "%SRCROOT%"}}
+	for _, e := range f.Fix.Edits {
+		ch.Replacements = append(ch.Replacements, sarifReplacement{
+			DeletedRegion:   sarifRegion{StartLine: e.Line, StartColumn: e.Col, EndLine: e.Line, EndColumn: e.Col},
+			InsertedContent: &sarifContent{Text: e.Text},
+		})
+	}
+	return []sarifFix{{Description: sarifText{Text: f.Fix.Guidance + " (unverified until your tests run)"}, ArtifactChanges: []sarifChange{ch}}}
 }
 
 func orEmptyRules(r []sarifRule) []sarifRule {
