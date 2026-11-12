@@ -1,0 +1,28 @@
+# Detection logic for one check. The JavaScript and TypeScript counterpart of
+# 22.retry-no-cap-or-deadline. Examples written from scratch.
+checks:
+  - id: 22.retry-no-cap-or-deadline.js
+    category: "22"
+    kind: pre-merge
+    name: 'Retry has no attempt cap or overall deadline (JavaScript)'
+    prevents: 'A caller held forever by a dependency that stays down.'
+    version: 1
+    status: active
+    weight: 0.8
+    scope: {languages: [javascript, typescript]}
+    pairs_with: [R11.retry-amplification]
+    detect:
+      analyzer: cel
+      target: loop
+      condition: |-
+        site.infinite && site.try_exits &&
+          site.handlers.exists(h, !h.raises && !h.returns && !h.breaks) &&
+          site.try_calls.exists(c, c.matches(params.remote_call)) &&
+          !site.names.exists(n, n.matches(params.bound_names))
+      params:
+        remote_call: '^(fetch|node-fetch|cross-fetch|undici\.fetch)$|^(axios|got|ky|superagent|request|needle|http|https|pg|mysql2|redis|ioredis|mongodb|mongoose|knex|sequelize|prisma|openai|@anthropic-ai/sdk|@google/generative-ai|@aws-sdk/[\w-]+)\.'
+        bound_names: '(?i)(attempt|retries|tries|deadline|max|budget|until|remaining|elapsed|timeout)'
+    risk: 'This loop retries a remote call forever: there is no attempt limit or deadline, so a dependency that stays down holds the caller indefinitely.'
+    remediation:
+      summary: 'Bound the loop with a maximum number of attempts or an overall deadline, and rethrow the last error when it is reached.'
+      behavior_note: 'Callers now receive an error after the limit instead of waiting forever.'

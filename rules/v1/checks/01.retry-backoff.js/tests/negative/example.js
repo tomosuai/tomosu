@@ -22,3 +22,17 @@ export async function chargeOnce(order) {
     throw err;
   }
 }
+
+// A pass over a collection is not a retry: each iteration fetches a
+// different thing, so there is nothing to back off from.
+export async function fetchAll(paths) {
+  const out = [];
+  for (const path of paths) {
+    try {
+      out.push(await axios.get(path, { timeout: 1000 }));
+    } catch (err) {
+      console.warn("skipping", path, err);
+    }
+  }
+  return out;
+}

@@ -1,0 +1,23 @@
+# Detection logic for one check. The JavaScript and TypeScript counterpart of
+# 13.select-star. Examples written from scratch.
+checks:
+  - id: 13.select-star.js
+    category: "13"
+    kind: pre-merge
+    name: 'SELECT * prevention (JavaScript)'
+    prevents: 'Reads that grow silently as columns are added.'
+    version: 1
+    status: active
+    weight: 0.4
+    scope: {languages: [javascript, typescript]}
+    detect:
+      analyzer: cel
+      target: sql
+      condition: |-
+        site.verb == "SELECT" && site.text.matches(params.select_star) && !code.path.matches(params.migrations)
+      params:
+        select_star: '(?i)^\s*select\s+(distinct\s+)?\*\s+from\s'
+        migrations: '(^|/)(migrations|migrate|seeds)/'
+    risk: 'SELECT * reads every column, including ones added later, which grows transfer and memory use and breaks code that relies on column order.'
+    remediation:
+      summary: 'List the columns the code actually uses.'

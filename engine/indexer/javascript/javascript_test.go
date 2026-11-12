@@ -1,6 +1,7 @@
 package javascript
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/tomosuai/tomosu/engine/indexer"
@@ -323,8 +324,9 @@ async function orders(db, id) {
 	if len(sq) != 1 {
 		t.Fatalf("got %d SQL sites, want 1", len(sq))
 	}
-	if v := str(sq[0], "verb"); v != "select" {
-		t.Errorf("verb = %q, want select", v)
+	// Upper-case, as the Python indexer reports it: the vocabulary is shared.
+	if v := str(sq[0], "verb"); v != "SELECT" {
+		t.Errorf("verb = %q, want SELECT", v)
 	}
 	if !boolean(sq[0], "select_star") || !boolean(sq[0], "has_where") {
 		t.Errorf("SQL facts = %v", sq[0].Facts)
@@ -367,5 +369,114 @@ func TestTestPaths(t *testing.T) {
 		if indexer.IsTestPath(p) {
 			t.Errorf("IsTestPath(%q) = true, want false", p)
 		}
+	}
+}
+
+// A function passed to a route registration is marked, so a check can tell
+// per-request work from startup work.
+func TestRouteHandlers(t *testing.T) {
+	f := index(t, "a.js", `
+import express from "express";
+import { Client } from "pg";
+
+const app = express();
+
+app.get("/orders", async (req, res) => {
+  const db = new Client();
+  res.json(await db.query("SELECT id FROM orders"));
+});
+
+function startup() {
+  const db = new Client();
+  return db;
+}
+`)
+	perRequest, atStartup := callAt(t, f, 8), callAt(t, f, 13)
+	if !boolean(perRequest, "in_route") {
+		t.Error("new Client() inside app.get must be in_route")
+	}
+	if boolean(atStartup, "in_route") {
+		t.Error("new Client() in a plain function must not be in_route")
+	}
+	if str(perRequest, "callee") != "pg.Client" {
+		t.Errorf("callee = %q, want pg.Client", str(perRequest, "callee"))
+	}
+}
+
+// Loop sites carry the enclosing function's strings and names, which is how a
+// check sees an idempotency key set up outside the retry loop.
+func TestLoopSeesEnclosingFunction(t *testing.T) {
+	f := index(t, "a.js", `
+import axios from "axios";
+async function charge(order) {
+  const idempotencyKey = crypto.randomUUID();
+  for (let i = 0; i < 3; i++) {
+    try {
+      return await axios.post("/charge", order, { headers: { "Idempotency-Key": idempotencyKey } });
+    } catch (err) {
+      console.warn("retrying");
+    }
+  }
+}
+`)
+	ls := sites(f, indexer.SiteLoop)
+	if len(ls) != 1 {
+		t.Fatalf("got %d loop sites, want 1", len(ls))
+	}
+	if !has(list(ls[0], "fn_names"), "idempotencyKey") {
+		t.Errorf("fn_names = %v, want idempotencyKey", list(ls[0], "fn_names"))
+	}
+	found := false
+	for _, v := range list(ls[0], "fn_strings") {
+		if s, _ := v.(string); strings.Contains(s, "idempotency") {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("fn_strings = %v, want one containing idempotency", list(ls[0], "fn_strings"))
+	}
+}
+
+// A pass over a collection must not look like a retry loop.
+func TestIterationIsNotACountedLoop(t *testing.T) {
+	f := index(t, "a.js", `
+async function all(paths, db) {
+  for (const p of paths) {
+    await db.query("SELECT 1");
+  }
+  for (let i = 0; i < 3; i++) {
+    await db.query("SELECT 1");
+  }
+}
+`)
+	ls := sites(f, indexer.SiteLoop)
+	if len(ls) != 2 {
+		t.Fatalf("got %d loop sites, want 2", len(ls))
+	}
+	forOf, counting := ls[0], ls[1]
+	if boolean(forOf, "counted") {
+		t.Error("for...of must not be counted")
+	}
+	if !boolean(forOf, "iterates") {
+		t.Error("for...of must set iterates")
+	}
+	if !boolean(counting, "counted") || boolean(counting, "iterates") {
+		t.Errorf("counting for: counted=%v iterates=%v", counting.Facts["counted"], counting.Facts["iterates"])
+	}
+}
+
+// Build output parses fine and produces findings in code nobody wrote.
+func TestMinifiedFilesAreSkipped(t *testing.T) {
+	long := "var a=1;" + strings.Repeat("function f(){return 1};", 200)
+	ix := New(LangJS)
+	defer ix.Close()
+	if _, err := ix.Index("assets/index-ab12cd.js", []byte(long)); err != ErrMinified {
+		t.Errorf("one-line bundle: err = %v, want ErrMinified", err)
+	}
+	if _, err := ix.Index("src/vendor.min.js", []byte("var a = 1;\n")); err != ErrMinified {
+		t.Errorf(".min.js: err = %v, want ErrMinified", err)
+	}
+	if _, err := ix.Index("src/app.js", []byte("const a = 1;\nconst b = 2;\n")); err != nil {
+		t.Errorf("ordinary source: err = %v, want nil", err)
 	}
 }

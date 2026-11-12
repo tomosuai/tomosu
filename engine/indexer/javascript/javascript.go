@@ -93,6 +93,37 @@ func (ix *Indexer) Close() {
 // ErrTooLarge is returned for files the indexer skips by size.
 var ErrTooLarge = errors.New("file too large to index")
 
+// ErrMinified is returned for build output: a bundle parses perfectly well and
+// produces findings in code nobody wrote and nobody can edit.
+var ErrMinified = errors.New("minified or bundled file, not source")
+
+// maxLine is the longest line ordinary source keeps to. Minified output runs
+// everything together, so one very long line is the reliable signal.
+const maxLine = 2000
+
+// minified reports whether a file looks like build output, by name or shape.
+func minified(p string, src []byte) bool {
+	base := strings.ToLower(path.Base(p))
+	for _, suffix := range []string{".min.js", ".min.mjs", ".min.cjs", ".bundle.js", ".min.ts"} {
+		if strings.HasSuffix(base, suffix) {
+			return true
+		}
+	}
+	longest, start := 0, 0
+	for i, b := range src {
+		if b == '\n' {
+			if i-start > longest {
+				longest = i - start
+			}
+			start = i + 1
+		}
+	}
+	if len(src)-start > longest {
+		longest = len(src) - start
+	}
+	return longest > maxLine
+}
+
 // grammar names the grammar a path needs.
 func (ix *Indexer) grammar(p string) string {
 	switch strings.ToLower(path.Ext(p)) {
@@ -133,6 +164,9 @@ func (ix *Indexer) Index(p string, src []byte) (indexer.File, error) {
 	if len(src) > maxFileLen {
 		return f, ErrTooLarge
 	}
+	if minified(p, src) {
+		return f, ErrMinified
+	}
 	pr, err := ix.parserFor(ix.grammar(p))
 	if err != nil {
 		return f, err
@@ -144,9 +178,11 @@ func (ix *Indexer) Index(p string, src []byte) (indexer.File, error) {
 	root := tsnode.CopyTree(tree, src, pr.kinds)
 	tree.Close()
 
-	w := &walker{src: src, lang: ix.lang, imports: map[string]string{}, modules: map[string]bool{}}
+	w := &walker{src: src, lang: ix.lang, imports: map[string]string{}, modules: map[string]bool{},
+		routeFns: map[uint]bool{}}
 	w.fns = []*fnCtx{{vars: map[string]string{}}}
 	w.collectImports(root)
+	w.collectRoutes(root)
 	w.errors = tsnode.CountErrors(root)
 	w.visit(root)
 
@@ -168,6 +204,8 @@ type fnCtx struct {
 	async      bool
 	route      bool
 	vars       map[string]string // local name -> resolved callee or type it came from
+	strings    []any             // lowercased string literals in the function
+	names      []any             // identifiers used in the function
 }
 
 type walker struct {
@@ -175,6 +213,7 @@ type walker struct {
 	lang      string
 	imports   map[string]string // local alias -> dotted module target
 	modules   map[string]bool   // every module specifier seen
+	routeFns  map[uint]bool     // start byte of every function that handles a route
 	fns       []*fnCtx
 	classes   []string
 	loopDepth int
@@ -471,11 +510,12 @@ func (w *walker) function(n *node) {
 	w.add(indexer.SiteFunction, n, map[string]any{
 		"name": name, "qualified": qual, "async": async, "is_async": async,
 		"params": int64(nparams), "in_class": len(w.classes) > 0,
-		"is_route": false, "is_test": false,
+		"is_route": w.routeFns[n.StartByte()], "is_test": false,
 		"calls": orEmpty(s.calls), "names": orEmpty(s.names), "strings": orEmpty(s.strings),
 		"raises": s.hasThrow, "returns": s.hasReturn,
 	})
-	w.fns = append(w.fns, &fnCtx{name: name, qual: qual, async: async, vars: map[string]string{}})
+	w.fns = append(w.fns, &fnCtx{name: name, qual: qual, async: async, route: w.routeFns[n.StartByte()],
+		vars: map[string]string{}, strings: orEmpty(s.strings), names: orEmpty(s.names)})
 	for _, c := range children(n) {
 		w.visit(c)
 	}
@@ -756,16 +796,18 @@ func logLevel(f map[string]any) string {
 var sqlStart = regexp.MustCompile(`(?is)^\s*(with|select|insert|update|delete|merge|create|alter|drop|truncate)\b`)
 var sqlShape = regexp.MustCompile(`(?is)\b(from|into|set|values|where|join|table)\b`)
 
+// sqlVerb names the statement a string reads as, upper-case, as the Python
+// indexer reports it, so one condition can judge either language.
 func sqlVerb(s string) string {
 	m := sqlStart.FindStringSubmatch(s)
 	if m == nil {
 		return ""
 	}
-	verb := strings.ToLower(m[1])
-	if verb == "with" {
-		return "select"
+	verb := strings.ToUpper(m[1])
+	if verb == "WITH" {
+		return "SELECT"
 	}
-	if !sqlShape.MatchString(s) && verb != "truncate" {
+	if !sqlShape.MatchString(s) && verb != "TRUNCATE" {
 		return ""
 	}
 	return verb
@@ -1004,7 +1046,7 @@ func (w *walker) try(n *node) {
 // ---------------------------------------------------------------- loops
 
 func (w *walker) loop(n *node) {
-	infinite, counted, iterCall := false, false, ""
+	infinite, counted, iterates, iterCall := false, false, false, ""
 	switch n.Kind() {
 	case "while_statement", "do_statement":
 		cond := collapse(w.text(n.ChildByFieldName("condition")))
@@ -1013,10 +1055,10 @@ func (w *walker) loop(n *node) {
 		if n.ChildByFieldName("condition") == nil {
 			infinite = true // for (;;)
 		} else {
-			counted = true
+			counted = true // for (let i = 0; i < n; i++): an attempt counter
 		}
 	case "for_in_statement":
-		counted = true
+		iterates = true // for...of / for...in: one pass per item, not a retry
 		if r := n.ChildByFieldName("right"); r != nil {
 			if t, ok := w.resolve(r); ok {
 				iterCall = t
@@ -1056,11 +1098,13 @@ func (w *walker) loop(n *node) {
 	findTry(body, 0)
 
 	w.add(indexer.SiteLoop, n, map[string]any{
-		"kind": n.Kind(), "infinite": infinite, "counted": counted, "iter_call": iterCall,
+		"kind": n.Kind(), "infinite": infinite, "counted": counted, "iterates": iterates, "iter_call": iterCall,
 		"depth": int64(w.loopDepth), "in_async": w.fn().async, "in_function": len(w.fns) > 1,
 		"try_exits": tryExits, "awaits": s.hasAwait,
 		"calls": orEmpty(s.calls), "try_calls": orEmpty(tryCalls), "handlers": orEmpty(handlers),
-		"strings": orEmpty(s.strings), "function": w.fn().name,
+		"strings": orEmpty(s.strings), "names": orEmpty(s.names),
+		"fn_strings": orEmpty(w.fn().strings), "fn_names": orEmpty(w.fn().names),
+		"in_route": w.fn().route, "function": w.fn().name,
 	})
 
 	w.loopDepth++
@@ -1096,4 +1140,31 @@ func sortedKeys(m map[string]bool) []any {
 		out = append(out, k)
 	}
 	return out
+}
+
+// routeMethod matches the registration of a web route: app.get("/x", handler),
+// router.post(...), server.route(...). The receiver is matched by name,
+// because this pass runs before local assignments are resolved.
+var routeMethod = regexp.MustCompile(`(?i)^(app|router|api|server|r|express\(\))\.(get|post|put|patch|delete|del|head|options|all|use|route)$`)
+
+// collectRoutes records every function passed to a route registration, so a
+// call inside one knows it runs per request (`in_route`).
+func (w *walker) collectRoutes(n *node) {
+	if n == nil {
+		return
+	}
+	if n.Kind() == "call_expression" {
+		fn := n.ChildByFieldName("function")
+		if fn != nil && fn.Kind() == "member_expression" && routeMethod.MatchString(collapse(w.text(fn))) {
+			for _, a := range named(n.ChildByFieldName("arguments")) {
+				switch a.Kind() {
+				case "arrow_function", "function_expression", "function_declaration":
+					w.routeFns[a.StartByte()] = true
+				}
+			}
+		}
+	}
+	for _, c := range children(n) {
+		w.collectRoutes(c)
+	}
 }

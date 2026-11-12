@@ -1,0 +1,29 @@
+# Detection logic for one check. The JavaScript and TypeScript counterpart of
+# 22.retry-repeats-one-time-action. Examples written from scratch.
+checks:
+  - id: 22.retry-repeats-one-time-action.js
+    category: "22"
+    kind: pre-merge
+    name: 'Retry repeats payments or other one-time actions (JavaScript)'
+    prevents: 'Duplicate charges, orders or messages when a reply is lost rather than the request.'
+    version: 1
+    status: active
+    weight: 0.9
+    scope: {languages: [javascript, typescript]}
+    pairs_with: [R11.retry-amplification]
+    detect:
+      analyzer: cel
+      target: loop
+      condition: |-
+        (site.infinite || site.counted) && site.try_exits &&
+          site.handlers.exists(h, !h.raises && !h.returns && !h.breaks) &&
+          site.try_calls.exists(c, c.matches(params.mutating_call)) &&
+          !site.fn_strings.exists(s, s.matches(params.idempotency)) &&
+          !site.fn_names.exists(n, n.matches(params.idempotency))
+      params:
+        mutating_call: '^(axios|got|ky|superagent|needle|request)(\.[A-Za-z_$][\w$]*)*\.(post|patch|put)$'
+        idempotency: '(?i)idempot'
+    risk: 'A POST, PUT or PATCH is retried without an idempotency key, so if the first attempt succeeded but its reply was lost, the action happens twice.'
+    remediation:
+      summary: 'Generate one idempotency key before the loop and send it on every attempt (headers: { "Idempotency-Key": key }), or only retry errors that prove the request was never processed.'
+      behavior_note: 'The server can now recognise repeats; no change for servers that ignore the header.'

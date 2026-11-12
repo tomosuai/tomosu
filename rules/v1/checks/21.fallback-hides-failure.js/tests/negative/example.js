@@ -29,3 +29,18 @@ export function parseAmount(raw) {
     return 0;
   }
 }
+
+// A component has no logger: surfacing the error to the user is the signal.
+export function useQuote(sku) {
+  const [status, setStatus] = useState("idle");
+  return async function load() {
+    try {
+      const res = await fetch(`/api/quote/${sku}`, { signal: AbortSignal.timeout(500) });
+      return await res.json();
+    } catch (err) {
+      setStatus("failed");
+      toast({ title: "Quote failed", description: err.message });
+      return null;
+    }
+  };
+}

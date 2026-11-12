@@ -88,7 +88,7 @@ language's own shapes onto those fields:
 | `broad` (`except`) | Always true: a `catch` cannot select by type. `bare` means it does not bind the error (`catch { }`), and `empty` that its body is empty. |
 | `only_pass` (`except`) | An empty body, or only `continue`/`break` — the equivalent of Python's `pass`. |
 | `return_kinds` | The same vocabulary as Python: `null` and `undefined` are `none`, `[]` is `empty_list`, `{}` is `empty_dictionary`. |
-| `infinite`, `counted` (`loop`) | `while (true)` and `for (;;)` are `infinite`; a counted `for` and `for...of` are `counted`. Python sets `counted` for `range` and `itertools.count`. |
+| `infinite`, `counted`, `iterates` (`loop`) | `while (true)` and `for (;;)` are `infinite`; `for (let i = 0; i < n; i++)` is `counted`, an attempt counter; `for...of` and `for...in` are `iterates`, one pass per item. A retry check wants `infinite \|\| counted` — a pass over a collection retries nothing. |
 | `is_new` (`call`) | True for `new Client(...)`. |
 | `handled` (`call`) | True when a rejection is handled: the call is awaited inside `try`, or the chain includes `.catch(...)`. |
 | `is_decorator`, `context_manager`, `in_comprehension` | Always false; the language has no equivalent. |
@@ -97,6 +97,10 @@ Where detection genuinely differs by language, the check ships as a **language v
 `<catalogue id>.js` keeps the category, risk and pairings of the catalogue row it varies, and
 carries its own condition and params. `01.external-call-timeouts.js` is the JavaScript variant of
 `01.external-call-timeouts`; a test asserts every variant varies a row that exists.
+
+Build output is skipped rather than indexed: a file named `*.min.js` or `*.bundle.js`, or one
+with a line over 2000 characters, is reported as "could not be indexed" instead of producing
+findings in code nobody wrote. One minified bundle in a repository was good for 61 of them.
 
 A new language implements `indexer.Language` and calls `indexer.Register`; the scanner, the rule
 loader and the test harness pick it up by file extension with no further change.
