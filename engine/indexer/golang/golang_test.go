@@ -230,3 +230,19 @@ func TestLiteralValuesAndRegex(t *testing.T) {
 		t.Errorf("arg_values = %v", av)
 	}
 }
+
+func TestAgentConstructs(t *testing.T) {
+	facts, sites := index(t, "package shop\n\nimport (\n\t\"context\"\n\n\topenai \"github.com/sashabaranov/go-openai\"\n)\n\nfunc f(cl *openai.Client) {\n\tfor {\n\t\tcl.CreateChatCompletion(context.Background(), openai.ChatCompletionRequest{Model: \"gpt-4o\", MaxTokens: 10})\n\t}\n}\n")
+	var m map[string]any
+	for _, s := range sites {
+		if s["kind"] == "model_call" {
+			m = s
+		}
+	}
+	if m == nil || m["provider"] != "openai" || m["operation"] != "chat" || m["in_agent_loop"] != true || m["loop_infinite"] != true {
+		t.Fatalf("model call = %v", m)
+	}
+	if facts["agent_loops"] != int64(1) {
+		t.Errorf("agent_loops = %v", facts["agent_loops"])
+	}
+}

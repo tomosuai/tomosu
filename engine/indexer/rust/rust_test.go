@@ -301,3 +301,16 @@ func TestLiteralValuesAndRegex(t *testing.T) {
 		t.Errorf("arg_values = %v", av)
 	}
 }
+
+func TestAgentConstructs(t *testing.T) {
+	_, sites := index(t, "use async_openai::Client;\nasync fn f(c: Client) {\n    loop {\n        let r = c.chat().create(req).await;\n    }\n}\n")
+	var m map[string]any
+	for _, s := range sites {
+		if s["kind"] == "model_call" {
+			m = s
+		}
+	}
+	if m == nil || m["provider"] != "openai" || m["operation"] != "chat" || m["in_agent_loop"] != true || m["loop_infinite"] != true {
+		t.Fatalf("model call = %v", m)
+	}
+}

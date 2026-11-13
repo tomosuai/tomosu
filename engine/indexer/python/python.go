@@ -95,6 +95,7 @@ func (ix *Indexer) Index(p string, src []byte) (indexer.File, error) {
 	}
 	f.ParseErrors = w.errors
 	f.Sites = w.sites
+	indexer.AnnotateAgents(&f)
 	return f, nil
 }
 

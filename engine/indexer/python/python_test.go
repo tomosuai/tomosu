@@ -262,3 +262,55 @@ def get(u):
 		t.Errorf("regex = %v", regex)
 	}
 }
+
+func TestAgentConstructs(t *testing.T) {
+	f := index(t, `import anthropic
+from openai import OpenAI
+from langchain_core.tools import tool
+client = OpenAI()
+ac = anthropic.Anthropic()
+
+@tool
+def lookup(q: str) -> str:
+    return q
+
+def run(msgs):
+    while True:
+        r = client.chat.completions.create(model="gpt-4o", messages=msgs, tools=[], timeout=30)
+        if r:
+            break
+    ac.messages.create(model="claude-x", max_tokens=1024, messages=msgs)
+`)
+	var models []map[string]any
+	tools := 0
+	for _, s := range f.Sites {
+		switch s.Kind {
+		case indexer.SiteModelCall:
+			models = append(models, s.Facts)
+		case indexer.SiteToolDef:
+			tools++
+		}
+	}
+	if len(models) != 2 || tools != 1 {
+		t.Fatalf("models=%v tools=%d", models, tools)
+	}
+	o, a := models[0], models[1]
+	if o["provider"] != "openai" || o["model"] != "gpt-4o" || o["has_timeout"] != true || o["has_tools"] != true || o["in_agent_loop"] != true || o["loop_infinite"] != true {
+		t.Errorf("openai call = %v", o)
+	}
+	if a["provider"] != "anthropic" || a["has_token_limit"] != true || a["has_timeout"] != false || a["in_agent_loop"] != false {
+		t.Errorf("anthropic call = %v", a)
+	}
+	if f.Facts["agent_loops"] != int64(1) || f.Facts["model_calls"] != int64(2) {
+		t.Errorf("file facts = %v", f.Facts)
+	}
+}
+
+func TestNoAgentSitesWithoutSDK(t *testing.T) {
+	f := index(t, "def f(c):\n    c.chat.completions.create(model='x')\n    c.messages.create()\n")
+	for _, s := range f.Sites {
+		if s.Kind == indexer.SiteModelCall || s.Kind == indexer.SiteToolDef {
+			t.Errorf("unexpected %s site without a provider SDK import: %v", s.Kind, s.Facts)
+		}
+	}
+}

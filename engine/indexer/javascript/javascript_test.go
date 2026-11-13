@@ -614,3 +614,36 @@ func TestLiteralValuesAndRegex(t *testing.T) {
 		t.Errorf("arg_values = %v", timer["arg_values"])
 	}
 }
+
+func TestAgentConstructs(t *testing.T) {
+	f := index(t, "b.ts", `import Anthropic from "@anthropic-ai/sdk";
+import { generateText, tool } from "ai";
+const c = new Anthropic();
+export async function go() {
+  for (let i = 0; i < 10; i++) {
+    await c.messages.create({ model: "claude", max_tokens: 100, messages: [] });
+  }
+  const weather = tool({ description: "w", parameters: {} });
+  await generateText({ model, prompt: "hi", tools: { weather } });
+}
+`)
+	var models []map[string]any
+	tools := 0
+	for _, s := range f.Sites {
+		switch s.Kind {
+		case indexer.SiteModelCall:
+			models = append(models, s.Facts)
+		case indexer.SiteToolDef:
+			tools++
+		}
+	}
+	if len(models) != 2 || tools != 1 {
+		t.Fatalf("models=%v tools=%d", models, tools)
+	}
+	if models[0]["provider"] != "anthropic" || models[0]["has_token_limit"] != true || models[0]["in_agent_loop"] != true || models[0]["loop_infinite"] != false {
+		t.Errorf("anthropic call = %v", models[0])
+	}
+	if models[1]["provider"] != "vercel-ai" || models[1]["has_tools"] != true {
+		t.Errorf("generateText call = %v", models[1])
+	}
+}

@@ -122,6 +122,15 @@ findings in code nobody wrote. One minified bundle in a repository was good for 
 
 **SQL files** (`.sql`, language `sql`), usually schema migrations, are split into statements (strings, comments and `$$` function bodies are respected). Each statement is a `sql` site with `text`, `verb`, `has_where`, `has_limit`, `table`, `in_transaction` (between `BEGIN` and `COMMIT`) and `statement_kind`: `create_index` (with `concurrently`, `unique`), `drop_index`, `create_table`, `drop_table`, `alter_table` (with `actions`: `add_column`, `add_constraint`, `validate_constraint`, `set_not_null`, `change_type`, `drop_column`, `rename`, `set_default`; a new column has `not_null`, `has_default`, `volatile_default`; a constraint has `not_valid` and `constraint_type`), `update`, `delete`, `insert` (`from_select`), `set`, `lock` and `maintenance`. File facts add `is_migration`, `sets_lock_timeout`, `sets_statement_timeout` and `statements`. Python files carry `is_migration` too: a migrations folder, or importing `alembic` or `django.db.migrations`. Their operations (`op.create_index(...)`, `migrations.AddField(...)`) are ordinary `call` sites, and SQL passed to `op.execute(...)` is a `sql` site.
 
+**Agent constructs** are found in every language from the provider SDKs a file imports (OpenAI, Anthropic, Gemini/Vertex AI, LiteLLM, LangChain, the Vercel AI SDK, and OpenAI-compatible SDKs such as Groq, Mistral and Ollama). Without one of those imports no agent site is produced.
+
+| Target | Facts |
+|---|---|
+| `model_call` | `provider`, `operation` (`chat`, `responses`, `messages`, `generate`, `completion`, `embeddings`, `invoke`), `callee`, `model` (literal model name, or empty), `streaming`, `has_timeout`, `has_token_limit`, `has_tools`, `max_retries` and `timeout_value` (when literal), `kwargs`, `kwarg_values`, `awaited`, `in_try`, `in_async`, `loop_depth`, `function`, `in_agent_loop` (inside a loop), and for that loop `loop_infinite`, `loop_breaks`, `loop_returns`, `loop_line` |
+| `tool_def` | `name`, `via` (`decorator`: `@tool`, `@function_tool`, `@mcp.tool()`…; or `call`: `tool({...})`, `server.registerTool(...)`, `StructuredTool.from_function(...)`), `decorator` or `callee`, `params`, `function` |
+
+`loop` and `function` sites gain `calls_model`. File facts add `model_sdks` (imported), `model_providers` (called), `model_calls`, `tool_defs` and `agent_loops` (loops that call a model). Example: an agent loop with no exit — `site.in_agent_loop && site.loop_infinite && !site.loop_breaks && !site.loop_returns`.
+
 A new language implements `indexer.Language` and calls `indexer.Register`; the scanner, the rule
 loader and the test harness pick it up by file extension with no further change.
 
