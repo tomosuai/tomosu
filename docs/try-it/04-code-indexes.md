@@ -99,18 +99,18 @@ About 15 seconds later, the status page shows `demo-shop@demo-3` as well.
 
 ## 8. Look inside the bucket (optional)
 
-Open <http://127.0.0.1:9001> and sign in with:
+Open <http://127.0.0.1:9090/code-indexes?list-type=2> in your browser. This is the bucket's own listing, in the format Amazon S3 uses.
 
-- user `demo-access-key`
-- password `demo-secret-key-change-me`
+Each version appears as two files under `demo/`:
 
-These are for this demo only. Open the `code-indexes` bucket, then the `demo` folder. Each version is two files: `.json.gz` (the index) and `.manifest.json` (its description and fingerprint).
+- `.json.gz` is the index.
+- `.manifest.json` is its description and fingerprint.
 
 ## What "working" looks like
 
 - The `ci` step says `1 uploaded` the first time and `1 already stored` when repeated.
 - Within about 15 seconds, the engine lists the new index under `code_indexes`, with no restart.
-- The bucket holds the two files per version.
+- The bucket lists two files per version.
 
 ## Reset
 
@@ -119,6 +119,8 @@ docker compose -f demo/docker-compose.yml -f demo/docker-compose.indexes.yml dow
 ```
 
 This removes the demo, the engine's data and the bucket.
+
+The local bucket here is a stand-in that accepts any credentials. Your real bucket checks them; see the storage table in the guide linked below.
 
 ## In real use
 
