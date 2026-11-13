@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -52,5 +53,33 @@ func TestIndexPushPullCLI(t *testing.T) {
 	}
 	if _, err := cli(t, "index", "push", "--to", "s3://bucket", pkgDir); err == nil || !strings.Contains(err.Error(), "credentials") {
 		t.Fatalf("push without credentials: %v", err)
+	}
+}
+
+// `index push` and `index pull` are subcommands. A config.yaml in the working
+// folder, which plain `index` reads, must not turn them into paths or flags:
+// they are recognized before any flag is parsed. (This broke once when two
+// changes to runIndex were merged.)
+func TestIndexSubcommandsAreRecognizedEvenWithAConfigPresent(t *testing.T) {
+	_, src := scanFixture(t)
+	dir := t.TempDir()
+	t.Chdir(dir)
+	t.Setenv("TOMOSU_CONFIG", "")
+	if err := os.WriteFile("config.yaml", []byte("version: 1\npath: "+src+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	pkgDir := filepath.Join(t.TempDir(), "dist")
+	if out, err := cli(t, "index", "--pack", "--out", pkgDir, "--commit", "abcdef1234567"); err != nil {
+		t.Fatalf("plain index must still read the config's path: %v\n%s", err, out)
+	}
+	bucket := filepath.Join(t.TempDir(), "bucket")
+	out, err := cli(t, "index", "push", "--to", bucket, pkgDir)
+	if err != nil || !strings.Contains(out, "1 uploaded") {
+		t.Fatalf("push must be dispatched, not parsed as a path: %v\n%s", err, out)
+	}
+	engineDir := filepath.Join(t.TempDir(), "indexes")
+	out, err = cli(t, "index", "pull", "--from", bucket, "--to", engineDir)
+	if err != nil || !strings.Contains(out, "1 new") {
+		t.Fatalf("pull must be dispatched too: %v\n%s", err, out)
 	}
 }

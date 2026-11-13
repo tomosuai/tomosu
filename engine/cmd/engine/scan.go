@@ -8,7 +8,6 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"github.com/tomosuai/tomosu/engine/indexpack"
 	"io"
 	"os"
 	"path/filepath"
@@ -22,6 +21,7 @@ import (
 	"github.com/tomosuai/tomosu/engine/finding"
 	"github.com/tomosuai/tomosu/engine/graph"
 	"github.com/tomosuai/tomosu/engine/indexer"
+	"github.com/tomosuai/tomosu/engine/indexpack"
 	"github.com/tomosuai/tomosu/engine/install"
 	"github.com/tomosuai/tomosu/engine/internal/brand"
 	"github.com/tomosuai/tomosu/engine/internal/snapshot"
@@ -388,7 +388,17 @@ func readIndex(p string) (*indexer.Index, error) {
 	return idx, nil
 }
 
-func runIndex(args []string, out io.Writer) error {
+func runIndex(args []string, out, errw io.Writer) error {
+	// `index push` and `index pull` are subcommands, not paths: they must be
+	// recognized before the flags of plain `index` are parsed.
+	if len(args) > 0 {
+		switch args[0] {
+		case "push":
+			return runIndexPush(args[1:], out)
+		case "pull":
+			return runIndexPull(args[1:], out)
+		}
+	}
 	fs := flag.NewFlagSet("index", flag.ContinueOnError)
 	outFile := fs.String("out", "", "where to write the index (default code-index.json, or the folder code-index/ with --pack)")
 	pack := fs.Bool("pack", false, "write a compressed package (<repo>@<commit>.json.gz and .manifest.json) into the --out folder")

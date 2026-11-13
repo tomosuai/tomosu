@@ -362,9 +362,10 @@ Full details: [`docs/code-indexes.md`](docs/code-indexes.md). To try the whole f
 
 ## Privacy
 
-Source code never leaves your environment — unless you turn on the optional model (`llm.enabled`),
-in which case only the function around a finding, the file's imports and the rule's public text go to
-the provider **you** configure, with credential-looking values hidden first, and code indexes stay in storage you own. Evidence is redacted by default — log templates, not
+Source code never leaves your environment, and code indexes stay in storage you own. The one
+exception is the optional model: if you turn it on (`llm.enabled`), only the function around a
+finding, the file's imports and the rule's public text go to the provider **you** configure, with
+credential-looking values hidden first. Evidence is redacted by default — log templates, not
 raw log lines. GenAI prompt and response content is dropped or hashed. Runtime evidence is never
 posted to a public repository. These are hard constraints with tests that fail if a forbidden field
 appears in a payload. Details: [`docs/architecture.md#your-data`](docs/architecture.md#your-data).
