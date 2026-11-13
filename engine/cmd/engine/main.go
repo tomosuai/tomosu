@@ -70,6 +70,8 @@ Pre-merge analysis (see docs/scan.md):
   %[1]s scan [flags] [path]              find reliability risks in code (text, json, sarif)
   %[1]s scan --diff origin/main          only lines changed in this branch
   %[1]s index [--out file] [path]        build a code index (for CI and the running engine)
+  %[1]s index push --to <store> <dir>     upload index packages to your bucket (CI)
+  %[1]s index pull --from <store> --to <dir>  fetch new index packages (cron, air-gapped)
   %[1]s explain <finding-id> [path]      the full reasoning behind a finding (--engine URL to ask an engine)
   %[1]s fix accept <finding-id> [path]   write a finding's drop-in fix into your checkout
   %[1]s fix reject <finding-id> --reason <r>   dismiss a finding for this code

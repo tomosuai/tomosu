@@ -1,0 +1,112 @@
+# Code indexes: build, publish, pull
+
+The running engine links production signals to code through **code indexes**: the facts the checks run against, for one repository at one commit. Indexes are built in CI and delivered to your own storage. The engine reads them from there, so it never needs repository credentials. Indexes hold facts and short fragments (call names, argument values, SQL strings), never whole source files.
+
+```
+CI (every push to main)                  your storage                 engine (tomosu run)
+tomosu index . --pack --out dist   ──►   s3:// gs:// azblob://   ──►  pulls new packages every minute,
+tomosu index push --to <store> dist      or a shared folder           verifies them, links production
+```
+
+## 1. Build a package
+
+```bash
+tomosu index . --pack --out dist/indexes --service shop
+```
+
+This writes `dist/indexes/<owner>-<repo>@<commit>.json.gz` (the index, gzip-compressed) and `<owner>-<repo>@<commit>.manifest.json`. The manifest holds the repository, commit, services, languages, counts and the SHA-256 of the data file. The same commit always produces the same bytes.
+
+To let the engine check that an index really came from your CI, sign it with your own key:
+
+```bash
+tomosu keys generate --out ci-keys          # once; keep ci-keys/signing.json as a CI secret
+tomosu index . --sign-key ci-keys/signing.json --out dist/indexes
+```
+
+## 2. Push the batch
+
+```bash
+tomosu index push --to s3://acme-tomosu-index/shop dist/indexes
+```
+
+`index push` uploads every package under the given folders, files or plain `.json` indexes. Plain `.json` indexes are packed first.
+
+- **Idempotent.** A package already stored with identical content is skipped, so it is safe to run on every commit and to re-run a failed job.
+- **Safe ordering.** Each data file is uploaded before its manifest. A reader that sees a manifest always finds complete data.
+- **Retries.** Each object is tried up to `--attempts` times (default 5), with backoff doubling from 0.5 s plus jitter. Refused credentials are not retried.
+- **Parallel.** `--concurrency` uploads at once (default 4).
+- **Checked.** A package that fails its own digest locally is refused before anything is sent.
+
+| Option | Default | Meaning |
+|---|---|---|
+| `--to <location>` | `$TOMOSU_INDEX_STORE` | Where to upload (see Storage). |
+| `--concurrency <n>` | 4 | Parallel uploads. |
+| `--attempts <n>` | 5 | Tries per object. |
+| `--force` | off | Upload even when the same package is stored. |
+| `--json` | off | Print the result as JSON (`uploaded`, `unchanged`, `failed`, per package). |
+
+Exit codes: `0` every package uploaded or already stored, `1` at least one failed, `2` usage error.
+
+## 3. The engine pulls
+
+```bash
+tomosu run --index-source s3://acme-tomosu-index/shop \
+  --index-key ci-keys/signing.pub.json --index-require-signed
+```
+
+The engine looks for new manifests every `--index-pull-interval` (default 1 minute), downloads only what changed, verifies each package, and writes it to its index folder (`--index-dir`). The index folder is then picked up without a restart.
+
+Verification checks the digest, and the signature when keys are configured. A package that fails is never written to the index folder. It is reported, and not fetched again until it changes. If storage is unreachable, the engine keeps working with the indexes it already has.
+
+The engine keeps the newest `--index-keep` packages per repository (default 20). It always keeps a repository's newest package.
+
+For cron jobs or an air-gapped transfer, the same pull runs once:
+
+```bash
+tomosu index pull --from s3://acme-tomosu-index/shop --to /var/lib/tomosu/indexes --keep 20
+```
+
+| Option | Default | Meaning |
+|---|---|---|
+| `--from <location>` | `$TOMOSU_INDEX_STORE` | Where to read from. |
+| `--to <folder>` | — | The index folder to fill. |
+| `--keep <n>` | 0 (all) | Packages kept per repository. |
+| `--max-age <duration>` | 0 (never) | Drop older packages, keeping each repository's newest. |
+| `--index-key <file>` | — | Trusted public key (repeat during a key rotation). |
+| `--require-signed` | off | Refuse unsigned packages. |
+| `--json` | off | Print the result as JSON. |
+
+Exit codes: `0` success, `1` storage error, `3` one or more packages rejected.
+
+## Storage
+
+| Location | Service | Credentials (environment) |
+|---|---|---|
+| `/path` or `file:///path` | A local or mounted folder (NFS, a Kubernetes volume) | None |
+| `s3://bucket/prefix` | Amazon S3 | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` (and `AWS_SESSION_TOKEN`), or workload identity: `AWS_WEB_IDENTITY_TOKEN_FILE` + `AWS_ROLE_ARN` (EKS IRSA). Region from `?region=` or `AWS_REGION`. |
+| `s3://bucket/prefix?endpoint=https://minio:9000` | S3-compatible: MinIO, Ceph, Cloudflare R2, Wasabi | As for S3. Path-style addressing is used with a custom endpoint. |
+| `gs://bucket/prefix` | Google Cloud Storage (S3-compatible API) | An HMAC key: `GCS_HMAC_ACCESS_ID`, `GCS_HMAC_SECRET`. |
+| `azblob://account/container/prefix` | Azure Blob Storage | `AZURE_STORAGE_SAS_TOKEN`, or `AZURE_STORAGE_KEY`. For Azurite, add `?endpoint=http://127.0.0.1:10000/devstoreaccount1`. |
+
+Credentials are never part of the location, so it is safe to log.
+
+**Permissions.** The engine needs only list and read on the prefix. CI needs list, read and write.
+
+**Expiring old packages.** The engine applies its own retention. To expire old packages in the bucket, use the storage's lifecycle rules (for example, delete objects older than 90 days under the prefix).
+
+## In CI
+
+GitHub Actions, using the bundled action (`action/`):
+
+```yaml
+- uses: tomosuai/tomosu/action@main
+  with:
+    mode: index
+    store: s3://acme-tomosu-index/shop
+    service: shop
+  env:
+    AWS_ACCESS_KEY_ID: ${{ secrets.TOMOSU_INDEX_AWS_KEY }}
+    AWS_SECRET_ACCESS_KEY: ${{ secrets.TOMOSU_INDEX_AWS_SECRET }}
+```
+
+Any other CI runs the same two commands; see `docs/ci/` for GitLab CI and Jenkins.

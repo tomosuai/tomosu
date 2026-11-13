@@ -39,6 +39,8 @@ tomosu index services/shop --service shop --out indexes/shop-$(git rev-parse --s
 
 Put index files in the index folder (`--index-dir`, default `<data-dir>/indexes`). New or changed files are picked up every 15 seconds without a restart. The folder can hold packaged indexes (`tomosu index --pack`: a `.manifest.json` and its `.json.gz`) and plain `.json` indexes. A package whose data does not match its manifest is refused and listed with the reason.
 
+To read indexes straight from your bucket, add `--index-source s3://…` (or `gs://`, `azblob://`): the engine pulls new packages into the index folder every minute (`--index-pull-interval`) and keeps 20 per repository (`--index-keep`). See [code-indexes.md](code-indexes.md) for CI publishing, storage and credentials.
+
 To accept only indexes your CI signed, give the engine the public key: `--index-key ci-index-key.pub.json --index-require-signed` (`--index-key` can be repeated during a key rotation). Unsigned packages and plain `.json` files are then refused.
 
 **Which index applies to a service:**

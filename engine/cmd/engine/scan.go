@@ -344,6 +344,14 @@ func readIndex(p string) (*indexer.Index, error) {
 }
 
 func runIndex(args []string, out io.Writer) error {
+	if len(args) > 0 {
+		switch args[0] {
+		case "push":
+			return runIndexPush(args[1:], out)
+		case "pull":
+			return runIndexPull(args[1:], out)
+		}
+	}
 	fs := flag.NewFlagSet("index", flag.ContinueOnError)
 	outFile := fs.String("out", "", "where to write the index (default code-index.json, or the folder code-index/ with --pack)")
 	pack := fs.Bool("pack", false, "write a compressed package (<repo>@<commit>.json.gz and .manifest.json) into the --out folder")

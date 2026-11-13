@@ -8,7 +8,9 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"github.com/tomosuai/tomosu/engine/indexpack"
+	"github.com/tomosuai/tomosu/engine/bundle"
+	"github.com/tomosuai/tomosu/engine/indexsync"
+	"github.com/tomosuai/tomosu/engine/objstore"
 	"io"
 	"net"
 	"net/http"
@@ -22,7 +24,6 @@ import (
 	"time"
 
 	"github.com/tomosuai/tomosu/engine/book"
-	"github.com/tomosuai/tomosu/engine/bundle"
 	"github.com/tomosuai/tomosu/engine/codestore"
 	"github.com/tomosuai/tomosu/engine/finding"
 	"github.com/tomosuai/tomosu/engine/graph"
@@ -158,6 +159,9 @@ func runEngineCtx(ctx context.Context, args []string, out, errw io.Writer) error
 	var indexKeys listFlag
 	fs.Var(&indexKeys, "index-key", "public key file that signs code index packages (repeatable)")
 	indexSigned := fs.Bool("index-require-signed", false, "load only code index packages signed by an --index-key")
+	indexSource := fs.String("index-source", "", "pull code index packages from this storage location into --index-dir: s3://, gs://, azblob:// or a folder (default $"+indexStoreEnv()+")")
+	indexEvery := fs.Duration("index-pull-interval", time.Minute, "how often to look for new code index packages")
+	indexKeep := fs.Int("index-keep", 20, "code index packages kept per repository when pulling (0 = all)")
 	tokenFile := fs.String("ingest-token-file", "", "require collectors to send this bearer token")
 	uiTokenFile := fs.String("ui-token-file", "", "fixed UI token for rule uploads (default: one-time token)")
 	sample := fs.Int("sample", 20, "keep 1 in N ordinary traces in detail (errors and slow traces are always kept)")
@@ -202,12 +206,40 @@ func runEngineCtx(ctx context.Context, args []string, out, errw io.Writer) error
 	}
 	defer store.Close()
 	code := codestore.Open(*indexDir, maps)
-	if len(indexKeys) > 0 || *indexSigned {
-		kr, err := bundle.LoadKeyring(indexKeys...)
+	verify, err := indexVerify(indexKeys, *indexSigned)
+	if err != nil {
+		return err
+	}
+	code.SetVerify(verify)
+	// Indexes in the customer's bucket are pulled into the index folder;
+	// the folder stays the one place the engine reads from.
+	if src := firstNonEmpty(*indexSource, os.Getenv(indexStoreEnv())); src != "" {
+		ist, err := objstore.Open(src, os.Getenv)
 		if err != nil {
-			return fmt.Errorf("--index-key: %w", err)
+			return fmt.Errorf("--index-source: %w", err)
 		}
-		code.SetVerify(indexpack.Options{Keyring: kr, RequireSigned: *indexSigned})
+		puller := indexsync.NewPuller(ist, indexsync.PullOptions{Dir: *indexDir, Verify: verify, Keep: *indexKeep})
+		report := func(r indexsync.PullResult) {
+			if r.Error != "" {
+				fmt.Fprintf(errw, "warning: code indexes from %s: %s\n", r.Store, r.Error)
+			}
+			if len(r.Downloaded) > 0 || len(r.Removed) > 0 {
+				_ = code.Reload()
+			}
+		}
+		pctx, pcancel := context.WithTimeout(context.Background(), 30*time.Second)
+		report(puller.Pull(pctx))
+		pcancel()
+		bg, bgStop := context.WithCancel(context.Background())
+		defer bgStop()
+		go func() {
+			select {
+			case <-bg.Done():
+				return
+			case <-time.After(*indexEvery):
+			}
+			puller.Run(bg, *indexEvery, report)
+		}()
 	}
 	if err := code.Reload(); err != nil {
 		fmt.Fprintf(errw, "warning: code indexes: %v\n", err)
