@@ -1,0 +1,26 @@
+# Detection logic for one check. Overlays the catalogue entry with the same id.
+# Reads shared_write sites: a module- or class-level container changed from a
+# request path without a lock. Threaded servers (gunicorn threads, Flask,
+# Django) run handlers concurrently. Async handlers are left out: on one
+# event loop a write without an await is not interleaved. Examples written
+# from scratch.
+checks:
+  - id: 18.shared-map-unsynchronized
+    category: "18"
+    kind: pre-merge
+    name: 'Shared map modified without synchronization'
+    version: 1
+    status: shadow
+    weight: 0.7
+    scope: {languages: [python]}
+    detect:
+      analyzer: cel
+      target: shared_write
+      condition: |-
+        site.in_route_path && !site.in_async && !site.under_lock && site.op in params.ops
+      params:
+        ops: ['subscript', 'method', 'delete', 'augmented']
+    risk: 'This changes state shared by every request without a lock. Concurrent requests interleave the read-modify-write, so updates are lost, counters drift, and iterating the container while another request changes it raises an error.'
+    remediation:
+      summary: 'Guard the write with a lock (`with _lock:`), or move the state to a store built for concurrent access (a cache with its own locking, Redis, the database).'
+      behavior_note: 'Writers wait for each other briefly.'

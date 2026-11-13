@@ -6,7 +6,6 @@
 package codestore
 
 import (
-	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -17,6 +16,7 @@ import (
 	"time"
 
 	"github.com/tomosuai/tomosu/engine/indexer"
+	"github.com/tomosuai/tomosu/engine/indexpack"
 	"github.com/tomosuai/tomosu/engine/link"
 )
 
@@ -53,6 +53,15 @@ type Store struct {
 	mu      sync.RWMutex
 	entries map[string]*Entry // by path
 	errs    map[string]string
+	verify  indexpack.Options
+}
+
+// SetVerify sets how packaged indexes are verified: a keyring for their
+// signatures, and whether unsigned indexes are refused.
+func (s *Store) SetVerify(o indexpack.Options) {
+	s.mu.Lock()
+	s.verify = o
+	s.mu.Unlock()
 }
 
 // Open returns a Store for dir. maps assigns services to repositories
@@ -68,8 +77,14 @@ func (s *Store) Reload() error {
 	}
 	seen := map[string]bool{}
 	err := filepath.WalkDir(s.dir, func(p string, d os.DirEntry, err error) error {
-		if err != nil || d.IsDir() || !strings.HasSuffix(p, ".json") || strings.HasPrefix(d.Name(), ".") {
+		if err != nil || d.IsDir() || !indexpack.IsIndexFile(p) {
 			return err
+		}
+		// A compressed index is loaded through its manifest when it has one.
+		if strings.HasSuffix(p, indexpack.DataExt) {
+			if _, serr := os.Stat(strings.TrimSuffix(p, indexpack.DataExt) + indexpack.ManifestExt); serr == nil {
+				return nil
+			}
 		}
 		seen[p] = true
 		fi, err := d.Info()
@@ -82,7 +97,10 @@ func (s *Store) Reload() error {
 		if cur != nil && cur.ModTime.Equal(fi.ModTime()) {
 			return nil
 		}
-		e, lerr := load(p, fi.ModTime())
+		s.mu.RLock()
+		verify := s.verify
+		s.mu.RUnlock()
+		e, lerr := load(p, fi.ModTime(), verify)
 		s.mu.Lock()
 		if lerr != nil {
 			s.errs[p] = lerr.Error()
@@ -103,18 +121,12 @@ func (s *Store) Reload() error {
 	return err
 }
 
-func load(p string, mod time.Time) (*Entry, error) {
-	data, err := os.ReadFile(p)
+func load(p string, mod time.Time, verify indexpack.Options) (*Entry, error) {
+	ip, _, err := indexpack.Load(p, verify)
 	if err != nil {
 		return nil, err
 	}
-	var idx indexer.Index
-	if err := json.Unmarshal(data, &idx); err != nil {
-		return nil, fmt.Errorf("not a code index: %w", err)
-	}
-	if idx.SchemaVersion != indexer.SchemaVersion {
-		return nil, fmt.Errorf("index schema %d, engine reads %d; rebuild it", idx.SchemaVersion, indexer.SchemaVersion)
-	}
+	idx := *ip
 	return &Entry{Path: p, Repo: idx.Repo, Commit: idx.Commit, Version: idx.Version, Services: idx.Services,
 		Files: len(idx.Files), Loaded: time.Now(), ModTime: mod, View: link.NewView(&idx), Index: &idx}, nil
 }

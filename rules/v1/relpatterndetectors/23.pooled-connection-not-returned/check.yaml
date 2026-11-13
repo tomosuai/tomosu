@@ -1,0 +1,25 @@
+# Detection logic for one check. Overlays the catalogue entry with the same id.
+# Reads the resource fact from exit-path analysis: a connection taken from a
+# pool is given back, but not on every path (an early return or an exception
+# skips it). Examples written from scratch.
+checks:
+  - id: 23.pooled-connection-not-returned
+    category: "23"
+    kind: pre-merge
+    name: 'Pooled connection not returned on error'
+    version: 1
+    status: shadow
+    weight: 0.8
+    scope: {languages: [python]}
+    detect:
+      analyzer: cel
+      target: call
+      condition: |-
+        has(site.resource) && site.name in params.checkout &&
+          site.resource.released && !site.resource.released_on_all_paths
+      params:
+        checkout: ['getconn', 'get_connection', 'acquire', 'connect', 'checkout']
+    risk: 'The connection taken here is returned to the pool only when everything goes right. A return or exception before that point keeps it checked out, and each failure drains one connection until every request waits for one.'
+    remediation:
+      summary: 'Return the connection in a `finally` block, or use the pool as a context manager (`with pool.connection() as conn:`).'
+      behavior_note: 'None: the connection is returned on the paths that already returned it, and on the ones that leaked it.'

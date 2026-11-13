@@ -1,0 +1,53 @@
+# Adds a private S3-compatible bucket to the demo, and a "ci" service
+# that does what your CI would do on every commit: build a code index package
+# and push it to the bucket. The engine pulls new packages from the bucket.
+#
+#   docker compose -f demo/docker-compose.yml -f demo/docker-compose.indexes.yml up -d --build
+#   docker compose -f demo/docker-compose.yml -f demo/docker-compose.indexes.yml run --rm ci
+#
+# The demo bucket does not check credentials; the ones below only show where
+# yours go.
+x-bucket-env: &bucket-env
+  AWS_ACCESS_KEY_ID: demo-access-key
+  AWS_SECRET_ACCESS_KEY: demo-secret-key
+  AWS_REGION: us-east-1
+
+services:
+  # A local S3-compatible bucket. It stands in for Amazon S3, Google Cloud
+  # Storage or Azure Blob Storage, and is for trying things out only: it
+  # does not check credentials.
+  bucket:
+    image: adobe/s3mock:latest
+    environment:
+      initialBuckets: code-indexes                               # S3Mock 2.x-3.x
+      COM_ADOBE_TESTING_S3MOCK_STORE_INITIAL_BUCKETS: code-indexes # S3Mock 4.x
+    ports:
+      - "127.0.0.1:9090:9090"
+
+  engine:
+    depends_on: [bucket]
+    environment:
+      <<: *bucket-env
+    command:
+      - >-
+        tomosu index /src/shop --repo demo/shop --commit demo-1 --service shop --version demo-1 --out /data/indexes/shop.json &&
+        tomosu index /src/partners --repo demo/partners --commit demo-1 --service partners --version demo-1 --out /data/indexes/partners.json &&
+        exec tomosu run --listen 0.0.0.0 --ui 0.0.0.0:7600 --data-dir /data --eval-interval 30s --source demo/shop=/src/shop --source demo/partners=/src/partners
+        --index-source "s3://code-indexes/demo?endpoint=http://bucket:9090" --index-pull-interval 10s
+
+  ci:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    profiles: ["ci"]
+    depends_on: [bucket]
+    environment:
+      <<: *bucket-env
+      COMMIT: ${COMMIT:-demo-2}
+    entrypoint: ["sh", "-c"]
+    command:
+      - >-
+        tomosu index /src/shop --pack --out /tmp/packages --repo demo/shop --commit "$$COMMIT" --service shop --version "$$COMMIT" &&
+        tomosu index push --to "s3://code-indexes/demo?endpoint=http://bucket:9090" /tmp/packages
+    volumes:
+      - ./shop:/src/shop:ro

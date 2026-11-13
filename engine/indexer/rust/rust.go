@@ -27,7 +27,9 @@ package rust
 
 import (
 	"errors"
+	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 
 	sitter "github.com/tree-sitter/go-tree-sitter"
@@ -109,11 +111,13 @@ func (ix *Indexer) Index(p string, src []byte) (indexer.File, error) {
 	root := tsnode.CopyTree(tree, src, ix.kinds)
 	tree.Close()
 
-	w := &walker{src: src, imports: map[string]string{}, modules: map[string]bool{}}
-	w.fns = []*fnCtx{{vars: map[string]string{}}}
+	w := &walker{src: src, imports: map[string]string{}, modules: map[string]bool{}, handlers: map[string]map[string]any{}}
+	w.fns = []*fnCtx{{vars: map[string]string{}, sources: map[string]map[string]any{}}}
+	w.fns[0].scope = w.scanScope(root, nil)
 	w.collectUses(root)
 	w.errors = tsnode.CountErrors(root)
 	w.visit(root)
+	shared := w.sharedState(root)
 
 	f.Facts = map[string]any{
 		"path":         p,
@@ -122,9 +126,15 @@ func (ix *Indexer) Index(p string, src []byte) (indexer.File, error) {
 		"is_test":      indexer.IsTestPath(p) || w.hasTestAttr,
 		"has_main":     w.hasMain,
 		"parse_errors": int64(w.errors),
+		"shared_state": shared,
 	}
 	f.ParseErrors = w.errors
 	f.Sites = w.sites
+	indexer.MarkRoutes(&f, w.handlers)
+	// Rust releases on drop, so every acquisition is released on all paths.
+	indexer.AnnotateExitPaths(&f, false, true)
+	indexer.AnnotateService(&f, indexer.RustService)
+	indexer.AnnotateAgents(&f)
 	return f, nil
 }
 
@@ -137,9 +147,12 @@ type fnCtx struct {
 	strings    []any
 	isAsync    bool
 	isMethod   bool
+	sources    map[string]map[string]any // local name -> the call that produced it
+	scope      *indexer.Scope            // single-assignment literal names
 }
 
 type walker struct {
+	handlers    map[string]map[string]any // handler function name -> route, from .route(...) registrations
 	src         []byte
 	imports     map[string]string // bound name -> full path
 	modules     map[string]bool
@@ -344,6 +357,7 @@ func (w *walker) visit(n *node) {
 		if w.ifLetErr(n) {
 			return
 		}
+		w.ifNone(n)
 	case "call_expression", "macro_invocation":
 		w.call(n)
 	case "let_declaration":
@@ -375,7 +389,7 @@ func (w *walker) function(n *node) {
 	}
 
 	ctx := &fnCtx{name: name, qual: qual, isAsync: isAsync, isMethod: isMethod,
-		vars: map[string]string{}}
+		vars: map[string]string{}, sources: map[string]map[string]any{}}
 	var params []any
 	if ps := n.ChildByFieldName("parameters"); ps != nil {
 		for _, p := range named(ps) {
@@ -394,6 +408,7 @@ func (w *walker) function(n *node) {
 			}
 		}
 	}
+	ctx.scope = w.scanScope(n.ChildByFieldName("body"), params)
 	w.fns = append(w.fns, ctx)
 	if body := n.ChildByFieldName("body"); body != nil {
 		for _, c := range named(body) {
@@ -402,13 +417,17 @@ func (w *walker) function(n *node) {
 	}
 	w.fns = w.fns[:len(w.fns)-1]
 
+	attrs, route := w.attributes(n)
+	ex := w.exits(n.ChildByFieldName("body"))
 	w.sites = append(w.sites, indexer.Site{
 		Kind: indexer.SiteFunction, Line: int(n.Row()) + 1, EndLine: int(n.EndRow()) + 1,
 		Col: int(n.Col()) + 1, Symbol: qual,
 		Facts: map[string]any{
 			"name": name, "qualname": qual, "async": isAsync, "is_method": isMethod,
-			"decorators": []any{}, "params": orEmpty(params),
+			"decorators": orEmpty(attrs), "params": orEmpty(params),
+			"exits": orEmpty(ex.Exits), "finally": []any{},
 			"calls": orEmpty(ctx.calls), "defers": []any{},
+			"route": route,
 		},
 	})
 }
@@ -427,10 +446,16 @@ func (w *walker) let(n *node) {
 	if pat == nil || val == nil {
 		return
 	}
+	if alt := n.ChildByFieldName("alternative"); alt != nil && pat.Kind() == "tuple_struct_pattern" &&
+		strings.HasSuffix(w.text(pat.ChildByFieldName("type")), "Some") {
+		// let Some(v) = x else { ... }: the else block runs when x is None.
+		w.addIfNone(n, alt, w.text(val), "let_else", w.sourceOf(val))
+	}
 	name := w.text(pat)
 	if name == "_" || pat.Kind() != "identifier" {
 		return
 	}
+	w.fn().sources[name] = w.sourceOf(val)
 	if t, ok := w.resolve(val); ok && t != "" {
 		// A constructor call yields the type it is called on, so strip the
 		// trailing associated-function name: Client::new -> Client.
@@ -477,7 +502,24 @@ func (w *walker) call(n *node) {
 		recv = w.text(fnNode.ChildByFieldName("value"))
 	}
 	nargs := int64(0)
-	if args := n.ChildByFieldName("arguments"); args != nil {
+	argTexts := []any{}
+	argValues := map[string]any{}
+	argVars := map[string]any{}
+	if args := n.ChildByFieldName("arguments"); args != nil && !isMacro {
+		for _, a := range named(args) {
+			if a.Kind() == "comment" {
+				continue
+			}
+			if v, ok := w.literal(a); ok {
+				argValues[strconv.FormatInt(nargs, 10)] = v
+			} else if v, ok := w.constValue(a); ok {
+				argValues[strconv.FormatInt(nargs, 10)] = v
+				argVars[strconv.FormatInt(nargs, 10)] = w.text(a)
+			}
+			argTexts = append(argTexts, w.text(a))
+			nargs++
+		}
+	} else if args := n.ChildByFieldName("arguments"); args != nil {
 		for _, a := range named(args) {
 			if a.Kind() != "comment" {
 				nargs++
@@ -504,17 +546,549 @@ func (w *walker) call(n *node) {
 			"callee": callee, "resolved": resolved, "name": name,
 			"receiver": recv, "receiver_type": w.receiverType(fnNode),
 			"kwargs": []any{}, "kwarg": map[string]any{}, "nargs": nargs,
+			"args": argTexts, "arg_values": argValues, "kwarg_values": map[string]any{},
+			"arg_vars": argVars, "kwarg_vars": map[string]any{},
 			"has_kwargs_splat": false, "has_args_splat": false,
 			"is_decorator": false, "is_new": name == "new",
 			"is_macro": isMacro,
 			"in_try":   w.errN > 0, "awaited": awaited, "propagates": propagates,
-			"in_async":   w.fn().isAsync,
-			"chain":      orEmpty(chain),
-			"loop_depth": int64(w.loopN),
-			"fn_defers":  []any{},
-			"line":       int64(row),
+			"in_async":    w.fn().isAsync,
+			"chain":       orEmpty(chain),
+			"loop_depth":  int64(w.loopN),
+			"fn_defers":   []any{},
+			"line":        int64(row),
+			"assigned_to": w.assignedTo(n),
 		},
 	})
+	if isMacro {
+		if lvl := rustLogLevel(callee); lvl != "" {
+			if msg, ok := w.macroString(n); ok {
+				w.sites = append(w.sites, indexer.Site{
+					Kind: indexer.SiteLog, Line: row, EndLine: int(n.EndRow()) + 1, Col: col, Symbol: w.fn().qual,
+					Facts: map[string]any{"level": lvl, "template": msg, "logger": strings.TrimSuffix(callee, "!"), "in_except": w.errN > 0},
+				})
+			}
+		}
+	}
+	if name == "route" && !isMacro {
+		if path, ok := argValues["0"].(string); ok && strings.HasPrefix(path, "/") {
+			if args := n.ChildByFieldName("arguments"); args != nil && len(named(args)) >= 2 {
+				w.routeHandlers(named(args)[1], path)
+			}
+		}
+	}
+	if pat, ok := argValues["0"].(string); ok && rustRegexCall(callee) {
+		eng := indexer.RegexLinear
+		if strings.Contains(callee, "fancy_regex") {
+			eng = indexer.RegexBacktracking
+		}
+		w.sites = append(w.sites, indexer.Site{
+			Kind: indexer.SiteRegex, Line: row, EndLine: int(n.EndRow()) + 1,
+			Col: col, Symbol: w.fn().qual,
+			Facts: indexer.RegexFacts(pat, eng, callee, map[string]any{
+				"function": w.fn().qual, "in_async": w.fn().isAsync,
+				"loop_depth": int64(w.loopN), "in_function": w.fn().qual != "",
+			}),
+		})
+	}
+}
+
+var (
+	rustRouteAttr = regexp.MustCompile(`^#\[\s*(?:[a-z_]+::)*(get|post|put|delete|patch|head|options|route)\s*\(\s*"([^"]*)"`)
+	rustMethodFns = map[string]bool{"get": true, "post": true, "put": true, "delete": true, "patch": true, "head": true, "options": true, "any": true, "on": true, "to": true, "get_service": true, "post_service": true}
+	rustLogMacro  = map[string]string{"trace": "debug", "debug": "debug", "info": "info", "warn": "warning", "error": "error"}
+)
+
+// attributes returns a function's attribute texts and, for a route
+// attribute such as #[get("/orders")], its route.
+func (w *walker) attributes(fn *node) ([]any, map[string]any) {
+	p := fn.Parent()
+	if p == nil {
+		return nil, nil
+	}
+	kids := named(p)
+	idx := -1
+	for i, k := range kids {
+		if k.StartByte() == fn.StartByte() && k.Kind() == fn.Kind() {
+			idx = i
+		}
+	}
+	var attrs []any
+	var route map[string]any
+	for i := idx - 1; i >= 0; i-- {
+		k := kids[i]
+		if k.Kind() == "line_comment" || k.Kind() == "block_comment" {
+			continue
+		}
+		if k.Kind() != "attribute_item" {
+			break
+		}
+		t := w.text(k)
+		attrs = append(attrs, map[string]any{"name": strings.Trim(strings.SplitN(strings.TrimPrefix(t, "#["), "(", 2)[0], " ]"), "text": t})
+		if m := rustRouteAttr.FindStringSubmatch(t); m != nil && route == nil {
+			method := strings.ToUpper(m[1])
+			if method == "ROUTE" {
+				method = ""
+			}
+			route = map[string]any{"method": method, "path": m[2], "framework": ""}
+		}
+	}
+	return attrs, route
+}
+
+// routeHandlers records the handler functions named in an axum or actix
+// route: .route("/p", get(list).post(create)), .route("/p", web::get().to(h)).
+func (w *walker) routeHandlers(n *node, path string) {
+	var walk func(*node)
+	walk = func(x *node) {
+		if x.Kind() == "call_expression" {
+			fn := x.ChildByFieldName("function")
+			name := ""
+			if fn != nil {
+				switch fn.Kind() {
+				case "field_expression":
+					name = w.text(fn.ChildByFieldName("field"))
+				default:
+					name = lastSeg(w.text(fn))
+				}
+			}
+			if rustMethodFns[name] {
+				method := strings.ToUpper(name)
+				if name == "to" || name == "any" || name == "on" || strings.HasSuffix(name, "_service") {
+					method = ""
+				}
+				if args := x.ChildByFieldName("arguments"); args != nil {
+					for _, a := range named(args) {
+						if a.Kind() == "identifier" || a.Kind() == "scoped_identifier" {
+							w.handlers[lastSeg(w.text(a))] = map[string]any{"method": method, "path": path, "framework": ""}
+						}
+					}
+				}
+			}
+		}
+		for _, c := range named(x) {
+			walk(c)
+		}
+	}
+	walk(n)
+}
+
+// rustLogLevel returns the level of a log or tracing macro: info!,
+// log::warn!, tracing::error!.
+func rustLogLevel(callee string) string {
+	c := strings.TrimSuffix(callee, "!")
+	base := lastSeg(c)
+	lvl, ok := rustLogMacro[base]
+	if !ok {
+		return ""
+	}
+	if c == base || strings.HasPrefix(c, "log::") || strings.HasPrefix(c, "tracing::") {
+		return lvl
+	}
+	return ""
+}
+
+// macroString returns the first string literal among a macro's tokens: the
+// format string of info!("..."), after any tracing fields.
+func (w *walker) macroString(n *node) (string, bool) {
+	var found string
+	ok := false
+	var walk func(*node)
+	walk = func(x *node) {
+		if ok {
+			return
+		}
+		if x.Kind() == "string_literal" || x.Kind() == "raw_string_literal" {
+			if v, isLit := w.literal(x); isLit {
+				found, _ = v.(string)
+				ok = true
+				return
+			}
+		}
+		for _, c := range named(x) {
+			walk(c)
+		}
+	}
+	for _, c := range named(n) {
+		if c.Kind() == "token_tree" {
+			walk(c)
+		}
+	}
+	return found, ok
+}
+
+// sourceOf describes the call a local value came from.
+func (w *walker) sourceOf(n *node) map[string]any {
+	for n != nil && (n.Kind() == "await_expression" || n.Kind() == "try_expression" || n.Kind() == "parenthesized_expression" || n.Kind() == "reference_expression") && n.NamedChild(0) != nil {
+		n = n.NamedChild(0)
+	}
+	if n == nil || n.Kind() != "call_expression" {
+		return nil
+	}
+	fn := n.ChildByFieldName("function")
+	callee, _ := w.resolve(fn)
+	name, recv := lastSeg(callee), ""
+	if fn != nil && fn.Kind() == "field_expression" {
+		name = w.text(fn.ChildByFieldName("field"))
+		recv = w.text(fn.ChildByFieldName("value"))
+	}
+	_, awaited, _ := w.chainOf(n)
+	return map[string]any{"kind": "call", "callee": callee, "name": name, "receiver": recv, "receiver_type": w.receiverType(fn), "awaited": awaited}
+}
+
+// ifNone records `if x.is_none() {`, `if let None = x {` and `if x == None {`
+// as if_none sites.
+func (w *walker) ifNone(n *node) {
+	cond, body := n.ChildByFieldName("condition"), n.ChildByFieldName("consequence")
+	if cond == nil || body == nil {
+		return
+	}
+	v := ""
+	switch cond.Kind() {
+	case "call_expression":
+		if fn := cond.ChildByFieldName("function"); fn != nil && fn.Kind() == "field_expression" && w.text(fn.ChildByFieldName("field")) == "is_none" {
+			v = w.text(fn.ChildByFieldName("value"))
+		}
+	case "let_condition":
+		if p := cond.ChildByFieldName("pattern"); p != nil && w.text(p) == "None" {
+			v = w.text(cond.ChildByFieldName("value"))
+		}
+	case "binary_expression":
+		l, r := cond.ChildByFieldName("left"), cond.ChildByFieldName("right")
+		if l != nil && r != nil && strings.Contains(w.text(cond), "==") && w.text(r) == "None" {
+			v = w.text(l)
+		}
+	}
+	if v == "" {
+		return
+	}
+	w.addIfNone(n, body, v, "is_none", w.fn().sources[v])
+}
+
+func (w *walker) addIfNone(at, body *node, v, kind string, src map[string]any) {
+	var bodyCalls []any
+	var walk func(*node)
+	walk = func(x *node) {
+		if x.Kind() == "call_expression" || x.Kind() == "macro_invocation" {
+			f := x.ChildByFieldName("function")
+			if f == nil {
+				f = x.ChildByFieldName("macro")
+			}
+			callee, _ := w.resolve(f)
+			bodyCalls = append(bodyCalls, map[string]any{"callee": callee, "name": lastSeg(callee), "receiver": ""})
+		}
+		if x.Kind() == "closure_expression" {
+			return
+		}
+		for _, c := range named(x) {
+			walk(c)
+		}
+	}
+	walk(body)
+	if src == nil {
+		src = map[string]any{}
+	}
+	w.sites = append(w.sites, indexer.Site{
+		Kind: indexer.SiteIfNone, Line: int(at.Row()) + 1, EndLine: int(at.EndRow()) + 1,
+		Col: int(at.Col()) + 1, Symbol: w.fn().qual,
+		Facts: map[string]any{
+			"var": v, "check": kind, "source": src, "body_calls": orEmpty(bodyCalls),
+			"function_calls": orEmpty(w.fn().calls), "in_async": w.fn().isAsync, "loop_depth": int64(w.loopN),
+		},
+	})
+}
+
+// rustRegexCall reports whether a callee builds a regex from its first
+// argument: Regex::new, RegexBuilder::new or RegexSet::new, from the regex
+// crate (linear time) or fancy_regex (backtracking).
+func rustRegexCall(callee string) bool {
+	for _, s := range []string{"Regex::new", "RegexBuilder::new", "RegexSet::new", "bytes::Regex::new"} {
+		if callee == s || strings.HasSuffix(callee, "::"+s) {
+			return true
+		}
+	}
+	return false
+}
+
+// sharedState finds `static mut` items — the only shared mutable state Rust
+// lets safe-looking code reach without a lock — and records writes to them.
+// Statics holding a Mutex, RwLock or atomic are synchronised by type.
+func (w *walker) sharedState(root *node) []any {
+	state := []any{}
+	statics := map[string]bool{}
+	var find func(n *node)
+	find = func(n *node) {
+		if n.Kind() == "static_item" {
+			mut := false
+			for _, c := range named(n) {
+				if c.Kind() == "mutable_specifier" {
+					mut = true
+				}
+			}
+			if nm := n.ChildByFieldName("name"); nm != nil && mut {
+				statics[w.text(nm)] = true
+				kind := indexer.MutableKind(w.text(n.ChildByFieldName("value")))
+				if kind == "" {
+					kind = "object"
+					if regexp.MustCompile(`^(u|i)(8|16|32|64|128|size)$|^f(32|64)$`).MatchString(w.text(n.ChildByFieldName("type"))) {
+						kind = "counter"
+					}
+				}
+				state = append(state, map[string]any{"name": w.text(nm), "kind": kind, "scope": "static", "line": int64(int(nm.Row()) + 1)})
+			}
+			return
+		}
+		for _, c := range named(n) {
+			find(c)
+		}
+	}
+	find(root)
+	if len(statics) == 0 {
+		return state
+	}
+	add := func(at *node, name, op string) {
+		w.sites = append(w.sites, indexer.Site{Kind: indexer.SiteSharedWrite, Line: int(at.Row()) + 1, EndLine: int(at.EndRow()) + 1,
+			Col: int(at.Col()) + 1, Facts: map[string]any{"var": name, "scope": "static", "op": op, "under_lock": false}})
+	}
+	var walk func(n *node, inFn bool)
+	walk = func(n *node, inFn bool) {
+		if n.Kind() == "function_item" {
+			inFn = true
+		}
+		if inFn {
+			switch n.Kind() {
+			case "assignment_expression", "compound_assignment_expr":
+				if l := n.ChildByFieldName("left"); l != nil {
+					base := l
+					for base.Kind() == "index_expression" || base.Kind() == "field_expression" {
+						if c := base.NamedChild(0); c != nil {
+							base = c
+						} else {
+							break
+						}
+					}
+					if statics[w.text(base)] {
+						op := "assign"
+						if n.Kind() == "compound_assignment_expr" {
+							op = "augmented"
+						} else if l.Kind() == "index_expression" {
+							op = "subscript"
+						}
+						add(n, w.text(base), op)
+					}
+				}
+			case "call_expression":
+				if f := n.ChildByFieldName("function"); f != nil && f.Kind() == "field_expression" {
+					if statics[w.text(f.ChildByFieldName("value"))] && regexp.MustCompile(`^(push|insert|remove|clear|extend|pop|retain|truncate|entry)$`).MatchString(w.text(f.ChildByFieldName("field"))) {
+						add(n, w.text(f.ChildByFieldName("value")), "method")
+					}
+				}
+			}
+		}
+		for _, c := range named(n) {
+			walk(c, inFn)
+		}
+	}
+	walk(root, false)
+	return state
+}
+
+// assignedTo returns the variable a call's result is bound to:
+// `let conn = pool.get().await?;` gives conn.
+func (w *walker) assignedTo(call *node) string {
+	cur := call
+	p := cur.Parent()
+	for p != nil && (p.Kind() == "await_expression" || p.Kind() == "try_expression") {
+		cur, p = p, p.Parent()
+	}
+	if p == nil || p.Kind() != "let_declaration" {
+		return ""
+	}
+	if v := p.ChildByFieldName("value"); v == nil || v.StartByte() != cur.StartByte() {
+		return ""
+	}
+	if pat := p.ChildByFieldName("pattern"); pat != nil && pat.Kind() == "identifier" {
+		return w.text(pat)
+	}
+	return ""
+}
+
+// exits lists a function body's returns, `?` propagations and panics.
+func (w *walker) exits(body *node) indexer.ExitFacts {
+	var e indexer.ExitFacts
+	if body == nil {
+		return e
+	}
+	var walk func(n *node)
+	walk = func(n *node) {
+		switch n.Kind() {
+		case "closure_expression", "function_item":
+			if n != body {
+				return
+			}
+		case "return_expression":
+			e.Exit(int(n.Row())+1, "return")
+		case "try_expression":
+			e.Exit(int(n.EndRow())+1, "propagate")
+		case "macro_invocation":
+			if m := n.ChildByFieldName("macro"); m != nil {
+				switch strings.TrimPrefix(w.text(m), "std::") {
+				case "panic", "unreachable", "todo", "unimplemented":
+					e.Exit(int(n.Row())+1, "panic")
+				}
+			}
+		}
+		for _, c := range named(n) {
+			walk(c)
+		}
+	}
+	walk(body)
+	return e
+}
+
+// constValue resolves an identifier to the literal it was bound to, when the
+// innermost scope binds it once, immutably (let without mut, const, or a
+// static that is not mut).
+func (w *walker) constValue(n *node) (any, bool) {
+	if n == nil || n.Kind() != "identifier" {
+		return nil, false
+	}
+	scopes := make([]*indexer.Scope, 0, len(w.fns))
+	for _, f := range w.fns {
+		scopes = append(scopes, f.scope)
+	}
+	return indexer.Lookup(scopes, w.text(n))
+}
+
+// scanScope records the names a function body (or the crate file) binds.
+// Shadowing (`let x = 1; let x = 2;`) counts as two bindings, so the name is
+// not resolved.
+func (w *walker) scanScope(body *node, params []any) *indexer.Scope {
+	s := indexer.NewScope()
+	for _, p := range params {
+		if ps, ok := p.(string); ok {
+			s.Bind(ps)
+		}
+	}
+	if body == nil {
+		return s
+	}
+	var bindAll func(t *node)
+	bindAll = func(t *node) {
+		if t == nil {
+			return
+		}
+		if t.Kind() == "identifier" {
+			s.Bind(w.text(t))
+			return
+		}
+		for _, c := range named(t) {
+			bindAll(c)
+		}
+	}
+	isMut := func(n *node) bool {
+		for _, c := range named(n) {
+			if c.Kind() == "mutable_specifier" {
+				return true
+			}
+		}
+		return false
+	}
+	var walk func(n *node)
+	walk = func(n *node) {
+		switch n.Kind() {
+		case "function_item":
+			if n != body {
+				if nm := n.ChildByFieldName("name"); nm != nil {
+					s.Bind(w.text(nm))
+				}
+				return
+			}
+		case "let_declaration":
+			pat, val := n.ChildByFieldName("pattern"), n.ChildByFieldName("value")
+			if pat != nil && pat.Kind() == "identifier" && !isMut(n) {
+				if v, ok := w.literal(val); ok {
+					s.BindLiteral(w.text(pat), v)
+				} else {
+					s.Bind(w.text(pat))
+				}
+			} else {
+				bindAll(pat)
+			}
+		case "const_item", "static_item":
+			nm, val := n.ChildByFieldName("name"), n.ChildByFieldName("value")
+			if nm != nil {
+				if v, ok := w.literal(val); ok && !isMut(n) {
+					s.BindLiteral(w.text(nm), v)
+				} else {
+					s.Bind(w.text(nm))
+				}
+			}
+		case "for_expression":
+			bindAll(n.ChildByFieldName("pattern"))
+		case "closure_parameters", "match_pattern", "let_condition":
+			bindAll(n)
+		case "assignment_expression", "compound_assignment_expr":
+			if l := n.ChildByFieldName("left"); l != nil && l.Kind() == "identifier" {
+				s.Bind(w.text(l))
+			}
+		}
+		for _, c := range named(n) {
+			walk(c)
+		}
+	}
+	walk(body)
+	return s
+}
+
+// literal returns the value of a Rust literal: an integer or float (suffixes
+// such as 30u64 allowed), a string or raw string, or a boolean.
+func (w *walker) literal(n *node) (any, bool) {
+	if n == nil {
+		return nil, false
+	}
+	switch n.Kind() {
+	case "integer_literal", "float_literal":
+		return indexer.ParseNumber(w.text(n))
+	case "negative_literal":
+		if v, ok := indexer.ParseNumber(w.text(n)); ok {
+			return v, true
+		}
+	case "unary_expression":
+		if t := w.text(n); strings.HasPrefix(t, "-") {
+			if v, ok := w.literal(n.NamedChild(0)); ok {
+				switch x := v.(type) {
+				case int64:
+					return -x, true
+				case float64:
+					return -x, true
+				}
+			}
+		}
+	case "boolean_literal":
+		return w.text(n) == "true", true
+	case "string_literal":
+		var b strings.Builder
+		for _, c := range named(n) {
+			switch c.Kind() {
+			case "string_content":
+				b.WriteString(w.text(c))
+			case "escape_sequence":
+				if s, err := strconv.Unquote(`"` + w.text(c) + `"`); err == nil {
+					b.WriteString(s)
+				} else {
+					b.WriteString(w.text(c))
+				}
+			}
+		}
+		return b.String(), true
+	case "raw_string_literal":
+		t := w.text(n)
+		if i, j := strings.IndexByte(t, '"'), strings.LastIndexByte(t, '"'); i >= 0 && j > i {
+			return t[i+1 : j], true
+		}
+	}
+	return nil, false
 }
 
 func (w *walker) receiverType(fnNode *node) string {

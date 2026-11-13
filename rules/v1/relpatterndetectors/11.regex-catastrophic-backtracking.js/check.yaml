@@ -1,0 +1,24 @@
+# Detection logic for one check. The JavaScript and TypeScript counterpart of
+# 11.regex-catastrophic-backtracking: regex literals and new RegExp("...")
+# run on V8's backtracking engine. Examples written from scratch.
+checks:
+  - id: 11.regex-catastrophic-backtracking.js
+    category: "11"
+    kind: pre-merge
+    name: 'Regular expression with catastrophic backtracking on input (JavaScript)'
+    prevents: 'One crafted request pinning the event loop, which freezes every other request on the process.'
+    version: 1
+    status: shadow
+    weight: 0.7
+    scope: {languages: [javascript, typescript]}
+    detect:
+      analyzer: cel
+      target: regex
+      condition: |-
+        site.engine == "backtracking" && site.star_height >= params.min_star_height
+      params:
+        min_star_height: 2
+    risk: 'This pattern nests unbounded repetition. On an input that almost matches, V8 tries an exponential number of ways before failing, on the one thread that serves every request.'
+    remediation:
+      summary: 'Remove the nested repetition, bound it (`{1,50}`), or validate input length before matching.'
+      behavior_note: 'Depends on the rewrite; a bound changes which inputs match only beyond the bound.'

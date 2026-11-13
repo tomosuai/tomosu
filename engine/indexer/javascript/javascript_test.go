@@ -585,3 +585,172 @@ async function run(url) {
 		t.Errorf("a plain module has no route kind, got %v", f.Facts["route_kind"])
 	}
 }
+
+func TestLiteralValuesAndRegex(t *testing.T) {
+	f := index(t, "a.ts", "const re = /^(a+)+$/gi;\nconst r2 = new RegExp(\"(x*)*y\", \"u\");\nfetch(url, { timeout: 5000, retries: -1, keepalive: true, mode: `cors`, x: `${a}` });\nsetTimeout(cb, 1_000);\n")
+	var regexes []map[string]any
+	var fetch, timer map[string]any
+	for _, s := range f.Sites {
+		switch {
+		case s.Kind == indexer.SiteRegex:
+			regexes = append(regexes, s.Facts)
+		case s.Kind == indexer.SiteCall && s.Facts["callee"] == "fetch":
+			fetch = s.Facts
+		case s.Kind == indexer.SiteCall && s.Facts["callee"] == "setTimeout":
+			timer = s.Facts
+		}
+	}
+	if len(regexes) != 2 || regexes[0]["flags"] != "gi" || regexes[1]["pattern"] != "(x*)*y" || regexes[1]["via"] != "RegExp" {
+		t.Fatalf("regexes = %v", regexes)
+	}
+	kv := fetch["kwarg_values"].(map[string]any)
+	if kv["timeout"] != int64(5000) || kv["retries"] != int64(-1) || kv["keepalive"] != true || kv["mode"] != "cors" {
+		t.Errorf("kwarg_values = %v", kv)
+	}
+	if _, ok := kv["x"]; ok {
+		t.Errorf("a template with a substitution is not a literal: %v", kv)
+	}
+	if timer["arg_values"].(map[string]any)["1"] != int64(1000) {
+		t.Errorf("arg_values = %v", timer["arg_values"])
+	}
+}
+
+func TestAgentConstructs(t *testing.T) {
+	f := index(t, "b.ts", `import Anthropic from "@anthropic-ai/sdk";
+import { generateText, tool } from "ai";
+const c = new Anthropic();
+export async function go() {
+  for (let i = 0; i < 10; i++) {
+    await c.messages.create({ model: "claude", max_tokens: 100, messages: [] });
+  }
+  const weather = tool({ description: "w", parameters: {} });
+  await generateText({ model, prompt: "hi", tools: { weather } });
+}
+`)
+	var models []map[string]any
+	tools := 0
+	for _, s := range f.Sites {
+		switch s.Kind {
+		case indexer.SiteModelCall:
+			models = append(models, s.Facts)
+		case indexer.SiteToolDef:
+			tools++
+		}
+	}
+	if len(models) != 2 || tools != 1 {
+		t.Fatalf("models=%v tools=%d", models, tools)
+	}
+	if models[0]["provider"] != "anthropic" || models[0]["has_token_limit"] != true || models[0]["in_agent_loop"] != true || models[0]["loop_infinite"] != false {
+		t.Errorf("anthropic call = %v", models[0])
+	}
+	if models[1]["provider"] != "vercel-ai" || models[1]["has_tools"] != true {
+		t.Errorf("generateText call = %v", models[1])
+	}
+}
+
+func TestVariableValues(t *testing.T) {
+	f := index(t, "a.ts", `import axios from "axios";
+const TIMEOUT_MS = 5000;
+let retries = 3;
+retries = 4;
+export async function f(u: string, limit = 10) {
+  const n = 7;
+  let i = 0;
+  i++;
+  await fetch(u, { signal: AbortSignal.timeout(TIMEOUT_MS) });
+  await axios.get(u, { timeout: TIMEOUT_MS, maxRedirects: n });
+  g(i, retries, limit, n);
+}
+function h(TIMEOUT_MS: number) { setTimeout(cb, TIMEOUT_MS); }
+const k = (x) => setTimeout(x, TIMEOUT_MS);
+`)
+	var axios, g, h map[string]any
+	for _, s := range f.Sites {
+		if s.Kind != indexer.SiteCall {
+			continue
+		}
+		switch {
+		case s.Facts["callee"] == "axios.get":
+			axios = s.Facts
+		case s.Facts["callee"] == "g":
+			g = s.Facts
+		case s.Facts["callee"] == "setTimeout" && s.Line == 13:
+			h = s.Facts
+		}
+	}
+	if kv := axios["kwarg_values"].(map[string]any); kv["timeout"] != int64(5000) || kv["maxRedirects"] != int64(7) {
+		t.Errorf("axios = %v", kv)
+	}
+	if av := g["arg_values"].(map[string]any); len(av) != 1 || av["3"] != int64(7) {
+		t.Errorf("g = %v (let, reassigned and parameter names stay unknown)", av)
+	}
+	if av := h["arg_values"].(map[string]any); len(av) != 0 {
+		t.Errorf("shadowing parameter resolved: %v", av)
+	}
+}
+
+func TestExitPaths(t *testing.T) {
+	f := index(t, "b.js", `const { Pool } = require("pg");
+const pool = new Pool();
+async function leak(q) {
+  const client = await pool.connect();
+  if (!q) return null;
+  const r = await client.query(q);
+  client.release();
+  return r;
+}
+async function safe(q) {
+  const client = await pool.connect();
+  try {
+    return await client.query(q);
+  } finally {
+    client.release();
+  }
+}
+`)
+	res := map[int]map[string]any{}
+	for _, s := range f.Sites {
+		if r, ok := s.Facts["resource"].(map[string]any); ok {
+			res[s.Line] = r
+		}
+	}
+	if len(res) != 2 || res[4]["released_on_all_paths"] != false || res[4]["exits_before_release"] != int64(1) ||
+		res[11]["release_via"] != "finally" || res[11]["released_on_all_paths"] != true {
+		t.Fatalf("resources = %v", res)
+	}
+}
+
+func TestSharedState(t *testing.T) {
+	f := index(t, "c.ts", `import express from "express";
+const app = express();
+const sessions = new Map<string, string>();
+const seen: Record<string, number> = {};
+let requests = 0;
+const LIMIT = 10;
+app.get("/x", async (req, res) => {
+  requests++;
+  sessions.set(req.id, "a");
+  seen[req.id] = 1;
+  delete seen["old"];
+});
+function shadow(sessions: Map<string, string>) { sessions.set("a", "b"); }
+`)
+	if st := f.Facts["shared_state"].([]any); len(st) != 3 {
+		t.Fatalf("shared_state = %v", st)
+	}
+	got := map[int]string{}
+	for _, s := range f.Sites {
+		if s.Kind == indexer.SiteSharedWrite {
+			got[s.Line] = s.Facts["var"].(string) + "/" + s.Facts["op"].(string)
+		}
+	}
+	want := map[int]string{8: "requests/augmented", 9: "sessions/method", 10: "seen/subscript", 11: "seen/delete"}
+	if len(got) != len(want) {
+		t.Fatalf("writes = %v (a parameter named sessions must not count)", got)
+	}
+	for l, x := range want {
+		if got[l] != x {
+			t.Errorf("line %d = %q, want %q", l, got[l], x)
+		}
+	}
+}

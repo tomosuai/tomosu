@@ -112,7 +112,9 @@ func runSource(ctx context.Context, ev *rules.Evaluator, set *rules.Set, def *ru
 	// Examples are judged as if the check were active.
 	probe := *c
 	probe.Status = rules.StatusActive
-	res, err := premerge.Evaluate(ctx, ev, []*rules.Check{&probe}, &indexer.Index{Files: []indexer.File{f}}, premerge.Options{IncludeTests: true})
+	one := &indexer.Index{Files: []indexer.File{f}}
+	indexer.LinkCalls(one)
+	res, err := premerge.Evaluate(ctx, ev, []*rules.Check{&probe}, one, premerge.Options{IncludeTests: true})
 	if err != nil {
 		r.Err = err
 		return r
@@ -387,7 +389,7 @@ func Run(ctx context.Context, ev *rules.Evaluator, dirs ...string) ([]Result, er
 
 // SourceExtensions are the example file extensions Run looks for, in addition
 // to the JSON fact files. Each must have a registered language indexer.
-var SourceExtensions = []string{".py", ".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts", ".go", ".rs"}
+var SourceExtensions = []string{".py", ".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts", ".go", ".rs", ".sql"}
 
 // fixExamples returns the fix examples directly in root: every file with a
 // source extension (the .fixed files that hold expected results are not).

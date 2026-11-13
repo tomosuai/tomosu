@@ -1,0 +1,25 @@
+# Detection logic for one check. The Go counterpart of
+# 18.shared-map-unsynchronized: Go maps are not safe for concurrent writes,
+# and the runtime aborts the whole process with "concurrent map writes".
+# Handlers and goroutines run concurrently. Examples written from scratch.
+checks:
+  - id: 18.shared-map-unsynchronized.go
+    category: "18"
+    kind: pre-merge
+    name: 'Shared map modified without synchronization (Go)'
+    prevents: 'The process aborting with "fatal error: concurrent map writes" under load.'
+    version: 1
+    status: shadow
+    weight: 0.85
+    scope: {languages: [go]}
+    detect:
+      analyzer: cel
+      target: shared_write
+      condition: |-
+        (site.in_route_path || site.in_goroutine) && !site.under_lock && site.op in params.ops
+      params:
+        ops: ['subscript', 'delete', 'append', 'augmented']
+    risk: 'This writes a package-level map, slice or counter from a request handler or goroutine without holding a lock. Go maps are not safe for concurrent use: two simultaneous writes abort the process, and slices and counters silently lose updates.'
+    remediation:
+      summary: 'Hold a mutex around the write (`mu.Lock(); defer mu.Unlock()`), or use sync.Map or atomic counters.'
+      behavior_note: 'Writers wait for each other briefly.'

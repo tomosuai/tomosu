@@ -204,3 +204,287 @@ def pay(order_id):
 		}
 	}
 }
+
+func TestMigrationFact(t *testing.T) {
+	ix := New()
+	defer ix.Close()
+	for _, c := range []struct {
+		path, src string
+		want      bool
+	}{
+		{"app/models.py", "x = 1\n", false},
+		{"orders/migrations/0002_add.py", "from django.db import migrations\n", true},
+		{"db/rev_abc.py", "from alembic import op\n\ndef upgrade():\n    op.create_index('i', 't', ['c'])\n", true},
+		{"scripts/build.py", "from django.db import migrations\n", true},
+	} {
+		f, err := ix.Index(c.path, []byte(c.src))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if f.Facts["is_migration"] != c.want {
+			t.Errorf("%s: is_migration = %v, want %v", c.path, f.Facts["is_migration"], c.want)
+		}
+	}
+}
+
+func TestLiteralValuesAndRegex(t *testing.T) {
+	f := index(t, `import re
+import requests
+
+def get(u):
+    requests.get(u, timeout=30, verify=False)
+    re.compile(r"^(a+)+$")
+    ttl(-5, 2.5, "x", f"{u}")
+`)
+	var call, regex, ttl map[string]any
+	for _, s := range f.Sites {
+		switch {
+		case s.Kind == indexer.SiteRegex:
+			regex = s.Facts
+		case s.Kind == indexer.SiteCall && s.Facts["callee"] == "requests.get":
+			call = s.Facts
+		case s.Kind == indexer.SiteCall && s.Facts["callee"] == "ttl":
+			ttl = s.Facts
+		}
+	}
+	kv := call["kwarg_values"].(map[string]any)
+	if kv["timeout"] != int64(30) || kv["verify"] != false {
+		t.Errorf("kwarg_values = %v", kv)
+	}
+	av := ttl["arg_values"].(map[string]any)
+	if av["0"] != int64(-5) || av["1"] != 2.5 || av["2"] != "x" {
+		t.Errorf("arg_values = %v", av)
+	}
+	if _, ok := av["3"]; ok {
+		t.Errorf("an f-string is not a literal: %v", av)
+	}
+	if regex == nil || regex["pattern"] != "^(a+)+$" || regex["engine"] != indexer.RegexBacktracking || regex["star_height"] != int64(2) {
+		t.Errorf("regex = %v", regex)
+	}
+}
+
+func TestAgentConstructs(t *testing.T) {
+	f := index(t, `import anthropic
+from openai import OpenAI
+from langchain_core.tools import tool
+client = OpenAI()
+ac = anthropic.Anthropic()
+
+@tool
+def lookup(q: str) -> str:
+    return q
+
+def run(msgs):
+    while True:
+        r = client.chat.completions.create(model="gpt-4o", messages=msgs, tools=[], timeout=30)
+        if r:
+            break
+    ac.messages.create(model="claude-x", max_tokens=1024, messages=msgs)
+`)
+	var models []map[string]any
+	tools := 0
+	for _, s := range f.Sites {
+		switch s.Kind {
+		case indexer.SiteModelCall:
+			models = append(models, s.Facts)
+		case indexer.SiteToolDef:
+			tools++
+		}
+	}
+	if len(models) != 2 || tools != 1 {
+		t.Fatalf("models=%v tools=%d", models, tools)
+	}
+	o, a := models[0], models[1]
+	if o["provider"] != "openai" || o["model"] != "gpt-4o" || o["has_timeout"] != true || o["has_tools"] != true || o["in_agent_loop"] != true || o["loop_infinite"] != true {
+		t.Errorf("openai call = %v", o)
+	}
+	if a["provider"] != "anthropic" || a["has_token_limit"] != true || a["has_timeout"] != false || a["in_agent_loop"] != false {
+		t.Errorf("anthropic call = %v", a)
+	}
+	if f.Facts["agent_loops"] != int64(1) || f.Facts["model_calls"] != int64(2) {
+		t.Errorf("file facts = %v", f.Facts)
+	}
+}
+
+func TestNoAgentSitesWithoutSDK(t *testing.T) {
+	f := index(t, "def f(c):\n    c.chat.completions.create(model='x')\n    c.messages.create()\n")
+	for _, s := range f.Sites {
+		if s.Kind == indexer.SiteModelCall || s.Kind == indexer.SiteToolDef {
+			t.Errorf("unexpected %s site without a provider SDK import: %v", s.Kind, s.Facts)
+		}
+	}
+}
+
+func TestServiceFacts(t *testing.T) {
+	f := index(t, `import signal
+import uvicorn
+from fastapi import FastAPI
+from opentelemetry import trace
+from slowapi import Limiter
+app = FastAPI()
+
+@app.get("/x")
+async def x():
+    return 1
+
+signal.signal(signal.SIGTERM, lambda *a: None)
+uvicorn.run(app)
+`)
+	for k, want := range map[string]any{"framework": "fastapi", "is_server": true, "has_tracing": true, "has_rate_limit": true, "has_shutdown_handler": true, "listens": true, "route_count": int64(1)} {
+		if f.Facts[k] != want {
+			t.Errorf("%s = %v, want %v", k, f.Facts[k], want)
+		}
+	}
+	plain := index(t, "def f():\n    run()\n")
+	if plain.Facts["listens"] != false || plain.Facts["is_server"] != false || plain.Facts["framework"] != "" {
+		t.Errorf("plain facts = %v", plain.Facts)
+	}
+}
+
+func TestVariableValues(t *testing.T) {
+	f := index(t, `import requests
+TIMEOUT = 30
+RETRIES = 3
+RETRIES = 4
+
+def f(u, timeout=5):
+    limit = 100
+    n = 1
+    n += 1
+    requests.get(u, timeout=TIMEOUT)
+    requests.get(u, timeout=timeout)
+    g(limit, n, RETRIES)
+
+def h(TIMEOUT):
+    requests.get("x", timeout=TIMEOUT)
+`)
+	got := map[int64]map[string]any{}
+	for _, s := range f.Sites {
+		if s.Kind == indexer.SiteCall {
+			got[int64(s.Line)] = map[string]any{"av": s.Facts["arg_values"], "kv": s.Facts["kwarg_values"], "kvars": s.Facts["kwarg_vars"]}
+		}
+	}
+	if kv := got[10]["kv"].(map[string]any); kv["timeout"] != int64(30) || got[10]["kvars"].(map[string]any)["timeout"] != "TIMEOUT" {
+		t.Errorf("module constant: %v", got[10])
+	}
+	if kv := got[11]["kv"].(map[string]any); len(kv) != 0 {
+		t.Errorf("parameter resolved: %v", kv)
+	}
+	if av := got[12]["av"].(map[string]any); av["0"] != int64(100) || len(av) != 1 {
+		t.Errorf("locals: %v (n is reassigned, RETRIES assigned twice)", av)
+	}
+	if kv := got[15]["kv"].(map[string]any); len(kv) != 0 {
+		t.Errorf("shadowing parameter resolved: %v", kv)
+	}
+}
+
+func TestExitPaths(t *testing.T) {
+	f := index(t, `import threading
+lock = threading.Lock()
+
+def leak(p):
+    f = open(p)
+    if not p:
+        return None
+    data = f.read()
+    f.close()
+    return data
+
+def safe(p):
+    f = open(p)
+    try:
+        return f.read()
+    finally:
+        f.close()
+
+def managed(p):
+    with open(p) as f:
+        return f.read()
+
+def locked():
+    lock.acquire()
+    do_work()
+    lock.release()
+
+def never(p):
+    f = open(p)
+    return f.read()
+`)
+	res := map[int]map[string]any{}
+	for _, s := range f.Sites {
+		if r, ok := s.Facts["resource"].(map[string]any); ok {
+			res[s.Line] = r
+		}
+	}
+	want := map[int][2]any{5: {"explicit", false}, 13: {"finally", true}, 20: {"with", true}, 24: {"explicit", false}, 29: {"none", false}}
+	if len(res) != len(want) {
+		t.Fatalf("resources = %v", res)
+	}
+	for l, w := range want {
+		if res[l]["release_via"] != w[0] || res[l]["released_on_all_paths"] != w[1] {
+			t.Errorf("line %d: %v, want %v", l, res[l], w)
+		}
+	}
+	if res[5]["exits_before_release"] != int64(1) || res[24]["calls_between"] != int64(1) {
+		t.Errorf("leak detail: %v %v", res[5], res[24])
+	}
+}
+
+func TestSharedState(t *testing.T) {
+	f := index(t, `import threading
+from fastapi import FastAPI
+app = FastAPI()
+CACHE = {}
+SEEN = set()
+hits = 0
+lock = threading.Lock()
+
+class Registry:
+    items = []
+    def add(self, x):
+        self.items.append(x)
+
+@app.get("/u/{id}")
+async def get_user(id):
+    global hits
+    hits += 1
+    if id not in CACHE:
+        CACHE[id] = await load(id)
+    with lock:
+        SEEN.add(id)
+    lock.acquire()
+    CACHE.pop("x", None)
+    lock.release()
+    del CACHE["y"]
+
+def local_shadow():
+    CACHE = {}
+    CACHE["a"] = 1
+`)
+	if st := f.Facts["shared_state"].([]any); len(st) != 4 {
+		t.Fatalf("shared_state = %v", st)
+	}
+	type w struct {
+		v, op string
+		lock  bool
+	}
+	got := map[int]w{}
+	for _, s := range f.Sites {
+		if s.Kind == indexer.SiteSharedWrite {
+			got[s.Line] = w{s.Facts["var"].(string), s.Facts["op"].(string), s.Facts["under_lock"].(bool)}
+			if s.Line == 19 && (s.Facts["in_route"] != true || s.Facts["in_async"] != true || s.Facts["function"] != "get_user") {
+				t.Errorf("context = %v", s.Facts)
+			}
+		}
+	}
+	want := map[int]w{12: {"Registry.items", "method", false}, 17: {"hits", "augmented", false}, 19: {"CACHE", "subscript", false},
+		21: {"SEEN", "method", true}, 23: {"CACHE", "method", true}, 25: {"CACHE", "delete", false}}
+	if len(got) != len(want) {
+		t.Fatalf("writes = %v (the shadowing local in local_shadow must not count)", got)
+	}
+	for l, x := range want {
+		if got[l] != x {
+			t.Errorf("line %d = %v, want %v", l, got[l], x)
+		}
+	}
+}

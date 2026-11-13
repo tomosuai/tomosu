@@ -182,6 +182,7 @@ func (ix *Indexer) Index(p string, src []byte) (indexer.File, error) {
 	w := &walker{src: src, lang: ix.lang, imports: map[string]string{}, modules: map[string]bool{},
 		routeFns: map[uint]bool{}}
 	w.fns = []*fnCtx{{vars: map[string]string{}}}
+	w.fns[0].scope = w.scanScope(root, nil)
 	w.collectImports(root)
 	w.collectRoutes(root)
 	// Before the walk: this marks the exported route handlers, which call
@@ -189,6 +190,7 @@ func (ix *Indexer) Index(p string, src []byte) (indexer.File, error) {
 	fw := w.framework(root, p)
 	w.errors = tsnode.CountErrors(root)
 	w.visit(root)
+	shared := w.sharedState(root)
 
 	f.Facts = map[string]any{
 		"path":         p,
@@ -197,6 +199,7 @@ func (ix *Indexer) Index(p string, src []byte) (indexer.File, error) {
 		"is_test":      indexer.IsTestPath(p),
 		"has_main":     false,
 		"parse_errors": int64(w.errors),
+		"shared_state": shared,
 	}
 	// Framework facts are added, never substituted: a check that reads only the
 	// facts above behaves exactly as before.
@@ -208,6 +211,9 @@ func (ix *Indexer) Index(p string, src []byte) (indexer.File, error) {
 	}
 	f.ParseErrors = w.errors
 	f.Sites = w.sites
+	indexer.AnnotateExitPaths(&f, true, false)
+	indexer.FillCallContext(&f)
+	indexer.AnnotateAgents(&f)
 	return f, nil
 }
 
@@ -218,6 +224,7 @@ type fnCtx struct {
 	vars       map[string]string // local name -> resolved callee or type it came from
 	strings    []any             // lowercased string literals in the function
 	names      []any             // identifiers used in the function
+	scope      *indexer.Scope    // single-assignment literal names
 }
 
 type walker struct {
@@ -475,6 +482,8 @@ func (w *walker) visit(n *node) {
 		w.assignment(n)
 	case "call_expression", "new_expression":
 		w.call(n)
+	case "regex":
+		w.regexLiteral(n)
 	case "try_statement":
 		w.try(n)
 		return
@@ -519,15 +528,22 @@ func (w *walker) function(n *node) {
 	}
 	body := n.ChildByFieldName("body")
 	s := w.summarize(body)
+	ex := w.exits(body)
 	w.add(indexer.SiteFunction, n, map[string]any{
+		"exits": orEmpty(ex.Exits), "finally": orEmpty(ex.Finally),
 		"name": name, "qualified": qual, "async": async, "is_async": async,
 		"params": int64(nparams), "in_class": len(w.classes) > 0,
 		"is_route": w.routeFns[n.StartByte()], "is_test": false,
 		"calls": orEmpty(s.calls), "names": orEmpty(s.names), "strings": orEmpty(s.strings),
 		"raises": s.hasThrow, "returns": s.hasReturn,
 	})
+	pnode := params
+	if pnode == nil {
+		pnode = n.ChildByFieldName("parameter") // x => ...
+	}
 	w.fns = append(w.fns, &fnCtx{name: name, qual: qual, async: async, route: w.routeFns[n.StartByte()],
-		vars: map[string]string{}, strings: orEmpty(s.strings), names: orEmpty(s.names)})
+		vars: map[string]string{}, strings: orEmpty(s.strings), names: orEmpty(s.names),
+		scope: w.scanScope(body, pnode)})
 	for _, c := range children(n) {
 		w.visit(c)
 	}
@@ -571,13 +587,18 @@ type argFacts struct {
 	firstStringIsString bool
 	anyString           string
 	anyStringFound      bool
+	args                []any          // positional argument texts
+	argValues           map[string]any // position -> literal value
+	kwargValues         map[string]any // option -> literal value
+	argVars, kwargVars  map[string]any // position or option -> variable whose literal value was used
 }
 
 // args reads a call's arguments. The keys of the options object — the last
 // object literal argument — stand in for Python's keyword arguments, because
 // that is how JavaScript APIs take named settings.
 func (w *walker) args(al *node) argFacts {
-	a := argFacts{kwargs: []any{}, kwarg: map[string]any{}}
+	a := argFacts{kwargs: []any{}, kwarg: map[string]any{}, args: []any{}, argValues: map[string]any{}, kwargValues: map[string]any{},
+		argVars: map[string]any{}, kwargVars: map[string]any{}}
 	if al == nil {
 		return a
 	}
@@ -586,6 +607,13 @@ func (w *walker) args(al *node) argFacts {
 		if c.Kind() == "comment" {
 			continue
 		}
+		if lit, ok := w.literal(c); ok {
+			a.argValues[strconv.FormatInt(a.nargs, 10)] = lit
+		} else if lit, ok := w.constValue(c); ok {
+			a.argValues[strconv.FormatInt(a.nargs, 10)] = lit
+			a.argVars[strconv.FormatInt(a.nargs, 10)] = w.text(c)
+		}
+		a.args = append(a.args, w.frag(c))
 		a.nargs++
 		switch c.Kind() {
 		case "spread_element":
@@ -621,6 +649,12 @@ func (w *walker) args(al *node) argFacts {
 			if len(a.kwargs) < maxList {
 				a.kwargs = append(a.kwargs, key)
 				a.kwarg[key] = w.frag(p.ChildByFieldName("value"))
+				if lit, ok := w.literal(p.ChildByFieldName("value")); ok {
+					a.kwargValues[key] = lit
+				} else if lit, ok := w.constValue(p.ChildByFieldName("value")); ok {
+					a.kwargValues[key] = lit
+					a.kwargVars[key] = w.text(p.ChildByFieldName("value"))
+				}
 			}
 		case "shorthand_property_identifier":
 			key := w.text(p)
@@ -637,6 +671,387 @@ func (w *walker) args(al *node) argFacts {
 
 // stringValue returns the text of a string or a template string with no
 // substitutions, so a check sees a literal or nothing.
+// literal returns the value of a literal expression: a number, a string or
+// a template without substitutions, or a boolean.
+func (w *walker) literal(n *node) (any, bool) {
+	if n == nil {
+		return nil, false
+	}
+	switch n.Kind() {
+	case "number":
+		return indexer.ParseNumber(w.text(n))
+	case "true":
+		return true, true
+	case "false":
+		return false, true
+	case "unary_expression":
+		if op := n.ChildByFieldName("operator"); op != nil && w.text(op) == "-" {
+			if v, ok := w.literal(n.ChildByFieldName("argument")); ok {
+				switch x := v.(type) {
+				case int64:
+					return -x, true
+				case float64:
+					return -x, true
+				}
+			}
+		}
+	case "string":
+		return w.stringValue(n)
+	case "template_string":
+		for _, c := range children(n) {
+			if c.Kind() == "template_substitution" {
+				return nil, false
+			}
+		}
+		return w.stringValue(n)
+	}
+	return nil, false
+}
+
+// sharedState finds module-level mutable state — in a server process it is
+// shared by every request — and records writes to it from functions.
+func (w *walker) sharedState(root *node) []any {
+	state := []any{}
+	mod := map[string]string{}
+	for _, st := range named(root) {
+		d := st
+		if d.Kind() == "export_statement" {
+			if x := d.ChildByFieldName("declaration"); x != nil {
+				d = x
+			}
+		}
+		if d.Kind() != "lexical_declaration" && d.Kind() != "variable_declaration" {
+			continue
+		}
+		isConst := strings.HasPrefix(w.text(d), "const")
+		for _, v := range named(d) {
+			if v.Kind() != "variable_declarator" {
+				continue
+			}
+			nm, val := v.ChildByFieldName("name"), v.ChildByFieldName("value")
+			if nm == nil || nm.Kind() != "identifier" || val == nil {
+				continue
+			}
+			kind := indexer.MutableKind(w.text(val))
+			if kind == "" && val.Kind() == "object" {
+				kind = "map"
+			}
+			if kind == "" && !isConst && val.Kind() == "number" {
+				kind = "counter"
+			}
+			if kind == "" {
+				continue
+			}
+			mod[w.text(nm)] = kind
+			state = append(state, map[string]any{"name": w.text(nm), "kind": kind, "scope": "module", "line": int64(int(nm.Row()) + 1)})
+		}
+	}
+	if len(mod) == 0 {
+		return state
+	}
+	add := func(at *node, name, op string) {
+		w.sites = append(w.sites, indexer.Site{Kind: indexer.SiteSharedWrite, Line: int(at.Row()) + 1, EndLine: int(at.EndRow()) + 1,
+			Col: int(at.Col()) + 1, Facts: map[string]any{"var": name, "scope": "module", "op": op, "under_lock": false}})
+	}
+	var inFn func(n *node, locals map[string]bool)
+	inFn = func(n *node, locals map[string]bool) {
+		if jsFunctionKinds[n.Kind()] {
+			inner := map[string]bool{}
+			for k := range locals {
+				inner[k] = true
+			}
+			// Names this function declares or takes shadow the module's.
+			for name := range w.declared(n.ChildByFieldName("body"), firstNonNil(n.ChildByFieldName("parameters"), n.ChildByFieldName("parameter"))) {
+				if _, ok := mod[name]; ok {
+					inner[name] = true
+				}
+			}
+			for _, c := range named(n) {
+				inFn(c, inner)
+			}
+			return
+		}
+		if locals != nil {
+			shared := func(x *node) (string, bool) {
+				if x == nil || x.Kind() != "identifier" {
+					return "", false
+				}
+				_, ok := mod[w.text(x)]
+				return w.text(x), ok && !locals[w.text(x)]
+			}
+			switch n.Kind() {
+			case "assignment_expression", "augmented_assignment_expression":
+				l := n.ChildByFieldName("left")
+				op := "assign"
+				if n.Kind() == "augmented_assignment_expression" {
+					op = "augmented"
+				}
+				if l != nil && (l.Kind() == "subscript_expression" || l.Kind() == "member_expression") {
+					if name, ok := shared(l.ChildByFieldName("object")); ok {
+						add(n, name, "subscript")
+					}
+				} else if name, ok := shared(l); ok {
+					add(n, name, op)
+				}
+			case "update_expression":
+				arg := n.ChildByFieldName("argument")
+				if arg == nil {
+					arg = n.NamedChild(0)
+				}
+				if name, ok := shared(arg); ok {
+					add(n, name, "augmented")
+				}
+			case "unary_expression":
+				if strings.HasPrefix(w.text(n), "delete ") {
+					if a := n.ChildByFieldName("argument"); a != nil && (a.Kind() == "subscript_expression" || a.Kind() == "member_expression") {
+						if name, ok := shared(a.ChildByFieldName("object")); ok {
+							add(n, name, "delete")
+						}
+					}
+				}
+			case "call_expression":
+				if f := n.ChildByFieldName("function"); f != nil && f.Kind() == "member_expression" {
+					if indexer.MutatingMethod.MatchString(w.text(f.ChildByFieldName("property"))) {
+						if name, ok := shared(f.ChildByFieldName("object")); ok {
+							add(n, name, "method")
+						}
+					}
+				}
+			}
+		}
+		for _, c := range named(n) {
+			inFn(c, locals)
+		}
+	}
+	inFn(root, nil)
+	return state
+}
+
+// declared returns the names a function declares (parameters, let/const/var,
+// function and class declarations, catch parameters), not the names it
+// only assigns.
+func (w *walker) declared(body, params *node) map[string]bool {
+	out := map[string]bool{}
+	var ids func(t *node)
+	ids = func(t *node) {
+		if t == nil {
+			return
+		}
+		switch t.Kind() {
+		case "identifier", "shorthand_property_identifier_pattern":
+			out[w.text(t)] = true
+			return
+		case "type_annotation":
+			return
+		case "pair_pattern":
+			ids(t.ChildByFieldName("value"))
+			return
+		case "assignment_pattern":
+			ids(t.ChildByFieldName("left"))
+			return
+		}
+		for _, c := range named(t) {
+			ids(c)
+		}
+	}
+	ids(params)
+	var walk func(n *node)
+	walk = func(n *node) {
+		if n == nil {
+			return
+		}
+		if jsFunctionKinds[n.Kind()] || n.Kind() == "class_declaration" {
+			if nm := n.ChildByFieldName("name"); nm != nil && (n.Kind() == "function_declaration" || n.Kind() == "class_declaration" || n.Kind() == "generator_function_declaration") {
+				out[w.text(nm)] = true
+			}
+			return
+		}
+		switch n.Kind() {
+		case "variable_declarator":
+			ids(n.ChildByFieldName("name"))
+		case "catch_clause":
+			ids(n.ChildByFieldName("parameter"))
+		}
+		for _, c := range named(n) {
+			walk(c)
+		}
+	}
+	walk(body)
+	return out
+}
+
+func firstNonNil(a, b *node) *node {
+	if a != nil {
+		return a
+	}
+	return b
+}
+
+// assignedTo returns the variable a call's result is stored in:
+// `const conn = await pool.connect()` gives conn.
+func (w *walker) assignedTo(call *node) string {
+	cur := call
+	p := cur.Parent()
+	if p != nil && p.Kind() == "await_expression" {
+		cur, p = p, p.Parent()
+	}
+	if p == nil {
+		return ""
+	}
+	switch p.Kind() {
+	case "variable_declarator":
+		if nm := p.ChildByFieldName("name"); nm != nil && nm.Kind() == "identifier" && p.ChildByFieldName("value") != nil && p.ChildByFieldName("value").StartByte() == cur.StartByte() {
+			return w.text(nm)
+		}
+	case "assignment_expression":
+		if r := p.ChildByFieldName("right"); r != nil && r.StartByte() == cur.StartByte() {
+			if l := p.ChildByFieldName("left"); l != nil && (l.Kind() == "identifier" || l.Kind() == "member_expression") {
+				return w.text(l)
+			}
+		}
+	}
+	return ""
+}
+
+// exits lists a function body's returns and throws, and its finally
+// blocks, without entering nested functions.
+func (w *walker) exits(body *node) indexer.ExitFacts {
+	var e indexer.ExitFacts
+	if body == nil {
+		return e
+	}
+	var walk func(n *node)
+	walk = func(n *node) {
+		if jsFunctionKinds[n.Kind()] || n.Kind() == "class_declaration" {
+			return
+		}
+		switch n.Kind() {
+		case "return_statement":
+			e.Exit(int(n.Row())+1, "return")
+		case "throw_statement":
+			e.Exit(int(n.Row())+1, "throw")
+		case "finally_clause":
+			e.FinallyBlock(int(n.Row())+1, int(n.EndRow())+1)
+		}
+		for _, c := range named(n) {
+			walk(c)
+		}
+	}
+	walk(body)
+	return e
+}
+
+// constValue resolves a variable to the literal it was assigned, when it is
+// assigned exactly once in the innermost function that binds it.
+func (w *walker) constValue(n *node) (any, bool) {
+	if n == nil || n.Kind() != "identifier" {
+		return nil, false
+	}
+	scopes := make([]*indexer.Scope, 0, len(w.fns))
+	for _, f := range w.fns {
+		scopes = append(scopes, f.scope)
+	}
+	return indexer.Lookup(scopes, w.text(n))
+}
+
+var jsFunctionKinds = map[string]bool{"function_declaration": true, "function_expression": true, "function": true,
+	"arrow_function": true, "method_definition": true, "generator_function_declaration": true, "generator_function": true}
+
+// scanScope records the names a function (or module) binds, and the literal
+// value of those bound once. Block scopes are folded into the function, which
+// only makes the tracking more conservative.
+func (w *walker) scanScope(body, params *node) *indexer.Scope {
+	s := indexer.NewScope()
+	var bindAll func(t *node)
+	bindAll = func(t *node) {
+		if t == nil {
+			return
+		}
+		switch t.Kind() {
+		case "identifier", "shorthand_property_identifier_pattern":
+			s.Bind(w.text(t))
+			return
+		case "pair_pattern":
+			bindAll(t.ChildByFieldName("value"))
+			return
+		case "assignment_pattern":
+			bindAll(t.ChildByFieldName("left"))
+			return
+		}
+		for _, c := range named(t) {
+			if c.Kind() == "type_annotation" {
+				continue
+			}
+			bindAll(c)
+		}
+	}
+	if params != nil {
+		bindAll(params)
+	}
+	if body == nil {
+		return s
+	}
+	var walk func(n *node)
+	walk = func(n *node) {
+		if jsFunctionKinds[n.Kind()] {
+			if nm := n.ChildByFieldName("name"); nm != nil && n.Kind() != "method_definition" && n.Kind() != "function_expression" {
+				s.Bind(w.text(nm))
+			}
+			return
+		}
+		switch n.Kind() {
+		case "class_declaration":
+			if nm := n.ChildByFieldName("name"); nm != nil {
+				s.Bind(w.text(nm))
+			}
+			return
+		case "variable_declarator":
+			nm, v := n.ChildByFieldName("name"), n.ChildByFieldName("value")
+			// Only const: a let or var can be reassigned from a closure,
+			// which this function's scan does not enter.
+			isConst := n.Parent() != nil && n.Parent().Kind() == "lexical_declaration" && strings.HasPrefix(w.text(n.Parent()), "const")
+			if nm != nil && nm.Kind() == "identifier" {
+				if lit, ok := w.literal(v); ok && isConst {
+					s.BindLiteral(w.text(nm), lit)
+				} else {
+					s.Bind(w.text(nm))
+				}
+			} else {
+				bindAll(nm)
+			}
+		case "assignment_expression", "augmented_assignment_expression":
+			if l := n.ChildByFieldName("left"); l != nil && (l.Kind() == "identifier" || strings.HasSuffix(l.Kind(), "_pattern")) {
+				bindAll(l)
+			}
+		case "update_expression":
+			if a := n.ChildByFieldName("argument"); a != nil && a.Kind() == "identifier" {
+				s.Bind(w.text(a))
+			}
+		case "for_in_statement":
+			bindAll(n.ChildByFieldName("left"))
+		case "catch_clause":
+			bindAll(n.ChildByFieldName("parameter"))
+		case "import_clause", "import_specifier", "namespace_import":
+			bindAll(n)
+			return
+		}
+		for _, c := range named(n) {
+			walk(c)
+		}
+	}
+	walk(body)
+	return s
+}
+
+// regexLiteral records a /pattern/flags literal.
+func (w *walker) regexLiteral(n *node) {
+	fc := w.fn()
+	w.add(indexer.SiteRegex, n, indexer.RegexFacts(w.text(n.ChildByFieldName("pattern")), indexer.RegexBacktracking, "literal", map[string]any{
+		"flags": w.text(n.ChildByFieldName("flags")), "function": fc.name, "in_async": fc.async,
+		"in_function": len(w.fns) > 1, "in_route": fc.route, "loop_depth": int64(w.loopDepth),
+	}))
+}
+
 func (w *walker) stringValue(n *node) (string, bool) {
 	if n == nil {
 		return "", false
@@ -703,6 +1118,8 @@ func (w *walker) call(n *node) {
 	discarded := stmt != nil && stmt.Kind() == "expression_statement"
 	fc := w.fn()
 	f["kwargs"], f["kwarg"], f["nargs"] = a.kwargs, a.kwarg, a.nargs
+	f["args"], f["arg_values"], f["kwarg_values"] = a.args, a.argValues, a.kwargValues
+	f["arg_vars"], f["kwarg_vars"] = a.argVars, a.kwargVars
 	f["has_kwargs_splat"], f["has_args_splat"] = a.kwSplat, a.argSplat
 	f["first_string"] = a.firstString
 	f["sql_verb"] = ""
@@ -725,7 +1142,14 @@ func (w *walker) call(n *node) {
 	f["function"] = fc.name
 	f["handled"] = w.promiseHandled(n)
 	f["arg_calls"] = w.argCalls(n)
+	f["assigned_to"] = w.assignedTo(n)
 	w.add(indexer.SiteCall, n, f)
+	if callee, _ := f["callee"].(string); (callee == "RegExp" || callee == "globalThis.RegExp") && a.firstStringIsString {
+		w.add(indexer.SiteRegex, n, indexer.RegexFacts(a.firstString, indexer.RegexBacktracking, "RegExp", map[string]any{
+			"flags": func() string { s, _ := a.argValues["1"].(string); return s }(), "function": fc.name, "in_async": fc.async,
+			"in_function": len(w.fns) > 1, "in_route": fc.route, "loop_depth": int64(w.loopDepth),
+		}))
+	}
 	if lvl := logLevel(f); lvl != "" && a.anyStringFound {
 		w.add(indexer.SiteLog, n, map[string]any{
 			"level": lvl, "template": a.anyString, "logger": f["receiver"], "function": fc.name,

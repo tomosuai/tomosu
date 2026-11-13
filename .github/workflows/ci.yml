@@ -61,3 +61,61 @@ jobs:
       - name: Remove everything
         if: always()
         run: docker compose -f demo/docker-compose.yml down -v
+
+  # The GitHub Action itself, on this repository: scan (no comment or SARIF
+  # upload here) and index publishing into a folder store.
+  action:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: run
+        uses: ./action
+        with:
+          mode: both
+          path: demo
+          comment: "false"
+          sarif: "false"
+          store: ${{ runner.temp }}/bucket
+          service: shop
+      - name: The action scanned and published
+        run: |
+          test -f "${{ steps.run.outputs.sarif-file }}"
+          test -f "${{ steps.run.outputs.index-manifest }}"
+          ls "${{ runner.temp }}/bucket" | grep -q '.manifest.json$'
+          ls "${{ runner.temp }}/bucket" | grep -q '.json.gz$'
+          python3 action/comment.py "$(dirname "${{ steps.run.outputs.sarif-file }}")/results.json" Check | head -3
+
+  # Follows docs/try-it/04-code-indexes.md: CI pushes a code index to a
+  # private S3-compatible bucket and the engine pulls and loads it.
+  try-it-indexes:
+    runs-on: ubuntu-latest
+    env:
+      COMPOSE: docker compose -f demo/docker-compose.yml -f demo/docker-compose.indexes.yml
+    steps:
+      - uses: actions/checkout@v4
+      - name: Start the demo with a bucket (guide step 2)
+        run: $COMPOSE up -d --build
+      - name: The engine is up and watching the bucket (step 3)
+        run: |
+          for i in $(seq 1 60); do curl -fsS http://127.0.0.1:7600/api/runtime/status > /tmp/s.json && break; sleep 2; done
+          python3 -c 'import json; d=json.load(open("/tmp/s.json"))["detail"]; assert d["code_index_pull"]["store"].startswith("s3://code-indexes"), d; print(len(d["code_indexes"]["indexes"]), "indexes")'
+      - name: CI uploads an index, once (steps 4 and 6)
+        run: |
+          out=$($COMPOSE run --rm ci); echo "$out"; echo "$out" | grep -q "1 uploaded"
+          out=$($COMPOSE run --rm ci); echo "$out"; echo "$out" | grep -q "1 already stored"
+      - name: The engine picks it up without a restart (step 5)
+        run: |
+          for i in $(seq 1 30); do
+            curl -fsS http://127.0.0.1:7600/api/runtime/status > /tmp/s.json
+            if python3 -c 'import json,sys; d=json.load(open("/tmp/s.json"))["detail"]; sys.exit(0 if any(i["commit"]=="demo-2" for i in d["code_indexes"]["indexes"]) else 1)'; then exit 0; fi
+            sleep 2
+          done
+          cat /tmp/s.json; exit 1
+      - name: Show logs if anything failed
+        if: failure()
+        run: $COMPOSE logs --tail 100
+      - name: Remove everything (reset)
+        if: always()
+        run: $COMPOSE down -v

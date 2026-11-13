@@ -72,6 +72,9 @@ type Index struct {
 	Services []string `json:"services,omitempty"`
 	Files    []File   `json:"files"`
 	Skipped  []Skip   `json:"skipped,omitempty"`
+	// Projects are the packages and modules found from dependency
+	// manifests, with their libraries and runtime (see CodeFacts).
+	Projects []Project `json:"projects,omitempty"`
 }
 
 // Skip records a file the indexer did not index and why.

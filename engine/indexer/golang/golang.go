@@ -24,7 +24,9 @@ package golang
 
 import (
 	"errors"
+	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 
 	sitter "github.com/tree-sitter/go-tree-sitter"
@@ -106,22 +108,30 @@ func (ix *Indexer) Index(p string, src []byte) (indexer.File, error) {
 	root := tsnode.CopyTree(tree, src, ix.kinds)
 	tree.Close()
 
-	w := &walker{src: src, imports: map[string]string{}, modules: map[string]bool{}}
-	w.fns = []*fnCtx{{vars: map[string]string{}}}
+	w := &walker{src: src, imports: map[string]string{}, modules: map[string]bool{}, handlers: map[string]map[string]any{}}
+	w.fns = []*fnCtx{{vars: map[string]string{}, sources: map[string]map[string]any{}}}
+	w.fns[0].scope = w.scanScope(root, nil, true)
 	w.collectImports(root)
 	w.errors = tsnode.CountErrors(root)
 	w.visit(root)
+	shared, spawns := w.sharedState(root)
 
 	f.Facts = map[string]any{
-		"path":         p,
-		"language":     Lang,
-		"imports":      sortedKeys(w.modules),
-		"is_test":      indexer.IsTestPath(p) || strings.HasSuffix(p, "_test.go"),
-		"has_main":     w.hasMain,
-		"parse_errors": int64(w.errors),
+		"shared_state":      shared,
+		"spawns_goroutines": int64(spawns),
+		"path":              p,
+		"language":          Lang,
+		"imports":           sortedKeys(w.modules),
+		"is_test":           indexer.IsTestPath(p) || strings.HasSuffix(p, "_test.go"),
+		"has_main":          w.hasMain,
+		"parse_errors":      int64(w.errors),
 	}
 	f.ParseErrors = w.errors
 	f.Sites = w.sites
+	indexer.MarkRoutes(&f, w.handlers)
+	indexer.AnnotateExitPaths(&f, false, false)
+	indexer.AnnotateService(&f, indexer.GoService)
+	indexer.AnnotateAgents(&f)
 	return f, nil
 }
 
@@ -135,18 +145,21 @@ type fnCtx struct {
 	strings    []any
 	names      []any
 	isMethod   bool
+	sources    map[string]map[string]any // local name -> the call that produced it
+	scope      *indexer.Scope            // single-assignment literal names
 }
 
 type walker struct {
-	src     []byte
-	imports map[string]string // bound name -> import path
-	modules map[string]bool
-	fns     []*fnCtx
-	sites   []indexer.Site
-	errors  int
-	hasMain bool
-	loopN   int
-	errN    int // depth inside an `if err != nil` block
+	handlers map[string]map[string]any // handler function name -> route, from registrations
+	src      []byte
+	imports  map[string]string // bound name -> import path
+	modules  map[string]bool
+	fns      []*fnCtx
+	sites    []indexer.Site
+	errors   int
+	hasMain  bool
+	loopN    int
+	errN     int // depth inside an `if err != nil` block
 }
 
 func (w *walker) fn() *fnCtx { return w.fns[len(w.fns)-1] }
@@ -276,6 +289,7 @@ func (w *walker) visit(n *node) {
 		if w.errCheck(n) {
 			return
 		}
+		w.ifMissing(n)
 	case "call_expression":
 		w.call(n)
 	case "composite_literal":
@@ -305,17 +319,22 @@ func (w *walker) function(n *node) {
 	if name == "main" {
 		w.hasMain = true
 	}
-	ctx := &fnCtx{name: name, qual: qual, isMethod: isMethod, vars: map[string]string{}}
+	ctx := &fnCtx{name: name, qual: qual, isMethod: isMethod, vars: map[string]string{}, sources: map[string]map[string]any{}}
 	// Parameter types are bound before the body is walked, so a method called
 	// on a parameter resolves: `c *http.Client` makes `c.Do(...)` report
 	// net/http.Client.Do.
-	var params []any
+	var params, paramTypes []any
+	var route map[string]any
 	if ps := n.ChildByFieldName("parameters"); ps != nil {
 		for _, p := range named(ps) {
 			if p.Kind() != "parameter_declaration" {
 				continue
 			}
 			t, ok := w.resolve(p.ChildByFieldName("type"))
+			paramTypes = append(paramTypes, t)
+			if fw, isHandler := goHandlerParam[t]; isHandler && route == nil {
+				route = map[string]any{"method": "", "path": "", "framework": fw}
+			}
 			for _, id := range named(p) {
 				if id.Kind() != "identifier" {
 					continue
@@ -335,6 +354,8 @@ func (w *walker) function(n *node) {
 	if body != nil {
 		ctx.defers = w.collectDefers(body)
 	}
+	ctx.scope = w.scanScope(body, params, false)
+	ex := w.exits(body)
 	w.fns = append(w.fns, ctx)
 	if body != nil {
 		for _, c := range named(body) {
@@ -348,8 +369,10 @@ func (w *walker) function(n *node) {
 		Col: int(n.Col()) + 1, Symbol: qual,
 		Facts: map[string]any{
 			"name": name, "qualname": qual, "async": false, "is_method": isMethod,
-			"decorators": []any{}, "params": orEmpty(params),
+			"decorators": []any{}, "params": orEmpty(params), "param_types": orEmpty(paramTypes),
+			"exits": orEmpty(ex.Exits), "finally": []any{},
 			"calls": orEmpty(ctx.calls), "defers": orEmpty(ctx.defers),
+			"route": route,
 		},
 	})
 }
@@ -408,6 +431,16 @@ func (w *walker) assign(n *node) {
 		return
 	}
 	lefts, rights := named(left), named(right)
+	// `v, err := f()` and `v, ok := m[k]`: every name on the left comes from
+	// the single expression on the right.
+	if len(rights) == 1 && len(lefts) > 1 {
+		src := w.sourceOf(rights[0])
+		for _, l := range lefts {
+			if l.Kind() == "identifier" && w.text(l) != "_" {
+				w.fn().sources[w.text(l)] = src
+			}
+		}
+	}
 	for i, l := range lefts {
 		if l.Kind() != "identifier" || i >= len(rights) {
 			continue
@@ -415,6 +448,9 @@ func (w *walker) assign(n *node) {
 		name := w.text(l)
 		if name == "_" {
 			continue
+		}
+		if len(rights) == len(lefts) {
+			w.fn().sources[name] = w.sourceOf(rights[i])
 		}
 		if t, ok := w.resolve(rights[i]); ok && t != "" {
 			w.fn().vars[name] = t
@@ -431,9 +467,23 @@ func (w *walker) call(n *node) {
 	args := n.ChildByFieldName("arguments")
 	var kwargs []any
 	kwarg := map[string]any{}
+	argTexts := []any{}
+	argValues := map[string]any{}
+	kwargValues := map[string]any{}
+	argVars, kwargVars := map[string]any{}, map[string]any{}
 	nargs := int64(0)
 	if args != nil {
 		for _, a := range named(args) {
+			if a.Kind() == "comment" {
+				continue
+			}
+			if v, ok := goLiteral(w.text(a)); ok {
+				argValues[strconv.FormatInt(nargs, 10)] = v
+			} else if v, ok := w.constValue(w.text(a)); ok {
+				argValues[strconv.FormatInt(nargs, 10)] = v
+				argVars[strconv.FormatInt(nargs, 10)] = w.text(a)
+			}
+			argTexts = append(argTexts, w.text(a))
 			nargs++
 			// A composite literal argument is Go's named-settings equivalent.
 			lit := a
@@ -444,6 +494,12 @@ func (w *walker) call(n *node) {
 				for k, v := range w.literalFields(lit) {
 					kwargs = append(kwargs, k)
 					kwarg[k] = v
+					if lv, ok := goLiteral(v); ok {
+						kwargValues[k] = lv
+					} else if lv, ok := w.constValue(v); ok {
+						kwargValues[k] = lv
+						kwargVars[k] = v
+					}
 				}
 			}
 		}
@@ -462,14 +518,652 @@ func (w *walker) call(n *node) {
 			"callee": callee, "resolved": resolved, "name": name,
 			"receiver": recv, "receiver_type": w.receiverType(n),
 			"kwargs": orEmpty(kwargs), "kwarg": kwarg, "nargs": nargs,
+			"args": argTexts, "arg_values": argValues, "kwarg_values": kwargValues,
+			"arg_vars": argVars, "kwarg_vars": kwargVars,
 			"has_kwargs_splat": false, "has_args_splat": false,
 			"is_decorator": false, "is_new": false,
 			"in_try": w.errN > 0, "awaited": false,
-			"loop_depth": int64(w.loopN),
-			"fn_defers":  orEmpty(w.fn().defers),
-			"line":       int64(int(n.Row()) + 1),
+			"loop_depth":  int64(w.loopN),
+			"fn_defers":   orEmpty(w.fn().defers),
+			"line":        int64(int(n.Row()) + 1),
+			"assigned_to": w.assignedTo(n),
+			"deferred":    n.Parent() != nil && n.Parent().Kind() == "defer_statement",
 		},
 	})
+	if lvl := goLogLevel(callee, name, recv); lvl != "" {
+		if msg, ok := firstString(argValues, nargs); ok {
+			w.sites = append(w.sites, indexer.Site{
+				Kind: indexer.SiteLog, Line: int(n.Row()) + 1, EndLine: int(n.EndRow()) + 1,
+				Col: int(n.Col()) + 1, Symbol: w.fn().qual,
+				Facts: map[string]any{"level": lvl, "template": msg, "logger": recv, "in_except": w.errN > 0},
+			})
+		}
+	}
+	if goRouteRegister.MatchString(name) && nargs >= 2 {
+		if path, ok := argValues["0"].(string); ok && strings.HasPrefix(path, "/") {
+			method := strings.ToUpper(name)
+			if !goHTTPMethod[method] {
+				method = ""
+			}
+			if h, ok := argTexts[nargs-1].(string); ok && goIdent.MatchString(h) {
+				w.handlers[lastSeg(h)] = map[string]any{"method": method, "path": path, "framework": ""}
+			}
+		}
+	}
+	if goRegexCall[callee] {
+		if pat, ok := argValues["0"].(string); ok {
+			w.sites = append(w.sites, indexer.Site{
+				Kind: indexer.SiteRegex, Line: int(n.Row()) + 1, EndLine: int(n.EndRow()) + 1,
+				Col: int(n.Col()) + 1, Symbol: w.fn().qual,
+				Facts: indexer.RegexFacts(pat, indexer.RegexLinear, callee, map[string]any{
+					"function": w.fn().qual, "loop_depth": int64(w.loopN), "in_function": w.fn().qual != "",
+				}),
+			})
+		}
+	}
+}
+
+// goHandlerParam maps the parameter types that make a function a request
+// handler to their framework.
+var goHandlerParam = map[string]string{
+	"net/http.ResponseWriter":             "net/http",
+	"github.com/gin-gonic/gin.Context":    "gin",
+	"github.com/labstack/echo/v4.Context": "echo",
+	"github.com/labstack/echo.Context":    "echo",
+	"github.com/gofiber/fiber/v2.Ctx":     "fiber",
+	"github.com/gofiber/fiber/v3.Ctx":     "fiber",
+	"github.com/gofiber/fiber.Ctx":        "fiber",
+}
+
+var (
+	goRouteRegister = regexp.MustCompile(`^(HandleFunc|Handle|GET|POST|PUT|DELETE|PATCH|HEAD|OPTIONS|Any|Get|Post|Put|Delete|Patch|Head|Options|All|Method|MethodFunc)$`)
+	goIdent         = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_.]*$`)
+	goHTTPMethod    = map[string]bool{"GET": true, "POST": true, "PUT": true, "DELETE": true, "PATCH": true, "HEAD": true, "OPTIONS": true}
+	goLoggerRecv    = regexp.MustCompile(`(?i)(^|\.)(log|logger|lg|l|zap|sugar|slog|zl|zlog|entry|\w*logger|\w*_log)$`)
+)
+
+// goLogLevel returns the level of a logging call: the standard log and
+// log/slog packages, and logger values such as zap, zerolog and logrus.
+func goLogLevel(callee, name, recv string) string {
+	base := strings.TrimSuffix(strings.TrimSuffix(strings.TrimSuffix(name, "Context"), "f"), "w")
+	base = strings.TrimSuffix(base, "ln")
+	lvl := map[string]string{
+		"Print": "info", "Debug": "debug", "Info": "info", "Warn": "warning", "Warning": "warning",
+		"Error": "error", "Fatal": "critical", "Panic": "critical", "Log": "info",
+	}[base]
+	if lvl == "" {
+		return ""
+	}
+	if strings.HasPrefix(callee, "log.") || strings.HasPrefix(callee, "log/slog.") || goLoggerRecv.MatchString(recv) {
+		return lvl
+	}
+	return ""
+}
+
+// firstString returns the first literal string argument.
+func firstString(values map[string]any, n int64) (string, bool) {
+	for i := int64(0); i < n; i++ {
+		if s, ok := values[strconv.FormatInt(i, 10)].(string); ok {
+			return s, true
+		}
+	}
+	return "", false
+}
+
+// sourceOf describes the expression a local value came from: the call's
+// callee, or the kind of expression (a map lookup, a type assertion).
+func (w *walker) sourceOf(n *node) map[string]any {
+	for n != nil && (n.Kind() == "unary_expression" || n.Kind() == "parenthesized_expression") && n.NamedChild(0) != nil {
+		n = n.NamedChild(0)
+	}
+	if n == nil {
+		return nil
+	}
+	switch n.Kind() {
+	case "call_expression":
+		callee, _ := w.resolve(n.ChildByFieldName("function"))
+		recv := ""
+		if sel := n.ChildByFieldName("function"); sel != nil && sel.Kind() == "selector_expression" {
+			recv = w.text(sel.ChildByFieldName("operand"))
+		}
+		return map[string]any{"kind": "call", "callee": callee, "name": lastSeg(callee), "receiver": recv, "receiver_type": w.receiverType(n), "awaited": false}
+	case "index_expression":
+		return map[string]any{"kind": "map_lookup", "callee": "", "name": "", "receiver": w.text(n.ChildByFieldName("operand")), "receiver_type": "", "awaited": false}
+	case "type_assertion_expression":
+		return map[string]any{"kind": "type_assertion", "callee": "", "name": "", "receiver": w.text(n.ChildByFieldName("operand")), "receiver_type": "", "awaited": false}
+	case "unary_expression_receive", "receive_expression":
+		return map[string]any{"kind": "receive", "callee": "", "name": "", "receiver": "", "receiver_type": "", "awaited": false}
+	}
+	return nil
+}
+
+// ifMissing records `if x == nil {` and `if !ok {` as if_none sites, the
+// Go form of a branch taken when a value is missing. err checks are
+// handled by errCheck.
+func (w *walker) ifMissing(n *node) {
+	cond := n.ChildByFieldName("condition")
+	body := n.ChildByFieldName("consequence")
+	if cond == nil || body == nil {
+		return
+	}
+	v, kind := "", ""
+	switch cond.Kind() {
+	case "binary_expression":
+		l, r := cond.ChildByFieldName("left"), cond.ChildByFieldName("right")
+		op := cond.ChildByFieldName("operator")
+		if l == nil || r == nil || op == nil || w.text(op) != "==" {
+			return
+		}
+		if r.Kind() == "nil" && l.Kind() == "identifier" {
+			v = w.text(l)
+		} else if l.Kind() == "nil" && r.Kind() == "identifier" {
+			v = w.text(r)
+		}
+		kind = "nil"
+	case "unary_expression":
+		if op := cond.ChildByFieldName("operator"); op != nil && w.text(op) == "!" {
+			if a := cond.ChildByFieldName("operand"); a != nil && a.Kind() == "identifier" {
+				v, kind = w.text(a), "not_ok"
+			}
+		}
+	}
+	if v == "" || v == "err" {
+		return
+	}
+	var bodyCalls []any
+	var walk func(*node)
+	walk = func(x *node) {
+		if x.Kind() == "call_expression" {
+			callee, _ := w.resolve(x.ChildByFieldName("function"))
+			bodyCalls = append(bodyCalls, map[string]any{"callee": callee, "name": lastSeg(callee), "receiver": ""})
+		}
+		if x.Kind() == "func_literal" {
+			return
+		}
+		for _, c := range named(x) {
+			walk(c)
+		}
+	}
+	walk(body)
+	src := w.fn().sources[v]
+	if src == nil {
+		src = map[string]any{}
+	}
+	w.sites = append(w.sites, indexer.Site{
+		Kind: indexer.SiteIfNone, Line: int(n.Row()) + 1, EndLine: int(n.EndRow()) + 1,
+		Col: int(n.Col()) + 1, Symbol: w.fn().qual,
+		Facts: map[string]any{
+			"var": v, "check": kind, "source": src, "body_calls": orEmpty(bodyCalls),
+			"function_calls": orEmpty(w.fn().calls), "in_async": false, "loop_depth": int64(w.loopN),
+		},
+	})
+}
+
+// goRegexCall lists the regexp functions whose first argument is a pattern.
+// Go's regexp engine is RE2: linear time, no catastrophic backtracking.
+var goRegexCall = map[string]bool{
+	"regexp.Compile": true, "regexp.MustCompile": true, "regexp.CompilePOSIX": true,
+	"regexp.MustCompilePOSIX": true, "regexp.MatchString": true, "regexp.Match": true,
+}
+
+// sharedState finds package-level mutable variables and records writes to
+// them from functions (shared_write sites, with under_lock and in_goroutine),
+// and every go statement (spawn sites).
+func (w *walker) sharedState(root *node) ([]any, int) {
+	state := []any{}
+	pkg := map[string]string{} // name -> kind
+	for _, d := range named(root) {
+		if d.Kind() != "var_declaration" {
+			continue
+		}
+		var specs []*node
+		for _, c := range named(d) {
+			if c.Kind() == "var_spec" {
+				specs = append(specs, c)
+			} else if c.Kind() == "var_spec_list" {
+				for _, cc := range named(c) {
+					if cc.Kind() == "var_spec" {
+						specs = append(specs, cc)
+					}
+				}
+			}
+		}
+		for _, sp := range specs {
+			typ := w.text(sp.ChildByFieldName("type"))
+			val := w.text(sp.ChildByFieldName("value"))
+			kind := goStateKind(typ, val)
+			if kind == "" {
+				continue
+			}
+			for _, c := range named(sp) {
+				if c.Kind() == "identifier" && w.text(c) != "_" {
+					pkg[w.text(c)] = kind
+					state = append(state, map[string]any{"name": w.text(c), "kind": kind, "scope": "package", "line": int64(int(c.Row()) + 1)})
+				}
+			}
+		}
+	}
+	spawns := 0
+	for _, d := range named(root) {
+		if d.Kind() == "function_declaration" || d.Kind() == "method_declaration" {
+			spawns += w.goFunctionState(d, pkg)
+		}
+	}
+	return state, spawns
+}
+
+// goStateKind classifies a package variable by its type or initial value;
+// sync and atomic types protect themselves and are not reported.
+func goStateKind(typ, val string) string {
+	t := strings.TrimSpace(typ)
+	v := strings.TrimSpace(val)
+	switch {
+	case strings.HasPrefix(t, "sync.") || strings.HasPrefix(t, "atomic.") || strings.HasPrefix(t, "*sync.") ||
+		strings.HasPrefix(v, "sync.") || strings.HasPrefix(v, "&sync.") || strings.HasPrefix(v, "atomic."):
+		return ""
+	case strings.HasPrefix(t, "map[") || strings.HasPrefix(v, "map[") || strings.HasPrefix(v, "make(map"):
+		return "map"
+	case strings.HasPrefix(t, "[]") || strings.HasPrefix(v, "[]") || strings.HasPrefix(v, "make([]"):
+		return "list"
+	case regexp.MustCompile(`^(u?int(8|16|32|64)?|float(32|64))$`).MatchString(t) || (t == "" && regexp.MustCompile(`^-?[0-9]`).MatchString(v)):
+		return "counter"
+	case strings.HasPrefix(t, "*") || strings.HasPrefix(v, "&"):
+		return "object"
+	}
+	return ""
+}
+
+func (w *walker) goFunctionState(fn *node, pkg map[string]string) int {
+	body := fn.ChildByFieldName("body")
+	if body == nil {
+		return 0
+	}
+	fnText := w.text(fn)
+	hasWG := strings.Contains(fnText, "WaitGroup") || strings.Contains(fnText, "errgroup") || strings.Contains(fnText, ".Wait()")
+	hasCtx := regexp.MustCompile(`\bctx\b|context\.`).MatchString(fnText)
+	locals := map[string]bool{}
+	if ps := fn.ChildByFieldName("parameters"); ps != nil {
+		for _, p := range named(ps) {
+			for _, id := range named(p) {
+				if id.Kind() == "identifier" {
+					locals[w.text(id)] = true
+				}
+			}
+		}
+	}
+	// Lock regions: X.Lock() until X.Unlock(), or to the end with a
+	// deferred unlock.
+	type span struct{ a, b int }
+	var locked []span
+	open := map[string]int{}
+	var scanLocks func(n *node)
+	scanLocks = func(n *node) {
+		if n.Kind() == "call_expression" {
+			if sel := n.ChildByFieldName("function"); sel != nil && sel.Kind() == "selector_expression" {
+				recv, m := w.text(sel.ChildByFieldName("operand")), w.text(sel.ChildByFieldName("field"))
+				ln := int(n.Row()) + 1
+				switch m {
+				case "Lock", "RLock":
+					open[recv] = ln
+				case "Unlock", "RUnlock":
+					if a, ok := open[recv]; ok {
+						end := ln
+						if n.Parent() != nil && n.Parent().Kind() == "defer_statement" {
+							end = int(fn.EndRow()) + 1
+						}
+						locked = append(locked, span{a, end})
+						delete(open, recv)
+					}
+				}
+			}
+		}
+		if n.Kind() == "short_var_declaration" {
+			if l := n.ChildByFieldName("left"); l != nil {
+				for _, id := range named(l) {
+					locals[w.text(id)] = true
+				}
+			}
+		}
+		for _, c := range named(n) {
+			scanLocks(c)
+		}
+	}
+	scanLocks(body)
+	under := func(l int) bool {
+		for _, s := range locked {
+			if l >= s.a && l <= s.b {
+				return true
+			}
+		}
+		return false
+	}
+	spawns := 0
+	add := func(at *node, name, op string, inGo bool) {
+		w.sites = append(w.sites, indexer.Site{Kind: indexer.SiteSharedWrite, Line: int(at.Row()) + 1, EndLine: int(at.EndRow()) + 1,
+			Col: int(at.Col()) + 1, Facts: map[string]any{"var": name, "scope": "package", "op": op,
+				"under_lock": under(int(at.Row()) + 1), "in_goroutine": inGo}})
+	}
+	isPkg := func(x *node) (string, bool) {
+		for x != nil && (x.Kind() == "index_expression" || x.Kind() == "selector_expression") {
+			x = x.ChildByFieldName("operand")
+		}
+		if x == nil || x.Kind() != "identifier" {
+			return "", false
+		}
+		n := w.text(x)
+		_, ok := pkg[n]
+		return n, ok && !locals[n]
+	}
+	var loopVars []map[string]bool
+	var walk func(n *node, inGo bool, loopDepth int)
+	walk = func(n *node, inGo bool, loopDepth int) {
+		switch n.Kind() {
+		case "go_statement":
+			spawns++
+			call := n.NamedChild(0)
+			facts := map[string]any{"func_literal": false, "callee": "", "in_loop": loopDepth > 0,
+				"captures_loop_var": false, "fn_has_waitgroup": hasWG, "fn_has_context": hasCtx, "recovers": false}
+			if call != nil && call.Kind() == "call_expression" {
+				f := call.ChildByFieldName("function")
+				if f != nil && f.Kind() == "func_literal" {
+					facts["func_literal"] = true
+					bodyText := w.text(f)
+					facts["recovers"] = strings.Contains(bodyText, "recover()")
+					args := w.text(call.ChildByFieldName("arguments"))
+					for _, vars := range loopVars {
+						for v := range vars {
+							if regexp.MustCompile(`\b`+regexp.QuoteMeta(v)+`\b`).MatchString(bodyText) &&
+								!regexp.MustCompile(`\b`+regexp.QuoteMeta(v)+`\b`).MatchString(args) {
+								facts["captures_loop_var"] = true
+							}
+						}
+					}
+					walk(f, true, loopDepth)
+				} else if f != nil {
+					c, _ := w.resolve(f)
+					facts["callee"] = c
+				}
+			}
+			w.sites = append(w.sites, indexer.Site{Kind: indexer.SiteSpawn, Line: int(n.Row()) + 1, EndLine: int(n.EndRow()) + 1,
+				Col: int(n.Col()) + 1, Facts: facts})
+			return
+		case "for_statement":
+			vars := map[string]bool{}
+			if cl := goLoopClause(n); cl != nil {
+				if cl.Kind() == "range_clause" {
+					if l := cl.ChildByFieldName("left"); l != nil {
+						for _, id := range named(l) {
+							if id.Kind() == "identifier" && w.text(id) != "_" {
+								vars[w.text(id)] = true
+							}
+						}
+					}
+				} else if cl.Kind() == "for_clause" {
+					if in := cl.ChildByFieldName("initializer"); in != nil && in.Kind() == "short_var_declaration" {
+						for _, id := range named(in.ChildByFieldName("left")) {
+							vars[w.text(id)] = true
+						}
+					}
+				}
+			}
+			loopVars = append(loopVars, vars)
+			for _, c := range named(n) {
+				walk(c, inGo, loopDepth+1)
+			}
+			loopVars = loopVars[:len(loopVars)-1]
+			return
+		case "assignment_statement":
+			op := "assign"
+			if o := w.text(n.ChildByFieldName("operator")); o != "" && o != "=" {
+				op = "augmented"
+			}
+			for _, l := range named(n.ChildByFieldName("left")) {
+				name, ok := isPkg(l)
+				if !ok {
+					continue
+				}
+				switch {
+				case l.Kind() == "index_expression":
+					add(n, name, "subscript", inGo)
+				case strings.HasPrefix(w.text(n.ChildByFieldName("right")), "append("):
+					add(n, name, "append", inGo)
+				default:
+					add(n, name, op, inGo)
+				}
+			}
+		case "inc_statement", "dec_statement":
+			if name, ok := isPkg(n.NamedChild(0)); ok {
+				add(n, name, "augmented", inGo)
+			}
+		case "call_expression":
+			if f := n.ChildByFieldName("function"); f != nil && w.text(f) == "delete" {
+				if args := named(n.ChildByFieldName("arguments")); len(args) > 0 {
+					if name, ok := isPkg(args[0]); ok {
+						add(n, name, "delete", inGo)
+					}
+				}
+			}
+		}
+		for _, c := range named(n) {
+			walk(c, inGo, loopDepth)
+		}
+	}
+	walk(body, false, 0)
+	return spawns
+}
+
+// assignedTo returns the variable a call's result is stored in:
+// `f, err := os.Open(p)` gives f.
+func (w *walker) assignedTo(call *node) string {
+	list := call.Parent()
+	if list == nil || list.Kind() != "expression_list" {
+		return ""
+	}
+	stmt := list.Parent()
+	if stmt == nil || (stmt.Kind() != "short_var_declaration" && stmt.Kind() != "assignment_statement") {
+		return ""
+	}
+	left := stmt.ChildByFieldName("left")
+	if left == nil {
+		return ""
+	}
+	idx := 0
+	for i, r := range named(list) {
+		if r.StartByte() == call.StartByte() {
+			idx = i
+		}
+	}
+	ls := named(left)
+	if len(named(list)) == 1 {
+		idx = 0 // v, err := f(): the first name holds the value
+	}
+	if idx < len(ls) && ls[idx].Kind() == "identifier" && w.text(ls[idx]) != "_" {
+		return w.text(ls[idx])
+	}
+	return ""
+}
+
+// exits lists a function body's returns and panics (Go has no finally;
+// defer covers it).
+func (w *walker) exits(body *node) indexer.ExitFacts {
+	var e indexer.ExitFacts
+	if body == nil {
+		return e
+	}
+	var walk func(n *node)
+	walk = func(n *node) {
+		switch n.Kind() {
+		case "func_literal":
+			return
+		case "return_statement":
+			e.Exit(int(n.Row())+1, "return")
+		case "call_expression":
+			if fn := n.ChildByFieldName("function"); fn != nil {
+				switch w.text(fn) {
+				case "panic":
+					e.Exit(int(n.Row())+1, "panic")
+				case "os.Exit", "log.Fatal", "log.Fatalf", "log.Fatalln", "log.Panic", "log.Panicf":
+					e.Exit(int(n.Row())+1, "exit")
+				}
+			}
+		}
+		for _, c := range named(n) {
+			walk(c)
+		}
+	}
+	walk(body)
+	return e
+}
+
+// constValue resolves an identifier to the literal it was assigned, when it
+// is assigned exactly once in the innermost scope that binds it. A
+// time.Duration constant such as `5 * time.Second` is not a literal and is
+// not resolved.
+func (w *walker) constValue(name string) (any, bool) {
+	if !goPlainIdent.MatchString(name) {
+		return nil, false
+	}
+	scopes := make([]*indexer.Scope, 0, len(w.fns))
+	for _, f := range w.fns {
+		scopes = append(scopes, f.scope)
+	}
+	return indexer.Lookup(scopes, name)
+}
+
+var goPlainIdent = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+
+// scanScope records the names a function body (or the package) binds, and
+// the literal value of those bound once.
+//
+// Package variables can be changed from any function or file, so at package
+// level only constants count. Closures are walked as part of the function
+// that contains them, because they can assign its variables.
+func (w *walker) scanScope(body *node, params []any, pkg bool) *indexer.Scope {
+	s := indexer.NewScope()
+	for _, p := range params {
+		if ps, ok := p.(string); ok {
+			s.Bind(ps)
+		}
+	}
+	if body == nil {
+		return s
+	}
+	bindList := func(left, right *node) {
+		var ls, rs []*node
+		if left != nil {
+			ls = named(left)
+			if left.Kind() == "identifier" {
+				ls = []*node{left}
+			}
+		}
+		if right != nil {
+			rs = named(right)
+			if right.Kind() != "expression_list" {
+				rs = []*node{right}
+			}
+		}
+		for i, l := range ls {
+			if l.Kind() != "identifier" {
+				continue
+			}
+			if len(ls) == len(rs) {
+				if v, ok := goLiteral(w.text(rs[i])); ok {
+					s.BindLiteral(w.text(l), v)
+					continue
+				}
+			}
+			s.Bind(w.text(l))
+		}
+	}
+	var walk func(n *node)
+	walk = func(n *node) {
+		switch n.Kind() {
+		case "function_declaration", "method_declaration":
+			if n != body {
+				if nm := n.ChildByFieldName("name"); nm != nil && n.Kind() == "function_declaration" {
+					s.Bind(w.text(nm))
+				}
+				return
+			}
+		case "short_var_declaration":
+			bindList(n.ChildByFieldName("left"), n.ChildByFieldName("right"))
+		case "assignment_statement":
+			for _, l := range named(n.ChildByFieldName("left")) {
+				if l.Kind() == "identifier" {
+					s.Bind(w.text(l))
+				}
+			}
+			if l := n.ChildByFieldName("left"); l != nil && l.Kind() == "identifier" {
+				s.Bind(w.text(l))
+			}
+		case "var_spec", "const_spec":
+			var names []*node
+			for _, c := range named(n) {
+				if c.Kind() == "identifier" {
+					names = append(names, c)
+				}
+			}
+			val := n.ChildByFieldName("value")
+			var vals []*node
+			if val != nil {
+				vals = named(val)
+				if val.Kind() != "expression_list" {
+					vals = []*node{val}
+				}
+			}
+			for i, nm := range names {
+				if i < len(vals) && len(vals) == len(names) && !(pkg && n.Kind() == "var_spec") {
+					if v, ok := goLiteral(w.text(vals[i])); ok {
+						s.BindLiteral(w.text(nm), v)
+						continue
+					}
+				}
+				s.Bind(w.text(nm))
+			}
+		case "inc_statement", "dec_statement":
+			if c := n.NamedChild(0); c != nil && c.Kind() == "identifier" {
+				s.Bind(w.text(c))
+			}
+		case "range_clause":
+			if l := n.ChildByFieldName("left"); l != nil {
+				for _, c := range named(l) {
+					s.Bind(w.text(c))
+				}
+				if l.Kind() == "identifier" {
+					s.Bind(w.text(l))
+				}
+			}
+		case "type_switch_statement":
+			if a := n.ChildByFieldName("alias"); a != nil {
+				s.Bind(w.text(a))
+			}
+		}
+		for _, c := range named(n) {
+			walk(c)
+		}
+	}
+	walk(body)
+	return s
+}
+
+// goLiteral returns the value of a Go literal written as text: a number, an
+// interpreted or raw string, or true/false.
+func goLiteral(t string) (any, bool) {
+	t = strings.TrimSpace(t)
+	switch {
+	case t == "true":
+		return true, true
+	case t == "false":
+		return false, true
+	case len(t) >= 2 && strings.HasPrefix(t, "`") && strings.HasSuffix(t, "`"):
+		return t[1 : len(t)-1], true
+	case strings.HasPrefix(t, `"`):
+		if s, err := strconv.Unquote(t); err == nil {
+			return s, true
+		}
+		return nil, false
+	}
+	return indexer.ParseNumber(t)
 }
 
 // composite records a struct literal as a construction site, the Go
@@ -484,9 +1178,17 @@ func (w *walker) composite(n *node) {
 	fields := w.literalFields(n)
 	kwargs := make([]any, 0, len(fields))
 	kwarg := map[string]any{}
+	kwargValues := map[string]any{}
+	kwargVars := map[string]any{}
 	for k, v := range fields {
 		kwargs = append(kwargs, k)
 		kwarg[k] = v
+		if lv, ok := goLiteral(v); ok {
+			kwargValues[k] = lv
+		} else if lv, ok := w.constValue(v); ok {
+			kwargValues[k] = lv
+			kwargVars[k] = v
+		}
 	}
 	sort.Slice(kwargs, func(i, j int) bool { return kwargs[i].(string) < kwargs[j].(string) })
 	w.sites = append(w.sites, indexer.Site{
@@ -496,6 +1198,8 @@ func (w *walker) composite(n *node) {
 			"callee": callee, "resolved": resolved, "name": lastSeg(callee),
 			"receiver": "", "receiver_type": "",
 			"kwargs": kwargs, "kwarg": kwarg, "nargs": int64(0),
+			"args": []any{}, "arg_values": map[string]any{}, "kwarg_values": kwargValues,
+			"arg_vars": map[string]any{}, "kwarg_vars": kwargVars,
 			"has_kwargs_splat": false, "has_args_splat": false,
 			"is_decorator": false, "is_new": true,
 			"in_try": w.errN > 0, "awaited": false,
@@ -538,8 +1242,20 @@ func (w *walker) literalFields(lit *node) map[string]string {
 
 // --- loops ---
 
+// goLoopClause returns a for statement's header: a range_clause, a
+// for_clause, or the condition of `for cond {}`; nil for `for {}`. The
+// grammar gives it no field name.
+func goLoopClause(n *node) *node {
+	for _, c := range named(n) {
+		if c.Kind() != "block" && c.Kind() != "comment" {
+			return c
+		}
+	}
+	return nil
+}
+
 func (w *walker) loop(n *node) {
-	clause := n.ChildByFieldName("clause")
+	clause := goLoopClause(n)
 	infinite := clause == nil
 	iterCall := ""
 	v := ""

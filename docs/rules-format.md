@@ -64,22 +64,36 @@ Evaluation is sandboxed: only CEL's standard library, no I/O, a cost limit and a
 
 `detect.target` picks the kind of site the condition runs against. The indexers produce the sites below. Names are resolved through imports and simple assignments: after `import requests as rq` and `s = rq.Session()`, the call `s.post(...)` has callee `requests.Session.post`. Python is dynamic, so resolution is best effort, and `resolved` says whether the base name was found.
 
-**`code` (every site):** `path`, `language`, `imports` (modules imported, top-level and dotted), `is_test`, `has_main`, `parse_errors`.
+**`code` (every site):** `path`, `language`, `imports` (modules imported, top-level and dotted), `is_test`, `has_main`, `parse_errors`, `third_party` (`vendored` or `generated`; absent for the repository's own code).
+
+**Project facts** (in `code` when the file belongs to a project with a dependency manifest: the nearest `requirements*.txt`, `pyproject.toml`, `package.json`, `go.mod` or `Cargo.toml` at or above it, for the file's language):
+
+| Fact | Contents |
+|---|---|
+| `project` | The project's directory (`.` for the repository root). |
+| `deps` | Library name → version. A locked version (`poetry.lock`, `package-lock.json`, `Cargo.lock`) when there is one, else the requirement as declared (`>=2,<3`, `^1.6.0`, `v0.7.0`). Python names are normalized (`Django` → `django`). Libraries only pulled in by others are not listed. |
+| `runtime` | The declared runtime requirement as written: `requires-python`, Poetry's `python`, `.python-version`, `engines.node`, `.nvmrc`, go.mod's `go`, `rust-version` or `rust-toolchain.toml`. |
+| `runtime_major`, `runtime_minor` | The lowest version `runtime` allows, as numbers: `>=3.10,<4` gives 3 and 10, go.mod's `go 1.22.1` gives 1 and 22. |
+
+Project facts are absent for a file with no manifest, so guard with `has()`: `has(code.runtime_major) && code.runtime_major == 1 && code.runtime_minor >= 23`. Manifests under vendored folders are ignored. The index records each project once (`projects`), not per file.
 
 | Target | Facts |
 |---|---|
-| `call` | `callee`, `resolved`, `name`, `receiver` (expression text), `receiver_type`, `kwargs` (names), `kwarg` (name → value text), `nargs`, `has_kwargs_splat`, `has_args_splat`, `first_string`, `sql_verb`, `chain` (methods called on the result), `awaited`, `discarded`, `is_decorator`, `context_manager`, `in_async`, `loop_depth` (loop bodies only, not the iterable), `in_comprehension`, `in_try`, `in_except`, `in_function`, `in_route`, `function` |
+| `call` | `callee`, `resolved`, `name`, `receiver` (expression text), `receiver_type`, `kwargs` (names), `kwarg` (name → value text), `nargs`, `args` (argument texts), `arg_values` (position `"0"`, `"1"`… → value, literal arguments only), `kwarg_values` (name → value, literal arguments only), `arg_vars` and `kwarg_vars` (the variable a literal value came from), `has_kwargs_splat`, `has_args_splat`, `first_string`, `sql_verb`, `chain` (methods called on the result), `awaited`, `discarded`, `is_decorator`, `context_manager`, `in_async`, `loop_depth` (loop bodies only, not the iterable), `in_comprehension`, `in_try`, `in_except`, `in_function`, `in_route`, `function` |
 | `except` | `types`, `bare`, `broad` (bare, `Exception` or `BaseException`), `alias`, `uses_alias`, `only_pass` (only `pass`/`...`/`continue`), `statements`, `raises`, `returns`, `return_kinds` (`none`, `empty_list`, `number`, `string`, `other`, ...), `continues`, `breaks`, `calls`, `comments` (lowercased), `names`, `try_calls` (calls in the guarded block), `loop_depth`, `in_async`, `in_function`, `in_route`, `function` |
 | `loop` | `kind` (`for`/`while`), `async`, `infinite` (`while True`), `iter_call`, `calls`, `try_calls`, `handlers` (each with the `except` facts above), `try_exits` (a guarded block breaks or returns), `breaks`, `returns`, `strings` (lowercased literals), `names`, `fn_strings` and `fn_names` (the same for the enclosing function), `in_async`, `loop_depth`, `function` |
 | `function` | `name`, `qualname`, `async`, `is_method`, `decorators` (each `name`, `kwargs`, `kwarg`, `nargs`), `params`, `calls`, `route` (`method`, `path` for web framework handlers) |
 | `if_none` | `var`, `source` (facts of the call that produced it: `callee`, `name`, `receiver`, `receiver_type`, `awaited`), `body_calls`, `function_calls`, `in_async`, `loop_depth` |
 | `sql` | `text` (whitespace collapsed, up to 300 chars), `verb`, `loop_depth`, `in_call` |
+| `regex` | `pattern` (up to 300 chars), `engine` (`backtracking`: Python `re`, JavaScript, `fancy_regex`; `linear`: Go `regexp`, Rust `regex`), `via` (the call, or `literal`), `star_height` (how deeply unbounded quantifiers nest: 2 or more means `(a+)+`-style catastrophic backtracking is possible), `length`, `flags` (JavaScript), `function`, `in_function`, `in_async`, `loop_depth` |
+
+**Literal values.** `arg_values` and `kwarg_values` hold only arguments written as literals — numbers (`1_000`, `30u64`, `0x10`, `-2`), strings without interpolation, and booleans — as numbers, strings or booleans, so a check can compare them: `site.kwarg_values.timeout > 60`. An argument computed at run time is absent, so test with `has()` or `in` first. A variable counts as a literal when it holds one for certain: a name assigned once, to a literal, in the innermost scope that binds it. Examples are `TIMEOUT = 30` in Python, `const` in JavaScript, Go and Rust, `let n = 7` in Rust and `n := 7` in Go. Parameters, names assigned more than once, `let`/`var` in JavaScript, `mut` in Rust and package variables in Go stay unknown. `arg_vars` and `kwarg_vars` name the variable a value came from: `requests.get(u, timeout=TIMEOUT)` has `kwarg_values.timeout == 30` and `kwarg_vars.timeout == "TIMEOUT"`.
 
 The indexer describes code neutrally. Deciding what is risky belongs in the check, not the indexer.
 
 ### Languages
 
-Python, JavaScript and TypeScript are indexed, and every indexer emits the same field names, so
+Python, JavaScript, TypeScript, Go and Rust are indexed (plus SQL files, below), and every indexer emits the same field names, so
 most conditions need no change to cover a new language: list it in `scope.languages`.
 
 The JavaScript indexer (`.js`, `.jsx`, `.mjs`, `.cjs`, `.ts`, `.tsx`, `.mts`, `.cts`) maps the
@@ -97,6 +111,22 @@ language's own shapes onto those fields:
 | `handled` (`call`) | True when a rejection is handled: the call is awaited inside `try`, or the chain includes `.catch(...)`. |
 | `is_decorator`, `context_manager`, `in_comprehension` | Always false; the language has no equivalent. |
 
+**Go and Rust** carry the same context as Python and JavaScript:
+
+- Every site has `function`, `in_function`, `in_route` and `in_async` (Go is never `in_async`).
+- A function is a request handler (`route`: `method`, `path`, `framework`) when:
+  - Go: it takes an `http.ResponseWriter`, `*gin.Context`, `echo.Context` or `*fiber.Ctx`, or is registered by name (`http.HandleFunc("/p", h)`, `r.GET("/p", h)`).
+  - Rust: it has a route attribute (`#[get("/p")]`), or is named in `.route("/p", get(h))` or `.to(h)`.
+- `log` sites (`level`, `template`, `logger`, `in_except`) come from:
+  - Go: `log`, `log/slog` and logger values (zap, logrus).
+  - Rust: `info!`/`warn!`/`error!`/`debug!`/`trace!`, plain or from `log::`/`tracing::`; the template is the format string.
+- `if_none` sites (`var`, `check`, `source`, `body_calls`) come from:
+  - Go: `if x == nil` and `if !ok` (`check`: `nil`, `not_ok`). Err checks stay `except` sites.
+  - Rust: `if x.is_none()`, `if let None = x` and `let Some(v) = x else {...}` (`is_none`, `let_else`).
+  - `source` is the call (or map lookup, or type assertion) the value came from.
+
+Python, Go and Rust files also carry JavaScript's service file facts: `framework`, `is_server`, `has_tracing` (an OpenTelemetry, Datadog, Sentry or New Relic import), `has_rate_limit`, `has_shutdown_handler` (a signal handler or graceful shutdown), `listens` and `route_count`.
+
 Where detection genuinely differs by language, the check ships as a **language variant**:
 `<catalogue id>.js` keeps the category, risk and pairings of the catalogue row it varies, and
 carries its own condition and params. `01.external-call-timeouts.js` is the JavaScript variant of
@@ -105,6 +135,83 @@ carries its own condition and params. `01.external-call-timeouts.js` is the Java
 Build output is skipped rather than indexed: a file named `*.min.js` or `*.bundle.js`, or one
 with a line over 2000 characters, is reported as "could not be indexed" instead of producing
 findings in code nobody wrote. One minified bundle in a repository was good for 61 of them.
+
+**SQL files** (`.sql`, language `sql`), usually schema migrations, are split into statements (strings, comments and `$$` function bodies are respected). Each statement is a `sql` site with `text`, `verb`, `has_where`, `has_limit`, `table`, `in_transaction` (between `BEGIN` and `COMMIT`) and `statement_kind`: `create_index` (with `concurrently`, `unique`), `drop_index`, `create_table`, `drop_table`, `alter_table` (with `actions`: `add_column`, `add_constraint`, `validate_constraint`, `set_not_null`, `change_type`, `drop_column`, `rename`, `set_default`; a new column has `not_null`, `has_default`, `volatile_default`; a constraint has `not_valid` and `constraint_type`), `update`, `delete`, `insert` (`from_select`), `set`, `lock` and `maintenance`. File facts add `is_migration`, `sets_lock_timeout`, `sets_statement_timeout` and `statements`. Python files carry `is_migration` too: a migrations folder, or importing `alembic` or `django.db.migrations`. Their operations (`op.create_index(...)`, `migrations.AddField(...)`) are ordinary `call` sites, and SQL passed to `op.execute(...)` is a `sql` site.
+
+**Resources and exit paths.** A call that acquires something gets a `resource` fact saying whether it is released on every way out of the function. Acquisitions include:
+
+- opening a file, socket or connection;
+- `pool.connect()`, `pool.acquire()`;
+- `http.Get` and `os.Open` in Go;
+- starting a transaction;
+- `lock.acquire()` and `mu.Lock()`.
+
+| `resource` field | Meaning |
+|---|---|
+| `handle` | The variable holding it (`f`, `conn`, `resp`), the lock (`mu`), or `with`. |
+| `released` | A release (`close`, `release`, `Unlock`, `Close`, `commit`…) on that handle exists in the function. |
+| `release_via` | `with` (Python), `finally`, `defer` (Go), `drop` (Rust), `explicit` (a plain call) or `none`. |
+| `released_on_all_paths` | True for `with`, `finally`, `defer` and `drop`. For a plain release it is true only if no `return`, `raise`/`throw` or `panic` comes between acquisition and release. In Python and JavaScript it also needs no other call in between, since any call can throw. |
+| `exits_before_release`, `calls_between`, `release_lines` | The detail behind that verdict. |
+
+In Go, an `if err != nil { return … }` right after the acquisition is not counted, because nothing was acquired on that path.
+
+Function sites also carry `exits` (each `line` and `kind`: `return`, `raise`, `throw`, `panic`, `exit`, `propagate` for Rust `?`) and `finally` (line ranges). Call sites carry `assigned_to` (the variable the result is stored in), and `deferred` in Go.
+
+Example, a connection not released when an early return happens:
+
+```
+has(site.resource) && site.resource.released && !site.resource.released_on_all_paths
+```
+
+**Across functions and files.** After indexing, calls are linked to the functions they reach within the repository:
+
+- in the same file, including `self.`/`this.` methods;
+- in the same Go package;
+- through imports of the repository's own modules (Python absolute and relative imports, JavaScript relative imports, Go packages under the module in `go.mod`, Rust `mod`/`crate::` paths).
+
+What each function does is then propagated along those calls, up to 6 hops.
+
+| Where | Facts |
+|---|---|
+| `call` | `target` (`file`, `function`, `line`) when it calls a function in the repository; `target_effects` (what the target does, directly or through its own calls); `target_reaches` (external callees reached that way, up to 100). |
+| `function` | `effects` (its own), `reaches_effects` (own plus through calls), `calls_local`, `callers`, `reachable_from_route` (a request handler reaches it). |
+| every other site | `in_route_path`: inside a request handler, or inside a function a handler reaches. |
+
+Effects: `http`, `db`, `cache`, `queue`, `model`, `sleep`, `lock`, `file`, `subprocess`.
+
+Example: a retry loop around a helper that makes an HTTP call elsewhere:
+
+```
+site.loop_depth > 0 && has(site.target_effects) && "http" in site.target_effects
+```
+
+Resolution is by name and import path. Dynamic dispatch, callbacks and dependency injection are not followed, so a missing `target` means "not known", not "calls nothing". When a single file is re-indexed (for example to verify a fix), only links within that file are present.
+
+**Shared state and concurrency.** Mutable state that every request or thread shares is reported per file. Writes to it from functions are reported per site.
+
+| Where | Facts |
+|---|---|
+| file `shared_state` | Each entry has `name`, `kind`, `scope` and `line`.<br>`kind`: `map`, `list`, `set`, `counter` or `object`.<br>`scope`: `module` (Python, JavaScript), `class` (Python class attributes), `package` (Go `var`) or `static` (Rust `static mut`).<br>Sync and atomic types, and Rust statics holding a `Mutex`, are not reported. |
+| `shared_write` | `var`, `scope`, `op` (`subscript`, `method`, `assign`, `augmented`, `append`, `delete`), and `under_lock`. `under_lock` covers:<br>• inside `with lock:`<br>• between `acquire()` and `release()`<br>• between `mu.Lock()` and `mu.Unlock()`, or after a deferred unlock.<br>Also: Go `in_goroutine`, and the usual `function`, `in_route`, `in_async`, `in_route_path`. |
+| `spawn` (Go) | A `go` statement: `func_literal`, `callee`, `in_loop`, `captures_loop_var` (a closure uses the loop variable without taking it as an argument; check `code.runtime_minor` — Go 1.22 made it per-iteration), `fn_has_waitgroup`, `fn_has_context`, `recovers`. |
+
+A name the function declares itself (a parameter or local of the same name) is not shared. Python file facts add `spawns_threads`; Go adds `spawns_goroutines`.
+
+Example, an unlocked write to a shared map from a request handler:
+
+```
+site.in_route_path && !site.under_lock && site.op in ["subscript", "method", "delete"]
+```
+
+**Agent constructs** are found in every language from the provider SDKs a file imports (OpenAI, Anthropic, Gemini/Vertex AI, LiteLLM, LangChain, the Vercel AI SDK, and OpenAI-compatible SDKs such as Groq, Mistral and Ollama). Without one of those imports no agent site is produced.
+
+| Target | Facts |
+|---|---|
+| `model_call` | `provider`, `operation` (`chat`, `responses`, `messages`, `generate`, `completion`, `embeddings`, `invoke`), `callee`, `model` (literal model name, or empty), `streaming`, `has_timeout`, `has_token_limit`, `has_tools`, `max_retries` and `timeout_value` (when literal), `kwargs`, `kwarg_values`, `awaited`, `in_try`, `in_async`, `loop_depth`, `function`, `in_agent_loop` (inside a loop), and for that loop `loop_infinite`, `loop_breaks`, `loop_returns`, `loop_line` |
+| `tool_def` | `name`, `via` (`decorator`: `@tool`, `@function_tool`, `@mcp.tool()`…; or `call`: `tool({...})`, `server.registerTool(...)`, `StructuredTool.from_function(...)`), `decorator` or `callee`, `params`, `function` |
+
+`loop` and `function` sites gain `calls_model`. File facts add `model_sdks` (imported), `model_providers` (called), `model_calls`, `tool_defs` and `agent_loops` (loops that call a model). Example: an agent loop with no exit — `site.in_agent_loop && site.loop_infinite && !site.loop_breaks && !site.loop_returns`.
 
 A new language implements `indexer.Language` and calls `indexer.Register`; the scanner, the rule
 loader and the test harness pick it up by file extension with no further change.
@@ -169,6 +276,14 @@ Analyses CEL can't express well (for example, "the lock is released on every exi
 - every `pairs_with` id exists, and a pre-merge check pairs only with runtime signals (and vice versa)
 - active, trusted and shadow checks have detection logic, and every condition compiles within limits
 - `pro_only` checks aren't tier `community`
+
+`tomosu rules coverage [paths]` shows how much of the pre-merge catalogue has detection logic. For each category it gives:
+
+- checks in scope (not deferred or retired);
+- how many are implemented, and how many of those are active or in shadow;
+- how many cover each indexed language.
+
+A language variant counts toward the check it varies. `--missing` lists the checks that are still catalogue entries only, and `--json` prints the same as data.
 
 ## Where checks live
 

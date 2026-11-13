@@ -64,6 +64,9 @@ func Text(w io.Writer, r *Report) error {
 		if f.Location.Symbol != "" {
 			loc += "  in " + f.Location.Symbol
 		}
+		if f.ThirdParty != "" {
+			loc += "  [third-party: " + f.ThirdParty + " code]"
+		}
 		fmt.Fprintf(w, "%d. [%s] %s (%s)\n", i+1, f.Origin.Label(), name, f.CheckID)
 		fmt.Fprintf(w, "   %s\n", loc)
 		if f.Fix != nil && f.Fix.Before != "" && !f.Fix.DropIn() {
@@ -281,7 +284,7 @@ func SARIF(w io.Writer, r *Report) error {
 			Fixes:               sarifFixes(f),
 			Properties: map[string]any{
 				"origin": string(f.Origin), "origin_label": f.Origin.Label(), "weight": f.Weight,
-				"category": f.Category, "symbol": f.Location.Symbol, "rules_version": f.RulesVersion,
+				"category": f.Category, "symbol": f.Location.Symbol, "rules_version": f.RulesVersion, "third_party": f.ThirdParty,
 			},
 		})
 	}

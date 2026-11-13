@@ -1,0 +1,22 @@
+# Detection logic for one check. Overlays the catalogue entry with the same id.
+# Reads model_call sites: a model is called inside a loop that can only end
+# by an exception: no break, no return, no step limit. Examples written from
+# scratch.
+checks:
+  - id: A21.no-run-budget
+    category: A21
+    kind: pre-merge
+    name: 'Agent has no effective per-run token or spend budget'
+    version: 1
+    status: shadow
+    weight: 0.8
+    scope: {languages: [python]}
+    detect:
+      analyzer: cel
+      target: model_call
+      condition: |-
+        site.in_agent_loop && site.loop_infinite && !site.loop_breaks && !site.loop_returns
+    risk: 'This model call runs in a loop with no exit except an error. If the model never produces the answer the loop waits for, the run keeps calling the model and spending tokens until something outside stops the process.'
+    remediation:
+      summary: 'Bound the loop by steps and spend (`for step in range(MAX_STEPS)`, stop when a token budget is used), and end the run with a clear "budget exceeded" result.'
+      behavior_note: 'Runs that would have gone on indefinitely now stop with an explicit budget result.'

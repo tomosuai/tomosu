@@ -8,6 +8,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"github.com/tomosuai/tomosu/engine/indexpack"
 	"io"
 	"os"
 	"path/filepath"
@@ -171,6 +172,7 @@ func runScan(args []string, out, errw io.Writer) error {
 	rulesFlag := fs.String("rules", "", "rules directory or signed bundle file (env "+brand.Env("RULES_DIR")+")")
 	indexFile := fs.String("index", "", "evaluate a prebuilt code index (from `index`) instead of reading source")
 	includeTests := fs.Bool("include-tests", false, "also report findings in test files")
+	excludeThirdParty := fs.Bool("exclude-third-party", false, "leave vendored and generated files out (by default their findings are reported, labeled third-party)")
 	exitCode := fs.Bool("exit-code", false, fmt.Sprintf("exit %d when there are findings", exitFindings))
 	workers := fs.Int("workers", 0, "parallel indexing workers (default: CPU count)")
 	engine := fs.String("engine", "", "running engine (e.g. http://localhost:7600): findings it sees in production are labeled Pre-merge + Runtime")
@@ -232,7 +234,7 @@ func runScan(args []string, out, errw io.Writer) error {
 			return fail(err)
 		}
 	}
-	po := premerge.Options{IncludeTests: *includeTests, Changed: changes, RulesVersion: src.version}
+	po := premerge.Options{IncludeTests: *includeTests, ExcludeThirdParty: *excludeThirdParty, Changed: changes, RulesVersion: src.version}
 	if *indexFile == "" {
 		po.SourceRoot = root
 	}
@@ -331,24 +333,29 @@ func changedSupported(root string, ch premerge.Changes) []string {
 	return files
 }
 
+// readIndex reads a code index: plain JSON, a compressed .json.gz, or a
+// package manifest (whose digest is checked).
 func readIndex(p string) (*indexer.Index, error) {
-	data, err := os.ReadFile(p)
+	idx, _, err := indexpack.Load(p, indexpack.Options{})
 	if err != nil {
-		return nil, err
-	}
-	var idx indexer.Index
-	if err := json.Unmarshal(data, &idx); err != nil {
 		return nil, fmt.Errorf("%s: %w", p, err)
 	}
-	if idx.SchemaVersion != indexer.SchemaVersion {
-		return nil, fmt.Errorf("%s: index schema %d, this engine reads %d; rebuild the index", p, idx.SchemaVersion, indexer.SchemaVersion)
-	}
-	return &idx, nil
+	return idx, nil
 }
 
 func runIndex(args []string, out io.Writer) error {
+	if len(args) > 0 {
+		switch args[0] {
+		case "push":
+			return runIndexPush(args[1:], out)
+		case "pull":
+			return runIndexPull(args[1:], out)
+		}
+	}
 	fs := flag.NewFlagSet("index", flag.ContinueOnError)
-	outFile := fs.String("out", "code-index.json", "where to write the index")
+	outFile := fs.String("out", "", "where to write the index (default code-index.json, or the folder code-index/ with --pack)")
+	pack := fs.Bool("pack", false, "write a compressed package (<repo>@<commit>.json.gz and .manifest.json) into the --out folder")
+	signKey := fs.String("sign-key", "", "sign the package with this private key file (your own key; implies --pack)")
 	repoFlag := fs.String("repo", "", "repository name to record (default: git origin URL)")
 	commitFlag := fs.String("commit", "", "commit to record (default: git HEAD)")
 	versionFlag := fs.String("version", "", "release label this commit is deployed as, if service.version is not the commit")
@@ -374,6 +381,33 @@ func runIndex(args []string, out io.Writer) error {
 		return err
 	}
 	idx.Version, idx.Services = *versionFlag, services
+	sites := 0
+	for _, f := range idx.Files {
+		sites += len(f.Sites)
+	}
+	if *pack || *signKey != "" {
+		var signer bundle.Signer
+		if *signKey != "" {
+			s, err := bundle.LoadSigner(*signKey)
+			if err != nil {
+				return err
+			}
+			signer = s
+		}
+		dir := firstNonEmpty(*outFile, "code-index")
+		mp, m, err := indexpack.Write(dir, idx, signer, brand.BinaryName+" "+brand.Version, time.Now())
+		if err != nil {
+			return err
+		}
+		signed := ""
+		if m.Signature != nil {
+			signed = ", signed " + m.Signature.KeyID
+		}
+		fmt.Fprintf(out, "indexed %d files (%d sites) at %s into %s (%d bytes compressed%s)\n",
+			len(idx.Files), sites, firstNonEmpty(idx.Commit, "working tree"), mp, m.Data.Size, signed)
+		return nil
+	}
+	*outFile = firstNonEmpty(*outFile, "code-index.json")
 	b, err := json.Marshal(idx)
 	if err != nil {
 		return err
@@ -383,10 +417,6 @@ func runIndex(args []string, out io.Writer) error {
 	}
 	if err := os.WriteFile(*outFile, append(b, '\n'), 0o644); err != nil {
 		return err
-	}
-	sites := 0
-	for _, f := range idx.Files {
-		sites += len(f.Sites)
 	}
 	fmt.Fprintf(out, "indexed %d files (%d sites) at %s into %s\n", len(idx.Files), sites, firstNonEmpty(idx.Commit, "working tree"), *outFile)
 	return nil

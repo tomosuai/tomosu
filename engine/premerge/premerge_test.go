@@ -195,3 +195,105 @@ func TestStripCredentials(t *testing.T) {
 		}
 	}
 }
+
+// Checks can read the file's project facts: dependency versions and the
+// runtime's minimum version, from the nearest manifest.
+func TestProjectFactsReachChecks(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, "svc/requirements.txt", "requests==2.31.0\n")
+	write(t, root, "svc/pyproject.toml", "[project]\nrequires-python = \">=3.11\"\n")
+	write(t, root, "svc/client.py", "import requests\n\n\ndef fetch(u):\n    return requests.get(u)\n")
+	write(t, root, "other/client.py", "import requests\n\n\ndef fetch(u):\n    return requests.get(u)\n")
+	c := check("01.versions", "call", noTimeout+` && code.deps["requests"] == "2.31.0" && code.runtime_major == 3 && code.runtime_minor >= 11`, rules.StatusActive)
+	res := run(t, root, []*rules.Check{c}, Options{}, IndexOptions{})
+	if len(res.Findings) != 1 || res.Findings[0].Location.File != "svc/client.py" {
+		t.Fatalf("want one finding in svc/client.py, got %+v (errors %v)", res.Findings, res.Stats.CheckErrors)
+	}
+}
+
+// Cross-function facts link calls across files, packages and languages, and
+// a check can see through a helper: a retry loop in a route calls a helper
+// in another module that makes the HTTP call.
+func TestCrossFunctionFacts(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, "shop/__init__.py", "")
+	write(t, root, "shop/lib/clients.py", "import requests\ndef charge(order):\n    return requests.post('https://pay/charge', json=order)\ndef helper():\n    return charge({})\n")
+	write(t, root, "shop/util.py", "import time\ndef go():\n    time.sleep(1)\n")
+	write(t, root, "shop/app.py", "from fastapi import FastAPI\nfrom shop.lib.clients import charge\nfrom . import util\napp = FastAPI()\n@app.post('/checkout')\ndef checkout(o):\n    for i in range(3):\n        try:\n            return charge(o)\n        except Exception:\n            pass\n    util.go()\n")
+	write(t, root, "web/db.ts", "export async function getUser(id: number) { return fetch('/u/' + id); }\n")
+	write(t, root, "web/api.ts", "import { getUser } from './db';\nexport async function handler() { await getUser(1); }\n")
+	write(t, root, "gosvc/go.mod", "module github.com/acme/gosvc\n\ngo 1.22\n")
+	write(t, root, "gosvc/main.go", "package main\n\nimport \"github.com/acme/gosvc/internal/db\"\n\nfunc main() {\n\tdb.Get()\n\thelper()\n}\n")
+	write(t, root, "gosvc/helper.go", "package main\n\nimport \"time\"\n\nfunc helper() { time.Sleep(1) }\n")
+	write(t, root, "gosvc/internal/db/db.go", "package db\n\nimport \"net/http\"\n\nfunc Get() { http.Get(\"x\") }\n")
+	write(t, root, "rs/src/main.rs", "mod db;\nfn main() { db::get(); }\n")
+	write(t, root, "rs/src/db.rs", "pub fn get() { reqwest::blocking::get(\"x\"); }\n")
+	idx, err := IndexRepo(context.Background(), root, IndexOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	type key struct {
+		file string
+		line int
+	}
+	calls := map[key]map[string]any{}
+	fns := map[string]map[string]any{}
+	for _, f := range idx.Files {
+		for _, s := range f.Sites {
+			switch s.Kind {
+			case "call":
+				calls[key{f.Path, s.Line}] = s.Facts
+			case "function":
+				fns[f.Path+":"+s.Facts["name"].(string)] = s.Facts
+			}
+		}
+	}
+	hasEffect := func(v any, e string) bool {
+		for _, x := range v.([]any) {
+			if x == e {
+				return true
+			}
+		}
+		return false
+	}
+	for _, c := range []struct {
+		file   string
+		line   int
+		target string
+		effect string
+	}{
+		{"shop/app.py", 9, "shop/lib/clients.py", "http"},
+		{"shop/app.py", 12, "shop/util.py", "sleep"},
+		{"web/api.ts", 2, "web/db.ts", "http"},
+		{"gosvc/main.go", 6, "gosvc/internal/db/db.go", "http"},
+		{"gosvc/main.go", 7, "gosvc/helper.go", "sleep"},
+		{"rs/src/main.rs", 2, "rs/src/db.rs", "http"},
+	} {
+		f := calls[key{c.file, c.line}]
+		tg, _ := f["target"].(map[string]any)
+		if tg == nil || tg["file"] != c.target || !hasEffect(f["target_effects"], c.effect) {
+			t.Errorf("%s:%d target = %v effects = %v", c.file, c.line, f["target"], f["target_effects"])
+		}
+	}
+	co := fns["shop/app.py:checkout"]
+	if !hasEffect(co["reaches_effects"], "http") || !hasEffect(co["reaches_effects"], "sleep") || co["reachable_from_route"] != true {
+		t.Errorf("checkout = %v", co)
+	}
+	// The helper two hops away is on a route path.
+	if fns["shop/lib/clients.py:charge"]["reachable_from_route"] != true {
+		t.Errorf("charge not reachable from the route: %v", fns["shop/lib/clients.py:charge"])
+	}
+	if calls[key{"shop/lib/clients.py", 3}]["in_route_path"] != true {
+		t.Error("requests.post in charge is not on a route path")
+	}
+	// A check sees through the helper.
+	ev, _ := rules.NewEvaluator(rules.DefaultLimits)
+	c := check("22.retry-through-helper", "call", `site.loop_depth > 0 && has(site.target_effects) && "http" in site.target_effects`, rules.StatusActive)
+	res, err := Evaluate(context.Background(), ev, []*rules.Check{c}, idx, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Findings) != 1 || res.Findings[0].Location.File != "shop/app.py" || res.Findings[0].Location.StartLine != 9 {
+		t.Fatalf("findings = %+v", res.Findings)
+	}
+}
