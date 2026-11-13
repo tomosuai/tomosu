@@ -35,6 +35,14 @@ const (
 	// holds the site (Go): after its `if err != nil` check when the call
 	// returns an error, which the check must exit.
 	InsertAfter = "insert-after"
+	// AppendCall appends a method call to the site's call (Rust), such as
+	// .timeout(...) on a client builder. Values pick the text by callee; a
+	// step whose values match no callee is skipped.
+	AppendCall = "append-call"
+	// InsertInChain adds a method call to a method chain just before the
+	// site's method (Rust), such as .inspect_err(...) before .unwrap_or(...).
+	// Calls names the methods the value it receives may come from.
+	InsertInChain = "insert-in-chain"
 )
 
 // Placeholders a statement or value may use.
@@ -161,6 +169,33 @@ func (s *Spec) Validate() error {
 					return fmt.Errorf("%s: bad 'calls' regex: %v", where, err)
 				}
 			}
+		case AppendCall:
+			if len(st.Values) == 0 {
+				return fmt.Errorf("%s: append-call needs values", where)
+			}
+			for _, v := range st.Values {
+				if _, err := regexp.Compile(v.When); err != nil {
+					return fmt.Errorf("%s: bad 'when' regex: %v", where, err)
+				}
+				if !strings.HasPrefix(v.Value, ".") {
+					return fmt.Errorf("%s: append-call values must start with '.'", where)
+				}
+				if err := checkText(v.Value); err != nil {
+					return fmt.Errorf("%s: %v", where, err)
+				}
+			}
+		case InsertInChain:
+			if !strings.HasPrefix(st.Statement, ".") {
+				return fmt.Errorf("%s: insert-in-chain statement must start with '.'", where)
+			}
+			if err := checkText(st.Statement); err != nil {
+				return fmt.Errorf("%s: %v", where, err)
+			}
+			if st.Calls != "" {
+				if _, err := regexp.Compile(st.Calls); err != nil {
+					return fmt.Errorf("%s: bad 'calls' regex: %v", where, err)
+				}
+			}
 		case InsertInHandler, InsertBefore:
 			if strings.TrimSpace(st.Statement) == "" {
 				return fmt.Errorf("%s: %s needs a statement", where, st.Action)
@@ -171,7 +206,8 @@ func (s *Spec) Validate() error {
 				}
 			}
 		default:
-			return fmt.Errorf("%s: unknown action %q (want %s, %s, %s, %s or %s)", where, st.Action, AddKwarg, InsertInHandler, InsertBefore, AddOption, InsertAfter)
+			return fmt.Errorf("%s: unknown action %q (want %s, %s, %s, %s, %s, %s or %s)", where, st.Action,
+				AddKwarg, InsertInHandler, InsertBefore, AddOption, InsertAfter, AppendCall, InsertInChain)
 		}
 	}
 	for _, im := range append(append([]string{}, s.Imports...), s.AsyncImports...) {

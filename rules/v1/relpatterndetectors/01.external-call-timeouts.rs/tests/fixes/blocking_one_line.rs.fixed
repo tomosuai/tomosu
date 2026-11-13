@@ -1,0 +1,3 @@
+pub fn client() -> reqwest::blocking::Client {
+    reqwest::blocking::Client::builder().timeout(std::time::Duration::from_secs(10)).build().unwrap() // tomosu: 01.external-call-timeouts.rs
+}

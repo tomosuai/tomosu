@@ -26,3 +26,9 @@ checks:
     remediation:
       summary: 'Build the client once with Client::builder().timeout(Duration::from_secs(10)).build() and reuse it, or wrap the call in tokio::time::timeout.'
       behavior_note: 'Calls slower than the timeout now fail with a timeout error instead of waiting indefinitely.'
+      fix:
+        steps:
+          - action: append-call
+            values:
+              - when: '^reqwest(::blocking)?::(Client::builder|ClientBuilder::new)$'
+                value: '.timeout(std::time::Duration::from_secs(10))'
