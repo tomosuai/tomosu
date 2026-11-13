@@ -24,6 +24,8 @@ coverage.*
 .env
 .env.*
 !.env.example
+# A local config file may hold an API key (see `config init`)
+/config.yaml
 
 # Python (demo service)
 __pycache__/

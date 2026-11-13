@@ -54,7 +54,7 @@ tomosu fix draft f-3c1a90be7d21 --out draft.patch   # ask your own model, where 
 ```
 
 - `explain <id> [path]` prints the reasoning trail: what matched, the production evidence (if any), how code and production were linked and how confidently, why it matters, why this fix and which safety checks passed, the check's track record, and how it was ranked. `--json` prints it as JSON. `--engine <url>` asks a running engine instead of scanning.
-- `fix accept <id> [path]` re-scans the checkout, writes the fix into the file (atomically) and prints the change. Review it, run your tests and commit as usual. Findings with guidance only are recorded as accepted and their guidance printed.
+- `fix accept <id> [path]` re-scans the checkout, writes the fix into the file (atomically) and prints the change. Review it, run your tests and commit as usual. Findings with guidance only are recorded as accepted and their guidance printed. If you have configured your own model (see [AI-drafted fixes](#ai-drafted-fixes-with-your-own-model)), `fix accept` on a finding with no drop-in fix instead asks that model for a fix, verifies it like a template fix, shows the patch and writes it **only after you confirm** (`y` at the prompt, or `--yes` once you have reviewed it; `--dry-run` shows it without writing). It is labeled AI-drafted and unverified, and it refuses to write over a file that changed in the meantime. Use `--no-model` to skip the model for one run.
 - `fix reject <id> [path] --reason <reason>` dismisses a finding. Reasons: `not-applicable`, `handled-elsewhere`, `fix-wrong`, `false-positive`, `other`. `--note` adds a note that stays with you. Later scans hide it until the code it points at changes (its id then changes).
 - Decisions are recorded in `<data-dir>/reactions.jsonl`. With `--engine <url> --token <ui token>` they are also recorded in the running engine, so its Findings page reflects them. Nothing is applied without your explicit accept.
 
@@ -79,14 +79,62 @@ tomosu fix draft f-3c1a90be7d21 --out draft.patch
 git apply draft.patch     # only after you have reviewed it
 ```
 
-What is sent: the function that contains the finding, the file's import lines, and the check's name, risk and written guidance. Literals that look like credentials (keys, tokens, passwords, connection strings with passwords) are replaced with `<redacted>` first. Never sent: other functions or files, runtime evidence, and a check's detection logic (conditions, parameters, weights); the request type has no place for them.
+What is sent: the function that contains the finding, the file's import lines, and the check's name, risk and written guidance. Literals that look like credentials (keys, tokens, passwords, connection strings with passwords) are replaced with numbered placeholders (`<redacted:1>`) first, and the real values are put back into the model's answer before anything is shown or written; an answer that still contains a placeholder is discarded, so a hidden value can never end up replaced in your file. Never sent: other functions or files, runtime evidence, and a check's detection logic (conditions, parameters, weights); the request type has no place for them.
 
 Every draft is verified like a template fix: the file must still parse, every function keeps its name and parameters, and the check must no longer match. A draft that fails any of these is rejected and nothing changes. A draft that rewrites existing lines (not only adds code) is shown as a **proposal** that says so. Drafts are always labeled AI-drafted and unverified, and are never applied: `fix draft` prints the change and, with `--out`, writes a patch file for you to apply. The model call is time-boxed (`--timeout`, default 60s). Scans never call a model, so a missing, slow or failing provider cannot change findings or template fixes. A finding that already has a drop-in template is pointed to `fix accept` instead (`--force` drafts anyway).
+
+## Running from a config file
+
+Instead of passing flags every time, put the settings in a `config.yaml` and run `tomosu scan` with no path:
+
+```bash
+tomosu config init          # writes an example config.yaml (readable by you only) in the current folder
+# edit it: set `path:` to the folder to scan
+tomosu config check         # confirms the file is usable
+tomosu scan                 # scans the configured path
+```
+
+`scan`, `index`, `run`, `explain` and `fix` read `./config.yaml`, or the file named by `--config` or `TOMOSU_CONFIG`. `explain` and `fix` take the repository name, rules and data folder from it so that the finding ids `scan` printed are found again, and `fix draft` uses its `llm:` settings. A flag or a path given on the command line always wins over the file. The example the command writes is in [`engine/config/config.example.yaml`](../engine/config/config.example.yaml): `version`, `path` and the `llm:` block. Everything else is optional and takes its default when left out. Add one of these keys only when you need it:
+
+| Key | Used by | Default |
+|---|---|---|
+| `repo` | scan, index, explain, fix | the git remote's name |
+| `exclude` (list of folder names) | scan, index | none beyond the always-skipped ones |
+| `include_tests` | scan | `false` |
+| `format` (`text`, `json`, `sarif`) | scan | `text` |
+| `rules` | scan, run, explain, fix | the installed bundle, then the embedded rules |
+| `data_dir` | scan, run, explain, fix | `~/.tomosu/data` |
+| `index.out`, `index.services` | index | `code-index.json`, none |
+| `run.listen`, `run.ui`, `run.otlp_grpc_port`, `run.otlp_http_port`, `run.index_dir`, `run.sources` | run | the flag defaults in [runtime.md](runtime.md#options) |
+
+If there is no path and no config, `scan` stops with a message saying how to create one. A config the engine cannot use (unknown key, missing or old `version`, a `path` that is not a folder, `llm.enabled` without a model or key) is reported with the file and the field, and exits with code 2. A config you did not name that is stale only produces a warning when you gave a path anyway, and never stops `index` or `run`.
+
+### Model fallback (`llm:`)
+
+Off by default. With `llm.enabled: false`, no model is ever called and nothing is sent anywhere, whatever else the file says. With `llm.enabled: true`, a model **you** configure (OpenAI, Anthropic, Gemini or any OpenAI-compatible endpoint) helps in two cases only:
+
+| The rules found | What the model is asked |
+|---|---|
+| nothing at all | To review up to `llm.max_functions` of your functions (the longest first) and report reliability risks. Each risk must be filed under one of the categories of the rules you are running (the same ones your findings use), but it does not have to match any existing check. |
+| a finding with no drop-in fix | To draft a fix for the function around it, like `fix draft`. Findings in the same function are sent together, once, with all their problems listed, and the model returns one corrected function. Each finding is then verified on its own. |
+
+Findings that already have a drop-in fix are never sent.
+
+**Many functions go in one request.** Functions are packed, in order, into requests of at most `llm.max_batch_tokens` estimated tokens (default 6000; the engine estimates about one token per three characters of code, and counts a function twice when a fix is asked for, because the reply repeats it). When the next function would not fit, a new request is started, and so on until every selected function has been sent. The fixed instructions every request carries count against the budget too (about 2,000 tokens for a review with the full rule set, because they list the categories), so keep it well above that. A function too large to fit even alone is skipped, and the scan says so. `llm.max_calls` is the most requests made per scan, each with `llm.timeout`; if it is reached, the functions not yet sent are reported. Raise `llm.max_batch_tokens` for a model with a large context window; lower it for a small one. A line printed before the first request gives the number of requests and functions.
+
+If the model leaves out a function in its answer, or its answer for one function is unusable, only that function keeps its written guidance; the other functions in the request are unaffected.
+
+What you see: risks the model suggests have the id `ai.<category>` (for example `ai.13`), a short title, and the label *AI-suggested, unverified*. A drafted fix is shown as a patch labeled *AI-drafted*. Nothing a model returns is ever written to your files; apply a patch yourself, after review, with `git apply`.
+
+What is sent: for each function, its text (every line numbered, likely secrets replaced by `<redacted:N>` placeholders), the file's import lines, the file name, and the names and descriptions of the categories. Never other files, and never any check's detection logic. The functions of one request are sent together, each in its own numbered block. The key is read from `llm.api_key` (write `${OPENAI_API_KEY}` to use an environment variable) and is never printed or written to a report.
+
+If the provider fails, times out or answers badly, the scan warns once, stops asking, and prints the rules' findings exactly as if the model were off. The exit code depends only on the findings. Scanning an index file (`--index`) has no source to send, so the fallback is skipped.
 
 ## Options
 
 | Flag | Default | What it does |
 |---|---|---|
+| `--config <file>` | `./config.yaml` | Read settings from this file (env `TOMOSU_CONFIG`). See [Running from a config file](#running-from-a-config-file). |
 | `--format text\|json\|sarif` | `text` | Output format. SARIF 2.1.0 is accepted by GitHub code scanning and most IDEs. |
 | `--out <file>` | stdout | Write the report to a file. |
 | `--diff <ref>` | off | Report only findings on lines added or changed since the merge base with `<ref>`. Includes uncommitted and untracked files. |
@@ -109,7 +157,7 @@ Flags may come before or after the path.
 |---|---|
 | 0 | Scan completed (with `--exit-code`: no findings) |
 | 1 | Findings reported and `--exit-code` given |
-| 2 | The scan could not run (bad rules, unreadable path, bad flags) |
+| 2 | The scan could not run (bad rules, unreadable path, bad flags, a missing or unusable config) |
 
 ## Which rules are used
 

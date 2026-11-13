@@ -10,8 +10,8 @@ in [`CLAUDE.md`](../CLAUDE.md).
 - **Rules detect, models explain and fix.** Detection is deterministic and auditable — YAML plus
   sandboxed CEL, or a Go analyzer for harder analyses. Generic best-practice advice is a
   commodity that models already have; continuous production context linked to your code is not.
-  A model, if you configure one, only writes a friendlier summary on top of facts that stand on
-  their own.
+  A model, if you configure one, only suggests: it drafts fixes and, when no rule matched, points
+  out risks, always labeled AI-suggested and unverified, on top of findings that stand on their own.
 - **The engine is never in your way.** It gets a copy of your telemetry and may drop some of it
   under load, but it must never slow down or break your Collector or your existing backends. The
   same applies internally: scoring (PRI) is optional and off the critical path, so findings are
@@ -136,9 +136,23 @@ a fully scriptable outbox → transfer → inbox pipeline ([`air-gapped.md`](air
 
 ## Models
 
-**No model is used today.** Nothing in the engine reads a provider key; the only place `api_key`
-appears in the Go code is the redactor that strips such values *out* of telemetry. When model
-support lands it is **bring your own provider** and strictly optional: your key, your account or
-a local model, by environment variable or secret. A model only writes a friendlier summary on top
-of a finding that already stands on its own deterministic facts, so findings never change and
-never wait because of one. Prompt and response content is dropped or hashed before storage.
+**A model is optional and off by default.** Detection never uses one. If you turn on
+`llm.enabled` in `config.yaml`, a model **you** choose (OpenAI, Anthropic, Gemini or any
+OpenAI-compatible endpoint) is asked for help in two cases only: to review some functions when the
+rules found nothing, and to draft a fix when a finding has no drop-in fix. The key comes from your
+environment or secret store, the call goes straight from where the command runs to your provider,
+and nothing passes through us. Many functions go in one request, packed in order up to a configured
+token budget (`llm.max_batch_tokens`, estimated; no tokenizer is needed), with a new request started
+when the next function would not fit. Only the function around a finding, the file's imports and the
+rule's public name and text are sent, with credential-looking values replaced by placeholders that
+are restored locally; a rule's detection logic is never sent (the request has no field for it).
+
+What comes back is never trusted: replies are parsed strictly and every field is validated and
+capped. A draft is verified like a template fix (it parses, signatures are unchanged, the rule no
+longer matches), labeled AI-drafted and unverified, and written to your checkout only when you
+confirm it with `fix accept`. A provider that is missing, slow or wrong never changes the rules'
+findings or the exit code, and never makes a scan wait beyond its timeout. See
+[`scan.md`](scan.md#model-fallback-llm).
+
+Separately, prompt and response content in your own applications' telemetry (for example calls your
+services make to an AI provider) is dropped or hashed before storage.

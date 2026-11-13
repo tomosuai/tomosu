@@ -66,14 +66,18 @@ Usage:
   %[1]s rules verify [flags] <bundle>    verify a signed bundle
   %[1]s keys generate --out <dir>        create a development signing key
 
+Configuration (see docs/scan.md):
+  %[1]s config init [--out file]         write an example config.yaml (scan, index and run read it)
+  %[1]s config check [--config file]     check that a config.yaml is usable
+
 Pre-merge analysis (see docs/scan.md):
-  %[1]s scan [flags] [path]              find reliability risks in code (text, json, sarif)
+  %[1]s scan [flags] [path]              find reliability risks in code (text, json, sarif); with no path, scans the path in config.yaml
   %[1]s scan --diff origin/main          only lines changed in this branch
   %[1]s index [--out file] [path]        build a code index (for CI and the running engine)
   %[1]s index push --to <store> <dir>     upload index packages to your bucket (CI)
   %[1]s index pull --from <store> --to <dir>  fetch new index packages (cron, air-gapped)
   %[1]s explain <finding-id> [path]      the full reasoning behind a finding (--engine URL to ask an engine)
-  %[1]s fix accept <finding-id> [path]   write a finding's drop-in fix into your checkout
+  %[1]s fix accept <finding-id> [path]   write a finding's drop-in fix into your checkout (with a model configured, also a confirmed AI-drafted fix)
   %[1]s fix reject <finding-id> --reason <r>   dismiss a finding for this code
   %[1]s fix draft <finding-id> [path]    ask your own model for a fix where no template exists (off by default)
 
@@ -99,9 +103,10 @@ Environment:
   %[10]s       local UI token (or --token-file)
   %[11]s  model provider for fix draft: openai, anthropic, gemini, openai-compatible (off when unset)
   %[12]s, %[13]s, %[14]s  model name, endpoint, API key
+  %[15]s       config file (default ./config.yaml)
 `, b, brand.DisplayName, brand.Env("RULES_DIR"), brand.Env("DATA_DIR"), brand.ConfigDir,
 		brand.Env("TRUST"), brand.Env("LICENSE_ID"), brand.Env("LICENSE_TOKEN"), brand.Env("REGISTRY_URL"), brand.Env("UI_TOKEN"),
-		brand.Env("MODELS_PROVIDER"), brand.Env("MODELS_MODEL"), brand.Env("MODELS_BASE_URL"), brand.Env("MODELS_API_KEY"))
+		brand.Env("MODELS_PROVIDER"), brand.Env("MODELS_MODEL"), brand.Env("MODELS_BASE_URL"), brand.Env("MODELS_API_KEY"), brand.Env("CONFIG"))
 }
 
 func run(args []string, out, errw io.Writer) error {
@@ -123,7 +128,9 @@ func run(args []string, out, errw io.Writer) error {
 	case "scan":
 		return runScan(args[1:], out, errw)
 	case "index":
-		return runIndex(args[1:], out)
+		return runIndex(args[1:], out, errw)
+	case "config":
+		return runConfig(args[1:], out, errw)
 	case "explain":
 		return runExplain(args[1:], out, errw)
 	case "fix":

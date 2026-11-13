@@ -50,6 +50,10 @@ var keyEnv = map[string]string{
 	Gemini:    "GEMINI_API_KEY",
 }
 
+// KeyEnv returns the name of the provider's conventional API key variable
+// (for example OPENAI_API_KEY), or "" when the provider has none.
+func KeyEnv(provider string) string { return keyEnv[strings.ToLower(strings.TrimSpace(provider))] }
+
 // ErrOff is returned when no provider is configured: nothing is sent.
 var ErrOff = errors.New("AI-drafted fixes are off: no model provider is configured")
 
@@ -61,6 +65,10 @@ type Config struct {
 	BaseURL  string
 	APIKey   string
 	Timeout  time.Duration
+	// MaxOutputTokens is how much room to ask a provider that wants an
+	// explicit limit (Anthropic) to leave for the reply. Zero means a default.
+	// A batch sets it from the size of what it sends.
+	MaxOutputTokens int
 }
 
 // FromEnv reads the configuration from <PREFIX>MODELS_PROVIDER,
@@ -124,7 +132,12 @@ func (c Config) base() string {
 // DraftInput is everything a draft request may carry. It deliberately has
 // no field for a check's condition, parameters, weight or runtime evidence.
 type DraftInput struct {
-	Language     string
+	Language string
+	// Category names the reliability category the finding belongs to (for
+	// example "21 Error-Handling Semantics"), with what it prevents. Both are
+	// public category text from the rules matrix, never detection logic.
+	Category     string
+	CategoryNote string
 	CheckName    string
 	Risk         string
 	Guidance     string
@@ -135,12 +148,29 @@ type DraftInput struct {
 
 // Prompt builds the instruction and the user message, redacting likely
 // secrets from the code first.
-func Prompt(in DraftInput) (system, user string) {
-	system = "You fix one reliability problem in one function. Reply with the complete corrected function in a single fenced code block and nothing else. " +
-		"Keep the function's name, parameters, return type and decorators exactly as they are. Change as little as possible, add no new dependencies, " +
-		"and do not change behavior beyond what the fix needs. Use only names that are already imported or defined."
+func Prompt(in DraftInput) (system, user string) { return promptWith(in, &Redactor{}) }
+
+// draftRules are the constraints on a drafted fix, shared by the one-function
+// and the batch prompt.
+const draftRules = "Keep the name, parameters, return type and decorators of the function exactly as they are. Change as little as possible, add no new dependencies, " +
+	"and do not change behavior beyond what the fix needs. Return every line you do not need to change exactly as it was given, including blank lines, comments and spacing. " +
+	"Use only names that are already imported or defined; do not use tricks such as __import__ or eval to reach a name that is not available. " +
+	"If a clean fix is not possible with the names available, or would change behavior, return the function unchanged. " +
+	"Values written like <redacted:1> stand for hidden secrets: copy them exactly as they are."
+
+// promptWith builds the draft prompt, hiding credential-looking literals
+// with r so the caller can restore them in the answer.
+func promptWith(in DraftInput, r *Redactor) (system, user string) {
+	system = "You fix one reliability problem in one function. Reply with the complete corrected function in a single fenced code block and nothing else. " + draftRules
 	var b strings.Builder
 	fmt.Fprintf(&b, "Language: %s\n", in.Language)
+	if in.Category != "" {
+		if in.CategoryNote != "" {
+			fmt.Fprintf(&b, "Category: %s: %s\n", in.Category, in.CategoryNote)
+		} else {
+			fmt.Fprintf(&b, "Category: %s\n", in.Category)
+		}
+	}
 	fmt.Fprintf(&b, "Problem: %s\n", in.CheckName)
 	if in.Risk != "" {
 		fmt.Fprintf(&b, "Why it matters: %s\n", in.Risk)
@@ -152,9 +182,9 @@ func Prompt(in DraftInput) (system, user string) {
 		fmt.Fprintf(&b, "Expected behavior change: %s\n", in.BehaviorNote)
 	}
 	if strings.TrimSpace(in.Imports) != "" {
-		fmt.Fprintf(&b, "\nThe file's imports:\n```\n%s\n```\n", Redact(in.Imports))
+		fmt.Fprintf(&b, "\nThe file's imports:\n```\n%s\n```\n", r.Redact(in.Imports))
 	}
-	fmt.Fprintf(&b, "\nThe function to fix:\n```\n%s\n```\n", Redact(in.Function))
+	fmt.Fprintf(&b, "\nThe function to fix:\n```\n%s\n```\n", r.Redact(in.Function))
 	return system, b.String()
 }
 
@@ -170,16 +200,60 @@ var secretPatterns = []*regexp.Regexp{
 	regexp.MustCompile(`[a-z][a-z0-9+.-]*://[^\s:/@"']+:[^\s@/"']+@`),
 }
 
-// assignment of a literal to a secret-looking name: password = "…"
+// assignment of a literal to a secret-looking name: password = "..."
 var secretAssign = regexp.MustCompile(`(?i)((?:password|passwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|credentials?)\w*["']?\s*[:=]\s*)(["'\x60])([^"'\x60\n]{4,})(["'\x60])`)
 
-// Redact replaces literals that look like credentials with <redacted>.
-func Redact(code string) string {
-	for _, re := range secretPatterns {
-		code = re.ReplaceAllString(code, "<redacted>")
-	}
-	return secretAssign.ReplaceAllString(code, "${1}${2}<redacted>${4}")
+// placeholder matches the numbered stand-in a Redactor writes.
+var placeholder = regexp.MustCompile(`<redacted:(\d+)>`)
+
+// Redactor hides literals that look like credentials behind numbered
+// placeholders (<redacted:1>, <redacted:2>, ...) before code is sent to a
+// model, and can put the originals back into what the model sends back. A
+// model that copies a placeholder into its answer therefore cannot replace a
+// real value with a placeholder in the customer's file: Restore returns the
+// original, and HasPlaceholder catches anything it could not restore. A
+// Redactor remembers the values only in memory, for one request.
+type Redactor struct{ originals []string }
+
+func (r *Redactor) token(orig string) string {
+	r.originals = append(r.originals, orig)
+	return fmt.Sprintf("<redacted:%d>", len(r.originals))
 }
+
+// Redact replaces credential-looking literals in code with placeholders.
+func (r *Redactor) Redact(code string) string {
+	for _, re := range secretPatterns {
+		code = re.ReplaceAllStringFunc(code, r.token)
+	}
+	return secretAssign.ReplaceAllStringFunc(code, func(m string) string {
+		g := secretAssign.FindStringSubmatch(m)
+		if placeholder.MatchString(g[3]) {
+			return m // already hidden by a stricter pattern
+		}
+		return g[1] + g[2] + r.token(g[3]) + g[4]
+	})
+}
+
+// Restore puts the original value back wherever one of this Redactor's
+// placeholders appears in code.
+func (r *Redactor) Restore(code string) string {
+	return placeholder.ReplaceAllStringFunc(code, func(m string) string {
+		var n int
+		fmt.Sscanf(m, "<redacted:%d>", &n)
+		if n < 1 || n > len(r.originals) {
+			return m // not ours: leave it, so HasPlaceholder reports it
+		}
+		return r.originals[n-1]
+	})
+}
+
+// HasPlaceholder reports whether code still contains a redaction placeholder,
+// which means a hidden value would end up in the file instead of the real one.
+func HasPlaceholder(code string) bool { return strings.Contains(code, "<redacted") }
+
+// Redact replaces literals that look like credentials with numbered
+// placeholders. Use a Redactor when the originals must be restored later.
+func Redact(code string) string { return (&Redactor{}).Redact(code) }
 
 var fence = regexp.MustCompile("(?s)```[A-Za-z0-9_+-]*[ \t]*\n(.*?)\n?```")
 
@@ -195,6 +269,31 @@ func ExtractCode(reply string) (string, error) {
 // Draft asks the configured provider for a corrected function and returns
 // the code from its reply. It is time-boxed by cfg.Timeout (default 60s).
 func Draft(ctx context.Context, cfg Config, in DraftInput, client *http.Client) (string, error) {
+	r := &Redactor{}
+	system, user := promptWith(in, r)
+	reply, err := complete(ctx, cfg, client, system, user)
+	if err != nil {
+		return "", err
+	}
+	code, err := ExtractCode(reply)
+	if err != nil {
+		return "", err
+	}
+	// The model saw placeholders where the code held secrets. Put the real
+	// values back, and refuse an answer that still has a placeholder: writing
+	// it would replace a real value in the customer's file.
+	code = r.Restore(code)
+	if HasPlaceholder(code) {
+		return "", errors.New("the model's answer contains a placeholder for a hidden value, so it was discarded")
+	}
+	return code, nil
+}
+
+// complete sends one system and user message to the configured provider and
+// returns the text of its answer. It validates the configuration and applies
+// the timeout, so every caller is bounded the same way. It is the only place
+// a request leaves the engine.
+func complete(ctx context.Context, cfg Config, client *http.Client, system, user string) (string, error) {
 	if err := cfg.Validate(); err != nil {
 		return "", err
 	}
@@ -207,21 +306,15 @@ func Draft(ctx context.Context, cfg Config, in DraftInput, client *http.Client) 
 	if client == nil {
 		client = &http.Client{}
 	}
-	system, user := Prompt(in)
-	var reply string
-	var err error
 	switch cfg.Provider {
 	case OpenAI, OpenAICompatible:
-		reply, err = callOpenAI(ctx, client, cfg, system, user)
+		return callOpenAI(ctx, client, cfg, system, user)
 	case Anthropic:
-		reply, err = callAnthropic(ctx, client, cfg, system, user)
+		return callAnthropic(ctx, client, cfg, system, user)
 	case Gemini:
-		reply, err = callGemini(ctx, client, cfg, system, user)
+		return callGemini(ctx, client, cfg, system, user)
 	}
-	if err != nil {
-		return "", err
-	}
-	return ExtractCode(reply)
+	return "", fmt.Errorf("unknown model provider %q", cfg.Provider)
 }
 
 func post(ctx context.Context, client *http.Client, url string, headers map[string]string, body any, out any) error {
@@ -286,7 +379,11 @@ func callAnthropic(ctx context.Context, client *http.Client, cfg Config, system,
 		} `json:"content"`
 	}
 	headers := map[string]string{"x-api-key": cfg.APIKey, "anthropic-version": "2023-06-01"}
-	body := map[string]any{"model": cfg.Model, "max_tokens": 4096, "system": system,
+	maxTokens := cfg.MaxOutputTokens
+	if maxTokens <= 0 {
+		maxTokens = minOutputTokens
+	}
+	body := map[string]any{"model": cfg.Model, "max_tokens": maxTokens, "system": system,
 		"messages": []map[string]string{{"role": "user", "content": user}}}
 	if err := post(ctx, client, cfg.base()+"/messages", headers, body, &out); err != nil {
 		return "", err

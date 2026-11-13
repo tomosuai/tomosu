@@ -25,6 +25,7 @@ import (
 
 	"github.com/tomosuai/tomosu/engine/book"
 	"github.com/tomosuai/tomosu/engine/codestore"
+	"github.com/tomosuai/tomosu/engine/config"
 	"github.com/tomosuai/tomosu/engine/finding"
 	"github.com/tomosuai/tomosu/engine/graph"
 	"github.com/tomosuai/tomosu/engine/ingest"
@@ -187,8 +188,20 @@ func runEngineCtx(ctx context.Context, args []string, out, errw io.Writer) error
 	fs.Var(maps, "map", "assign a service to a repository: service=repo (repeatable)")
 	sources := mapFlag{}
 	fs.Var(sources, "source", "a local folder holding a repository's code at the indexed commit, so drop-in fixes can be written: repo=dir (repeatable)")
+	cf := configFlag(fs)
 	if err := fs.Parse(args); err != nil {
 		return err
+	}
+	// A config file is optional here, and a stale one found by default only
+	// warns, so it can never stop a running engine from starting.
+	cfg, err := loadConfig(*cf, false, errw)
+	if err != nil {
+		return err
+	}
+	if cfg != nil {
+		if err := config.Overlay(fs, cfg.File, cfg.RunSettings()); err != nil {
+			return codeError{code: exitScanError, msg: err.Error()}
+		}
 	}
 	dataDir := ef.dir()
 	if *indexDir == "" {

@@ -1,7 +1,10 @@
 // Package finding defines the recommendation the engine produces (CLAUDE.md §6.3–§6.4a).
 package finding
 
-import "time"
+import (
+	"strings"
+	"time"
+)
 
 // Origin is the label every recommendation carries.
 type Origin string
@@ -104,7 +107,15 @@ const (
 	FixTemplate = "template"
 	// FixGuidance is written guidance only: no safe drop-in change exists.
 	FixGuidance = "guidance"
+	// FixAIDraft is a change drafted by the customer's own model. It carries a
+	// patch for the reader to review, but it is never a drop-in: DropIn is
+	// false for it, so nothing can apply it without a person doing so.
+	FixAIDraft = "ai-draft"
 )
+
+// AICheckPrefix starts the CheckID of every finding that a model suggested
+// instead of a rule: "ai.<category id>". No rule uses this prefix.
+const AICheckPrefix = "ai."
 
 // Fix is a proposed change or written guidance. It is never applied without
 // an explicit Accept (§6.4c).
@@ -137,13 +148,19 @@ type TextEdit struct {
 	Text string `json:"text"`
 }
 
+// AISuggested reports whether a model, not a rule, raised this finding.
+func (f Finding) AISuggested() bool { return strings.HasPrefix(f.CheckID, AICheckPrefix) }
+
 // DropIn reports whether the fix carries a code change.
 func (f *Fix) DropIn() bool { return f != nil && f.Kind == FixTemplate && f.Patch != "" }
 
 // Finding is one recommendation.
 type Finding struct {
-	ID           string     `json:"id"`
-	CheckID      string     `json:"check_id"`
+	ID      string `json:"id"`
+	CheckID string `json:"check_id"`
+	// Title is a short name for findings a model suggested (rule findings are
+	// named by their check). Empty for rule findings.
+	Title        string     `json:"title,omitempty"`
 	CheckVersion int        `json:"check_version"`
 	Category     string     `json:"category"`
 	Origin       Origin     `json:"origin"`

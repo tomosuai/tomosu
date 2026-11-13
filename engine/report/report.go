@@ -57,7 +57,10 @@ func Text(w io.Writer, r *Report) error {
 	for i, f := range r.Findings {
 		c := r.Checks[f.CheckID]
 		name := f.CheckID
-		if c != nil && c.Name != "" {
+		switch {
+		case f.Title != "":
+			name = f.Title
+		case c != nil && c.Name != "":
 			name = c.Name
 		}
 		loc := fmt.Sprintf("%s:%d", f.Location.File, f.Location.StartLine)
@@ -75,6 +78,9 @@ func Text(w io.Writer, r *Report) error {
 			}
 		}
 		fmt.Fprintf(w, "   Risk: %s\n", f.Risk)
+		if f.AISuggested() {
+			fmt.Fprintf(w, "   AI-suggested by your own model, not by a rule. Unverified: check it before acting on it.\n")
+		}
 		for _, e := range f.Evidence {
 			fmt.Fprintf(w, "   Seen in production: %s\n", e.Summary)
 			detail := e.Service
@@ -94,8 +100,19 @@ func Text(w io.Writer, r *Report) error {
 				}
 				fmt.Fprintf(w, "     %s\n", l)
 			}
-		} else if f.Reasoning.WhyThisFix != "" {
-			fmt.Fprintf(w, "   Fix:  %s\n", f.Reasoning.WhyThisFix)
+		} else {
+			if f.Reasoning.WhyThisFix != "" {
+				fmt.Fprintf(w, "   Fix:  %s\n", f.Reasoning.WhyThisFix)
+			}
+			if f.Fix != nil && f.Fix.Kind == finding.FixAIDraft && f.Fix.Patch != "" {
+				fmt.Fprintf(w, "   AI-drafted fix from your own model (unverified, not applied; review it, then apply it yourself):\n")
+				for _, l := range strings.Split(strings.TrimRight(f.Fix.Patch, "\n"), "\n") {
+					if strings.HasPrefix(l, "---") || strings.HasPrefix(l, "+++") {
+						continue
+					}
+					fmt.Fprintf(w, "     %s\n", l)
+				}
+			}
 		}
 		if f.Fix != nil && f.Fix.BehaviorNote != "" {
 			fmt.Fprintf(w, "   Note: %s\n", f.Fix.BehaviorNote)
@@ -287,6 +304,9 @@ func SARIF(w io.Writer, r *Report) error {
 				"category": f.Category, "symbol": f.Location.Symbol, "rules_version": f.RulesVersion, "third_party": f.ThirdParty,
 			},
 		})
+		if f.AISuggested() {
+			results[len(results)-1].Properties["ai_suggested"] = true
+		}
 	}
 	run := sarifRun{
 		Tool: sarifTool{Driver: sarifDriver{Name: brand.DisplayName, Version: brand.Version,
