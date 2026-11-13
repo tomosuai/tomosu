@@ -118,6 +118,17 @@ tomosu scan             # scans the configured path
 `scan` stops and tells you how to create one. Only `version` and `path` are required; every other
 key is optional and listed in [`docs/scan.md`](docs/scan.md#running-from-a-config-file).
 
+**Or use environment variables and a `.env` file.** Every key is also a variable named after its
+path (`llm.max_calls` is `TOMOSU_LLM_MAX_CALLS`), and every command flag is
+`TOMOSU_<COMMAND>_<FLAG>` (`TOMOSU_SCAN_FORMAT`). A `.env` in the current folder is read for
+anything not already set, so the model key can live there, out of git. Precedence: flag >
+environment variable > `.env` > `config.yaml` > default.
+
+```bash
+tomosu config init --env    # writes .env.example listing every variable
+tomosu config check         # each setting, its value and where it came from (keys masked)
+```
+
 ### Apply fixes
 
 ```bash
@@ -131,36 +142,40 @@ writes it and checks it (adds code only, still parses, signatures unchanged, rul
 matches). Findings without one show guidance only — N+1 queries, `SELECT *` and similar fixes change
 logic, so no template can promise to be safe.
 
-### Optional: your own model
+### Optional: your own model (model assist)
 
-Off by default. In `config.yaml`:
+Off by default; nothing is sent anywhere while it is off. Turn it on in `config.yaml` (`llm:`) or
+`.env`:
 
-```yaml
-llm:
-  enabled: true
-  provider: openai          # openai, anthropic, gemini or openai-compatible
-  model: <a model your key can use>
-  api_key: ${OPENAI_API_KEY}   # reads the environment variable; never printed or stored in reports
+```bash
+TOMOSU_LLM_ENABLED=true
+TOMOSU_LLM_PROVIDER=openai          # openai, anthropic, gemini or openai-compatible
+TOMOSU_LLM_MODEL=<a model your key can use>
+TOMOSU_LLM_API_KEY=<your key>       # never printed or stored in reports
 ```
 
-| When | What the model does |
-|---|---|
-| The rules find nothing | Reviews up to `max_functions` of your functions and reports risks, filed under the rules' own categories. Shown as `ai.<category>`, labeled AI-suggested. |
-| A finding has no drop-in fix | `scan` shows an AI-drafted patch; `tomosu fix accept <id>` drafts one, shows it, and writes it **only after you confirm** (`--yes` to skip the prompt, `--dry-run` to only look, `--no-model` to skip the model). |
-| `llm.enabled: false` | Never called. Nothing is sent anywhere. |
+One routing point decides what the model is asked, in `scan` and in `run`:
 
-Only the function around a finding, the file's imports and the rule's name and guidance are sent,
-with credential-looking values replaced by placeholders that are restored locally. Many functions
-go in one request, up to `max_batch_tokens` estimated tokens; a new request starts only when the
-next function would not fit. Requests are capped by `max_calls`, and a failing provider never changes
-the rules' findings or the exit code.
-Drafts are always labeled unverified until your tests pass, are verified like template fixes, and
-are never written without your confirmation. Details: [`docs/scan.md`](docs/scan.md#model-fallback-llm).
+| The rules found… | What the model does | What never changes |
+|---|---|---|
+| A finding with a template fix | Checks it: *confirmed*, *doubtful* (ranked lower, still shown) or *fix does not suit* (an alternative AI-drafted fix is offered) | The finding and its template fix |
+| A finding with no template fix | Gives a verdict and drafts a fix in one request; the draft must pass the same checks as a template fix, failures are sent back up to `repair_attempts` times | The finding; without a passing draft the written guidance stays |
+| Nothing, in some functions | Reviews the riskiest functions (chosen from the index); each claim must name a category and exact lines and is **grounded** against the index, wrong claims are dropped. Shown as AI-suggested when the rules found nothing, kept in shadow next to rule findings unless `show_suggested` is on | The rules' findings |
+
+One budget per run (requests, functions, tokens, time); a missing, slow or failing provider leaves
+the rules' findings exactly as they are. An opening note says what is sent where, and a closing line
+counts what the model did, in the terminal, JSON, SARIF, the PR comment and the UI. Every step is in
+`tomosu explain`. Verdicts are remembered locally (180 days; `tomosu memory show|reset`), so they are
+not asked again; `tomosu digest` summarises the week; and `tomosu rules propose` turns AI-suggested
+patterns people accepted repeatedly into candidate rules that start in shadow. Drafts are never
+applied without your Accept. `make eval` measures all of this on known code (`make eval-live` with
+your own model). Details: [`docs/model-assist.md`](docs/model-assist.md). Try it without a key:
+[`docs/try-it/05-model-assist.md`](docs/try-it/05-model-assist.md).
 
 ## Commands
 
 ```
-tomosu config init|check         write an example config.yaml, or check one
+tomosu config init|check         write an example config.yaml (or .env.example with --env), or check one
 tomosu scan .                    pre-merge analysis (text, JSON, SARIF); bare `scan` uses config.yaml
 tomosu index . --out index.json  build a code index (CI publishes these)
 tomosu index push|pull           send index packages to your storage, or fetch them
@@ -169,8 +184,10 @@ tomosu fix accept|reject <id>    write a fix into your checkout (a drop-in, or w
                                  confirmed AI-drafted one), or dismiss the finding
 tomosu fix draft <id>            ask your own model for a fix as a patch file (never applied for you)
 tomosu run                       OTLP receiver, context graph, runtime signals, local UI
+tomosu memory show|reset         what model assist remembers locally
+tomosu digest [--since 7d]       summary of the model's work: verdicts, drafts, patterns, reactions
 tomosu ui                        the local UI on its own
-tomosu rules ...                 validate, test, new, bundle, pull, import, watch, status, rollback
+tomosu rules ...                 validate, test, new, propose, bundle, pull, import, watch, status, rollback
 ```
 
 Details: [`docs/scan.md`](docs/scan.md), [`docs/runtime.md`](docs/runtime.md),
@@ -363,9 +380,10 @@ Full details: [`docs/code-indexes.md`](docs/code-indexes.md). To try the whole f
 ## Privacy
 
 Source code never leaves your environment, and code indexes stay in storage you own. The one
-exception is the optional model: if you turn it on (`llm.enabled`), only the function around a
-finding, the file's imports and the rule's public text go to the provider **you** configure, with
-credential-looking values hidden first. Evidence is redacted by default — log templates, not
+exception is the optional model: if you turn it on (`llm.enabled`), only the functions involved,
+the file's imports, the rule's public text and (for checking a template fix) its diff go to the
+provider **you** configure, with credential-looking values hidden first. The model's local memory
+stays on your machine. Evidence is redacted by default — log templates, not
 raw log lines. GenAI prompt and response content is dropped or hashed. Runtime evidence is never
 posted to a public repository. These are hard constraints with tests that fail if a forbidden field
 appears in a payload. Details: [`docs/architecture.md#your-data`](docs/architecture.md#your-data).
@@ -376,8 +394,9 @@ appears in a payload. Details: [`docs/architecture.md#your-data`](docs/architect
 SARIF), `run` (OTLP ingest, context graph, linking, runtime signals), pre-merge ↔ runtime
 correlation with origin labels, verified drop-in fixes with `explain` and accept/reject, the local
 UI, and the whole rule-delivery path including air-gapped transfers. Also working: a `config.yaml`
-for `scan`, `index`, `run`, `explain` and `fix`, and the optional bring-your-own-model fallback
-(review when nothing matches, confirmed AI-drafted fixes for findings without a template).
+for `scan`, `index`, `run`, `explain` and `fix` (also as `.env` and environment variables), and
+optional model assist with your own model: verdicts on rule findings, verified AI-drafted fixes with
+repair, grounded AI-suggested findings, local memory, a digest, rule proposals and a benchmark.
 
 | Still to come | Milestone |
 |---|---|
@@ -420,6 +439,8 @@ step, and CI fails if any occurrence survives. Never write the name in code — 
 | `no finding f-... in ...` | Ids depend on the code, the repository name and the rules. Run `scan` again for current ids, from the folder whose `config.yaml` you use (or pass `--repo`) |
 | `model provider answered 401 Unauthorized` | The API key is wrong, expired or not set in this terminal: `echo ${#OPENAI_API_KEY}`, then export it again |
 | `no drop-in change for this one` | The rule has no template, or it does not fit this file. Use the model (`llm.enabled: true`) or apply the guidance by hand |
+| `model assist took longer than llm.max_run_time` | The provider is slow; the rules' findings are shown unchanged. Raise `TOMOSU_LLM_MAX_RUN_TIME` or lower `TOMOSU_LLM_MAX_FUNCTIONS` |
+| `.env ... is tracked by git` | Your `.env` may hold a key: `git rm --cached .env` (it is already in `.gitignore`) |
 | Build fails in a tree-sitter package | No C compiler. macOS: `xcode-select --install`. Debian: `apt install build-essential` |
 | ``make: *** unterminated call to function `shell'`` | `make` older than 4.3. `brew install make`, use `gmake` |
 | `port is already allocated` | Something else holds 7600, 8000, 4317 or 4318 |
@@ -431,7 +452,8 @@ step, and CI fails if any occurrence survives. Never write the name in code — 
 | | |
 |---|---|
 | [`docs/try-it/`](docs/try-it/README.md) | Try it yourself, no programming needed |
-| [`docs/scan.md`](docs/scan.md) | Scanning code, the config file, the optional model, drop-in fixes, `explain`, `fix accept\|reject\|draft` |
+| [`docs/scan.md`](docs/scan.md) | Scanning code, the config file and environment variables, drop-in fixes, `explain`, `fix accept\|reject\|draft` |
+| [`docs/model-assist.md`](docs/model-assist.md) | Model assist with your own model: the three cases, budget, memory, digest, rule proposals, settings |
 | [`docs/runtime.md`](docs/runtime.md) | Running on live OpenTelemetry data, runtime signals, flags |
 | [`docs/code-indexes.md`](docs/code-indexes.md) | Building code indexes in CI, where they are stored, how the engine pulls them |
 | [`docs/rules-format.md`](docs/rules-format.md) | Check format, code facts, fix templates |
