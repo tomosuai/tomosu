@@ -155,16 +155,16 @@ Analyses CEL can't express well (for example, "the lock is released on every exi
 
 ## Where checks live
 
-The catalogue (`rules/v1/*.yaml`) names every check. Detection logic for one check lives in its own folder, `rules/v1/checks/<id>/check.yaml`, which overlays the catalogue entry with the same id. Shallower files load first, so an implementation always wins over the catalogue.
+The catalogue (`rules/v1/*.yaml`) names every check. Detection logic for one check lives in its own folder, `rules/v1/relpatterndetectors/<id>/check.yaml`, which overlays the catalogue entry with the same id. Shallower files load first, so an implementation always wins over the catalogue.
 
 ## Tests
 
 Each implemented check needs at least one positive and one negative example:
 
 ```
-rules/v1/checks/<id>/check.yaml
-rules/v1/checks/<id>/tests/positive/*   # code the check must flag
-rules/v1/checks/<id>/tests/negative/*   # similar code it must not flag
+rules/v1/relpatterndetectors/<id>/check.yaml
+rules/v1/relpatterndetectors/<id>/tests/positive/*   # code the check must flag
+rules/v1/relpatterndetectors/<id>/tests/negative/*   # similar code it must not flag
 ```
 
 Each example is indexed by the language registered for its extension, so a check that applies to
@@ -175,8 +175,8 @@ In a positive example, mark **every** line that must be flagged with a trailing 
 A check with a fix template also needs fix examples:
 
 ```
-rules/v1/checks/<id>/tests/fixes/<name>.py         # code the check flags
-rules/v1/checks/<id>/tests/fixes/<name>.py.fixed   # exactly what the fix must produce
+rules/v1/relpatterndetectors/<id>/tests/fixes/<name>.py         # code the check flags
+rules/v1/relpatterndetectors/<id>/tests/fixes/<name>.py.fixed   # exactly what the fix must produce
 ```
 
 Without a `.fixed` file the template must **refuse** to change that code; use this for the cases where a drop-in change would not be safe.
@@ -185,5 +185,5 @@ Write examples from scratch. When a real-world false positive is found, add it t
 
 ```bash
 tomosu rules new 01.my-check --dir rules/checks   # scaffold
-tomosu rules test rules/checks/01.my-check        # run its examples
+tomosu rules test rules/relpatterndetectors/01.my-check        # run its examples
 ```

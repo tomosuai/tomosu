@@ -1,0 +1,31 @@
+# Detection logic for one check. A blocking call inside an async fn occupies a
+# Tokio worker thread, which the runtime cannot reclaim: the pool has one
+# thread per core, so a handful of blocked tasks stall every other task on that
+# runtime. Tokio's own documentation calls this out. Examples written from
+# scratch for this repository.
+checks:
+  - id: 18.blocking-on-event-loop.rs
+    category: "18"
+    kind: pre-merge
+    name: 'Blocking work on the async runtime (Rust)'
+    prevents: 'One slow call freezes every task on that worker thread, health checks fail and the runtime stops making progress.'
+    version: 1
+    status: active
+    weight: 0.9
+    scope: {languages: [rust]}
+    pairs_with: [R05.event-loop-blocked, R02.p99-far-slower]
+    detect:
+      analyzer: cel
+      target: call
+      condition: |-
+        site.in_async && !code.is_test && (
+          site.callee.matches(params.blocking_path) ||
+          site.name in params.blocking_method
+        )
+      params:
+        blocking_path: '^(std::thread::sleep|std::fs::(read|read_to_string|write|copy|remove_file|File::(open|create))|std::io::(stdin|Read::read_to_string)|std::net::TcpStream::connect|std::process::Command::(output|status|spawn)|reqwest::blocking::.*)$'
+        blocking_method: ['blocking_send', 'blocking_recv', 'blocking_lock', 'blocking_read', 'blocking_write']
+    risk: 'This blocks a Tokio worker thread inside an async function. The runtime sizes that pool to the number of cores, so a few concurrent requests on this path occupy every worker and unrelated tasks — including health checks and shutdown — stop running until the blocking calls finish.'
+    remediation:
+      summary: 'Use the async equivalent (tokio::time::sleep, tokio::fs, the async reqwest client), or move genuinely blocking work off the runtime with tokio::task::spawn_blocking.'
+      behavior_note: 'Work moved with spawn_blocking runs on a separate pool, so ordering relative to other tasks is no longer guaranteed.'

@@ -1,0 +1,277 @@
+package rust
+
+import "testing"
+
+func index(t *testing.T, src string) (map[string]any, []map[string]any) {
+	t.Helper()
+	ix := New()
+	defer ix.Close()
+	f, err := ix.Index("shop/http.rs", []byte(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f.ParseErrors != 0 {
+		t.Fatalf("parse errors: %d", f.ParseErrors)
+	}
+	var sites []map[string]any
+	for _, s := range f.Sites {
+		m := map[string]any{}
+		for k, v := range s.Facts {
+			m[k] = v
+		}
+		// Set last: a call site carries its own int64 "line" fact.
+		m["kind"], m["line"], m["symbol"] = s.Kind, s.Line, s.Symbol
+		sites = append(sites, m)
+	}
+	return f.Facts, sites
+}
+
+func find(sites []map[string]any, kind string, line int) map[string]any {
+	for _, s := range sites {
+		if s["kind"] == kind && s["line"] == line {
+			return s
+		}
+	}
+	return nil
+}
+
+func has(list any, want string) bool {
+	as, _ := list.([]any)
+	for _, v := range as {
+		if v == want {
+			return true
+		}
+	}
+	return false
+}
+
+func TestResolvesUsePath(t *testing.T) {
+	facts, sites := index(t, `use reqwest::get;
+
+async fn quote() { get("https://x").await; }
+`)
+	s := find(sites, "call", 3)
+	if s == nil || s["callee"] != "reqwest::get" {
+		t.Fatalf("callee = %v, want reqwest::get", s["callee"])
+	}
+	if s["awaited"] != true {
+		t.Error("want awaited")
+	}
+	if !has(facts["imports"], "reqwest::get") {
+		t.Errorf("imports = %v", facts["imports"])
+	}
+}
+
+func TestResolvesGroupedAndAliasedUse(t *testing.T) {
+	_, sites := index(t, `use std::time::{Duration, Instant};
+use reqwest::Client as HttpClient;
+
+fn mk() { let _d = Duration::from_secs(1); HttpClient::new(); }
+`)
+	if s := find(sites, "call", 4); s == nil || s["callee"] != "std::time::Duration::from_secs" {
+		t.Errorf("grouped use: callee = %v", s["callee"])
+	}
+	var found bool
+	for _, s := range sites {
+		if s["callee"] == "reqwest::Client::new" {
+			found = true
+		}
+	}
+	if !found {
+		t.Error("aliased use did not resolve to reqwest::Client::new")
+	}
+}
+
+func TestResolvesMethodOnBoundValue(t *testing.T) {
+	_, sites := index(t, `use reqwest::Client;
+
+async fn charge() {
+    let c = Client::new();
+    c.post("https://x").send().await;
+}
+`)
+	var callees []string
+	for _, s := range sites {
+		if s["kind"] == "call" {
+			callees = append(callees, s["callee"].(string))
+		}
+	}
+	var ok bool
+	for _, c := range callees {
+		if c == "reqwest::Client::post" {
+			ok = true
+		}
+	}
+	if !ok {
+		t.Errorf("want reqwest::Client::post among %v", callees)
+	}
+}
+
+func TestResolvesTypedParameter(t *testing.T) {
+	_, sites := index(t, `use reqwest::Client;
+
+async fn charge(c: &Client) { c.get("https://x").send().await; }
+`)
+	var ok bool
+	for _, s := range sites {
+		if s["callee"] == "reqwest::Client::get" {
+			ok = true
+		}
+	}
+	if !ok {
+		t.Error("a &Client parameter must resolve its methods")
+	}
+}
+
+func TestBuilderChainRecorded(t *testing.T) {
+	_, sites := index(t, `use reqwest::Client;
+use std::time::Duration;
+
+fn mk() -> Client { Client::builder().timeout(Duration::from_secs(5)).build().unwrap() }
+`)
+	var seen bool
+	for _, s := range sites {
+		if s["kind"] != "call" {
+			continue
+		}
+		if has(s["chain"], "timeout") && has(s["chain"], "builder") {
+			seen = true
+		}
+	}
+	if !seen {
+		t.Error("the builder chain must list timeout and builder")
+	}
+}
+
+func TestErrMatchArmIsExceptSite(t *testing.T) {
+	_, sites := index(t, `fn h(r: Result<u8, String>) -> Result<(), String> {
+    match r {
+        Ok(_v) => Ok(()),
+        Err(e) => return Err(e),
+    }
+}
+`)
+	s := find(sites, "except", 4)
+	if s == nil {
+		t.Fatal("no except site for the Err arm")
+	}
+	if s["alias"] != "e" || s["uses_alias"] != true {
+		t.Errorf("alias = %v uses_alias = %v", s["alias"], s["uses_alias"])
+	}
+	if s["raises"] != true {
+		t.Error("return Err(e) hands the error onward; want raises")
+	}
+	if s["broad"] != true {
+		t.Error("Err(e) names no type; want broad")
+	}
+}
+
+func TestIfLetErrSwallowedWithTodo(t *testing.T) {
+	_, sites := index(t, `fn h(r: Result<u8, String>) {
+    if let Err(_e) = r {
+        // TODO: report this
+    }
+}
+`)
+	s := find(sites, "except", 2)
+	if s == nil {
+		t.Fatal("no except site for if let Err")
+	}
+	if s["raises"] != false || s["only_pass"] != true {
+		t.Errorf("want a swallowed error: raises=%v only_pass=%v", s["raises"], s["only_pass"])
+	}
+	cs, _ := s["comments"].([]any)
+	if len(cs) != 1 {
+		t.Fatalf("comments = %v", cs)
+	}
+}
+
+func TestTypedErrPatternIsNotBroad(t *testing.T) {
+	_, sites := index(t, `fn h(r: Result<u8, std::io::Error>) {
+    match r {
+        Ok(_v) => {}
+        Err(std::io::ErrorKind::NotFound) => {}
+    }
+}
+`)
+	s := find(sites, "except", 4)
+	if s == nil {
+		t.Fatal("no except site")
+	}
+	if s["broad"] != false {
+		t.Error("a pattern naming a type must not be broad")
+	}
+}
+
+func TestLoopAndMacroAndSQL(t *testing.T) {
+	_, sites := index(t, `fn poll() {
+    loop {
+        log::warn!("retrying");
+        let _q = "SELECT id FROM orders";
+    }
+}
+`)
+	l := find(sites, "loop", 2)
+	if l == nil || l["infinite"] != true {
+		t.Fatalf("want infinite loop, got %v", l)
+	}
+	var macro bool
+	for _, s := range sites {
+		if s["kind"] == "call" && s["is_macro"] == true {
+			macro = true
+		}
+	}
+	if !macro {
+		t.Error("want a macro call site")
+	}
+	if find(sites, "sql", 4) == nil {
+		t.Error("want a SQL site")
+	}
+}
+
+func TestUnwrapIsNamedCall(t *testing.T) {
+	_, sites := index(t, `fn boom(v: Option<u32>) -> u32 { v.unwrap() }
+`)
+	var ok bool
+	for _, s := range sites {
+		if s["kind"] == "call" && s["name"] == "unwrap" {
+			ok = true
+		}
+	}
+	if !ok {
+		t.Error("want a call site named unwrap")
+	}
+}
+
+func TestAsyncAndMethodQualname(t *testing.T) {
+	_, sites := index(t, `use reqwest::Client;
+
+struct Svc { c: Client }
+
+impl Svc {
+    async fn run(&self) { self.c.get("u").send().await; }
+}
+`)
+	fn := find(sites, "function", 6)
+	if fn == nil {
+		t.Fatal("no function site")
+	}
+	if fn["async"] != true || fn["is_method"] != true {
+		t.Errorf("async=%v is_method=%v", fn["async"], fn["is_method"])
+	}
+	if fn["qualname"] != "Svc::run" {
+		t.Errorf("qualname = %v, want Svc::run", fn["qualname"])
+	}
+}
+
+func TestTestAttributeMarksTestFile(t *testing.T) {
+	facts, _ := index(t, `#[cfg(test)]
+mod tests {
+    #[test]
+    fn works() {}
+}
+`)
+	if facts["is_test"] != true {
+		t.Error("a #[cfg(test)] file must be a test path")
+	}
+}

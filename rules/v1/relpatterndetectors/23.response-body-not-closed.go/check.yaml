@@ -1,0 +1,28 @@
+# Detection logic for one check. The Go counterpart of 23.response-body-not-closed:
+# Go releases a response body with `defer resp.Body.Close()`, so the check asks
+# whether the enclosing function defers any Close at all. Examples written from
+# scratch for this repository.
+checks:
+  - id: 23.response-body-not-closed.go
+    category: "23"
+    kind: pre-merge
+    name: 'Response body not closed on every path (Go)'
+    prevents: 'Leaked HTTP connections whenever a dependency returns errors, until the service runs out of connections.'
+    version: 1
+    status: active
+    weight: 0.7
+    scope: {languages: [go]}
+    pairs_with: [R06.ephemeral-ports-exhausted, R11.connections-refused-reset]
+    detect:
+      analyzer: cel
+      target: call
+      condition: |-
+        !site.is_new && site.callee.matches(params.request_call) &&
+          !site.fn_defers.exists(d, d.matches(params.close_call))
+      params:
+        request_call: '^net/http\.(Get|Post|PostForm|Head|Client\.(Do|Get|Post|PostForm|Head))$'
+        close_call: '(?i)\.close$'
+    risk: 'The response body returned by this call is never closed on any path out of the function. Go keeps the underlying connection reserved until the body is closed and drained, so every error or early return leaks a connection until the pool and then the file-descriptor limit are exhausted.'
+    remediation:
+      summary: 'Add `defer resp.Body.Close()` immediately after checking the error, so the body is released on every path out of the function.'
+      behavior_note: 'None: the connection is returned to the pool instead of being held.'

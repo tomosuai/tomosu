@@ -1,0 +1,31 @@
+# Detection logic for one check. The Rust counterpart of 21.fallback-hides-failure:
+# Rust hides a failure by turning a Result into a value with unwrap_or,
+# unwrap_or_default or ok(), rather than by returning a default from a handler.
+# Examples in tests/ are written from scratch for this repository.
+checks:
+  - id: 21.fallback-hides-failure.rs
+    category: "21"
+    kind: pre-merge
+    name: 'Fallback value hides failure as valid answer (Rust)'
+    prevents: 'A dependency outage silently returns a default that callers cannot tell apart from a real answer.'
+    version: 1
+    status: active
+    weight: 0.7
+    scope: {languages: [rust]}
+    pairs_with: [R16.fallback-mode-flood]
+    detect:
+      analyzer: cel
+      target: call
+      condition: |-
+        site.name in params.swallowing &&
+          site.chain.exists(c, c.matches(params.remote_call)) &&
+          !site.chain.exists(c, c.matches(params.signal))
+      params:
+        swallowing: ['unwrap_or', 'unwrap_or_default', 'unwrap_or_else', 'ok']
+        remote_call: '^(send|send_json|get|post|put|patch|delete|query|query_one|fetch_all|fetch_one|execute|execute_batch|recv|publish)$'
+        signal: '^(inspect_err|map_err|warn|error|log|tap_err)$'
+    risk: 'When the dependency fails, this turns the error into a default value that callers cannot tell apart from a real answer, and nothing records the failure.'
+    remediation:
+      summary: 'Propagate the error with `?`, or log it before substituting a default: `.inspect_err(|e| tracing::warn!(error = %e, "..."))` then `.unwrap_or_default()`.'
+      behavior_note: 'The caller now sees the failure instead of a default value.'
+    notes: 'Reports each swallowing step in a chain, so two independent failures swallowed in one expression produce two findings. It cannot tell a Result from an Option, so unwrap_or on an Option that follows a remote call in the same chain is a known false positive; keep the chain short or bind the result first.'

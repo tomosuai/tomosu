@@ -16,11 +16,18 @@ newUpper=$(tr '[:lower:]-' '[:upper:]_' <<<"$new")
 oldUpper=$(tr '[:lower:]-' '[:upper:]_' <<<"$old")
 
 # Files to rewrite: tracked text files, excluding checksums.
-mapfile -t files < <(git ls-files | grep -v -E '(^|/)go\.sum$' | while read -r f; do
+# Built with a read loop rather than mapfile, which needs bash 4 (macOS ships 3.2).
+files=()
+while IFS= read -r f; do files+=("$f"); done < <(git ls-files | grep -v -E '(^|/)go\.sum$' | while read -r f; do
   [ -f "$f" ] && grep -Iq . "$f" 2>/dev/null && echo "$f"; done)
+[ ${#files[@]} -gt 0 ] || { echo "no tracked text files to rewrite" >&2; exit 1; }
+
+# GNU sed takes -i, BSD/macOS sed needs -i with an argument, or it eats the
+# following -e as a backup suffix. Both preserve the file's mode.
+if sed --version >/dev/null 2>&1; then inplace=(-i); else inplace=(-i ''); fi
 
 for f in "${files[@]}"; do
-  sed -i -e "s/${oldDisplay}/${newDisplay}/g" -e "s/${oldUpper}/${newUpper}/g" -e "s/${old}/${new}/g" "$f"
+  sed "${inplace[@]}" -e "s/${oldDisplay}/${newDisplay}/g" -e "s/${oldUpper}/${newUpper}/g" -e "s/${old}/${new}/g" "$f"
 done
 
 # Leftover check: the old name must be gone everywhere.
