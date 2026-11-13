@@ -103,6 +103,7 @@ line and function, the production failure it prevents, the fix, and the rules ve
 ```
 tomosu scan .                    pre-merge analysis (text, JSON, SARIF)
 tomosu index . --out index.json  build a code index (CI publishes these)
+tomosu index push|pull           send index packages to your storage, or fetch them
 tomosu explain <finding-id>      the full reasoning trail behind a finding
 tomosu fix accept|reject <id>    write a drop-in fix into your checkout, or dismiss it
 tomosu run                       OTLP receiver, context graph, runtime signals, local UI
@@ -123,7 +124,8 @@ endpoint resolves to a function.
 # 1. index your checkout (--repo and --commit default to git origin and HEAD)
 tomosu index . --service <your OTEL_SERVICE_NAME> --out ~/tomosu-indexes/svc.json
 
-# 2. run the engine on the folder of indexes (re-read as CI drops new ones in)
+# 2. run the engine on the folder of indexes (re-read as CI drops new ones in;
+#    to read them from a bucket instead, see "Where code indexes are stored" below)
 tomosu run --index-dir ~/tomosu-indexes --data-dir ~/tomosu-data
 
 # 3. report a version the engine can match
@@ -162,9 +164,77 @@ There is no configuration file. Every flag has a `TOMOSU_*` environment variable
 CI secrets work without a file on disk. Sampling, retention, evaluation windows and the full flag
 list are in [`docs/runtime.md`](docs/runtime.md).
 
+## Where code indexes are stored
+
+A code index is what the engine knows about your code at one commit:
+- functions, calls, argument values, log lines and SQL statements;
+- what each function reaches (HTTP, database, locks and so on).
+
+It holds facts and short fragments, never whole source files. Indexes are built in your CI and
+stored in **your own storage**. The engine reads them from there, so it never needs access to your
+repository, and nothing goes to a tomosu service.
+
+```
+CI, on every commit                  your storage                     the engine
+tomosu index . --pack --out dist ──► S3, GCS, Azure Blob or a folder ──► picks up new indexes by itself
+tomosu index push --to <store> dist                                     (about every minute, no restart)
+```
+
+**What is stored.** Two files per repository and commit, for example
+`acme-shop@0123456789ab.json.gz` and `acme-shop@0123456789ab.manifest.json`:
+- The `.json.gz` file is the index, compressed about 10×.
+- The manifest records the repository, commit, services and the file's SHA-256 fingerprint.
+- With `--sign-key` the manifest also carries a signature made with **your own** key.
+
+The engine checks every index against its manifest, and its signature if you require one, before
+using it. A cut-off, corrupted or swapped upload is refused, and the engine keeps working with
+the indexes it already has.
+
+**Where you can store them:**
+
+| Storage | Location you pass | Credentials (environment variables) |
+|---|---|---|
+| A folder, NFS share or Kubernetes volume | `/var/lib/tomosu/indexes` | none |
+| Amazon S3 | `s3://bucket/prefix` | `AWS_ACCESS_KEY_ID` + `AWS_SECRET_ACCESS_KEY`, or workload identity (EKS IRSA) |
+| S3-compatible: MinIO, Ceph, Cloudflare R2, Wasabi | `s3://bucket/prefix?endpoint=https://host:9000` | as for S3 |
+| Google Cloud Storage | `gs://bucket/prefix` | HMAC key: `GCS_HMAC_ACCESS_ID` + `GCS_HMAC_SECRET` |
+| Azure Blob Storage | `azblob://account/container/prefix` | `AZURE_STORAGE_SAS_TOKEN` or `AZURE_STORAGE_KEY` |
+
+Credentials are never part of the location, so it is safe to log. The engine needs only list and
+read access; CI needs list, read and write.
+
+**CI side:**
+
+```bash
+tomosu index . --pack --out dist/indexes --service shop     # add --sign-key key.json to sign
+tomosu index push --to s3://acme-code-indexes/shop dist/indexes
+```
+
+`index push` is safe to run on every commit and to re-run: an index already stored is skipped.
+Uploads are retried, and each index file is uploaded before its manifest, so the engine never
+reads a half-written index. On GitHub the bundled action does both steps in one:
+[`action/README.md`](action/README.md). GitLab CI and Jenkins examples are in [`docs/ci/`](docs/ci/).
+
+**Engine side:**
+
+```bash
+tomosu run --index-source s3://acme-code-indexes/shop \
+  --index-key ci-key.pub.json --index-require-signed            # optional: only signed indexes
+```
+
+The engine copies new indexes into its index folder (`--index-dir`) and keeps the 20 newest per
+repository (`--index-keep`). Without a network path to the storage, run
+`tomosu index pull --from <store> --to <folder>` on a schedule instead.
+
+**Expiring old indexes in the bucket.** Use the storage's own lifecycle rules, for example
+"delete after 90 days".
+
+Full details: [`docs/code-indexes.md`](docs/code-indexes.md). To try the whole flow locally:
+[`docs/try-it/04-code-indexes.md`](docs/try-it/04-code-indexes.md).
+
 ## Privacy
 
-Source code never leaves your environment. Evidence is redacted by default — log templates, not
+Source code never leaves your environment, and code indexes stay in storage you own. Evidence is redacted by default — log templates, not
 raw log lines. GenAI prompt and response content is dropped or hashed. Runtime evidence is never
 posted to a public repository. These are hard constraints with tests that fail if a forbidden field
 appears in a payload. Details: [`docs/architecture.md#your-data`](docs/architecture.md#your-data).
@@ -225,6 +295,7 @@ step, and CI fails if any occurrence survives. Never write the name in code — 
 | [`docs/try-it/`](docs/try-it/README.md) | Try it yourself, no programming needed |
 | [`docs/scan.md`](docs/scan.md) | Scanning code, drop-in fixes, `explain`, `fix accept\|reject` |
 | [`docs/runtime.md`](docs/runtime.md) | Running on live OpenTelemetry data, runtime signals, flags |
+| [`docs/code-indexes.md`](docs/code-indexes.md) | Building code indexes in CI, where they are stored, how the engine pulls them |
 | [`docs/rules-format.md`](docs/rules-format.md) | Check format, code facts, fix templates |
 | [`docs/architecture.md`](docs/architecture.md) | How it all fits together, privacy, free vs Pro |
 | [`docs/air-gapped.md`](docs/air-gapped.md) | Rule updates, including air-gapped installs |
