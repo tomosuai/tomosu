@@ -24,6 +24,17 @@ const (
 	InsertInHandler = "insert-in-handler"
 	// InsertBefore adds a statement on its own line just before the site.
 	InsertBefore = "insert-before"
+	// AddOption adds a property to a call's options object (JavaScript and
+	// TypeScript): the object literal at argument position Value.Arg, created
+	// when the call does not pass one yet. A call whose options are not an
+	// object literal, or that already sets the property, is left alone. A
+	// step whose values match no callee is skipped, so one template can carry
+	// a step per client library (signal for fetch, timeout for axios).
+	AddOption = "add-option"
+	// InsertAfter adds a statement on its own line after the statement that
+	// holds the site (Go): after its `if err != nil` check when the call
+	// returns an error, which the check must exit.
+	InsertAfter = "insert-after"
 )
 
 // Placeholders a statement or value may use.
@@ -34,6 +45,11 @@ const (
 	PhLogger = "{logger}"
 	// PhFunction is the enclosing function's qualified name.
 	PhFunction = "{function}"
+	// PhError is the name a catch clause binds the error to (JavaScript and
+	// TypeScript).
+	PhError = "{error}"
+	// PhResult is the variable the site's call result is assigned to (Go).
+	PhResult = "{result}"
 )
 
 var knownPh = regexp.MustCompile(`\{[a-z_]+\}`)
@@ -60,8 +76,12 @@ type Step struct {
 	// match the fix does not apply (the finding keeps its written guidance).
 	Values []Value `yaml:"values,omitempty" json:"values,omitempty"`
 	// Calls selects calls inside a loop by callee (regex), for add-kwarg on
-	// loop sites.
+	// loop sites. For insert-after it names the only calls the result's
+	// fields may be passed to: any other use of the result (returned, stored,
+	// captured by a closure, passed elsewhere) makes the fix not apply.
 	Calls string `yaml:"calls,omitempty" json:"calls,omitempty"`
+	// Option is the property name (add-option).
+	Option string `yaml:"option,omitempty" json:"option,omitempty"`
 	// Statement is the line to insert (insert-*).
 	Statement string `yaml:"statement,omitempty" json:"statement,omitempty"`
 	// AsyncStatement replaces Statement inside async functions. Without it
@@ -73,6 +93,8 @@ type Step struct {
 type Value struct {
 	When  string `yaml:"when" json:"when"`
 	Value string `yaml:"value" json:"value"`
+	// Arg is the options object's argument position, from 0 (add-option).
+	Arg *int `yaml:"arg,omitempty" json:"arg,omitempty"`
 }
 
 // Edit is one insertion into the original source, at a byte offset.
@@ -109,6 +131,36 @@ func (s *Spec) Validate() error {
 					return fmt.Errorf("%s: bad 'calls' regex: %v", where, err)
 				}
 			}
+		case AddOption:
+			if !regexp.MustCompile(`^[A-Za-z_$][A-Za-z0-9_$]*$`).MatchString(st.Option) {
+				return fmt.Errorf("%s: option must be an identifier", where)
+			}
+			if len(st.Values) == 0 {
+				return fmt.Errorf("%s: add-option needs values", where)
+			}
+			for _, v := range st.Values {
+				if _, err := regexp.Compile(v.When); err != nil {
+					return fmt.Errorf("%s: bad 'when' regex: %v", where, err)
+				}
+				if v.Arg == nil || *v.Arg < 0 || *v.Arg > 8 {
+					return fmt.Errorf("%s: add-option values need an arg position from 0 to 8", where)
+				}
+				if err := checkText(v.Value); err != nil {
+					return fmt.Errorf("%s: %v", where, err)
+				}
+			}
+		case InsertAfter:
+			if strings.TrimSpace(st.Statement) == "" {
+				return fmt.Errorf("%s: %s needs a statement", where, st.Action)
+			}
+			if err := checkText(st.Statement); err != nil {
+				return fmt.Errorf("%s: %v", where, err)
+			}
+			if st.Calls != "" {
+				if _, err := regexp.Compile(st.Calls); err != nil {
+					return fmt.Errorf("%s: bad 'calls' regex: %v", where, err)
+				}
+			}
 		case InsertInHandler, InsertBefore:
 			if strings.TrimSpace(st.Statement) == "" {
 				return fmt.Errorf("%s: %s needs a statement", where, st.Action)
@@ -119,7 +171,7 @@ func (s *Spec) Validate() error {
 				}
 			}
 		default:
-			return fmt.Errorf("%s: unknown action %q (want %s, %s or %s)", where, st.Action, AddKwarg, InsertInHandler, InsertBefore)
+			return fmt.Errorf("%s: unknown action %q (want %s, %s, %s, %s or %s)", where, st.Action, AddKwarg, InsertInHandler, InsertBefore, AddOption, InsertAfter)
 		}
 	}
 	for _, im := range append(append([]string{}, s.Imports...), s.AsyncImports...) {
@@ -137,7 +189,7 @@ func checkText(t string) error {
 	}
 	for _, ph := range knownPh.FindAllString(t, -1) {
 		switch ph {
-		case PhLoopVar, PhLogger, PhFunction:
+		case PhLoopVar, PhLogger, PhFunction, PhError, PhResult:
 		default:
 			return fmt.Errorf("unknown placeholder %s", ph)
 		}

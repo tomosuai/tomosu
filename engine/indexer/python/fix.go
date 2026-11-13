@@ -247,6 +247,9 @@ func (fx *fixer) statement(st fixspec.Step) (string, error) {
 var idRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
 func (fx *fixer) fill(text string) (string, error) {
+	if strings.Contains(text, fixspec.PhError) || strings.Contains(text, fixspec.PhResult) {
+		return "", fixspec.NotApplicable{Reason: "the template uses a placeholder Python fixes do not support"}
+	}
 	if strings.Contains(text, fixspec.PhLoopVar) {
 		v, err := fx.loopVar()
 		if err != nil {

@@ -30,4 +30,27 @@ checks:
     risk: 'This outbound call can wait forever: fetch and the Node HTTP clients have no default timeout, so a hung dependency holds the request and its socket until the process is restarted.'
     remediation:
       summary: 'Pass an explicit timeout sized to the dependency''s normal response time, for example { signal: AbortSignal.timeout(10_000) } for fetch or { timeout: 10_000 } for axios and got.'
-      behavior_note: 'Calls slower than the timeout now reject with a timeout error instead of waiting indefinitely.'
+      behavior_note: 'Calls slower than the timeout now reject with a timeout error instead of waiting indefinitely. The fetch fix uses AbortSignal.timeout (Node.js 17.3+ and all current browsers).'
+      fix:
+        steps:
+          - action: add-option
+            option: signal
+            values:
+              - when: '^(fetch|node-fetch|cross-fetch|undici\.fetch)$'
+                value: 'AbortSignal.timeout(10000)'
+                arg: 1
+          - action: add-option
+            option: timeout
+            values:
+              - when: '^axios\.(get|delete|head|options)$'
+                value: '10000'
+                arg: 1
+              - when: '^axios\.(post|put|patch)$'
+                value: '10000'
+                arg: 2
+              - when: '^got\.(get|post|put|patch|delete|head)$'
+                value: '{ request: 10000 }'
+                arg: 1
+              - when: '^ky(\.(get|post|put|patch|delete|head))?$'
+                value: '10000'
+                arg: 1

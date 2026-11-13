@@ -1,0 +1,4 @@
+export async function rates() {
+  const res = await fetch("https://fx.example.invalid/rates", { signal: AbortSignal.timeout(10000) }); // tomosu: 01.external-call-timeouts.js
+  return res.json();
+}

@@ -166,3 +166,14 @@ func TestUnsafeEditsAreRejected(t *testing.T) {
 		t.Fatal("out-of-order edits must be rejected")
 	}
 }
+
+func TestMarkerForLanguages(t *testing.T) {
+	if MarkerFor("python", "x.y") != Marker("x.y") {
+		t.Fatal("python marker must stay the same")
+	}
+	for _, l := range []string{"javascript", "typescript", "go", "rust"} {
+		if m := MarkerFor(l, "x.y"); !strings.HasPrefix(m, " // ") || !strings.HasSuffix(m, ": x.y") {
+			t.Fatalf("%s marker = %q", l, m)
+		}
+	}
+}
