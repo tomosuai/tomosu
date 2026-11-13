@@ -58,3 +58,24 @@ func Classify(p string, src []byte) string {
 	}
 	return ""
 }
+
+var (
+	migrationDirs = map[string]bool{"migrations": true, "migrate": true, "migration": true, "db_migrations": true, "schema_migrations": true}
+	migrationName = regexp.MustCompile(`^([VUR]\d+(?:[._]\d+)*__.+|\d+_.+\.(?:up|down))\.sql$`)
+)
+
+// IsMigrationPath reports whether a path looks like a schema migration: it
+// sits in a migrations folder (migrations/, db/migrate/, alembic/versions/)
+// or is named like one (Flyway V1__init.sql, golang-migrate 0001_x.up.sql).
+func IsMigrationPath(p string) bool {
+	segs := strings.Split(strings.Trim(p, "/"), "/")
+	for i, s := range segs[:len(segs)-1] {
+		if migrationDirs[strings.ToLower(s)] {
+			return true
+		}
+		if s == "alembic" && i+1 < len(segs)-1 && segs[i+1] == "versions" {
+			return true
+		}
+	}
+	return migrationName.MatchString(segs[len(segs)-1])
+}

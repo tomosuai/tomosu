@@ -90,6 +90,7 @@ func (ix *Indexer) Index(p string, src []byte) (indexer.File, error) {
 		"is_test":      isTestPath(p),
 		"has_main":     w.hasMain,
 		"parse_errors": int64(w.errors),
+		"is_migration": indexer.IsMigrationPath(p) || mods["alembic"] || mods["django.db.migrations"],
 	}
 	f.ParseErrors = w.errors
 	f.Sites = w.sites

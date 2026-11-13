@@ -387,7 +387,7 @@ func Run(ctx context.Context, ev *rules.Evaluator, dirs ...string) ([]Result, er
 
 // SourceExtensions are the example file extensions Run looks for, in addition
 // to the JSON fact files. Each must have a registered language indexer.
-var SourceExtensions = []string{".py", ".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts", ".go", ".rs"}
+var SourceExtensions = []string{".py", ".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts", ".go", ".rs", ".sql"}
 
 // fixExamples returns the fix examples directly in root: every file with a
 // source extension (the .fixed files that hold expected results are not).

@@ -204,3 +204,25 @@ def pay(order_id):
 		}
 	}
 }
+
+func TestMigrationFact(t *testing.T) {
+	ix := New()
+	defer ix.Close()
+	for _, c := range []struct {
+		path, src string
+		want      bool
+	}{
+		{"app/models.py", "x = 1\n", false},
+		{"orders/migrations/0002_add.py", "from django.db import migrations\n", true},
+		{"db/rev_abc.py", "from alembic import op\n\ndef upgrade():\n    op.create_index('i', 't', ['c'])\n", true},
+		{"scripts/build.py", "from django.db import migrations\n", true},
+	} {
+		f, err := ix.Index(c.path, []byte(c.src))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if f.Facts["is_migration"] != c.want {
+			t.Errorf("%s: is_migration = %v, want %v", c.path, f.Facts["is_migration"], c.want)
+		}
+	}
+}

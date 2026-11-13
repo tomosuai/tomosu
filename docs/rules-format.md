@@ -90,7 +90,7 @@ The indexer describes code neutrally. Deciding what is risky belongs in the chec
 
 ### Languages
 
-Python, JavaScript and TypeScript are indexed, and every indexer emits the same field names, so
+Python, JavaScript, TypeScript, Go and Rust are indexed (plus SQL files, below), and every indexer emits the same field names, so
 most conditions need no change to cover a new language: list it in `scope.languages`.
 
 The JavaScript indexer (`.js`, `.jsx`, `.mjs`, `.cjs`, `.ts`, `.tsx`, `.mts`, `.cts`) maps the
@@ -116,6 +116,8 @@ carries its own condition and params. `01.external-call-timeouts.js` is the Java
 Build output is skipped rather than indexed: a file named `*.min.js` or `*.bundle.js`, or one
 with a line over 2000 characters, is reported as "could not be indexed" instead of producing
 findings in code nobody wrote. One minified bundle in a repository was good for 61 of them.
+
+**SQL files** (`.sql`, language `sql`), usually schema migrations, are split into statements (strings, comments and `$$` function bodies are respected). Each statement is a `sql` site with `text`, `verb`, `has_where`, `has_limit`, `table`, `in_transaction` (between `BEGIN` and `COMMIT`) and `statement_kind`: `create_index` (with `concurrently`, `unique`), `drop_index`, `create_table`, `drop_table`, `alter_table` (with `actions`: `add_column`, `add_constraint`, `validate_constraint`, `set_not_null`, `change_type`, `drop_column`, `rename`, `set_default`; a new column has `not_null`, `has_default`, `volatile_default`; a constraint has `not_valid` and `constraint_type`), `update`, `delete`, `insert` (`from_select`), `set`, `lock` and `maintenance`. File facts add `is_migration`, `sets_lock_timeout`, `sets_statement_timeout` and `statements`. Python files carry `is_migration` too: a migrations folder, or importing `alembic` or `django.db.migrations`. Their operations (`op.create_index(...)`, `migrations.AddField(...)`) are ordinary `call` sites, and SQL passed to `op.execute(...)` is a `sql` site.
 
 A new language implements `indexer.Language` and calls `indexer.Register`; the scanner, the rule
 loader and the test harness pick it up by file extension with no further change.

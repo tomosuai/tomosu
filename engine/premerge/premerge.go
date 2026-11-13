@@ -26,6 +26,7 @@ import (
 	_ "github.com/tomosuai/tomosu/engine/indexer/javascript" // registers the JavaScript and TypeScript indexers
 	_ "github.com/tomosuai/tomosu/engine/indexer/python"     // registers the Python indexer
 	_ "github.com/tomosuai/tomosu/engine/indexer/rust"       // registers the Rust indexer
+	_ "github.com/tomosuai/tomosu/engine/indexer/sqlfile"    // registers the SQL indexer
 	"github.com/tomosuai/tomosu/engine/manifest"
 	"github.com/tomosuai/tomosu/engine/rules"
 )
