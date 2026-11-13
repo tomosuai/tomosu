@@ -18,7 +18,7 @@ LDFLAGS := -s -w \
   -X '$(PKG).ConfigDir=$(CONFIG_DIR)' -X '$(PKG).RulesRegistryURL=$(RULES_URL)' \
   -X '$(PKG).DocsURL=$(DOCS_URL)' -X '$(PKG).Version=$(VERSION)' -X '$(PKG).Commit=$(COMMIT)'
 
-.PHONY: all build test vet fmt-check deps dev-keys rules-validate rules-test bundle-dev snapshot scan-smoke rename-test ci clean
+.PHONY: all build test vet fmt-check deps dev-keys rules-validate rules-test bundle-dev snapshot scan-smoke rename-test ci clean eval eval-live
 
 all: build
 
@@ -63,6 +63,14 @@ scan-smoke: snapshot  ## the built binary finds the planted issues in the check 
 
 rename-test:     ## prove a rename is a one-step change
 	scripts/test-rename.sh
+
+# Model-assist benchmark with recorded answers (also part of `test`).
+eval:
+	cd engine && go test -count=1 -run 'TestEvalBench' -v ./cmd/engine/
+
+# The same benchmark against your own model (.env or TOMOSU_LLM_*).
+eval-live: build
+	bench/llm/eval-live.sh
 
 ci: fmt-check vet test rules-validate rules-test bundle-dev snapshot scan-smoke rename-test
 
