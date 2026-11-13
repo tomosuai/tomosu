@@ -24,6 +24,7 @@ package golang
 
 import (
 	"errors"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -107,8 +108,8 @@ func (ix *Indexer) Index(p string, src []byte) (indexer.File, error) {
 	root := tsnode.CopyTree(tree, src, ix.kinds)
 	tree.Close()
 
-	w := &walker{src: src, imports: map[string]string{}, modules: map[string]bool{}}
-	w.fns = []*fnCtx{{vars: map[string]string{}}}
+	w := &walker{src: src, imports: map[string]string{}, modules: map[string]bool{}, handlers: map[string]map[string]any{}}
+	w.fns = []*fnCtx{{vars: map[string]string{}, sources: map[string]map[string]any{}}}
 	w.collectImports(root)
 	w.errors = tsnode.CountErrors(root)
 	w.visit(root)
@@ -123,6 +124,8 @@ func (ix *Indexer) Index(p string, src []byte) (indexer.File, error) {
 	}
 	f.ParseErrors = w.errors
 	f.Sites = w.sites
+	indexer.MarkRoutes(&f, w.handlers)
+	indexer.AnnotateService(&f, indexer.GoService)
 	indexer.AnnotateAgents(&f)
 	return f, nil
 }
@@ -137,18 +140,20 @@ type fnCtx struct {
 	strings    []any
 	names      []any
 	isMethod   bool
+	sources    map[string]map[string]any // local name -> the call that produced it
 }
 
 type walker struct {
-	src     []byte
-	imports map[string]string // bound name -> import path
-	modules map[string]bool
-	fns     []*fnCtx
-	sites   []indexer.Site
-	errors  int
-	hasMain bool
-	loopN   int
-	errN    int // depth inside an `if err != nil` block
+	handlers map[string]map[string]any // handler function name -> route, from registrations
+	src      []byte
+	imports  map[string]string // bound name -> import path
+	modules  map[string]bool
+	fns      []*fnCtx
+	sites    []indexer.Site
+	errors   int
+	hasMain  bool
+	loopN    int
+	errN     int // depth inside an `if err != nil` block
 }
 
 func (w *walker) fn() *fnCtx { return w.fns[len(w.fns)-1] }
@@ -278,6 +283,7 @@ func (w *walker) visit(n *node) {
 		if w.errCheck(n) {
 			return
 		}
+		w.ifMissing(n)
 	case "call_expression":
 		w.call(n)
 	case "composite_literal":
@@ -307,17 +313,22 @@ func (w *walker) function(n *node) {
 	if name == "main" {
 		w.hasMain = true
 	}
-	ctx := &fnCtx{name: name, qual: qual, isMethod: isMethod, vars: map[string]string{}}
+	ctx := &fnCtx{name: name, qual: qual, isMethod: isMethod, vars: map[string]string{}, sources: map[string]map[string]any{}}
 	// Parameter types are bound before the body is walked, so a method called
 	// on a parameter resolves: `c *http.Client` makes `c.Do(...)` report
 	// net/http.Client.Do.
-	var params []any
+	var params, paramTypes []any
+	var route map[string]any
 	if ps := n.ChildByFieldName("parameters"); ps != nil {
 		for _, p := range named(ps) {
 			if p.Kind() != "parameter_declaration" {
 				continue
 			}
 			t, ok := w.resolve(p.ChildByFieldName("type"))
+			paramTypes = append(paramTypes, t)
+			if fw, isHandler := goHandlerParam[t]; isHandler && route == nil {
+				route = map[string]any{"method": "", "path": "", "framework": fw}
+			}
 			for _, id := range named(p) {
 				if id.Kind() != "identifier" {
 					continue
@@ -350,8 +361,9 @@ func (w *walker) function(n *node) {
 		Col: int(n.Col()) + 1, Symbol: qual,
 		Facts: map[string]any{
 			"name": name, "qualname": qual, "async": false, "is_method": isMethod,
-			"decorators": []any{}, "params": orEmpty(params),
+			"decorators": []any{}, "params": orEmpty(params), "param_types": orEmpty(paramTypes),
 			"calls": orEmpty(ctx.calls), "defers": orEmpty(ctx.defers),
+			"route": route,
 		},
 	})
 }
@@ -410,6 +422,16 @@ func (w *walker) assign(n *node) {
 		return
 	}
 	lefts, rights := named(left), named(right)
+	// `v, err := f()` and `v, ok := m[k]`: every name on the left comes from
+	// the single expression on the right.
+	if len(rights) == 1 && len(lefts) > 1 {
+		src := w.sourceOf(rights[0])
+		for _, l := range lefts {
+			if l.Kind() == "identifier" && w.text(l) != "_" {
+				w.fn().sources[w.text(l)] = src
+			}
+		}
+	}
 	for i, l := range lefts {
 		if l.Kind() != "identifier" || i >= len(rights) {
 			continue
@@ -417,6 +439,9 @@ func (w *walker) assign(n *node) {
 		name := w.text(l)
 		if name == "_" {
 			continue
+		}
+		if len(rights) == len(lefts) {
+			w.fn().sources[name] = w.sourceOf(rights[i])
 		}
 		if t, ok := w.resolve(rights[i]); ok && t != "" {
 			w.fn().vars[name] = t
@@ -486,6 +511,26 @@ func (w *walker) call(n *node) {
 			"line":       int64(int(n.Row()) + 1),
 		},
 	})
+	if lvl := goLogLevel(callee, name, recv); lvl != "" {
+		if msg, ok := firstString(argValues, nargs); ok {
+			w.sites = append(w.sites, indexer.Site{
+				Kind: indexer.SiteLog, Line: int(n.Row()) + 1, EndLine: int(n.EndRow()) + 1,
+				Col: int(n.Col()) + 1, Symbol: w.fn().qual,
+				Facts: map[string]any{"level": lvl, "template": msg, "logger": recv, "in_except": w.errN > 0},
+			})
+		}
+	}
+	if goRouteRegister.MatchString(name) && nargs >= 2 {
+		if path, ok := argValues["0"].(string); ok && strings.HasPrefix(path, "/") {
+			method := strings.ToUpper(name)
+			if !goHTTPMethod[method] {
+				method = ""
+			}
+			if h, ok := argTexts[nargs-1].(string); ok && goIdent.MatchString(h) {
+				w.handlers[lastSeg(h)] = map[string]any{"method": method, "path": path, "framework": ""}
+			}
+		}
+	}
 	if goRegexCall[callee] {
 		if pat, ok := argValues["0"].(string); ok {
 			w.sites = append(w.sites, indexer.Site{
@@ -497,6 +542,142 @@ func (w *walker) call(n *node) {
 			})
 		}
 	}
+}
+
+// goHandlerParam maps the parameter types that make a function a request
+// handler to their framework.
+var goHandlerParam = map[string]string{
+	"net/http.ResponseWriter":             "net/http",
+	"github.com/gin-gonic/gin.Context":    "gin",
+	"github.com/labstack/echo/v4.Context": "echo",
+	"github.com/labstack/echo.Context":    "echo",
+	"github.com/gofiber/fiber/v2.Ctx":     "fiber",
+	"github.com/gofiber/fiber/v3.Ctx":     "fiber",
+	"github.com/gofiber/fiber.Ctx":        "fiber",
+}
+
+var (
+	goRouteRegister = regexp.MustCompile(`^(HandleFunc|Handle|GET|POST|PUT|DELETE|PATCH|HEAD|OPTIONS|Any|Get|Post|Put|Delete|Patch|Head|Options|All|Method|MethodFunc)$`)
+	goIdent         = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_.]*$`)
+	goHTTPMethod    = map[string]bool{"GET": true, "POST": true, "PUT": true, "DELETE": true, "PATCH": true, "HEAD": true, "OPTIONS": true}
+	goLoggerRecv    = regexp.MustCompile(`(?i)(^|\.)(log|logger|lg|l|zap|sugar|slog|zl|zlog|entry|\w*logger|\w*_log)$`)
+)
+
+// goLogLevel returns the level of a logging call: the standard log and
+// log/slog packages, and logger values such as zap, zerolog and logrus.
+func goLogLevel(callee, name, recv string) string {
+	base := strings.TrimSuffix(strings.TrimSuffix(strings.TrimSuffix(name, "Context"), "f"), "w")
+	base = strings.TrimSuffix(base, "ln")
+	lvl := map[string]string{
+		"Print": "info", "Debug": "debug", "Info": "info", "Warn": "warning", "Warning": "warning",
+		"Error": "error", "Fatal": "critical", "Panic": "critical", "Log": "info",
+	}[base]
+	if lvl == "" {
+		return ""
+	}
+	if strings.HasPrefix(callee, "log.") || strings.HasPrefix(callee, "log/slog.") || goLoggerRecv.MatchString(recv) {
+		return lvl
+	}
+	return ""
+}
+
+// firstString returns the first literal string argument.
+func firstString(values map[string]any, n int64) (string, bool) {
+	for i := int64(0); i < n; i++ {
+		if s, ok := values[strconv.FormatInt(i, 10)].(string); ok {
+			return s, true
+		}
+	}
+	return "", false
+}
+
+// sourceOf describes the expression a local value came from: the call's
+// callee, or the kind of expression (a map lookup, a type assertion).
+func (w *walker) sourceOf(n *node) map[string]any {
+	for n != nil && (n.Kind() == "unary_expression" || n.Kind() == "parenthesized_expression") && n.NamedChild(0) != nil {
+		n = n.NamedChild(0)
+	}
+	if n == nil {
+		return nil
+	}
+	switch n.Kind() {
+	case "call_expression":
+		callee, _ := w.resolve(n.ChildByFieldName("function"))
+		recv := ""
+		if sel := n.ChildByFieldName("function"); sel != nil && sel.Kind() == "selector_expression" {
+			recv = w.text(sel.ChildByFieldName("operand"))
+		}
+		return map[string]any{"kind": "call", "callee": callee, "name": lastSeg(callee), "receiver": recv, "receiver_type": w.receiverType(n), "awaited": false}
+	case "index_expression":
+		return map[string]any{"kind": "map_lookup", "callee": "", "name": "", "receiver": w.text(n.ChildByFieldName("operand")), "receiver_type": "", "awaited": false}
+	case "type_assertion_expression":
+		return map[string]any{"kind": "type_assertion", "callee": "", "name": "", "receiver": w.text(n.ChildByFieldName("operand")), "receiver_type": "", "awaited": false}
+	case "unary_expression_receive", "receive_expression":
+		return map[string]any{"kind": "receive", "callee": "", "name": "", "receiver": "", "receiver_type": "", "awaited": false}
+	}
+	return nil
+}
+
+// ifMissing records `if x == nil {` and `if !ok {` as if_none sites, the
+// Go form of a branch taken when a value is missing. err checks are
+// handled by errCheck.
+func (w *walker) ifMissing(n *node) {
+	cond := n.ChildByFieldName("condition")
+	body := n.ChildByFieldName("consequence")
+	if cond == nil || body == nil {
+		return
+	}
+	v, kind := "", ""
+	switch cond.Kind() {
+	case "binary_expression":
+		l, r := cond.ChildByFieldName("left"), cond.ChildByFieldName("right")
+		op := cond.ChildByFieldName("operator")
+		if l == nil || r == nil || op == nil || w.text(op) != "==" {
+			return
+		}
+		if r.Kind() == "nil" && l.Kind() == "identifier" {
+			v = w.text(l)
+		} else if l.Kind() == "nil" && r.Kind() == "identifier" {
+			v = w.text(r)
+		}
+		kind = "nil"
+	case "unary_expression":
+		if op := cond.ChildByFieldName("operator"); op != nil && w.text(op) == "!" {
+			if a := cond.ChildByFieldName("operand"); a != nil && a.Kind() == "identifier" {
+				v, kind = w.text(a), "not_ok"
+			}
+		}
+	}
+	if v == "" || v == "err" {
+		return
+	}
+	var bodyCalls []any
+	var walk func(*node)
+	walk = func(x *node) {
+		if x.Kind() == "call_expression" {
+			callee, _ := w.resolve(x.ChildByFieldName("function"))
+			bodyCalls = append(bodyCalls, map[string]any{"callee": callee, "name": lastSeg(callee), "receiver": ""})
+		}
+		if x.Kind() == "func_literal" {
+			return
+		}
+		for _, c := range named(x) {
+			walk(c)
+		}
+	}
+	walk(body)
+	src := w.fn().sources[v]
+	if src == nil {
+		src = map[string]any{}
+	}
+	w.sites = append(w.sites, indexer.Site{
+		Kind: indexer.SiteIfNone, Line: int(n.Row()) + 1, EndLine: int(n.EndRow()) + 1,
+		Col: int(n.Col()) + 1, Symbol: w.fn().qual,
+		Facts: map[string]any{
+			"var": v, "check": kind, "source": src, "body_calls": orEmpty(bodyCalls),
+			"function_calls": orEmpty(w.fn().calls), "in_async": false, "loop_depth": int64(w.loopN),
+		},
+	})
 }
 
 // goRegexCall lists the regexp functions whose first argument is a pattern.

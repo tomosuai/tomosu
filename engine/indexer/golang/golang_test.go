@@ -246,3 +246,73 @@ func TestAgentConstructs(t *testing.T) {
 		t.Errorf("agent_loops = %v", facts["agent_loops"])
 	}
 }
+
+func TestParityFacts(t *testing.T) {
+	facts, sites := index(t, `package s
+
+import (
+	"log"
+	"log/slog"
+	"net/http"
+	"os"
+	"os/signal"
+
+	"go.opentelemetry.io/otel"
+)
+
+var _ = otel.Tracer
+
+func handle(w http.ResponseWriter, r *http.Request) {
+	u, ok := cache[r.URL.Path]
+	if !ok {
+		log.Printf("cache miss %s", r.URL.Path)
+	}
+	p := find(u)
+	if p == nil {
+		slog.Error("not found", "id", u)
+		return
+	}
+	w.Write(nil)
+}
+
+func health(w2 http.ResponseWriter) {}
+
+func reg() {
+	http.HandleFunc("/orders", orders)
+	signal.Notify(make(chan os.Signal, 1), os.Interrupt)
+	http.ListenAndServe(":8080", nil)
+}
+
+func orders(a, b int) { lookup() }
+`)
+	for k, want := range map[string]any{"framework": "net/http", "has_tracing": true, "listens": true, "route_count": int64(3)} {
+		if facts[k] != want {
+			t.Errorf("%s = %v, want %v", k, facts[k], want)
+		}
+	}
+	var logs, missing int
+	for _, s := range sites {
+		switch s["kind"] {
+		case "log":
+			logs++
+			if s["in_route"] != true || s["function"] != "handle" {
+				t.Errorf("log context = %v", s)
+			}
+		case "if_none":
+			missing++
+		case "function":
+			if s["name"] == "orders" {
+				if r, _ := s["route"].(map[string]any); r == nil || r["path"] != "/orders" {
+					t.Errorf("orders route = %v", s["route"])
+				}
+			}
+		}
+	}
+	if logs != 2 || missing != 2 {
+		t.Errorf("logs=%d if_none=%d", logs, missing)
+	}
+	nilCheck := find(sites, "if_none", 21)
+	if src, _ := nilCheck["source"].(map[string]any); src == nil || src["callee"] != "find" || nilCheck["check"] != "nil" {
+		t.Errorf("nil check = %v", nilCheck)
+	}
+}

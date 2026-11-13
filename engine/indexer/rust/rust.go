@@ -27,6 +27,7 @@ package rust
 
 import (
 	"errors"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -110,8 +111,8 @@ func (ix *Indexer) Index(p string, src []byte) (indexer.File, error) {
 	root := tsnode.CopyTree(tree, src, ix.kinds)
 	tree.Close()
 
-	w := &walker{src: src, imports: map[string]string{}, modules: map[string]bool{}}
-	w.fns = []*fnCtx{{vars: map[string]string{}}}
+	w := &walker{src: src, imports: map[string]string{}, modules: map[string]bool{}, handlers: map[string]map[string]any{}}
+	w.fns = []*fnCtx{{vars: map[string]string{}, sources: map[string]map[string]any{}}}
 	w.collectUses(root)
 	w.errors = tsnode.CountErrors(root)
 	w.visit(root)
@@ -126,6 +127,8 @@ func (ix *Indexer) Index(p string, src []byte) (indexer.File, error) {
 	}
 	f.ParseErrors = w.errors
 	f.Sites = w.sites
+	indexer.MarkRoutes(&f, w.handlers)
+	indexer.AnnotateService(&f, indexer.RustService)
 	indexer.AnnotateAgents(&f)
 	return f, nil
 }
@@ -139,9 +142,11 @@ type fnCtx struct {
 	strings    []any
 	isAsync    bool
 	isMethod   bool
+	sources    map[string]map[string]any // local name -> the call that produced it
 }
 
 type walker struct {
+	handlers    map[string]map[string]any // handler function name -> route, from .route(...) registrations
 	src         []byte
 	imports     map[string]string // bound name -> full path
 	modules     map[string]bool
@@ -346,6 +351,7 @@ func (w *walker) visit(n *node) {
 		if w.ifLetErr(n) {
 			return
 		}
+		w.ifNone(n)
 	case "call_expression", "macro_invocation":
 		w.call(n)
 	case "let_declaration":
@@ -377,7 +383,7 @@ func (w *walker) function(n *node) {
 	}
 
 	ctx := &fnCtx{name: name, qual: qual, isAsync: isAsync, isMethod: isMethod,
-		vars: map[string]string{}}
+		vars: map[string]string{}, sources: map[string]map[string]any{}}
 	var params []any
 	if ps := n.ChildByFieldName("parameters"); ps != nil {
 		for _, p := range named(ps) {
@@ -404,13 +410,15 @@ func (w *walker) function(n *node) {
 	}
 	w.fns = w.fns[:len(w.fns)-1]
 
+	attrs, route := w.attributes(n)
 	w.sites = append(w.sites, indexer.Site{
 		Kind: indexer.SiteFunction, Line: int(n.Row()) + 1, EndLine: int(n.EndRow()) + 1,
 		Col: int(n.Col()) + 1, Symbol: qual,
 		Facts: map[string]any{
 			"name": name, "qualname": qual, "async": isAsync, "is_method": isMethod,
-			"decorators": []any{}, "params": orEmpty(params),
+			"decorators": orEmpty(attrs), "params": orEmpty(params),
 			"calls": orEmpty(ctx.calls), "defers": []any{},
+			"route": route,
 		},
 	})
 }
@@ -429,10 +437,16 @@ func (w *walker) let(n *node) {
 	if pat == nil || val == nil {
 		return
 	}
+	if alt := n.ChildByFieldName("alternative"); alt != nil && pat.Kind() == "tuple_struct_pattern" &&
+		strings.HasSuffix(w.text(pat.ChildByFieldName("type")), "Some") {
+		// let Some(v) = x else { ... }: the else block runs when x is None.
+		w.addIfNone(n, alt, w.text(val), "let_else", w.sourceOf(val))
+	}
 	name := w.text(pat)
 	if name == "_" || pat.Kind() != "identifier" {
 		return
 	}
+	w.fn().sources[name] = w.sourceOf(val)
 	if t, ok := w.resolve(val); ok && t != "" {
 		// A constructor call yields the type it is called on, so strip the
 		// trailing associated-function name: Client::new -> Client.
@@ -531,6 +545,23 @@ func (w *walker) call(n *node) {
 			"line":       int64(row),
 		},
 	})
+	if isMacro {
+		if lvl := rustLogLevel(callee); lvl != "" {
+			if msg, ok := w.macroString(n); ok {
+				w.sites = append(w.sites, indexer.Site{
+					Kind: indexer.SiteLog, Line: row, EndLine: int(n.EndRow()) + 1, Col: col, Symbol: w.fn().qual,
+					Facts: map[string]any{"level": lvl, "template": msg, "logger": strings.TrimSuffix(callee, "!"), "in_except": w.errN > 0},
+				})
+			}
+		}
+	}
+	if name == "route" && !isMacro {
+		if path, ok := argValues["0"].(string); ok && strings.HasPrefix(path, "/") {
+			if args := n.ChildByFieldName("arguments"); args != nil && len(named(args)) >= 2 {
+				w.routeHandlers(named(args)[1], path)
+			}
+		}
+	}
 	if pat, ok := argValues["0"].(string); ok && rustRegexCall(callee) {
 		eng := indexer.RegexLinear
 		if strings.Contains(callee, "fancy_regex") {
@@ -545,6 +576,211 @@ func (w *walker) call(n *node) {
 			}),
 		})
 	}
+}
+
+var (
+	rustRouteAttr = regexp.MustCompile(`^#\[\s*(?:[a-z_]+::)*(get|post|put|delete|patch|head|options|route)\s*\(\s*"([^"]*)"`)
+	rustMethodFns = map[string]bool{"get": true, "post": true, "put": true, "delete": true, "patch": true, "head": true, "options": true, "any": true, "on": true, "to": true, "get_service": true, "post_service": true}
+	rustLogMacro  = map[string]string{"trace": "debug", "debug": "debug", "info": "info", "warn": "warning", "error": "error"}
+)
+
+// attributes returns a function's attribute texts and, for a route
+// attribute such as #[get("/orders")], its route.
+func (w *walker) attributes(fn *node) ([]any, map[string]any) {
+	p := fn.Parent()
+	if p == nil {
+		return nil, nil
+	}
+	kids := named(p)
+	idx := -1
+	for i, k := range kids {
+		if k.StartByte() == fn.StartByte() && k.Kind() == fn.Kind() {
+			idx = i
+		}
+	}
+	var attrs []any
+	var route map[string]any
+	for i := idx - 1; i >= 0; i-- {
+		k := kids[i]
+		if k.Kind() == "line_comment" || k.Kind() == "block_comment" {
+			continue
+		}
+		if k.Kind() != "attribute_item" {
+			break
+		}
+		t := w.text(k)
+		attrs = append(attrs, map[string]any{"name": strings.Trim(strings.SplitN(strings.TrimPrefix(t, "#["), "(", 2)[0], " ]"), "text": t})
+		if m := rustRouteAttr.FindStringSubmatch(t); m != nil && route == nil {
+			method := strings.ToUpper(m[1])
+			if method == "ROUTE" {
+				method = ""
+			}
+			route = map[string]any{"method": method, "path": m[2], "framework": ""}
+		}
+	}
+	return attrs, route
+}
+
+// routeHandlers records the handler functions named in an axum or actix
+// route: .route("/p", get(list).post(create)), .route("/p", web::get().to(h)).
+func (w *walker) routeHandlers(n *node, path string) {
+	var walk func(*node)
+	walk = func(x *node) {
+		if x.Kind() == "call_expression" {
+			fn := x.ChildByFieldName("function")
+			name := ""
+			if fn != nil {
+				switch fn.Kind() {
+				case "field_expression":
+					name = w.text(fn.ChildByFieldName("field"))
+				default:
+					name = lastSeg(w.text(fn))
+				}
+			}
+			if rustMethodFns[name] {
+				method := strings.ToUpper(name)
+				if name == "to" || name == "any" || name == "on" || strings.HasSuffix(name, "_service") {
+					method = ""
+				}
+				if args := x.ChildByFieldName("arguments"); args != nil {
+					for _, a := range named(args) {
+						if a.Kind() == "identifier" || a.Kind() == "scoped_identifier" {
+							w.handlers[lastSeg(w.text(a))] = map[string]any{"method": method, "path": path, "framework": ""}
+						}
+					}
+				}
+			}
+		}
+		for _, c := range named(x) {
+			walk(c)
+		}
+	}
+	walk(n)
+}
+
+// rustLogLevel returns the level of a log or tracing macro: info!,
+// log::warn!, tracing::error!.
+func rustLogLevel(callee string) string {
+	c := strings.TrimSuffix(callee, "!")
+	base := lastSeg(c)
+	lvl, ok := rustLogMacro[base]
+	if !ok {
+		return ""
+	}
+	if c == base || strings.HasPrefix(c, "log::") || strings.HasPrefix(c, "tracing::") {
+		return lvl
+	}
+	return ""
+}
+
+// macroString returns the first string literal among a macro's tokens: the
+// format string of info!("..."), after any tracing fields.
+func (w *walker) macroString(n *node) (string, bool) {
+	var found string
+	ok := false
+	var walk func(*node)
+	walk = func(x *node) {
+		if ok {
+			return
+		}
+		if x.Kind() == "string_literal" || x.Kind() == "raw_string_literal" {
+			if v, isLit := w.literal(x); isLit {
+				found, _ = v.(string)
+				ok = true
+				return
+			}
+		}
+		for _, c := range named(x) {
+			walk(c)
+		}
+	}
+	for _, c := range named(n) {
+		if c.Kind() == "token_tree" {
+			walk(c)
+		}
+	}
+	return found, ok
+}
+
+// sourceOf describes the call a local value came from.
+func (w *walker) sourceOf(n *node) map[string]any {
+	for n != nil && (n.Kind() == "await_expression" || n.Kind() == "try_expression" || n.Kind() == "parenthesized_expression" || n.Kind() == "reference_expression") && n.NamedChild(0) != nil {
+		n = n.NamedChild(0)
+	}
+	if n == nil || n.Kind() != "call_expression" {
+		return nil
+	}
+	fn := n.ChildByFieldName("function")
+	callee, _ := w.resolve(fn)
+	name, recv := lastSeg(callee), ""
+	if fn != nil && fn.Kind() == "field_expression" {
+		name = w.text(fn.ChildByFieldName("field"))
+		recv = w.text(fn.ChildByFieldName("value"))
+	}
+	_, awaited, _ := w.chainOf(n)
+	return map[string]any{"kind": "call", "callee": callee, "name": name, "receiver": recv, "receiver_type": w.receiverType(fn), "awaited": awaited}
+}
+
+// ifNone records `if x.is_none() {`, `if let None = x {` and `if x == None {`
+// as if_none sites.
+func (w *walker) ifNone(n *node) {
+	cond, body := n.ChildByFieldName("condition"), n.ChildByFieldName("consequence")
+	if cond == nil || body == nil {
+		return
+	}
+	v := ""
+	switch cond.Kind() {
+	case "call_expression":
+		if fn := cond.ChildByFieldName("function"); fn != nil && fn.Kind() == "field_expression" && w.text(fn.ChildByFieldName("field")) == "is_none" {
+			v = w.text(fn.ChildByFieldName("value"))
+		}
+	case "let_condition":
+		if p := cond.ChildByFieldName("pattern"); p != nil && w.text(p) == "None" {
+			v = w.text(cond.ChildByFieldName("value"))
+		}
+	case "binary_expression":
+		l, r := cond.ChildByFieldName("left"), cond.ChildByFieldName("right")
+		if l != nil && r != nil && strings.Contains(w.text(cond), "==") && w.text(r) == "None" {
+			v = w.text(l)
+		}
+	}
+	if v == "" {
+		return
+	}
+	w.addIfNone(n, body, v, "is_none", w.fn().sources[v])
+}
+
+func (w *walker) addIfNone(at, body *node, v, kind string, src map[string]any) {
+	var bodyCalls []any
+	var walk func(*node)
+	walk = func(x *node) {
+		if x.Kind() == "call_expression" || x.Kind() == "macro_invocation" {
+			f := x.ChildByFieldName("function")
+			if f == nil {
+				f = x.ChildByFieldName("macro")
+			}
+			callee, _ := w.resolve(f)
+			bodyCalls = append(bodyCalls, map[string]any{"callee": callee, "name": lastSeg(callee), "receiver": ""})
+		}
+		if x.Kind() == "closure_expression" {
+			return
+		}
+		for _, c := range named(x) {
+			walk(c)
+		}
+	}
+	walk(body)
+	if src == nil {
+		src = map[string]any{}
+	}
+	w.sites = append(w.sites, indexer.Site{
+		Kind: indexer.SiteIfNone, Line: int(at.Row()) + 1, EndLine: int(at.EndRow()) + 1,
+		Col: int(at.Col()) + 1, Symbol: w.fn().qual,
+		Facts: map[string]any{
+			"var": v, "check": kind, "source": src, "body_calls": orEmpty(bodyCalls),
+			"function_calls": orEmpty(w.fn().calls), "in_async": w.fn().isAsync, "loop_depth": int64(w.loopN),
+		},
+	})
 }
 
 // rustRegexCall reports whether a callee builds a regex from its first

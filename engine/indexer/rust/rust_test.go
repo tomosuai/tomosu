@@ -314,3 +314,59 @@ func TestAgentConstructs(t *testing.T) {
 		t.Fatalf("model call = %v", m)
 	}
 }
+
+func TestParityFacts(t *testing.T) {
+	facts, sites := index(t, `use axum::{routing::get, Router};
+use tracing::{info, error};
+use actix_web::get as aget;
+
+async fn list(db: Db) -> String {
+    let user = db.find_user(1).await;
+    if user.is_none() {
+        error!(id = 1, "user {} missing", 1);
+    }
+    let Some(p) = cache.get("k") else { return String::new(); };
+    tracing::warn!("done");
+    String::new()
+}
+
+#[get("/health")]
+async fn health() -> &'static str { "ok" }
+
+#[tokio::main]
+async fn main() {
+    let app = Router::new().route("/orders", get(list));
+    let l = tokio::net::TcpListener::bind("0.0.0.0:3000").await.unwrap();
+    axum::serve(l, app).with_graceful_shutdown(shutdown()).await.unwrap();
+}
+async fn shutdown() { tokio::signal::ctrl_c().await.unwrap(); }
+`)
+	for k, want := range map[string]any{"framework": "axum", "has_shutdown_handler": true, "listens": true, "route_count": int64(2)} {
+		if facts[k] != want {
+			t.Errorf("%s = %v, want %v", k, facts[k], want)
+		}
+	}
+	var logs []map[string]any
+	var nones []map[string]any
+	for _, s := range sites {
+		switch s["kind"] {
+		case "log":
+			logs = append(logs, s)
+		case "if_none":
+			nones = append(nones, s)
+		case "call":
+			if s["name"] == "find_user" && (s["in_route"] != true || s["function"] != "list" || s["in_async"] != true) {
+				t.Errorf("call context = %v", s)
+			}
+		}
+	}
+	if len(logs) != 2 || logs[0]["template"] != "user {} missing" || logs[0]["level"] != "error" || logs[1]["level"] != "warning" {
+		t.Errorf("logs = %v", logs)
+	}
+	if len(nones) != 2 || nones[0]["check"] != "is_none" || nones[1]["check"] != "let_else" {
+		t.Fatalf("if_none = %v", nones)
+	}
+	if src, _ := nones[0]["source"].(map[string]any); src["name"] != "find_user" || src["awaited"] != true {
+		t.Errorf("source = %v", src)
+	}
+}

@@ -314,3 +314,29 @@ func TestNoAgentSitesWithoutSDK(t *testing.T) {
 		}
 	}
 }
+
+func TestServiceFacts(t *testing.T) {
+	f := index(t, `import signal
+import uvicorn
+from fastapi import FastAPI
+from opentelemetry import trace
+from slowapi import Limiter
+app = FastAPI()
+
+@app.get("/x")
+async def x():
+    return 1
+
+signal.signal(signal.SIGTERM, lambda *a: None)
+uvicorn.run(app)
+`)
+	for k, want := range map[string]any{"framework": "fastapi", "is_server": true, "has_tracing": true, "has_rate_limit": true, "has_shutdown_handler": true, "listens": true, "route_count": int64(1)} {
+		if f.Facts[k] != want {
+			t.Errorf("%s = %v, want %v", k, f.Facts[k], want)
+		}
+	}
+	plain := index(t, "def f():\n    run()\n")
+	if plain.Facts["listens"] != false || plain.Facts["is_server"] != false || plain.Facts["framework"] != "" {
+		t.Errorf("plain facts = %v", plain.Facts)
+	}
+}

@@ -111,6 +111,22 @@ language's own shapes onto those fields:
 | `handled` (`call`) | True when a rejection is handled: the call is awaited inside `try`, or the chain includes `.catch(...)`. |
 | `is_decorator`, `context_manager`, `in_comprehension` | Always false; the language has no equivalent. |
 
+**Go and Rust** carry the same context as Python and JavaScript:
+
+- Every site has `function`, `in_function`, `in_route` and `in_async` (Go is never `in_async`).
+- A function is a request handler (`route`: `method`, `path`, `framework`) when:
+  - Go: it takes an `http.ResponseWriter`, `*gin.Context`, `echo.Context` or `*fiber.Ctx`, or is registered by name (`http.HandleFunc("/p", h)`, `r.GET("/p", h)`).
+  - Rust: it has a route attribute (`#[get("/p")]`), or is named in `.route("/p", get(h))` or `.to(h)`.
+- `log` sites (`level`, `template`, `logger`, `in_except`) come from:
+  - Go: `log`, `log/slog` and logger values (zap, logrus).
+  - Rust: `info!`/`warn!`/`error!`/`debug!`/`trace!`, plain or from `log::`/`tracing::`; the template is the format string.
+- `if_none` sites (`var`, `check`, `source`, `body_calls`) come from:
+  - Go: `if x == nil` and `if !ok` (`check`: `nil`, `not_ok`). Err checks stay `except` sites.
+  - Rust: `if x.is_none()`, `if let None = x` and `let Some(v) = x else {...}` (`is_none`, `let_else`).
+  - `source` is the call (or map lookup, or type assertion) the value came from.
+
+Python, Go and Rust files also carry JavaScript's service file facts: `framework`, `is_server`, `has_tracing` (an OpenTelemetry, Datadog, Sentry or New Relic import), `has_rate_limit`, `has_shutdown_handler` (a signal handler or graceful shutdown), `listens` and `route_count`.
+
 Where detection genuinely differs by language, the check ships as a **language variant**:
 `<catalogue id>.js` keeps the category, risk and pairings of the catalogue row it varies, and
 carries its own condition and params. `01.external-call-timeouts.js` is the JavaScript variant of
