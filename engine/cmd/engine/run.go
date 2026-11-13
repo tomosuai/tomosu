@@ -23,6 +23,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/tomosuai/tomosu/engine/agentmem"
 	"github.com/tomosuai/tomosu/engine/book"
 	"github.com/tomosuai/tomosu/engine/codestore"
 	"github.com/tomosuai/tomosu/engine/config"
@@ -347,8 +348,34 @@ func runEngineCtx(ctx context.Context, args []string, out, errw io.Writer) error
 	go evaluator.Run(ctx)
 
 	view := &runtimeView{store: store, code: code, rcv: rcv, writer: writer, started: time.Now(), window: *window, eval: evaluator, rules: live, puller: puller}
-	recs := book.New(book.Config{Code: code, Rules: live, Eval: ev, Store: store, Sources: sources,
-		Runtime: func(status string) ([]finding.Finding, error) { return evaluator.Findings(rt.Filter{Status: status}) }})
+	bookCfg := book.Config{Code: code, Rules: live, Eval: ev, Store: store, Sources: sources,
+		Runtime: func(status string) ([]finding.Finding, error) { return evaluator.Findings(rt.Filter{Status: status}) }}
+	var mem *agentmem.Memory
+	if cfg != nil && cfg.LLM.Enabled {
+		mem = agentmem.Open(dataDir, cfg.LLM.MemoryDays)
+		if config.On(cfg.LLM.Runtime) {
+			// Model assist on the running engine's findings, in the
+			// background, for repositories given a source folder.
+			bookCfg.Assist = func(actx context.Context, e *codestore.Entry, root string, fs []finding.Finding) []finding.Finding {
+				src := live.p.Load()
+				if src == nil {
+					return nil
+				}
+				checks := map[string]*rules.Check{}
+				for _, c := range src.checks {
+					checks[c.ID] = c
+				}
+				st := &llmStage{cfg: cfg, src: src, ev: ev, checks: checks, idx: e.Index, root: root, errw: errw, mode: "run", mem: mem}
+				out := st.apply(actx, len(fs), fs)
+				if sum := st.Summary(); sum != nil {
+					fmt.Fprintf(errw, "%s: %s\n", e.Repo, sum.Line())
+				}
+				return out
+			}
+			fmt.Fprintf(out, "model      %s (runtime assist for repositories with --source)\n", cfg.ModelsConfig().Name())
+		}
+	}
+	recs := book.New(bookCfg)
 	go func() {
 		// Pre-merge checks re-run when an index or the rules change.
 		t := time.NewTicker(15 * time.Second)
@@ -366,6 +393,9 @@ func runEngineCtx(ctx context.Context, args []string, out, errw io.Writer) error
 	}()
 	if *uiAddr != "" {
 		cfg := ui.Config{Runtime: view, Installer: inst, Recs: recs}
+		if mem != nil {
+			cfg.Agent = agentView{mem: mem, store: store}
+		}
 		tok, err := readToken(*uiTokenFile)
 		if err != nil {
 			return err
@@ -408,4 +438,26 @@ func runEngineCtx(ctx context.Context, args []string, out, errw io.Writer) error
 	wcancel()
 	wg.Wait() // the writer flushes what it holds before exiting
 	return nil
+}
+
+// agentView gives the UI the agent's recent work and digest.
+type agentView struct {
+	mem   *agentmem.Memory
+	store *graph.Store
+}
+
+func (a agentView) Recent(n int) []agentmem.Entry {
+	es, _ := a.mem.Load()
+	return agentmem.NewIndex(es).Recent(n, agentmem.KindFinding, agentmem.KindSuggestion, agentmem.KindRun)
+}
+
+func (a agentView) Digest(since time.Time) agentmem.Digest {
+	es, _ := a.mem.Load()
+	var rs []agentmem.Reaction
+	if m, err := a.store.LatestReactions(); err == nil {
+		for _, r := range m {
+			rs = append(rs, agentmem.Reaction{FindingID: r.FindingID, CheckID: r.CheckID, Reaction: r.Reaction, Reason: r.Reason, At: r.At})
+		}
+	}
+	return agentmem.BuildDigest(es, rs, since, time.Now())
 }

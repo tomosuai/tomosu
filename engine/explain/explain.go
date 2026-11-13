@@ -114,7 +114,32 @@ func Trail(f finding.Finding, c *rules.Check) []Step {
 
 	record := Step{Title: "Track record", Lines: []string{"No track record yet for this check (applied, kept and impact are collected once learning signals are on)."}}
 	rank := Step{Title: "Ranking", Lines: []string{firstNonEmpty(f.Reasoning.Ranking, f.Origin.Label()), "Priority scores (PRI) are not enabled."}}
-	return []Step{what, evidence, link, why, fix, record, rank}
+	steps := []Step{what, evidence, link, why, fix, record, rank}
+	if m := f.Model; m != nil {
+		ma := Step{Title: "Model assist (your own model; AI-generated)"}
+		switch m.Verdict {
+		case finding.VerdictConfirmed:
+			ma.Lines = append(ma.Lines, "Verdict: confirmed.")
+		case finding.VerdictDoubtful:
+			ma.Lines = append(ma.Lines, "Verdict: doubtful ("+m.Reason+"). Ranked lower; the rule finding stands.")
+		case finding.VerdictFixUnsuitable:
+			ma.Lines = append(ma.Lines, "Verdict: the template fix may not suit this code ("+m.Reason+"). The template fix is unchanged.")
+		}
+		for _, g := range m.Grounding {
+			ma.Lines = append(ma.Lines, "Grounded: "+g)
+		}
+		for i, st := range m.Steps {
+			ma.Lines = append(ma.Lines, fmt.Sprintf("Step %d: %s", i+1, st))
+		}
+		if a := m.AlternativeFix; a != nil && a.Patch != "" {
+			ma.Lines = append(ma.Lines, "An alternative AI-drafted fix is offered next to the template fix (unverified until your tests pass).")
+		}
+		if m.Provider != "" {
+			ma.Lines = append(ma.Lines, "Model: "+m.Provider)
+		}
+		steps = append(steps, ma)
+	}
+	return steps
 }
 
 func versionOf(v string) string {

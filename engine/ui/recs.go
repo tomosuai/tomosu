@@ -57,9 +57,41 @@ func (s *server) recPage(w http.ResponseWriter, r *http.Request) {
 		c := s.cfg.Recs.Checks()[it.CheckID]
 		data["Trail"] = explain.Trail(it.Finding, c)
 		data["Check"] = c
+		data["Elsewhere"] = s.seenElsewhere(r.Context(), it)
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	_ = pageTmpl.ExecuteTemplate(w, "rec", data)
+}
+
+// seenElsewhere lists the other repositories and services where the same
+// check flags code now, for the "Seen elsewhere" banner.
+func (s *server) seenElsewhere(ctx context.Context, it *book.Item) []string {
+	items, err := s.cfg.Recs.List(ctx, book.Filter{View: "open"})
+	if err != nil {
+		return nil
+	}
+	here := map[string]bool{it.Location.Repo: true}
+	for _, e := range it.Evidence {
+		here[e.Service] = true
+	}
+	seen := map[string]bool{}
+	var out []string
+	for _, o := range items {
+		if o.ID == it.ID || o.CheckID != it.CheckID {
+			continue
+		}
+		names := []string{o.Location.Repo}
+		for _, e := range o.Evidence {
+			names = append(names, e.Service)
+		}
+		for _, n := range names {
+			if n != "" && !here[n] && !seen[n] {
+				seen[n] = true
+				out = append(out, n)
+			}
+		}
+	}
+	return out
 }
 
 func (s *server) apiRecs(w http.ResponseWriter, r *http.Request) {
@@ -224,7 +256,11 @@ var recsHTML = `{{define "diff"}}<pre class="diff">{{range diffrows .}}<span cla
 <div class="chips">{{template "originchip" .Origin}}{{with .Reaction}}<span class="chip">{{.Reaction}}{{with .Reason}} · {{.}}{{end}}</span>{{end}}<span class="chip code">{{.ID}}</span></div>
 <h1>{{.Name}}</h1>
 <div class="muted">{{if .Location.File}}<span class="code">{{.Location.File}}:{{.Location.StartLine}}</span> in <strong>{{.Location.Symbol}}</strong>{{end}}{{if .Location.Repo}} · {{.Location.Repo}}{{end}}</div>
+{{with $.Elsewhere}}<div class="banner">Seen elsewhere: the same check flags code in {{range $i, $n := .}}{{if $i}}, {{end}}<strong>{{$n}}</strong>{{end}}.</div>{{end}}
+{{with .Model}}<div class="chips">{{if .Verdict}}<span class="chip">model: {{.Verdict}}{{with .Reason}} · {{.}}{{end}}</span>{{end}}<span class="chip">AI-generated note</span></div>{{end}}
 {{if .Fix.DropIn}}<h2>The change</h2>{{template "diff" .Fix.Patch}}<p class="muted">Unverified until your build and tests run with it. <a href="/api/findings/{{.ID}}/patch">Download patch</a></p>{{end}}
+{{if and .Fix (eq .Fix.Kind "ai-draft")}}<h2>AI-drafted change</h2>{{template "diff" .Fix.Patch}}<p class="muted">Drafted by your own model and verified like a template fix; unverified until your build and tests run with it.</p>{{end}}
+{{with .Model}}{{with .AlternativeFix}}<h2>Alternative AI-drafted change</h2>{{template "diff" .Patch}}<p class="muted">Your model judged the template fix unsuitable here. The template fix above is unchanged.</p>{{end}}{{end}}
 <h2>Why</h2>
 <div class="card"><ol class="trail">{{range $.Trail}}<li><strong>{{.Title}}</strong>{{range .Lines}}<div>{{.}}</div>{{end}}</li>{{end}}</ol></div>
 <h2>Accept or reject</h2>

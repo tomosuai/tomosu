@@ -14,6 +14,8 @@ type ModelSummary struct {
 	Confirmed     int `json:"confirmed"`
 	Doubted       int `json:"doubted"`
 	FixUnsuitable int `json:"fix_unsuitable,omitempty"`
+	// Reused counts verdicts taken from local memory instead of a request.
+	Reused int `json:"reused,omitempty"`
 	// HiddenDoubted counts doubted findings hidden because llm.hide_doubted is on.
 	HiddenDoubted int `json:"hidden_doubted,omitempty"`
 	// Cases 2 and 3: drafts that passed verification, and those that did not.

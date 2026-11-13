@@ -69,7 +69,14 @@ Usage:
 
 Configuration (see docs/scan.md):
   %[1]s config init [--out file]         write an example config.yaml (scan, index and run read it)
-  %[1]s config check [--config file]     check that a config.yaml is usable
+  %[1]s config check [--config file]     check that a config.yaml is usable; lists every setting and its source
+  %[1]s config init --env                write .env.example with every environment variable
+
+Model assist (your own model, off by default; see docs/model-assist.md):
+  %[1]s memory show [--json] [-n N]      what model assist remembers locally (verdicts, drafts, suggestions)
+  %[1]s memory reset --yes               delete the local agent memory
+  %[1]s digest [--since 7d] [--json]     summary of the agent's work: verdicts, drafts, patterns, reactions
+  %[1]s rules propose [--min N]          turn often-accepted AI-suggested patterns into candidate rules (shadow)
 
 Pre-merge analysis (see docs/scan.md):
   %[1]s scan [flags] [path]              find reliability risks in code (text, json, sarif); with no path, scans the path in config.yaml
@@ -143,6 +150,10 @@ func run(args []string, out, errw io.Writer) error {
 		return runFix(args[1:], out, errw)
 	case "ui":
 		return runUI(args[1:], out, errw)
+	case "memory":
+		return runMemory(args[1:], out, errw)
+	case "digest":
+		return runDigest(args[1:], out, errw)
 	case "dev":
 		if len(args) < 2 || args[1] != "registry" {
 			return usageError{usage()}

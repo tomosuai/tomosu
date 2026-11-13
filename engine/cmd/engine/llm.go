@@ -40,6 +40,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/tomosuai/tomosu/engine/agentmem"
 	"github.com/tomosuai/tomosu/engine/config"
 	"github.com/tomosuai/tomosu/engine/correlate"
 	"github.com/tomosuai/tomosu/engine/finding"
@@ -71,8 +72,12 @@ type llmStage struct {
 	root   string // folder the index was built from; empty when scanning an index file
 	errw   io.Writer
 	now    func() time.Time
+	// mem is the local agent memory (nil: none); mode is "scan" or "run".
+	mem  *agentmem.Memory
+	mode string
 
 	// Set by apply.
+	memIx  *agentmem.Index
 	mc     models.Config
 	sum    *report.ModelSummary
 	calls  int // requests still allowed
@@ -106,6 +111,13 @@ func (s *llmStage) apply(ctx context.Context, matched int, findings []finding.Fi
 	if s.tokens <= 0 {
 		s.tokens = s.cfg.LLM.MaxCalls * s.cfg.LLM.MaxBatchTokens
 	}
+	if s.mem != nil {
+		es, err := s.mem.Load()
+		if err != nil {
+			fmt.Fprintf(s.errw, "warning: agent memory unreadable, carrying on without it: %v\n", err)
+		}
+		s.memIx = agentmem.NewIndex(es)
+	}
 	limit := s.cfg.LLM.MaxRunTime
 	if limit <= 0 {
 		limit = config.DefaultMaxRunTime
@@ -127,18 +139,70 @@ func (s *llmStage) apply(ctx context.Context, matched int, findings []finding.Fi
 	select {
 	case out := <-done:
 		s.sum, s.shadow = w.sum, w.shadow
+		s.remember(out)
 		return out
 	case <-runCtx.Done():
 		select {
 		case out := <-done:
 			s.sum, s.shadow = w.sum, w.shadow
+			s.remember(out)
 			return out
 		default:
 		}
 		gw.close()
 		s.sum.Stopped = fmt.Sprintf("llm.max_run_time (%s) ran out", limit)
 		fmt.Fprintf(s.errw, "warning: model assist took longer than llm.max_run_time (%s); the findings are shown as the rules found them\n", limit)
+		s.remember(nil)
 		return findings
+	}
+}
+
+// remember writes what the model did to local memory. Failures only warn.
+func (s *llmStage) remember(fs []finding.Finding) {
+	if s.mem == nil {
+		return
+	}
+	now := s.now()
+	var es []agentmem.Entry
+	add := func(f finding.Finding, shadow bool) {
+		if f.Model == nil {
+			return
+		}
+		e := agentmem.Entry{Kind: agentmem.KindFinding, At: now, Mode: s.mode, Repo: f.Location.Repo, FindingID: f.ID, CheckID: f.CheckID,
+			Category: f.Category, File: f.Location.File, Line: f.Location.StartLine, Verdict: f.Model.Verdict, Reason: f.Model.Reason, Steps: f.Model.Steps}
+		switch {
+		case f.Model.AlternativeFix != nil:
+			e.FixSource, e.DraftOK = "alternative", true
+		case f.Fix != nil && f.Fix.Kind == finding.FixAIDraft:
+			e.FixSource, e.DraftOK = finding.FixAIDraft, true
+		case f.Model.DraftAttempts > 0:
+			e.FixSource = finding.FixAIDraft
+		}
+		if f.AISuggested() {
+			e.Kind, e.Shadow = agentmem.KindSuggestion, shadow
+			e.Pattern = agentmem.PatternKey(f.Category, f.Title)
+			e.Title, e.Risk = f.Title, f.Risk
+			e.Recommendation = f.Reasoning.WhyThisFix
+			if f.Fix != nil {
+				e.Code = f.Fix.Before
+			}
+		}
+		es = append(es, e)
+	}
+	for _, f := range fs {
+		add(f, false)
+	}
+	for _, f := range s.shadow {
+		add(f, true)
+	}
+	m := s.sum
+	es = append(es, agentmem.Entry{Kind: agentmem.KindRun, At: now, Mode: s.mode, Repo: s.idx.Repo, Run: &agentmem.RunCounts{
+		Provider: m.Provider, Confirmed: m.Confirmed, Doubted: m.Doubted, FixUnsuitable: m.FixUnsuitable, FixesDrafted: m.FixesDrafted,
+		DraftsFailed: m.DraftsFailed, NewPatterns: m.NewPatterns, Shadow: m.Shadow, Ungrounded: m.Ungrounded, Reused: m.Reused,
+		Requests: m.Requests, Tokens: m.TokensEstimate, Stopped: m.Stopped,
+	}})
+	if err := s.mem.Append(es...); err != nil {
+		fmt.Fprintf(s.errw, "warning: could not write agent memory: %v\n", err)
 	}
 }
 
@@ -359,15 +423,33 @@ func (s *llmStage) groupPlans(ctx context.Context, fs []finding.Finding, idxs []
 // (case 1). It returns the findings whose fix the model judged unsuitable,
 // for an alternative draft.
 func (s *llmStage) validate(ctx context.Context, fs []finding.Finding) []int {
-	var idxs []int
+	var idxs, alt []int
 	for i := range fs {
 		f := &fs[i]
-		if !f.AISuggested() && f.Fix.DropIn() && s.checks[f.CheckID] != nil {
-			idxs = append(idxs, i)
+		if f.AISuggested() || !f.Fix.DropIn() || s.checks[f.CheckID] == nil {
+			continue
 		}
+		// A verdict this finding already got is reused, not asked again.
+		if e, ok := s.memIx.LastVerdict(f.ID); ok {
+			nt := s.note(f)
+			nt.Verdict, nt.Reason = e.Verdict, e.Reason
+			nt.Steps = append(nt.Steps, fmt.Sprintf("validate: verdict %s reused from local memory (%s); no request made", e.Verdict, e.At.Format("2006-01-02")))
+			s.sum.Reused++
+			switch e.Verdict {
+			case finding.VerdictConfirmed:
+				s.sum.Confirmed++
+			case finding.VerdictDoubtful:
+				s.sum.Doubted++
+			case finding.VerdictFixUnsuitable:
+				s.sum.FixUnsuitable++
+				alt = append(alt, i)
+			}
+			continue
+		}
+		idxs = append(idxs, i)
 	}
 	if len(idxs) == 0 {
-		return nil
+		return alt
 	}
 	groups := s.groupPlans(ctx, fs, idxs, nil)
 	for n, g := range groups {
@@ -377,16 +459,16 @@ func (s *llmStage) validate(ctx context.Context, fs []finding.Finding) []int {
 			f := &fs[g.idxs[k]]
 			g.vfn.Problems = append(g.vfn.Problems, models.ValidateProblem{
 				Problem: q.problem(), Line: f.Location.StartLine - p.region.StartLine + 1, Patch: f.Fix.Patch,
+				History: s.memIx.CheckHistory(f.CheckID, 3),
 			})
 		}
 	}
 	cost := func(g *planGroup) int { return models.ValidateFunctionCost(g.vfn) }
 	batches := pack(s, groups, cost, models.ValidateOverhead())
 	if len(batches) == 0 {
-		return nil
+		return alt
 	}
 	s.notify("checking rule findings and their fixes", len(batches), countItems(batches))
-	var alt []int
 	for _, b := range batches {
 		in := models.ValidateBatchInput{}
 		for _, g := range b {

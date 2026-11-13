@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tomosuai/tomosu/engine/agentmem"
 	"github.com/tomosuai/tomosu/engine/bundle"
 	"github.com/tomosuai/tomosu/engine/config"
 	"github.com/tomosuai/tomosu/engine/correlate"
@@ -307,7 +308,10 @@ func runScan(args []string, out, errw io.Writer) error {
 		}
 	}
 	// The optional model fallback; a no-op unless the config turns it on.
-	stage := &llmStage{cfg: cfg, src: src, ev: ev, checks: byID, idx: idx, errw: errw}
+	stage := &llmStage{cfg: cfg, src: src, ev: ev, checks: byID, idx: idx, errw: errw, mode: "scan"}
+	if cfg != nil && cfg.LLM.Enabled {
+		stage.mem = agentmem.Open(ef.dir(), cfg.LLM.MemoryDays)
+	}
 	if *indexFile == "" {
 		stage.root = root
 	}

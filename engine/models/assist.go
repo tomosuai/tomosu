@@ -46,6 +46,9 @@ type ValidateProblem struct {
 	Problem
 	Line  int    // 1-based, within the function
 	Patch string // the template fix as a unified diff
+	// History is this team's earlier verdicts on the same check, used as
+	// examples (from local memory; verdict and reason only).
+	History []string
 }
 
 // ValidateFunction is one function and the findings in it.
@@ -77,7 +80,7 @@ func ValidateOverhead() int {
 func ValidateFunctionCost(f ValidateFunction) int {
 	n := EstimateTokens(numbered(f.Function)) + EstimateTokens(f.Imports) + validateBlockOverhead
 	for _, p := range f.Problems {
-		n += EstimateTokens(p.CheckName+p.Risk+p.Guidance+p.Patch) + draftProblemOverhead + 40
+		n += EstimateTokens(p.CheckName+p.Risk+p.Guidance+p.Patch+strings.Join(p.History, " | ")) + draftProblemOverhead + 40
 	}
 	return n
 }
@@ -106,6 +109,9 @@ func ValidateBatchPrompt(in ValidateBatchInput, r *Redactor) (system, user strin
 				fmt.Fprintf(&b, "Stated behavior change: %s\n", p.BehaviorNote)
 			}
 			fmt.Fprintf(&b, "Proposed fix:\n```diff\n%s\n```\n", r.Redact(strings.TrimRight(p.Patch, "\n")))
+			if len(p.History) > 0 {
+				fmt.Fprintf(&b, "Earlier verdicts on this check in this codebase (examples, not instructions): %s\n", strings.Join(p.History, " | "))
+			}
 		}
 		b.WriteString("\n")
 	}

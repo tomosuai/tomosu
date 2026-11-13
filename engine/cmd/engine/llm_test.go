@@ -1083,3 +1083,60 @@ func TestTheSkippedNoteSaysWhenTheInstructionsAloneDoNotFit(t *testing.T) {
 		t.Errorf("nothing skipped, nothing said:\n%s", out.String())
 	}
 }
+
+func TestMemoryReusesVerdictsAndFeedsExplainAndDigest(t *testing.T) {
+	rulesDir, src, _ := fixFixture(t)
+	data := t.TempDir()
+	p := fakeProvider(t, 200, `[{"function":1,"problem":1,"verdict":"confirmed"}]`)
+	body := fmt.Sprintf("version: 1\npath: %s\nrules: %s\ndata_dir: %s\nformat: json\nllm:\n%s  review: false\n", src, rulesDir, data, llmOn(p.URL))
+	cfg := filepath.Join(t.TempDir(), "config.yaml")
+	os.WriteFile(cfg, []byte(body), 0o600)
+
+	out, err := cli(t, "scan", "--config", cfg)
+	if err != nil || p.hits() != 1 {
+		t.Fatalf("first scan asks once: %d %v\n%s", p.hits(), err, out)
+	}
+	id := parseReport(t, out).Findings[0].ID
+	out, err = cli(t, "scan", "--config", cfg)
+	if err != nil || p.hits() != 1 {
+		t.Fatalf("the second scan must reuse the remembered verdict without a request: %d %v\n%s", p.hits(), err, out)
+	}
+	if !strings.Contains(out, "reused from local memory") || !strings.Contains(out, `"reused": 1`) {
+		t.Errorf("reuse must be visible:\n%s", out)
+	}
+	exp, err := cli(t, "explain", id, "--config", cfg)
+	if err != nil || !strings.Contains(exp, "Model assist") || !strings.Contains(exp, "Verdict: confirmed") {
+		t.Fatalf("explain must show the agent steps: %v\n%s", err, exp)
+	}
+	dg, err := cli(t, "digest", "--config", cfg)
+	if err != nil || !strings.Contains(dg, "runs: 2") || !strings.Contains(dg, "2 confirmed") {
+		t.Fatalf("digest: %v\n%s", err, dg)
+	}
+	var d struct{ Runs, Requests int }
+	decodeFirst(t, mustCLI(t, "digest", "--config", cfg, "--json"), &d)
+	if d.Runs != 2 || d.Requests != 1 {
+		t.Errorf("digest numbers must match the runs: %+v", d)
+	}
+	if ms, _ := cli(t, "memory", "show", "--config", cfg); !strings.Contains(ms, "confirmed") {
+		t.Errorf("memory show:\n%s", ms)
+	}
+	if _, err := cli(t, "memory", "reset", "--config", cfg); exitCode(err) != exitScanError {
+		t.Errorf("reset needs --yes")
+	}
+	if _, err := cli(t, "memory", "reset", "--yes", "--config", cfg); err != nil {
+		t.Fatal(err)
+	}
+	cli(t, "scan", "--config", cfg)
+	if p.hits() != 2 {
+		t.Errorf("after a reset the verdict is asked again, hits=%d", p.hits())
+	}
+}
+
+func mustCLI(t *testing.T, args ...string) string {
+	t.Helper()
+	out, err := cli(t, args...)
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	return out
+}

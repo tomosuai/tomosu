@@ -19,6 +19,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tomosuai/tomosu/engine/agentmem"
 	"github.com/tomosuai/tomosu/engine/explain"
 	"github.com/tomosuai/tomosu/engine/graph"
 	"github.com/tomosuai/tomosu/engine/install"
@@ -39,6 +40,15 @@ type Config struct {
 	// Recs, when set, adds the joined findings list with fixes, reasoning and
 	// Accept / Reject.
 	Recs Recs
+	// Agent, when set (model assist is on), adds the "Recent agent work"
+	// panel and the weekly digest.
+	Agent Agent
+}
+
+// Agent supplies model assist's recent work and digest.
+type Agent interface {
+	Recent(n int) []agentmem.Entry
+	Digest(since time.Time) agentmem.Digest
 }
 
 // MinTokenLen is the shortest accepted token.
@@ -79,6 +89,8 @@ func Handler(cfg Config) (http.Handler, error) {
 	mux.HandleFunc("GET /api/runtime/status", s.runtimeStatus)
 	mux.HandleFunc("GET /api/runtime/services", s.runtimeServices)
 	mux.HandleFunc("GET /api/runtime/services/{id}", s.runtimeService)
+	mux.HandleFunc("GET /agent", s.agentPage)
+	mux.HandleFunc("GET /api/agent", s.apiAgent)
 	mux.HandleFunc("GET /api/rules/status", s.status)
 	mux.HandleFunc("POST /api/rules/import", s.upload)
 	mux.HandleFunc("POST /api/rules/rollback", s.rollback)
@@ -350,4 +362,4 @@ pre.diff .del{background:color-mix(in srgb,var(--bad) 14%,transparent)}pre.diff 
 input[type=text],select{font:inherit;padding:8px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--fg)}
 ol.trail{margin:0;padding-left:20px;display:grid;gap:10px}ol.trail div{overflow-wrap:anywhere}
 </style>{{end}}
-{{define "nav"}}<nav><a href="/" {{if eq . "services"}}class="on"{{end}}>Services</a><a href="/findings" {{if eq . "findings"}}class="on"{{end}}>Findings</a><a href="/rules" {{if eq . "rules"}}class="on"{{end}}>Rules</a></nav>{{end}}`
+{{define "nav"}}<nav><a href="/" {{if eq . "services"}}class="on"{{end}}>Services</a><a href="/findings" {{if eq . "findings"}}class="on"{{end}}>Findings</a><a href="/rules" {{if eq . "rules"}}class="on"{{end}}>Rules</a><a href="/agent" {{if eq . "agent"}}class="on"{{end}}>Agent</a></nav>{{end}}`
