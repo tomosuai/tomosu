@@ -1,0 +1,118 @@
+package ui
+
+// Audit reports: what was checked, when, what was found and how much of
+// the code it touches, which agents ran and who decided what.
+
+import (
+	"html/template"
+	"net/http"
+	"time"
+
+	"github.com/tomosuai/tomosu/engine/audit"
+	"github.com/tomosuai/tomosu/engine/internal/brand"
+)
+
+// AuditSource builds audit reports.
+type AuditSource interface {
+	Report(since, until time.Time) audit.Report
+}
+
+func (s *server) auditRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /audit", s.auditPage)
+	mux.HandleFunc("GET /api/audit", s.apiAudit)
+}
+
+func (s *server) auditReport(r *http.Request) (audit.Report, string, error) {
+	sinceArg := firstOr(r.URL.Query().Get("since"), "30d")
+	now := time.Now()
+	since, err := audit.ParseSince(sinceArg, now)
+	if err != nil {
+		return audit.Report{}, sinceArg, err
+	}
+	if s.cfg.Audit == nil {
+		return audit.Build(audit.Input{Since: since, Until: now}), sinceArg, nil
+	}
+	return s.cfg.Audit.Report(since, now), sinceArg, nil
+}
+
+func (s *server) auditPage(w http.ResponseWriter, r *http.Request) {
+	rep, since, err := s.auditReport(r)
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	_ = auditTmpl.ExecuteTemplate(w, "audit", map[string]any{"Product": brand.DisplayName, "Binary": brand.BinaryName, "R": rep, "Since": since,
+		"Error": errString(err), "Tables": audit.Tables, "On": s.cfg.Audit != nil})
+}
+
+func (s *server) apiAudit(w http.ResponseWriter, r *http.Request) {
+	rep, since, err := s.auditReport(r)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	name := "audit-" + time.Now().Format("2006-01-02") + "-" + since
+	switch r.URL.Query().Get("format") {
+	case "csv":
+		table := firstOr(r.URL.Query().Get("table"), "repos")
+		w.Header().Set("Content-Type", "text/csv; charset=utf-8")
+		w.Header().Set("Content-Disposition", `attachment; filename="`+name+"-"+table+`.csv"`)
+		if err := rep.CSV(w, table); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+		}
+	case "text":
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		rep.Text(w)
+	default:
+		if r.URL.Query().Get("download") == "1" {
+			w.Header().Set("Content-Disposition", `attachment; filename="`+name+`.json"`)
+		}
+		writeJSON(w, http.StatusOK, rep)
+	}
+}
+
+var auditTmpl = template.Must(template.Must(pageTmpl.Clone()).Funcs(template.FuncMap{
+	"stamp": func(t time.Time) string { return t.Local().Format("2006-01-02 15:04") },
+	"stampp": func(t *time.Time) string {
+		if t == nil {
+			return "—"
+		}
+		return t.Local().Format("2006-01-02 15:04")
+	},
+	"rate": audit.Pct,
+	"day":  func(t time.Time) string { return t.Local().Format("2006-01-02") },
+}).Parse(`{{define "audit"}}<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{{.Product}} audit report</title>{{template "style"}}</head><body><main class="wide">
+{{template "nav" "audit"}}
+<h1>Audit report</h1>
+<div class="muted">What was checked and when, what was found and how much of the code it touches, which agents ran, and who decided or changed what. The <strong>reliability weakness rate</strong> is the share of checked files (and functions) with at least one open finding.</div>
+{{with .Error}}<div class="banner bad">{{.}}</div>{{end}}
+<form class="filters" method="get"><label>Period<select name="since" data-autosubmit>{{range $p := list "7d" "30d" "90d" "365d"}}<option{{if eq $p $.Since}} selected{{end}}>{{$p}}</option>{{end}}</select></label></form>
+{{with .R}}
+<p class="muted">{{day .Since}} to {{day .Until}} · generated {{stamp .GeneratedAt}} ·
+Download: <a href="/api/audit?since={{$.Since}}&format=json&download=1">JSON</a> · <a href="/api/audit?since={{$.Since}}&format=text">text</a> · CSV {{range $.Tables}}<a href="/api/audit?since={{$.Since}}&format=csv&table={{.}}">{{.}}</a> {{end}}· same as <span class="code">{{$.Binary}} audit --since {{$.Since}}</span></p>
+{{with .Summary}}<div class="tiles">
+<div class="tile"><b>{{rate .FileWeaknessRate}}</b><span>files with open findings ({{.FilesWithFindings}} of {{.Files}})</span></div>
+<div class="tile"><b>{{rate .FunctionWeaknessRate}}</b><span>functions with open findings ({{.FunctionsWithFindings}} of {{.Functions}})</span></div>
+<div class="tile"><b>{{.OpenFindings}}</b><span>open findings in {{.Repos}} repositories</span></div>
+<div class="tile"><b>{{.Scans}}</b><span>scans</span></div>
+<div class="tile"><b>{{.AgentRuns}}</b><span>agent runs ({{.ModelRequests}} model requests)</span></div>
+<div class="tile"><b>{{.Accepted}} / {{.Rejected}}</b><span>accepted / rejected · {{.PRsOpened}} fix PRs, {{.PRsMerged}} merged</span></div>
+</div>{{end}}
+<h2>Repositories</h2>
+<div class="card table"><table><tr><th>Repository</th><th>Commit</th><th>Indexed</th><th>Last scan</th><th class="num">Files</th><th class="num">Weak files</th><th class="num">Functions</th><th class="num">Weak functions</th><th class="num">Open</th></tr>
+{{range .Repos}}<tr><td>{{.Repo}}{{with .Services}}<div class="muted">{{range $i, $s := .}}{{if $i}}, {{end}}{{$s}}{{end}}</div>{{end}}</td><td class="code">{{printf "%.12s" .Commit}}</td><td>{{stampp .IndexedAt}}</td><td>{{stampp .LastScan}}</td><td class="num">{{.Files}}</td><td class="num">{{.FilesWithFindings}} ({{rate .FileWeaknessRate}})</td><td class="num">{{.Functions}}</td><td class="num">{{.FunctionsWithFindings}} ({{rate .FunctionWeaknessRate}})</td><td class="num">{{.OpenFindings}}</td></tr>
+{{else}}<tr><td colspan="9" class="muted">No repositories yet: load a code index or run a scan.</td></tr>{{end}}</table></div>
+<h2>Files with open findings</h2>
+<div class="card table"><table><tr><th>Repository</th><th>File</th><th class="num">Findings</th><th>Functions</th><th>Checks</th></tr>
+{{range $i, $f := .Files}}{{if lt $i 100}}<tr><td>{{.Repo}}</td><td class="code">{{.File}}</td><td class="num">{{.Findings}}</td><td class="code">{{range $j, $s := .Functions}}{{if $j}}, {{end}}{{$s}}{{end}}</td><td class="code">{{range $j, $s := .Checks}}{{if $j}}, {{end}}{{$s}}{{end}}</td></tr>{{end}}
+{{else}}<tr><td colspan="5" class="muted">None.</td></tr>{{end}}</table></div>
+<div class="grid2">
+<div><h2>Scans</h2><div class="card table"><table><tr><th>When</th><th>By</th><th>Repository</th><th class="num">Findings</th></tr>
+{{range $i, $x := .Scans}}{{if lt $i 50}}<tr><td style="white-space:nowrap">{{stamp .At}}</td><td>{{.Source}}</td><td>{{.Repo}}</td><td class="num">{{.Findings}}</td></tr>{{end}}{{else}}<tr><td colspan="4" class="muted">None in this period.</td></tr>{{end}}</table></div></div>
+<div><h2>Agents that ran</h2><div class="card table"><table><tr><th>When</th><th>Mode</th><th>Repository</th><th>Result</th></tr>
+{{range $i, $x := .AgentRuns}}{{if lt $i 50}}<tr><td style="white-space:nowrap">{{stamp .At}}</td><td>{{.Mode}}{{with .Provider}}<div class="muted">{{.}}</div>{{end}}</td><td>{{.Repo}}</td><td>{{.Requests}} requests · {{.Confirmed}} confirmed, {{.Doubted}} doubted, {{.Drafted}} drafted, {{.NewPatterns}} new{{with .Stopped}} · stopped: {{.}}{{end}}</td></tr>{{end}}{{else}}<tr><td colspan="4" class="muted">No model-assist runs in this period.</td></tr>{{end}}</table></div></div>
+</div>
+<h2>Decisions and changes</h2>
+<div class="card table"><table><tr><th>When</th><th>What</th><th>Who</th><th>Detail</th></tr>
+{{range $i, $x := .Activity}}{{if lt $i 200}}<tr><td style="white-space:nowrap">{{stamp .At}}</td><td>{{.Kind}}</td><td>{{.Actor}}</td><td>{{.Repo}}{{if .Repo}} · {{end}}{{.What}}</td></tr>{{end}}{{else}}<tr><td colspan="4" class="muted">None in this period.</td></tr>{{end}}</table></div>
+{{end}}
+</main></body></html>{{end}}`))

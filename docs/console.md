@@ -9,11 +9,13 @@ A menu on the left shows icons only and opens when you point at it. **Keep open*
 | Page | What it shows |
 |---|---|
 | Dashboard | What the engine and your scans did, from the operations log |
-| Findings | Every open recommendation with labels, reasoning, fixes and Accept / Reject |
+| Findings | Every open recommendation with labels, reasoning, fixes and Accept / Reject (on every card in the list too) |
+| Agent memory | What model assist remembers locally, why, statistics, and a reset |
+| Audit reports | Repositories, files, when they were checked, agents run, decisions and changes, and the reliability weakness rate; JSON, text and CSV downloads |
 | Runtime | Services, endpoints and their links to code |
 | Rules | The rules catalogue, your custom rules and the custom-rule editor |
 | Agent | Model assist's recent work and the week's digest (see [model-assist.md](model-assist.md)) |
-| Contributions | Contributions you sent and their status |
+| Contributions | *Ready to contribute* (rejected findings waiting to become contributions), and the contributions you sent and their status |
 | Integrations | GitHub, GitLab and Bitbucket (see [integrations.md](integrations.md)) |
 | Indexes & storage | Loaded code indexes and where they are pulled from |
 | Settings | Every setting, its value and where it came from |

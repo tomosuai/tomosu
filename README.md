@@ -101,6 +101,8 @@ Walkthrough: [`docs/try-it/06-console.md`](docs/try-it/06-console.md).
 
 **Accept opens a fix pull request.** Signed in with GitHub, Accept (on a finding or straight from the findings list) opens a pull request with the fix **as you**, recomputed on the current default branch, with GitHub auto-merge turned on: it merges once the repository's own required checks pass, never directly. The dashboard counts opened, merged and closed fix pull requests and the time to merge. From a terminal: `tomosu fix accept --pr <id>`, `tomosu fix prs`. Walkthrough: [`docs/try-it/08-accept-opens-a-pull-request.md`](docs/try-it/08-accept-opens-a-pull-request.md).
 
+**Ready to contribute, Agent memory, Audit reports.** Findings rejected as a false positive or with a wrong fix wait under *Contributions → Ready to contribute* (`tomosu contrib queue`, `tomosu rules contribute finding:<id>`). *Agent memory* shows what model assist remembers locally, why, and statistics (`tomosu memory stats`). *Audit reports* list repositories, files, when they were checked, agents run, decisions and changes, and the **reliability weakness rate**: the share of files and functions with open findings (`tomosu audit --since 30d --format text|json|csv`). Every feature works in both the terminal and the console: [`docs/parity.md`](docs/parity.md). Walkthrough: [`docs/try-it/09-contribute-memory-audit.md`](docs/try-it/09-contribute-memory-audit.md).
+
 ### Build from source
 
 Needs **Go 1.24+**, a **C compiler** (tree-sitter is C) and **GNU Make 4.3+** (macOS ships 3.81 —
@@ -213,6 +215,10 @@ tomosu fix accept|reject <id>    write a fix into your checkout (a drop-in, or w
 tomosu fix draft <id>            ask your own model for a fix as a patch file (never applied for you)
 tomosu fix accept --pr <id>      open the fix as a pull request on GitHub as you, with auto-merge
 tomosu fix prs                   fix pull requests opened from Accept, and their status
+tomosu contrib queue             rejected findings ready to contribute
+tomosu memory stats              what the agent memory stores, why, and how much
+tomosu audit [--since 30d]       audit report (text, JSON or CSV): repos, files, agents, weakness rate
+tomosu health | runtime          a running engine's setup health, and the services it sees
 tomosu run                       OTLP receiver, context graph, runtime signals, local UI
 tomosu memory show|reset         what model assist remembers locally
 tomosu digest [--since 7d]       summary of the model's work: verdicts, drafts, patterns, reactions
@@ -504,7 +510,8 @@ step, and CI fails if any occurrence survives. Never write the name in code — 
 | [`docs/try-it/`](docs/try-it/README.md) | Try it yourself, no programming needed |
 | [`docs/scan.md`](docs/scan.md) | Scanning code, the config file and environment variables, drop-in fixes, `explain`, `fix accept\|reject\|draft` |
 | [`docs/console.md`](docs/console.md) | The web console: dashboard, settings, rules editor, contributions, setup health |
-| [`docs/github.md`](docs/github.md) | Connect GitHub: your own GitHub App, sign-in, who may do what |
+| [`docs/github.md`](docs/github.md) | Connect GitHub: your own GitHub App, sign-in, who may do what, fix pull requests |
+| [`docs/parity.md`](docs/parity.md) | Every feature with its terminal command and console page |
 | [`docs/integrations.md`](docs/integrations.md) | GitHub, GitLab and Bitbucket: comments, native reports, `publish`, CI files |
 | [`docs/model-assist.md`](docs/model-assist.md) | Model assist with your own model: the three cases, budget, memory, digest, rule proposals, settings |
 | [`docs/runtime.md`](docs/runtime.md) | Running on live OpenTelemetry data, runtime signals, flags |

@@ -63,6 +63,7 @@ Usage:
   %[1]s rules stats [paths...]           summarize the rules matrix
   %[1]s rules test [dirs...]             run checks against their examples
   %[1]s rules new <id> [flags]           scaffold a new check with test folders
+  %[1]s rules try <check-dir> <path>     run a rule on your own code
   %[1]s rules bundle [flags]             build and sign a rule bundle
   %[1]s rules verify [flags] <bundle>    verify a signed bundle
   %[1]s keys generate --out <dir>        create a development signing key
@@ -74,7 +75,13 @@ Configuration (see docs/scan.md):
 
 Model assist (your own model, off by default; see docs/model-assist.md):
   %[1]s memory show [--json] [-n N]      what model assist remembers locally (verdicts, drafts, suggestions)
+  %[1]s memory stats [--json]            what the agent memory stores, why, and how much
   %[1]s memory reset --yes               delete the local agent memory
+  %[1]s audit [--since 30d] [--format text|json|csv] [--engine URL | path]
+                                         audit report: repositories, files, when, agents run, weakness rate, decisions
+  %[1]s contrib queue [--engine URL]     rejected findings ready to contribute
+  %[1]s health [--engine URL]            a running engine's setup health, with fixes
+  %[1]s runtime [--engine URL]           services a running engine sees in production
   %[1]s digest [--since 7d] [--json]     summary of the agent's work: verdicts, drafts, patterns, reactions
   %[1]s rules propose [--min N]          turn often-accepted AI-suggested patterns into candidate rules (shadow)
   %[1]s rules contribute <id> --signoff "Name <email>" [--yes]   contribute one of your rules (shows what is sent first)
@@ -91,6 +98,7 @@ Pre-merge analysis (see docs/scan.md):
   %[1]s fix draft <finding-id> [path]    ask your own model for a fix where no template exists (off by default)
   %[1]s fix accept --pr <finding-id>      open the fix as a pull request on GitHub as you, with auto-merge (needs login github)
   %[1]s fix prs [--refresh] [--json]      fix pull requests opened from Accept, and their status
+  %[1]s rules contribute finding:<id> [path]   turn a rejected finding into a contribution (shown in full; sent only with --yes)
   %[1]s publish --to github|gitlab|bitbucket --report results.json   post or update the PR/MR comment (and Bitbucket Code Insights) from CI
 
 Runtime (see docs/runtime.md):
@@ -167,6 +175,14 @@ func run(args []string, out, errw io.Writer) error {
 		return runPublish(args[1:], out, errw)
 	case "digest":
 		return runDigest(args[1:], out, errw)
+	case "contrib":
+		return runContrib(args[1:], out, errw)
+	case "audit":
+		return runAudit(args[1:], out, errw)
+	case "health":
+		return runHealth(args[1:], out, errw)
+	case "runtime":
+		return runRuntime(args[1:], out, errw)
 	case "connect":
 		return runConnect(args[1:], out, errw)
 	case "disconnect":
@@ -266,6 +282,13 @@ func runRules(sub string, args []string, out, errw io.Writer) error {
 			return errors.New("rule tests failed")
 		}
 		return nil
+	case "try":
+		// rules try <check-dir> <path>: run one rule (or a folder of rules)
+		// on your own code, as a scan with only those rules.
+		if len(args) < 2 {
+			return usageError{"usage: rules try <check-dir> <path> [scan flags]"}
+		}
+		return runScan(append([]string{args[1], "--rules", args[0], "--include-tests"}, args[2:]...), out, errw)
 	case "propose":
 		return rulesPropose(args, out, errw)
 	case "contribute":

@@ -67,6 +67,8 @@ var navItems = []navItem{
 	{"services", "/", "Runtime", `<path d="M3 12h4l3-8 4 16 3-8h4"/>`},
 	{"rules", "/rules/catalog", "Rules", `<path d="M5 4h11l3 3v13H5z"/><path d="M8 10h8M8 14h8M8 18h5"/>`},
 	{"agent", "/agent", "Agent", `<rect x="5" y="8" width="14" height="11" rx="3"/><path d="M12 4v4M9 13h.01M15 13h.01M9 16h6"/>`},
+	{"memory", "/memory", "Agent memory", `<path d="M9 4a3 3 0 0 0-3 3v.5A3 3 0 0 0 4 10v1a3 3 0 0 0 1.5 2.6V15a3 3 0 0 0 3 3H9M15 4a3 3 0 0 1 3 3v.5a3 3 0 0 1 2 2.5v1a3 3 0 0 1-1.5 2.6V15a3 3 0 0 1-3 3H15M9 4v16M15 4v16"/>`},
+	{"audit", "/audit", "Audit reports", `<path d="M7 3h8l4 4v14H7z"/><path d="M15 3v4h4M10 12h6M10 16h6M4 7v14h3"/>`},
 	{"contributions", "/contributions", "Contributions", `<path d="M12 21s-7-4.5-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 11c0 5.5-7 10-7 10z"/>`},
 	{"integrations", "/integrations", "Integrations", `<circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="6" r="2.5"/><circle cx="6" cy="18" r="2.5"/><path d="M6 8.5v7M8.5 6h7M18 8.5c0 6-6 9.5-9.5 9.5"/>`},
 	{"indexes", "/indexes", "Indexes & storage", `<ellipse cx="12" cy="6" rx="7" ry="2.5"/><path d="M5 6v12c0 1.4 3.1 2.5 7 2.5s7-1.1 7-2.5V6M5 12c0 1.4 3.1 2.5 7 2.5s7-1.1 7-2.5"/>`},

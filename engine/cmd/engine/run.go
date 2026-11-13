@@ -491,6 +491,12 @@ func runEngineCtx(ctx context.Context, args []string, out, errw io.Writer) error
 		cfg.GitHub = con.github()
 		prs := &fixPRService{store: fixpr.OpenStore(dataDir), gh: ghapp.OpenStore(dataDir), recs: recs, eval: ev, rules: live.Current, evlog: evlog}
 		cfg.FixPRs = prs
+		memDays := agentmem.DefaultDays
+		if c := con.current(); c != nil && c.LLM.MemoryDays > 0 {
+			memDays = c.LLM.MemoryDays
+		}
+		cfg.Memory = memoryView{mem: agentmem.Open(dataDir, memDays)}
+		cfg.Audit = auditView{code: code, recs: recs, evlog: evlog, prs: prs.store}
 		go prs.watch(ctx, 5*time.Minute)
 		h, err := ui.Handler(cfg)
 		if err != nil {
