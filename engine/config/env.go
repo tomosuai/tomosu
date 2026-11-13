@@ -287,6 +287,8 @@ var envKeys = []envKey{
 	{"llm.repair_attempts", func(c *Config, v string) (err error) { c.LLM.RepairAttempts, err = intVal(v); return }, "retries after a draft fails verification"},
 	{"llm.hide_doubted", func(c *Config, v string) (err error) { c.LLM.HideDoubted, err = boolVal(v); return }, "hide rule findings the model doubts (default: only rank them lower)"},
 	{"llm.show_suggested", func(c *Config, v string) (err error) { c.LLM.ShowSuggested, err = boolVal(v); return }, "show AI-suggested findings next to rule findings (default: shadow)"},
+	{"llm.max_run_tokens", func(c *Config, v string) (err error) { c.LLM.MaxRunTokens, err = intVal(v); return }, "most estimated tokens sent in one run"},
+	{"llm.max_run_time", func(c *Config, v string) (err error) { c.LLM.MaxRunTime, err = time.ParseDuration(v); return }, "most time model work may take in one run, e.g. 5m"},
 	{"llm.memory_days", func(c *Config, v string) (err error) { c.LLM.MemoryDays, err = intVal(v); return }, "days agent memory is kept"},
 	{"index.out", func(c *Config, v string) error { c.Index.Out = v; return nil }, "where `index` writes"},
 	{"index.services", func(c *Config, v string) error { c.Index.Services = listVal(v); return nil }, "service.name values built from this code"},
@@ -473,6 +475,10 @@ func (c *Config) valueOf(key string) string {
 		return strconv.FormatBool(c.LLM.HideDoubted)
 	case "llm.show_suggested":
 		return strconv.FormatBool(c.LLM.ShowSuggested)
+	case "llm.max_run_tokens":
+		return strconv.Itoa(c.LLM.MaxRunTokens)
+	case "llm.max_run_time":
+		return c.LLM.MaxRunTime.String()
 	case "llm.memory_days":
 		return strconv.Itoa(c.LLM.MemoryDays)
 	case "index.out":

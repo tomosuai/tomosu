@@ -23,6 +23,8 @@ type Report struct {
 	Repo         string                  `json:"repo,omitempty"`
 	Commit       string                  `json:"commit,omitempty"`
 	Summary      Summary                 `json:"summary"`
+	// Model is set only when model assist ran.
+	Model *ModelSummary `json:"model,omitempty"`
 }
 
 // Summary counts a run.
@@ -36,8 +38,11 @@ type Summary struct {
 	Diff         string         `json:"diff,omitempty"`
 }
 
-// Fill computes ByOrigin and Findings.
+// Fill computes ByOrigin and Findings, and the model summary line.
 func (r *Report) Fill() {
+	if r.Model != nil {
+		r.Model.SummaryLine = r.Model.Line()
+	}
 	r.Summary.Findings = len(r.Findings)
 	r.Summary.ByOrigin = map[string]int{}
 	for _, f := range r.Findings {
@@ -117,6 +122,7 @@ func Text(w io.Writer, r *Report) error {
 		if f.Fix != nil && f.Fix.BehaviorNote != "" {
 			fmt.Fprintf(w, "   Note: %s\n", f.Fix.BehaviorNote)
 		}
+		writeModelNote(w, f)
 		fmt.Fprintf(w, "   id %s · weight %.2f\n\n", f.ID, f.Weight)
 	}
 	s := r.Summary
@@ -131,7 +137,35 @@ func Text(w io.Writer, r *Report) error {
 	if s.SkippedFiles > 0 {
 		fmt.Fprintf(w, "%s could not be indexed\n", plural(s.SkippedFiles, "file"))
 	}
+	if r.Model != nil {
+		fmt.Fprintln(w, r.Model.Line())
+	}
 	return nil
+}
+
+// writeModelNote prints the model's verdict and any alternative fix.
+func writeModelNote(w io.Writer, f finding.Finding) {
+	m := f.Model
+	if m == nil {
+		return
+	}
+	switch m.Verdict {
+	case finding.VerdictConfirmed:
+		fmt.Fprintf(w, "   Model: confirmed\n")
+	case finding.VerdictDoubtful:
+		fmt.Fprintf(w, "   Model: doubtful, ranked lower: %s\n", m.Reason)
+	case finding.VerdictFixUnsuitable:
+		fmt.Fprintf(w, "   Model: the template fix may not suit this code: %s\n", m.Reason)
+	}
+	if a := m.AlternativeFix; a != nil && a.Patch != "" {
+		fmt.Fprintf(w, "   Alternative AI-drafted fix (unverified, not applied; the template fix above is unchanged):\n")
+		for _, l := range strings.Split(strings.TrimRight(a.Patch, "\n"), "\n") {
+			if strings.HasPrefix(l, "---") || strings.HasPrefix(l, "+++") {
+				continue
+			}
+			fmt.Fprintf(w, "     %s\n", l)
+		}
+	}
 }
 
 func plural(n int, word string) string {
@@ -153,6 +187,8 @@ type sarifRun struct {
 	Tool    sarifTool     `json:"tool"`
 	Results []sarifResult `json:"results"`
 	VCS     []sarifVCS    `json:"versionControlProvenance,omitempty"`
+	// Properties carries the model summary when model assist ran.
+	Properties map[string]any `json:"properties,omitempty"`
 }
 
 type sarifVCS struct {
@@ -307,6 +343,9 @@ func SARIF(w io.Writer, r *Report) error {
 		if f.AISuggested() {
 			results[len(results)-1].Properties["ai_suggested"] = true
 		}
+		if f.Model != nil && f.Model.Verdict != "" {
+			results[len(results)-1].Properties["model_verdict"] = f.Model.Verdict
+		}
 	}
 	run := sarifRun{
 		Tool: sarifTool{Driver: sarifDriver{Name: brand.DisplayName, Version: brand.Version,
@@ -315,6 +354,9 @@ func SARIF(w io.Writer, r *Report) error {
 	}
 	if r.Repo != "" {
 		run.VCS = []sarifVCS{{RepositoryURI: r.Repo, RevisionID: r.Commit}}
+	}
+	if r.Model != nil {
+		run.Properties = map[string]any{"model": r.Model, "model_summary": r.Model.Line()}
 	}
 	enc := json.NewEncoder(w)
 	enc.SetIndent("", "  ")

@@ -178,4 +178,45 @@ type Finding struct {
 	// ThirdParty marks findings in code the repository does not own:
 	// "vendored" or "generated" (CLAUDE.md §14). Empty for its own code.
 	ThirdParty string `json:"third_party,omitempty"`
+	// Model is what the customer's own model did with this finding
+	// (CLAUDE.md §6.4d). Nil when model assist is off or was not asked.
+	Model *ModelNote `json:"model,omitempty"`
+}
+
+// Model verdicts on a rule finding.
+const (
+	VerdictConfirmed     = "confirmed"
+	VerdictDoubtful      = "doubtful"
+	VerdictFixUnsuitable = "fix-unsuitable"
+)
+
+// ModelNote records the model's work on one finding. It never changes what
+// the rule found or its template fix: a doubt only lowers the ranking.
+type ModelNote struct {
+	// Verdict is confirmed, doubtful or fix-unsuitable (rule findings only).
+	Verdict string `json:"verdict,omitempty"`
+	Reason  string `json:"reason,omitempty"`
+	// Steps are the agent's steps in order, shown by `explain`.
+	Steps []string `json:"steps,omitempty"`
+	// DraftAttempts counts drafts made, including repairs.
+	DraftAttempts int `json:"draft_attempts,omitempty"`
+	// AlternativeFix is an AI-drafted fix offered when the model judged the
+	// template fix unsuitable. The template fix in Fix is left as it was.
+	AlternativeFix *Fix `json:"alternative_fix,omitempty"`
+	// Grounding lists the index facts that support an AI-suggested finding.
+	Grounding []string `json:"grounding,omitempty"`
+	// Provider names who answered (for example "openai gpt-x").
+	Provider string `json:"provider,omitempty"`
+}
+
+// doubtPenalty is how far a doubted rule finding drops in ranking.
+const doubtPenalty = 0.25
+
+// RankWeight is the weight used for ordering: the check's weight, lowered
+// when the model doubted the finding. Without a model it equals Weight.
+func (f Finding) RankWeight() float64 {
+	if f.Model != nil && f.Model.Verdict == VerdictDoubtful {
+		return f.Weight - doubtPenalty
+	}
+	return f.Weight
 }

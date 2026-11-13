@@ -1,25 +1,29 @@
 package main
 
-// The optional model fallback for `scan` (CLAUDE.md §6.4b).
+// Model assist for `scan` (CLAUDE.md §6.4b and §6.4d). One routing point
+// decides what a model the customer chose is asked, case by case:
 //
-// When the config turns it on, a model the customer chose is asked for help
-// in two situations, and only these:
+//  1. A rule matched and its template fix exists: the model validates the
+//     finding and whether the fix suits the code. The verdict is a note and a
+//     ranking change; the finding and its template fix never change. A fix
+//     the model judges unsuitable goes on to case 2 for an alternative draft.
+//  2. A rule matched with no template fix: the model gives a verdict and a
+//     drafted fix in one request. The draft is verified like a template fix;
+//     a draft that fails is sent back with the reason, a bounded number of
+//     times. If none passes, the written guidance stays.
+//  3. Code no rule matched: functions are chosen by risk from index facts, the
+//     model must name a category from the loaded rules and exact lines, and
+//     each claim is grounded against the index before it is kept. Kept claims
+//     are labeled AI-suggested and get a draft like case 2. When the rules
+//     found nothing they are shown; next to rule findings they stay in
+//     shadow (counted, not shown) unless llm.show_suggested is on.
 //
-//   - the rules found nothing: the model reviews some functions of the code
-//     and may report reliability risks the implemented checks do not detect;
-//   - a rule matched but its finding has no drop-in fix: the model drafts a
-//     fix for that function.
-//
-// Many functions go to the model in one request. Functions are packed in order
-// into batches of at most llm.max_batch_tokens estimated tokens; when the next
-// function would not fit, a new request is started. Findings in the same
-// function are sent once, with all their problems listed.
-//
-// Everything a model returns is a suggestion. It is labeled AI-suggested and
-// unverified, a drafted fix is verified like a template fix and shown as a
-// patch, and nothing is ever written to the checkout. A model that is off,
-// missing, slow or wrong never changes what the rules found: this stage fails
-// open, and the scan's exit code does not depend on it.
+// One budget covers a run: requests (llm.max_calls), functions reviewed
+// (llm.max_functions), estimated tokens (llm.max_run_tokens) and time
+// (llm.max_run_time). The model works on a copy of the findings; if it fails,
+// is slow or runs out of time, the findings are returned exactly as the rules
+// produced them. An opening notice says what is sent where, and a closing
+// summary line counts what the model did.
 
 import (
 	"context"
@@ -30,15 +34,19 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/tomosuai/tomosu/engine/config"
+	"github.com/tomosuai/tomosu/engine/correlate"
 	"github.com/tomosuai/tomosu/engine/finding"
 	"github.com/tomosuai/tomosu/engine/fixes"
 	"github.com/tomosuai/tomosu/engine/indexer"
 	"github.com/tomosuai/tomosu/engine/models"
+	"github.com/tomosuai/tomosu/engine/report"
 	"github.com/tomosuai/tomosu/engine/rules"
 )
 
@@ -53,7 +61,7 @@ const (
 	aiWeight = 0.3
 )
 
-// llmStage holds what the fallback needs from a scan.
+// llmStage holds what model assist needs from a scan.
 type llmStage struct {
 	cfg    *config.Config
 	src    *ruleSource
@@ -63,13 +71,25 @@ type llmStage struct {
 	root   string // folder the index was built from; empty when scanning an index file
 	errw   io.Writer
 	now    func() time.Time
+
+	// Set by apply.
+	mc     models.Config
+	sum    *report.ModelSummary
+	calls  int // requests still allowed
+	tokens int // estimated tokens still allowed
+	// shadow holds AI-suggested findings that were kept but not shown.
+	shadow []finding.Finding
 }
+
+// Summary returns what the model did, or nil when it did not run.
+func (s *llmStage) Summary() *report.ModelSummary { return s.sum }
 
 // apply returns findings with the model's help added. matched is how many
 // findings the rules produced before anything was hidden, so a user who
-// rejected every finding does not trigger a review of code that did match.
+// rejected every finding does not trigger a visible review of code that did
+// match.
 func (s *llmStage) apply(ctx context.Context, matched int, findings []finding.Finding) []finding.Finding {
-	// With the fallback off nothing below runs: no client, no key, no request.
+	// With model assist off nothing below runs: no client, no key, no request.
 	if s.cfg == nil || !s.cfg.LLM.Enabled {
 		return findings
 	}
@@ -80,20 +100,134 @@ func (s *llmStage) apply(ctx context.Context, matched int, findings []finding.Fi
 	if s.now == nil {
 		s.now = time.Now
 	}
-	calls := s.cfg.LLM.MaxCalls // requests still allowed
-	if matched == 0 {
-		return append(findings, s.review(ctx, &calls)...)
+	s.mc = s.cfg.ModelsConfig()
+	s.sum = &report.ModelSummary{Provider: s.mc.Name(), RequestBudget: s.cfg.LLM.MaxCalls}
+	s.calls, s.tokens = s.cfg.LLM.MaxCalls, s.cfg.LLM.MaxRunTokens
+	if s.tokens <= 0 {
+		s.tokens = s.cfg.LLM.MaxCalls * s.cfg.LLM.MaxBatchTokens
 	}
-	s.draft(ctx, findings, &calls)
-	return findings
+	limit := s.cfg.LLM.MaxRunTime
+	if limit <= 0 {
+		limit = config.DefaultMaxRunTime
+	}
+	fmt.Fprintf(s.errw, "note: model assist is %s. Code of the functions involved is sent to it after likely secrets are redacted; never other files and never any check's detection logic. Budget: %d request(s), about %d tokens, %s.\n",
+		s.mc.Describe(), s.calls, s.tokens, limit)
+
+	// The model works on its own copy of the stage and of the findings, so a
+	// run that is cut short leaves nothing half-changed.
+	runCtx, cancel := context.WithTimeout(ctx, limit)
+	defer cancel()
+	gw := &gatedWriter{w: s.errw}
+	w := *s
+	w.errw = gw
+	w.sum = &report.ModelSummary{Provider: s.sum.Provider, RequestBudget: s.sum.RequestBudget}
+	work := append([]finding.Finding(nil), findings...)
+	done := make(chan []finding.Finding, 1)
+	go func() { done <- w.run(runCtx, matched, work) }()
+	select {
+	case out := <-done:
+		s.sum, s.shadow = w.sum, w.shadow
+		return out
+	case <-runCtx.Done():
+		select {
+		case out := <-done:
+			s.sum, s.shadow = w.sum, w.shadow
+			return out
+		default:
+		}
+		gw.close()
+		s.sum.Stopped = fmt.Sprintf("llm.max_run_time (%s) ran out", limit)
+		fmt.Fprintf(s.errw, "warning: model assist took longer than llm.max_run_time (%s); the findings are shown as the rules found them\n", limit)
+		return findings
+	}
 }
 
-// notify tells the user what is about to leave the machine: how many
-// requests, how many functions in them, and that secrets are hidden. It
-// prints counts only, never code.
-func (s *llmStage) notify(requests, functions int) {
-	fmt.Fprintf(s.errw, "note: model fallback is on (%s). Making %d request(s) with %d function(s) in total (at most about %d tokens each); likely secrets are redacted first.\n",
-		s.cfg.ModelsConfig().Describe(), requests, functions, s.cfg.LLM.MaxBatchTokens)
+// run routes the findings to the three cases.
+func (s *llmStage) run(ctx context.Context, matched int, fs []finding.Finding) []finding.Finding {
+	l := s.cfg.LLM
+	var alt []int
+	if config.On(l.Validate) && !s.stopped() {
+		alt = s.validate(ctx, fs)
+	}
+	if config.On(l.Draft) && !s.stopped() {
+		s.draft(ctx, fs, alt)
+	}
+	if config.On(l.Review) && !s.stopped() {
+		visible := matched == 0 || l.ShowSuggested
+		sugg := s.review(ctx, fs, visible)
+		if visible {
+			fs = append(fs, sugg...)
+		} else {
+			s.shadow = append(s.shadow, sugg...)
+			s.sum.Shadow += len(sugg)
+		}
+	}
+	if l.HideDoubted {
+		kept := fs[:0:0]
+		for _, f := range fs {
+			if f.Model != nil && f.Model.Verdict == finding.VerdictDoubtful {
+				s.sum.HiddenDoubted++
+				continue
+			}
+			kept = append(kept, f)
+		}
+		fs = kept
+	}
+	return fs
+}
+
+func (s *llmStage) stopped() bool { return s.sum.Stopped != "" }
+
+// stop records why model work ended and says so once.
+func (s *llmStage) stop(err error) {
+	if s.sum.Stopped == "" {
+		s.sum.Stopped = err.Error()
+		fmt.Fprintf(s.errw, "warning: model fallback stopped: %v (the findings are unchanged)\n", err)
+	}
+}
+
+// note returns the finding's model note, creating it.
+func (s *llmStage) note(f *finding.Finding) *finding.ModelNote {
+	if f.Model == nil {
+		f.Model = &finding.ModelNote{Provider: s.mc.Name()}
+	} else {
+		// Findings are copied by value; give this copy its own note.
+		n := *f.Model
+		n.Steps = append([]string(nil), n.Steps...)
+		f.Model = &n
+	}
+	return f.Model
+}
+
+// gatedWriter passes writes through until it is closed, so a model run cut
+// short cannot print after the scan has moved on.
+type gatedWriter struct {
+	mu     sync.Mutex
+	w      io.Writer
+	closed bool
+}
+
+func (g *gatedWriter) Write(p []byte) (int, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.closed {
+		return len(p), nil
+	}
+	return g.w.Write(p)
+}
+
+func (g *gatedWriter) close() {
+	g.mu.Lock()
+	g.closed = true
+	g.mu.Unlock()
+}
+
+// notify tells the user what is about to leave the machine for one kind of
+// work: how many requests, how many functions in them, and that secrets are
+// hidden. It prints counts only, never code.
+func (s *llmStage) notify(what string, requests, functions int) {
+	fmt.Fprintf(s.errw, "note: model fallback is on (%s), %s. Making %d request(s) with %d function(s) in total (at most about %d tokens each); likely secrets are redacted first.\n",
+		s.cfg.ModelsConfig().Describe(), what, requests, functions, s.cfg.LLM.MaxBatchTokens)
 }
 
 // limitBatches keeps the first n batches and reports how many items were in
@@ -111,6 +245,31 @@ func limitBatches[T any](batches [][]T, n int) (kept [][]T, dropped int) {
 	return batches[:n], dropped
 }
 
+// budgeted keeps the batches the run's budget still allows (requests and
+// estimated tokens), takes them from the budget and reports how many items
+// were left out.
+func budgeted[T any](s *llmStage, batches [][]T, cost func(T) int, overhead int) (kept [][]T, leftOut int, byTokens bool) {
+	for i, b := range batches {
+		est := overhead
+		for _, it := range b {
+			est += cost(it)
+		}
+		if s.calls <= 0 || est > s.tokens {
+			byTokens = s.calls > 0
+			for _, r := range batches[i:] {
+				leftOut += len(r)
+			}
+			return kept, leftOut, byTokens
+		}
+		s.calls--
+		s.tokens -= est
+		s.sum.Requests++
+		s.sum.TokensEstimate += est
+		kept = append(kept, b)
+	}
+	return kept, 0, false
+}
+
 // reportSkipped says, once, which functions did not go to the model and why.
 func (s *llmStage) reportSkipped(tooBig, leftOut, overhead int) {
 	switch {
@@ -125,6 +284,365 @@ func (s *llmStage) reportSkipped(tooBig, leftOut, overhead int) {
 		fmt.Fprintf(s.errw, "note: llm.max_calls (%d) was reached, so %d function(s) were not sent\n", s.cfg.LLM.MaxCalls, leftOut)
 	}
 }
+
+// pack batches items, applies the budget and reports what was skipped.
+func pack[T any](s *llmStage, items []T, cost func(T) int, overhead int) [][]T {
+	batches, tooBig := models.Pack(items, cost, overhead, s.cfg.LLM.MaxBatchTokens)
+	batches, leftOut, byTokens := budgeted(s, batches, cost, overhead)
+	if byTokens {
+		fmt.Fprintf(s.errw, "note: llm.max_run_tokens (%d) was reached, so %d function(s) were not sent\n", s.cfg.LLM.MaxRunTokens, leftOut)
+		leftOut = 0
+	}
+	s.reportSkipped(len(tooBig), leftOut, overhead)
+	return batches
+}
+
+func countItems[T any](batches [][]T) int {
+	n := 0
+	for _, b := range batches {
+		n += len(b)
+	}
+	return n
+}
+
+// --- case 1: validate rule findings that have a template fix ---------------
+
+// planGroup is the rule findings in one function, with what is needed to
+// send the function once and check answers per finding.
+type planGroup struct {
+	plans []*draftPlan
+	idxs  []int  // each plan's finding, as a position in the findings slice
+	alt   []bool // the draft is an alternative to a template fix
+	vfn   models.ValidateFunction
+	fn    models.DraftFunction
+	done  []bool // the finding has a verified draft, or needs no more work
+}
+
+// groupPlans groups findings by enclosing function, in file and line order.
+// Findings whose function cannot be located are noted and skipped.
+func (s *llmStage) groupPlans(ctx context.Context, fs []finding.Finding, idxs []int, alt map[int]bool) []*planGroup {
+	groups := map[string]*planGroup{}
+	var order []*planGroup
+	for _, i := range idxs {
+		f := &fs[i]
+		c := s.checks[f.CheckID]
+		p, err := prepareDraft(ctx, draftArgs{
+			cfg: s.mc, ev: s.ev, check: c, category: s.src.category(c.Category), idx: s.idx, root: s.root, fd: f,
+		})
+		if err != nil {
+			fmt.Fprintf(s.errw, "note: no model draft for %s: %s\n", f.ID, message(err))
+			continue
+		}
+		key := fmt.Sprintf("%s|%d|%d", p.path, p.region.StartLine, p.region.EndLine)
+		g := groups[key]
+		if g == nil {
+			g = &planGroup{}
+			groups[key] = g
+			order = append(order, g)
+		}
+		g.plans = append(g.plans, p)
+		g.idxs = append(g.idxs, i)
+		g.alt = append(g.alt, alt[i])
+		g.done = append(g.done, false)
+	}
+	sort.SliceStable(order, func(a, b int) bool {
+		x, y := order[a].plans[0], order[b].plans[0]
+		if x.path != y.path {
+			return x.path < y.path
+		}
+		return x.region.StartLine < y.region.StartLine
+	})
+	return order
+}
+
+// validate asks for a verdict on every rule finding that has a template fix
+// (case 1). It returns the findings whose fix the model judged unsuitable,
+// for an alternative draft.
+func (s *llmStage) validate(ctx context.Context, fs []finding.Finding) []int {
+	var idxs []int
+	for i := range fs {
+		f := &fs[i]
+		if !f.AISuggested() && f.Fix.DropIn() && s.checks[f.CheckID] != nil {
+			idxs = append(idxs, i)
+		}
+	}
+	if len(idxs) == 0 {
+		return nil
+	}
+	groups := s.groupPlans(ctx, fs, idxs, nil)
+	for n, g := range groups {
+		p := g.plans[0]
+		g.vfn = models.ValidateFunction{ID: n + 1, Language: p.file.Language, Imports: p.input.Imports, Function: p.region.Text}
+		for k, q := range g.plans {
+			f := &fs[g.idxs[k]]
+			g.vfn.Problems = append(g.vfn.Problems, models.ValidateProblem{
+				Problem: q.problem(), Line: f.Location.StartLine - p.region.StartLine + 1, Patch: f.Fix.Patch,
+			})
+		}
+	}
+	cost := func(g *planGroup) int { return models.ValidateFunctionCost(g.vfn) }
+	batches := pack(s, groups, cost, models.ValidateOverhead())
+	if len(batches) == 0 {
+		return nil
+	}
+	s.notify("checking rule findings and their fixes", len(batches), countItems(batches))
+	var alt []int
+	for _, b := range batches {
+		in := models.ValidateBatchInput{}
+		for _, g := range b {
+			in.Functions = append(in.Functions, g.vfn)
+		}
+		verdicts, err := models.ValidateBatch(ctx, s.mc, in, nil)
+		if err != nil {
+			s.stop(err)
+			return alt
+		}
+		for _, g := range b {
+			for k := range g.plans {
+				i := g.idxs[k]
+				nt := s.note(&fs[i])
+				v, ok := verdicts[models.ValidateKey{Function: g.vfn.ID, Problem: k + 1}]
+				if !ok {
+					nt.Steps = append(nt.Steps, "validate: the model gave no usable verdict; the finding stands as the rule found it")
+					continue
+				}
+				nt.Verdict, nt.Reason = v.Verdict, v.Reason
+				switch v.Verdict {
+				case models.Confirmed:
+					s.sum.Confirmed++
+					nt.Steps = append(nt.Steps, "validate: the model confirmed the finding and that the template fix suits the code")
+				case models.Doubtful:
+					s.sum.Doubted++
+					nt.Steps = append(nt.Steps, "validate: the model doubts the finding ("+v.Reason+"); it is ranked lower, not hidden")
+				case models.FixUnsuitable:
+					s.sum.FixUnsuitable++
+					nt.Steps = append(nt.Steps, "validate: the model judged the template fix unsuitable ("+v.Reason+"); an alternative draft was requested, the template fix is unchanged")
+					alt = append(alt, i)
+				}
+			}
+		}
+	}
+	return alt
+}
+
+// --- case 2: draft fixes, verify, repair -------------------------------------
+
+// draft asks for fixes for rule findings with no drop-in fix, and for an
+// alternative to the template fixes in alt. Findings in the same function are
+// sent together; every finding is verified on its own; a draft that fails
+// verification is sent back with the reason up to llm.repair_attempts times.
+// A finding with no passing draft keeps its written guidance.
+func (s *llmStage) draft(ctx context.Context, fs []finding.Finding, alt []int) {
+	isAlt := map[int]bool{}
+	for _, i := range alt {
+		isAlt[i] = true
+	}
+	var idxs []int
+	for i := range fs {
+		f := &fs[i]
+		if f.AISuggested() || s.checks[f.CheckID] == nil {
+			continue
+		}
+		if !f.Fix.DropIn() || isAlt[i] {
+			idxs = append(idxs, i)
+		}
+	}
+	if len(idxs) == 0 {
+		return
+	}
+	groups := s.groupPlans(ctx, fs, idxs, isAlt)
+	for _, g := range groups {
+		p := g.plans[0]
+		g.fn = models.DraftFunction{Language: p.file.Language, Imports: p.input.Imports, Function: p.region.Text}
+		for _, q := range g.plans {
+			g.fn.Problems = append(g.fn.Problems, q.problem())
+		}
+	}
+	jobs := make([]*draftJob, 0, len(groups))
+	for _, g := range groups {
+		g := g
+		job := &draftJob{fn: g.fn, src: g.plans[0].src, region: g.plans[0].region, where: fmt.Sprintf("%s:%d", g.plans[0].path, g.plans[0].region.StartLine)}
+		for k, p := range g.plans {
+			p, i := p, g.idxs[k]
+			job.members = append(job.members, draftMember{
+				idx: i, alt: g.alt[k], verdict: !g.alt[k] && config.On(s.cfg.LLM.Validate),
+				verify: func(ctx context.Context, newSrc []byte) (*draftResult, error) { return p.verifySpliced(ctx, newSrc) },
+			})
+		}
+		jobs = append(jobs, job)
+	}
+	s.runDrafts(ctx, fs, jobs, "drafting fixes")
+}
+
+// draftJob is one function to draft a fix for, and the findings in it.
+type draftJob struct {
+	fn      models.DraftFunction
+	src     []byte
+	region  fixes.Region
+	where   string // file:line, for notes
+	members []draftMember
+}
+
+type draftMember struct {
+	idx     int
+	alt     bool // attach as an alternative to the template fix
+	verdict bool // ask for a verdict too (case 2 rule findings)
+	verify  func(ctx context.Context, newSrc []byte) (*draftResult, error)
+	done    bool
+}
+
+// runDrafts sends jobs, verifies each answer per finding and repairs failed
+// drafts within the budget.
+func (s *llmStage) runDrafts(ctx context.Context, fs []finding.Finding, jobs []*draftJob, what string) {
+	pending := jobs
+	for attempt := 0; attempt <= s.cfg.LLM.RepairAttempts && len(pending) > 0 && !s.stopped(); attempt++ {
+		for n, j := range pending {
+			j.fn.ID = n + 1
+		}
+		label := what
+		if attempt > 0 {
+			label = fmt.Sprintf("repairing %d draft(s) that failed verification (attempt %d of %d)", len(pending), attempt, s.cfg.LLM.RepairAttempts)
+			s.sum.Repairs += len(pending)
+		}
+		cost := func(j *draftJob) int { return models.DraftFunctionCost(j.fn) }
+		batches := pack(s, pending, cost, models.DraftOverhead())
+		if len(batches) == 0 {
+			break
+		}
+		s.notify(label, len(batches), countItems(batches))
+		var next []*draftJob
+		for _, b := range batches {
+			in := models.DraftBatchInput{}
+			withVerdicts := false
+			for _, j := range b {
+				in.Functions = append(in.Functions, j.fn)
+				for _, m := range j.members {
+					withVerdicts = withVerdicts || (attempt == 0 && m.verdict)
+				}
+			}
+			var drafts map[int]string
+			var verdicts map[models.ValidateKey]models.Verdict
+			var err error
+			if withVerdicts {
+				drafts, verdicts, err = models.DraftBatchVerdicts(ctx, s.mc, in, nil)
+			} else {
+				drafts, err = models.DraftBatch(ctx, s.mc, in, nil)
+			}
+			if err != nil {
+				s.stop(err)
+				return
+			}
+			for _, j := range b {
+				s.recordVerdicts(fs, j, verdicts)
+				code, ok := drafts[j.fn.ID]
+				if !ok {
+					fmt.Fprintf(s.errw, "note: the model returned no usable fix for the function in %s\n", j.where)
+					for _, m := range j.members {
+						if !m.done {
+							nt := s.note(&fs[m.idx])
+							nt.Steps = append(nt.Steps, fmt.Sprintf("draft attempt %d: the model returned no usable fix; the written guidance stands", attempt+1))
+							s.sum.DraftsFailed++
+						}
+					}
+					continue
+				}
+				newSrc := fixes.Splice(j.src, j.region, code)
+				var failed []string
+				for k := range j.members {
+					m := &j.members[k]
+					if m.done {
+						continue
+					}
+					f := &fs[m.idx]
+					nt := s.note(f)
+					nt.DraftAttempts++
+					d, err := m.verify(ctx, newSrc)
+					if err != nil {
+						reason := strings.TrimSuffix(strings.TrimPrefix(message(err), "the draft was rejected: "), " (nothing was changed)")
+						nt.Steps = append(nt.Steps, fmt.Sprintf("draft attempt %d: rejected by verification: %s", attempt+1, reason))
+						failed = append(failed, reason)
+						if attempt == s.cfg.LLM.RepairAttempts {
+							fmt.Fprintf(s.errw, "note: no model draft for %s: %s\n", f.ID, message(err))
+							s.sum.DraftsFailed++
+						}
+						continue
+					}
+					m.done = true
+					nt.Steps = append(nt.Steps, fmt.Sprintf("draft attempt %d: verified (%s)", attempt+1, strings.Join(d.Safety, "; ")))
+					s.sum.FixesDrafted++
+					if m.alt {
+						nt.AlternativeFix = aiDraftFix(nil, d)
+					} else {
+						attachAIDraft(f, d)
+					}
+				}
+				if len(failed) > 0 && attempt < s.cfg.LLM.RepairAttempts {
+					j.fn.Previous, j.fn.Feedback = code, strings.Join(uniq(failed), "; ")
+					next = append(next, j)
+				}
+			}
+		}
+		pending = next
+	}
+}
+
+// recordVerdicts stores the verdicts a draft answer carried (case 2).
+func (s *llmStage) recordVerdicts(fs []finding.Finding, j *draftJob, verdicts map[models.ValidateKey]models.Verdict) {
+	for k, m := range j.members {
+		if !m.verdict {
+			continue
+		}
+		v, ok := verdicts[models.ValidateKey{Function: j.fn.ID, Problem: k + 1}]
+		if !ok {
+			continue
+		}
+		nt := s.note(&fs[m.idx])
+		if nt.Verdict != "" {
+			continue
+		}
+		nt.Verdict, nt.Reason = v.Verdict, v.Reason
+		switch v.Verdict {
+		case models.Confirmed:
+			s.sum.Confirmed++
+			nt.Steps = append(nt.Steps, "validate: the model confirmed the finding")
+		default:
+			nt.Verdict = finding.VerdictDoubtful
+			s.sum.Doubted++
+			nt.Steps = append(nt.Steps, "validate: the model doubts the finding ("+v.Reason+"); it is ranked lower, not hidden")
+		}
+	}
+}
+
+func uniq(in []string) []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, s := range in {
+		if !seen[s] {
+			seen[s] = true
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// aiDraftFix builds the fix for a verified model draft, keeping the written
+// guidance of prev and flagging a draft that rewrites existing lines.
+func aiDraftFix(prev *finding.Fix, d *draftResult) *finding.Fix {
+	fx := &finding.Fix{Kind: finding.FixAIDraft, Patch: d.Patch, Safety: d.Safety}
+	if prev != nil {
+		fx.Guidance, fx.Before, fx.BehaviorNote = prev.Guidance, prev.Before, prev.BehaviorNote
+	}
+	if !d.AddsOnly {
+		fx.BehaviorNote = strings.TrimSpace(fx.BehaviorNote + " The draft rewrites existing lines, not only adds code; review the behavior change.")
+	}
+	return fx
+}
+
+// attachAIDraft puts a verified model draft on a finding, keeping its
+// written guidance and flagging a draft that rewrites existing lines.
+func attachAIDraft(f *finding.Finding, d *draftResult) { f.Fix = aiDraftFix(f.Fix, d) }
+
+// --- case 3: review code no rule matched ------------------------------------
 
 // reviewCategories lists the categories a review may use: those of the
 // loaded rules that have at least one pre-merge check and are not agentic.
@@ -146,29 +664,99 @@ func reviewCategories(src *ruleSource) []models.Category {
 
 // target is one function to review.
 type target struct {
-	file *indexer.File
-	site *indexer.Site
+	file  *indexer.File
+	site  *indexer.Site
+	risk  int
+	facts funcFacts
 }
 
 func (t target) lines() int { return t.site.EndLine - t.site.Line + 1 }
 
-// reviewTargets picks the functions to review: the longest first (the most
-// code per request), ties broken by path and line so the same code always
-// gives the same choice.
-func reviewTargets(idx *indexer.Index, limit int) []target {
+// funcFacts summarises the index facts inside one function, for choosing
+// functions by risk and for grounding what a model says about them.
+type funcFacts struct {
+	deps     map[string]string // dependency kind -> an example callee
+	calls    int
+	excepts  int
+	loops    int
+	sql      bool
+	agentic  bool
+	parallel bool
+}
+
+func factsOf(f *indexer.File, fn *indexer.Site) funcFacts {
+	ff := funcFacts{deps: map[string]string{}}
+	for i := range f.Sites {
+		st := &f.Sites[i]
+		if st == fn || st.Line < fn.Line || st.Line > fn.EndLine {
+			continue
+		}
+		switch st.Kind {
+		case indexer.SiteCall:
+			ff.calls++
+			callee := fmt.Sprint(st.Facts["callee"])
+			if k := correlate.CalleeKind(callee); k != "" {
+				if _, seen := ff.deps[k]; !seen {
+					ff.deps[k] = callee
+				}
+			}
+		case indexer.SiteExcept:
+			ff.excepts++
+		case indexer.SiteLoop:
+			ff.loops++
+		case indexer.SiteSQL:
+			ff.sql = true
+		case indexer.SiteModelCall, indexer.SiteToolDef:
+			ff.agentic = true
+		case indexer.SiteSpawn, indexer.SiteSharedWrite:
+			ff.parallel = true
+		}
+	}
+	return ff
+}
+
+// riskScore ranks a function by what can fail in production: outbound
+// dependencies first, then error handling, loops and concurrency.
+func (ff funcFacts) riskScore() int {
+	n := 3*len(ff.deps) + 2*ff.excepts + ff.loops + ff.calls/5
+	if ff.sql {
+		n += 2
+	}
+	if ff.agentic {
+		n += 3
+	}
+	if ff.parallel {
+		n += 2
+	}
+	return n
+}
+
+// reviewTargets picks the functions to review: the riskiest first by index
+// facts, then the longest (the most code per request), ties broken by path
+// and line so the same code always gives the same choice. Functions holding
+// a finding in skip are left out: the rules already looked there.
+func reviewTargets(idx *indexer.Index, limit int, skip map[string][]int) []target {
 	var all []target
 	for i := range idx.Files {
 		f := &idx.Files[i]
 		for j := range f.Sites {
-			t := target{f, &f.Sites[j]}
+			t := target{file: f, site: &f.Sites[j]}
 			if t.site.Kind != indexer.SiteFunction || t.lines() < minReviewLines || t.lines() > maxReviewLines {
 				continue
 			}
+			if covers(t, skip[f.Path]) {
+				continue
+			}
+			t.facts = factsOf(f, t.site)
+			t.risk = t.facts.riskScore()
 			all = append(all, t)
 		}
 	}
 	sort.SliceStable(all, func(a, b int) bool {
 		x, y := all[a], all[b]
+		if x.risk != y.risk {
+			return x.risk > y.risk
+		}
 		if x.lines() != y.lines() {
 			return x.lines() > y.lines()
 		}
@@ -183,11 +771,21 @@ func reviewTargets(idx *indexer.Index, limit int) []target {
 	return all
 }
 
+func covers(t target, lines []int) bool {
+	for _, l := range lines {
+		if l >= t.site.Line && l <= t.site.EndLine {
+			return true
+		}
+	}
+	return false
+}
+
 // reviewItem is one function ready to go in a review request.
 type reviewItem struct {
 	fn     models.ReviewFunction
 	t      target
 	region fixes.Region
+	src    []byte
 	lines  []string // the file's lines, to show the flagged one
 }
 
@@ -223,72 +821,206 @@ func (s *llmStage) reviewItems(targets []target) []reviewItem {
 				ID: len(items) + 1, Language: t.file.Language, Path: t.file.Path,
 				Imports: fixes.ImportLines(src), Function: region.Text,
 			},
-			t: t, region: region, lines: strings.Split(string(src), "\n"),
+			t: t, region: region, src: src, lines: strings.Split(string(src), "\n"),
 		})
 	}
 	return items
 }
 
-// review asks the model about functions of the code when the rules found
-// nothing. Functions are packed into requests of at most llm.max_batch_tokens
-// estimated tokens. It stops at the first failure: a bad key or an
-// unreachable provider would fail every request, so asking again only costs
-// time.
-func (s *llmStage) review(ctx context.Context, calls *int) []finding.Finding {
+// review asks the model about functions no rule finding is in (case 3).
+// Functions are packed into requests of at most llm.max_batch_tokens
+// estimated tokens. Every claim is grounded against the index before it is
+// kept; kept claims get a draft when llm.draft is on and visible is true.
+func (s *llmStage) review(ctx context.Context, fs []finding.Finding, visible bool) []finding.Finding {
 	cats := reviewCategories(s.src)
 	if len(cats) == 0 {
 		fmt.Fprintln(s.errw, "warning: the loaded rules have no categories to file a review under, so the model fallback was skipped")
 		return nil
 	}
-	items := s.reviewItems(reviewTargets(s.idx, s.cfg.LLM.MaxFunctions))
+	skip := map[string][]int{}
+	for _, f := range fs {
+		skip[f.Location.File] = append(skip[f.Location.File], f.Location.StartLine)
+	}
+	targets := reviewTargets(s.idx, s.cfg.LLM.MaxFunctions, skip)
+	items := s.reviewItems(targets)
 	overhead := models.ReviewOverhead(cats)
-	batches, tooBig := models.Pack(items, func(it reviewItem) int { return models.ReviewFunctionCost(it.fn) },
-		overhead, s.cfg.LLM.MaxBatchTokens)
-	batches, leftOut := limitBatches(batches, *calls)
-	s.reportSkipped(len(tooBig), leftOut, overhead)
+	batches := pack(s, items, func(it reviewItem) int { return models.ReviewFunctionCost(it.fn) }, overhead)
 	if len(batches) == 0 {
 		return nil
 	}
-	sent := 0
-	for _, b := range batches {
-		sent += len(b)
+	what := "reviewing functions no rule matched"
+	if !visible {
+		what += " (results kept in shadow, not shown)"
 	}
-	s.notify(len(batches), sent)
-	mc := s.cfg.ModelsConfig()
+	s.notify(what, len(batches), countItems(batches))
 	var out []finding.Finding
+	var origin = map[string]reviewItem{}
 	for _, b := range batches {
-		*calls--
 		in := models.ReviewBatchInput{Categories: cats}
 		byID := map[int]reviewItem{}
 		for _, it := range b {
 			in.Functions = append(in.Functions, it.fn)
 			byID[it.fn.ID] = it
 		}
-		sugg, err := models.ReviewBatch(ctx, mc, in, nil)
+		sugg, err := models.ReviewBatch(ctx, s.mc, in, nil)
 		if err != nil {
-			fmt.Fprintf(s.errw, "warning: model fallback stopped: %v (the findings above are unchanged)\n", err)
+			s.stop(err)
 			break
 		}
 		for _, g := range sugg {
 			it := byID[g.Function]
-			out = append(out, s.suggestion(it.t, it.region, it.lines, g.Suggestion))
+			grounds, ok := ground(it, g.Suggestion)
+			if !ok {
+				s.sum.Ungrounded++
+				continue
+			}
+			f := s.suggestion(it.t, it.region, it.lines, g.Suggestion)
+			nt := s.note(&f)
+			nt.Grounding = grounds
+			nt.Steps = append(nt.Steps,
+				fmt.Sprintf("review: chosen among the riskiest functions by index facts (risk score %d)", it.t.risk),
+				"review: the model named category "+g.Category+" and lines "+lineRange(f.Location),
+				"grounding: "+strings.Join(grounds, "; "))
+			if !visible {
+				nt.Steps = append(nt.Steps, "kept in shadow: AI-suggested findings next to rule findings are not shown until they pass the evaluation bar (llm.show_suggested)")
+			}
+			out = append(out, f)
+			origin[f.ID] = it
 		}
 	}
-	return dedupe(out)
+	out = dedupe(out)
+	s.sum.NewPatterns += len(out)
+	if visible && config.On(s.cfg.LLM.Draft) && len(out) > 0 && !s.stopped() {
+		s.draftSuggestions(ctx, out, origin)
+	}
+	return out
+}
+
+func lineRange(l finding.Location) string {
+	if l.EndLine > l.StartLine {
+		return fmt.Sprintf("%d–%d", l.StartLine, l.EndLine)
+	}
+	return fmt.Sprint(l.StartLine)
+}
+
+// categoryNeeds lists the categories whose claims need a dependency in the
+// function: a claim about caching in a function that touches no cache is
+// contradicted by the index.
+var categoryNeeds = map[string][]string{
+	"12": {correlate.KindMessaging},
+	"13": {correlate.KindDB, "sql"},
+	"24": {correlate.KindCache},
+}
+
+var lineNumberPrefix = regexp.MustCompile(`(?m)^\s*\d+:\s?`)
+
+func squash(s string) string { return strings.Join(strings.Fields(s), " ") }
+
+// ground checks a model's claim against what the index knows about the
+// function. It returns the facts that support the claim, or false when the
+// index contradicts it: the quoted code is not on the lines named, or the
+// category needs a dependency the function does not use.
+func ground(it reviewItem, g models.Suggestion) ([]string, bool) {
+	fnLines := strings.Split(strings.TrimRight(models.Redact(it.region.Text), "\n"), "\n")
+	if g.Line < 1 || g.EndLine > len(fnLines) || g.EndLine < g.Line {
+		return nil, false
+	}
+	at := strings.Join(fnLines[g.Line-1:g.EndLine], "\n")
+	if strings.TrimSpace(at) == "" {
+		return nil, false
+	}
+	start := it.region.StartLine + g.Line - 1
+	var out []string
+	if q := squash(lineNumberPrefix.ReplaceAllString(g.Quote, "")); q != "" {
+		if !strings.Contains(squash(at), q) {
+			return nil, false
+		}
+		out = append(out, fmt.Sprintf("the quoted code is on line(s) %d–%d", start, start+g.EndLine-g.Line))
+	} else {
+		out = append(out, fmt.Sprintf("line %d holds code", start))
+	}
+	cat := g.Category
+	if need, ok := categoryNeeds[cat]; ok {
+		found := ""
+		for _, k := range need {
+			if k == "sql" && it.t.facts.sql {
+				found = "the function holds SQL"
+			} else if c, ok := it.t.facts.deps[k]; ok {
+				found = fmt.Sprintf("the function calls a %s dependency (%s)", k, c)
+			}
+		}
+		if found == "" {
+			return nil, false
+		}
+		out = append(out, found)
+	} else if strings.HasPrefix(strings.ToUpper(cat), "A") && !it.t.facts.agentic {
+		return nil, false
+	}
+	for k, c := range it.t.facts.deps {
+		if _, listed := categoryNeeds[cat]; !listed {
+			out = append(out, fmt.Sprintf("the function calls a %s dependency (%s)", k, c))
+			break
+		}
+	}
+	return out, true
+}
+
+// draftSuggestions drafts fixes for AI-suggested findings, verified like any
+// draft (there is no rule to re-run, which the safety list says).
+func (s *llmStage) draftSuggestions(ctx context.Context, fs []finding.Finding, origin map[string]reviewItem) {
+	byFunc := map[string]*draftJob{}
+	var jobs []*draftJob
+	for i := range fs {
+		f := &fs[i]
+		it, ok := origin[f.ID]
+		if !ok {
+			continue
+		}
+		key := fmt.Sprintf("%s|%d", it.t.file.Path, it.region.StartLine)
+		j := byFunc[key]
+		if j == nil {
+			j = &draftJob{
+				fn:  models.DraftFunction{Language: it.t.file.Language, Imports: it.fn.Imports, Function: it.region.Text},
+				src: it.src, region: it.region, where: fmt.Sprintf("%s:%d", it.t.file.Path, it.region.StartLine),
+			}
+			byFunc[key] = j
+			jobs = append(jobs, j)
+		}
+		cat := s.src.category(f.Category)
+		p := models.Problem{CheckName: f.Title, Risk: f.Risk, Guidance: f.Reasoning.WhyThisFix}
+		if cat != nil {
+			p.Category, p.CategoryNote = cat.ID+" "+cat.Name, cat.Prevents
+		}
+		j.fn.Problems = append(j.fn.Problems, p)
+		file, site := it.t.file, it.t.site
+		j.members = append(j.members, draftMember{idx: i, verify: func(ctx context.Context, newSrc []byte) (*draftResult, error) {
+			dc, err := fixes.CheckDraft(ctx, s.ev, nil, file, it.src, newSrc, site)
+			if err != nil {
+				return nil, codeError{code: exitScanError, msg: "the draft was rejected: " + err.Error() + " (nothing was changed)"}
+			}
+			return &draftResult{Patch: fixes.LineDiff(file.Path, it.src, newSrc), Safety: dc.Safety, AddsOnly: dc.AddsOnly,
+				Path: filepath.Join(s.root, filepath.FromSlash(file.Path)), Source: it.src, NewSource: newSrc}, nil
+		}})
+	}
+	s.runDrafts(ctx, fs, jobs, "drafting fixes for AI-suggested findings")
 }
 
 // suggestion turns one validated model suggestion into a finding.
 func (s *llmStage) suggestion(t target, region fixes.Region, lines []string, g models.Suggestion) finding.Finding {
 	line := region.StartLine + g.Line - 1
+	end := line
+	if g.EndLine > g.Line {
+		end = region.StartLine + g.EndLine - 1
+	}
 	h := sha256.Sum256([]byte(fmt.Sprintf("%s|ai|%s|%d|%s|%s", s.idx.Repo, t.file.Path, line, g.Category, strings.ToLower(g.Title))))
 	fx := &finding.Fix{Kind: finding.FixGuidance, Guidance: g.Recommendation}
 	if line-1 < len(lines) {
-		fx.Before = lines[line-1]
+		fx.Before = strings.Join(lines[line-1:min(end, len(lines))], "\n")
 	}
 	return finding.Finding{
 		ID: "f-" + hex.EncodeToString(h[:6]), CheckID: finding.AICheckPrefix + g.Category, Title: g.Title,
 		Category: g.Category, Origin: finding.OriginPreMerge, Risk: g.Risk,
-		Location: finding.Location{Repo: s.idx.Repo, Commit: s.idx.Commit, File: t.file.Path, StartLine: line, EndLine: line, Symbol: t.site.Symbol},
+		Location: finding.Location{Repo: s.idx.Repo, Commit: s.idx.Commit, File: t.file.Path, StartLine: line, EndLine: end, Symbol: t.site.Symbol},
 		Fix:      fx, Weight: aiWeight,
 		Reasoning: finding.Reasoning{
 			WhatMatched:  []string{fmt.Sprintf("a model reviewing %s reported this; no rule matched (AI-suggested)", describeFunc(t))},
@@ -319,119 +1051,6 @@ func dedupe(in []finding.Finding) []finding.Finding {
 		}
 	}
 	return out
-}
-
-// draftGroup is the findings in one function. The function is sent once,
-// with every problem found in it.
-type draftGroup struct {
-	plans []*draftPlan
-	idxs  []int // each plan's finding, as a position in the findings slice
-	fn    models.DraftFunction
-}
-
-// draft asks the model for fixes for the findings that have no drop-in fix,
-// and attaches verified drafts to those findings in place. Findings in the
-// same function are sent together, functions are packed into requests of at
-// most llm.max_batch_tokens estimated tokens, and every finding is verified
-// on its own. A draft that fails verification, or a function the model did not
-// answer for, leaves the finding's written guidance as it was.
-func (s *llmStage) draft(ctx context.Context, findings []finding.Finding, calls *int) {
-	mc := s.cfg.ModelsConfig()
-	groups := map[string]*draftGroup{}
-	var order []*draftGroup
-	for i := range findings {
-		f := &findings[i]
-		c := s.checks[f.CheckID]
-		if f.AISuggested() || f.Fix.DropIn() || c == nil {
-			continue
-		}
-		p, err := prepareDraft(ctx, draftArgs{
-			cfg: mc, ev: s.ev, check: c, category: s.src.category(c.Category), idx: s.idx, root: s.root, fd: f,
-		})
-		if err != nil {
-			fmt.Fprintf(s.errw, "note: no model draft for %s: %s\n", f.ID, message(err))
-			continue
-		}
-		key := fmt.Sprintf("%s|%d|%d", p.path, p.region.StartLine, p.region.EndLine)
-		g := groups[key]
-		if g == nil {
-			g = &draftGroup{}
-			groups[key] = g
-			order = append(order, g)
-		}
-		g.plans = append(g.plans, p)
-		g.idxs = append(g.idxs, i)
-	}
-	sort.SliceStable(order, func(a, b int) bool {
-		x, y := order[a].plans[0], order[b].plans[0]
-		if x.path != y.path {
-			return x.path < y.path
-		}
-		return x.region.StartLine < y.region.StartLine
-	})
-	for n, g := range order {
-		p := g.plans[0]
-		g.fn = models.DraftFunction{ID: n + 1, Language: p.file.Language, Imports: p.input.Imports, Function: p.region.Text}
-		for _, q := range g.plans {
-			g.fn.Problems = append(g.fn.Problems, q.problem())
-		}
-	}
-	overhead := models.DraftOverhead()
-	batches, tooBig := models.Pack(order, func(g *draftGroup) int { return models.DraftFunctionCost(g.fn) },
-		overhead, s.cfg.LLM.MaxBatchTokens)
-	batches, leftOut := limitBatches(batches, *calls)
-	s.reportSkipped(len(tooBig), leftOut, overhead)
-	if len(batches) == 0 {
-		return
-	}
-	sent := 0
-	for _, b := range batches {
-		sent += len(b)
-	}
-	s.notify(len(batches), sent)
-	for _, b := range batches {
-		*calls--
-		in := models.DraftBatchInput{}
-		for _, g := range b {
-			in.Functions = append(in.Functions, g.fn)
-		}
-		drafts, err := models.DraftBatch(ctx, mc, in, nil)
-		if err != nil {
-			fmt.Fprintf(s.errw, "warning: model fallback stopped: %v (the findings are unchanged)\n", err)
-			return
-		}
-		for _, g := range b {
-			code, ok := drafts[g.fn.ID]
-			if !ok {
-				fmt.Fprintf(s.errw, "note: the model returned no usable fix for the function in %s:%d\n", g.plans[0].path, g.plans[0].region.StartLine)
-				continue
-			}
-			newSrc := fixes.Splice(g.plans[0].src, g.plans[0].region, code)
-			for k, p := range g.plans {
-				f := &findings[g.idxs[k]]
-				d, err := p.verifySpliced(ctx, newSrc)
-				if err != nil {
-					fmt.Fprintf(s.errw, "note: no model draft for %s: %s\n", f.ID, message(err))
-					continue
-				}
-				attachAIDraft(f, d)
-			}
-		}
-	}
-}
-
-// attachAIDraft puts a verified model draft on a finding, keeping its
-// written guidance and flagging a draft that rewrites existing lines.
-func attachAIDraft(f *finding.Finding, d *draftResult) {
-	prev := f.Fix
-	fx := &finding.Fix{Kind: finding.FixAIDraft, Patch: d.Patch, Safety: d.Safety}
-	if prev != nil {
-		fx.Guidance, fx.Before, fx.BehaviorNote = prev.Guidance, prev.Before, prev.BehaviorNote
-	}
-	if !d.AddsOnly {
-		fx.BehaviorNote = strings.TrimSpace(fx.BehaviorNote + " The draft rewrites existing lines, not only adds code; review the behavior change.")
-	}
-	f.Fix = fx
 }
 
 // message is the text to show a user for err, without the "exit N:" prefix a

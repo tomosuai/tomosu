@@ -116,7 +116,8 @@ type DraftCheck struct {
 }
 
 // CheckDraft verifies a draft the same way template fixes are verified,
-// except that rewriting existing lines is allowed (and reported).
+// except that rewriting existing lines is allowed (and reported). c may be
+// nil for a finding a model raised: then the resolution check is skipped.
 func CheckDraft(ctx context.Context, ev *rules.Evaluator, c *rules.Check, f *indexer.File, src, newSrc []byte, site *indexer.Site) (*DraftCheck, error) {
 	lang, err := indexer.New(f.Language)
 	if err != nil {
@@ -139,13 +140,18 @@ func CheckDraft(ctx context.Context, ev *rules.Evaluator, c *rules.Check, f *ind
 	if a, b := signatures(&before), signatures(&after); a != b {
 		return nil, fmt.Errorf("%w: the draft changes a function signature", errUnsafe)
 	}
-	if n, m := matches(ctx, ev, c, &before, site.Symbol), matches(ctx, ev, c, &after, site.Symbol); m >= n {
+	resolved := "the check no longer matches the changed code"
+	if c == nil {
+		// An AI-suggested finding has no rule to re-run; the draft must still
+		// parse and keep every signature, and is labeled accordingly.
+		resolved = "no rule raised this finding, so resolution was judged by the model only"
+	} else if n, m := matches(ctx, ev, c, &before, site.Symbol), matches(ctx, ev, c, &after, site.Symbol); m >= n {
 		return nil, fmt.Errorf("%w: the draft does not resolve the finding", errUnsafe)
 	}
 	dc := &DraftCheck{AddsOnly: isSubsequence(src, newSrc), Safety: []string{
 		"the file still parses",
 		"function names, parameters and decorators are unchanged",
-		"the check no longer matches the changed code",
+		resolved,
 	}}
 	if dc.AddsOnly {
 		dc.Safety = append([]string{"only adds code: nothing is removed or rewritten"}, dc.Safety...)

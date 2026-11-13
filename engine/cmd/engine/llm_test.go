@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/tomosuai/tomosu/engine/config"
 )
@@ -65,6 +66,22 @@ func fakeProviderHook(t *testing.T, status int, content string, hook func()) *pr
 	return p
 }
 
+// fakeProviderSeq answers each request with reply(body).
+func fakeProviderSeq(t *testing.T, reply func(body string) string) *provider {
+	t.Helper()
+	p := &provider{}
+	p.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		p.mu.Lock()
+		p.bodies = append(p.bodies, string(b))
+		p.mu.Unlock()
+		out, _ := json.Marshal(map[string]any{"choices": []map[string]any{{"message": map[string]string{"content": reply(string(b))}}}})
+		w.Write(out)
+	}))
+	t.Cleanup(p.Close)
+	return p
+}
+
 // configFor writes a config.yaml for a scan of src with the given rules, and
 // returns its path. llmYAML is the body of the llm: section.
 func configFor(t *testing.T, src, rulesDir, extra, llmYAML string) string {
@@ -105,6 +122,19 @@ type jsonReport struct {
 			StartLine int `json:"start_line"`
 		}
 		Fix struct{ Kind, Guidance, Patch string }
+	}
+}
+
+// decodeFirst decodes the JSON report at the start of out, ignoring the
+// notes printed after it.
+func decodeFirst(t *testing.T, out string, v any) {
+	t.Helper()
+	i := strings.Index(out, "{")
+	if i < 0 {
+		t.Fatalf("no JSON in:\n%s", out)
+	}
+	if err := json.NewDecoder(strings.NewReader(out[i:])).Decode(v); err != nil {
+		t.Fatalf("bad JSON: %v\n%s", err, out)
 	}
 }
 
@@ -217,7 +247,8 @@ func TestZeroMatchesAskTheModelToReviewTheCode(t *testing.T) {
 	  {"function":2,"category":"01","line":4,"title":"Past the end of function 2","risk":"x","recommendation":"y"},
 	  {"function":7,"category":"01","line":1,"title":"No such function","risk":"x","recommendation":"y"}
 	]`+"\n```")
-	cfg := configFor(t, src, rulesDir, "", llmOn(p.URL))
+	// draft: false keeps this test to the review request alone.
+	cfg := configFor(t, src, rulesDir, "", llmOn(p.URL)+"  draft: false\n")
 	out, err := cli(t, "scan", "--config", cfg)
 	if err != nil {
 		t.Fatalf("%v\n%s", err, out)
@@ -289,15 +320,207 @@ func TestAFindingWithoutADropInFixGetsAModelDraft(t *testing.T) {
 	}
 }
 
-func TestADropInFixNeedsNoModel(t *testing.T) {
+func TestADropInFixIsValidatedButNeverChanged(t *testing.T) {
 	rulesDir, src, _ := fixFixture(t)
-	p := fakeProvider(t, 200, "unused")
-	cfg := configFor(t, src, rulesDir, "", llmOn(p.URL))
-	if out, err := cli(t, "scan", "--config", cfg); err != nil {
+	// Case 1: the model doubts the finding. It stays, with its template fix.
+	p := fakeProvider(t, 200, `[{"function":1,"problem":1,"verdict":"doubtful","reason":"a session default timeout is set elsewhere"}]`)
+	cfg := configFor(t, src, rulesDir, "", llmOn(p.URL)+"  review: false\n")
+	out, err := cli(t, "scan", "--config", cfg)
+	if err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
-	if p.hits() != 0 {
-		t.Fatal("a finding with a template fix must not be sent to a model")
+	if p.hits() != 1 || !strings.Contains(p.body(0), "Proposed fix") || !strings.Contains(p.body(0), "timeout=5") {
+		t.Fatalf("one validate request showing the template fix, got %d", p.hits())
+	}
+	var rep struct {
+		Findings []struct {
+			Fix   struct{ Kind, Patch string }
+			Model struct{ Verdict, Reason string }
+		}
+		Model struct{ Confirmed, Doubted, Requests int }
+	}
+	decodeFirst(t, out, &rep)
+	if len(rep.Findings) != 1 || rep.Findings[0].Fix.Kind != "template" || !strings.Contains(rep.Findings[0].Fix.Patch, "timeout=5") {
+		t.Fatalf("the rule finding and its template fix must be unchanged:\n%s", out)
+	}
+	if rep.Findings[0].Model.Verdict != "doubtful" || rep.Model.Doubted != 1 || rep.Model.Requests != 1 {
+		t.Fatalf("the verdict must be recorded and counted:\n%s", out)
+	}
+	if !strings.Contains(out, "model (") || !strings.Contains(out, "1 doubted") {
+		t.Errorf("the closing summary line is missing:\n%s", out)
+	}
+
+	// hide_doubted hides it; validate: false never asks.
+	p = fakeProvider(t, 200, `[{"function":1,"problem":1,"verdict":"doubtful","reason":"handled elsewhere"}]`)
+	out, _ = cli(t, "scan", "--config", configFor(t, src, rulesDir, "", llmOn(p.URL)+"  review: false\n  hide_doubted: true\n"))
+	if n := len(parseReport(t, out).Findings); n != 0 {
+		t.Errorf("hide_doubted must hide the doubted finding, got %d", n)
+	}
+	p = fakeProvider(t, 200, "unused")
+	if out, err := cli(t, "scan", "--config", configFor(t, src, rulesDir, "", llmOn(p.URL)+"  validate: false\n  review: false\n")); err != nil || p.hits() != 0 {
+		t.Fatalf("validate: false must not ask: %d %v\n%s", p.hits(), err, out)
+	}
+}
+
+func TestAnUnsuitableTemplateFixGetsAnAlternativeDraft(t *testing.T) {
+	rulesDir, src, _ := fixFixture(t)
+	var n int
+	var mu sync.Mutex
+	p := fakeProviderSeq(t, func(body string) string {
+		mu.Lock()
+		defer mu.Unlock()
+		n++
+		if n == 1 {
+			return `[{"function":1,"problem":1,"verdict":"fix-unsuitable","reason":"the call needs a connect and read timeout"}]`
+		}
+		return "=== FUNCTION 1 ===\n```python\ndef fetch(u):\n    return requests.get(u, timeout=(3, 10))\n```"
+	})
+	out, err := cli(t, "scan", "--config", configFor(t, src, rulesDir, "", llmOn(p.URL)+"  review: false\n"))
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	var rep struct {
+		Findings []struct {
+			Fix   struct{ Kind, Patch string }
+			Model struct {
+				Verdict        string
+				Steps          []string
+				AlternativeFix *struct{ Kind, Patch string } `json:"alternative_fix"`
+			}
+		}
+	}
+	decodeFirst(t, out, &rep)
+	f := rep.Findings[0]
+	if f.Fix.Kind != "template" || !strings.Contains(f.Fix.Patch, "timeout=5") {
+		t.Fatalf("the template fix must not change:\n%s", out)
+	}
+	if f.Model.Verdict != "fix-unsuitable" || f.Model.AlternativeFix == nil || !strings.Contains(f.Model.AlternativeFix.Patch, "timeout=(3, 10)") {
+		t.Fatalf("want an alternative AI draft next to the template fix:\n%s", out)
+	}
+	if len(f.Model.Steps) < 2 {
+		t.Errorf("every agent step must be recorded: %v", f.Model.Steps)
+	}
+}
+
+func TestAFailedDraftIsRepairedWithTheReason(t *testing.T) {
+	rulesDir, src := scanFixture(t)
+	var n int
+	var mu sync.Mutex
+	p := fakeProviderSeq(t, func(body string) string {
+		mu.Lock()
+		defer mu.Unlock()
+		n++
+		if n == 1 { // changes the signature: rejected
+			return "VERDICT 1: confirmed\n```python\ndef fetch(u, retries=3):\n    return requests.get(u, timeout=10)\n```"
+		}
+		if !strings.Contains(body, "rejected by automatic verification") {
+			return "no feedback was sent"
+		}
+		return "```python\ndef fetch(u):\n    return requests.get(u, timeout=10)\n```"
+	})
+	out, err := cli(t, "scan", "--config", configFor(t, src, rulesDir, "", llmOn(p.URL)+"  review: false\n"))
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if p.hits() != 2 {
+		t.Fatalf("want the draft and one repair, got %d requests", p.hits())
+	}
+	f := parseReport(t, out).Findings
+	if len(f) != 1 || f[0].Fix.Kind != "ai-draft" || strings.Contains(f[0].Fix.Patch, "retries") {
+		t.Fatalf("the repaired draft must be attached:\n%s", out)
+	}
+	if !strings.Contains(out, `"verdict": "confirmed"`) {
+		t.Errorf("case 2 carries a verdict from the same request:\n%s", out)
+	}
+}
+
+func TestSuggestionsNextToRuleFindingsStayInShadow(t *testing.T) {
+	rulesDir, src := scanFixture(t)
+	other := "\n\ndef total(items):\n    result = 0\n    for i in items:\n        result += i\n    return result\n"
+	f, _ := os.OpenFile(filepath.Join(src, "svc", "client.py"), os.O_APPEND|os.O_WRONLY, 0)
+	f.WriteString(other)
+	f.Close()
+	p := fakeProviderSeq(t, func(body string) string {
+		if strings.Contains(body, "production-reliability reviewer") {
+			return `[{"function":1,"category":"01","line":2,"end_line":2,"quote":"result = 0","title":"Unbounded","risk":"r","recommendation":"x"}]`
+		}
+		return "nothing"
+	})
+	out, err := cli(t, "scan", "--config", configFor(t, src, rulesDir, "", llmOn(p.URL)))
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	for _, f := range parseReport(t, out).Findings {
+		if strings.HasPrefix(f.CheckID, "ai.") {
+			t.Fatalf("an AI-suggested finding next to rule findings must stay in shadow:\n%s", out)
+		}
+	}
+	if !strings.Contains(out, "1 new pattern (1 in shadow)") {
+		t.Errorf("the shadow suggestion must be counted:\n%s", out)
+	}
+	out, _ = cli(t, "scan", "--config", configFor(t, src, rulesDir, "", llmOn(p.URL)+"  show_suggested: true\n"))
+	found := false
+	for _, f := range parseReport(t, out).Findings {
+		found = found || f.CheckID == "ai.01"
+	}
+	if !found {
+		t.Errorf("show_suggested shows it:\n%s", out)
+	}
+}
+
+func TestUngroundedClaimsAreDropped(t *testing.T) {
+	rulesDir, _ := scanFixture(t)
+	src := cleanSource(t)
+	p := fakeProvider(t, 200, `[
+	  {"function":1,"category":"01","line":2,"quote":"this code is not there","title":"Wrong quote","risk":"r","recommendation":"x"},
+	  {"function":1,"category":"01","line":2,"quote":"result = 0","title":"Right quote","risk":"r","recommendation":"x"}
+	]`)
+	out, err := cli(t, "scan", "--config", configFor(t, src, rulesDir, "", llmOn(p.URL)+"  draft: false\n"))
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	fs := parseReport(t, out).Findings
+	if len(fs) != 1 || fs[0].Title != "Right quote" {
+		t.Fatalf("only the grounded claim may be kept:\n%s", out)
+	}
+	if !strings.Contains(out, `"ungrounded": 1`) {
+		t.Errorf("the dropped claim must be counted:\n%s", out)
+	}
+}
+
+func TestModelOffOrFailingLeavesFindingsIdentical(t *testing.T) {
+	rulesDir, src, _ := fixFixture(t)
+	data := t.TempDir()
+	base, err := cli(t, "scan", src, "--rules", rulesDir, "--data-dir", data, "--format", "json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	strip := func(s string) string {
+		var rep map[string]any
+		decodeFirst(t, s, &rep)
+		delete(rep, "model")
+		for _, f := range rep["findings"].([]any) {
+			delete(f.(map[string]any), "created_at")
+		}
+		b, _ := json.Marshal(rep)
+		return string(b)
+	}
+	for name, status := range map[string]int{"failing": 500, "slow": 200} {
+		hook := func() {}
+		llm := ""
+		if name == "slow" {
+			hook = func() { time.Sleep(2 * time.Second) }
+			llm = "  max_run_time: 300ms\n"
+		}
+		p := fakeProviderHook(t, status, "[]", hook)
+		cfg := configFor(t, src, rulesDir, "", llmOn(p.URL)+llm)
+		out, err := cli(t, "scan", "--config", cfg)
+		if err != nil {
+			t.Fatalf("%s: %v\n%s", name, err, out)
+		}
+		if strip(out) != strip(base) {
+			t.Errorf("%s provider changed the findings:\n%s\nvs\n%s", name, strip(out), strip(base))
+		}
 	}
 }
 
@@ -620,7 +843,7 @@ func bigFunctions(t *testing.T, n int) string {
 	var b strings.Builder
 	for i := 1; i <= n; i++ {
 		fmt.Fprintf(&b, "def work%d(items):\n", i)
-		for j := 0; j < 16; j++ {
+		for j := 0; j < 14; j++ {
 			fmt.Fprintf(&b, "    value_%d = len(items) + %d  # step %d of function %d\n", j, j, j, i)
 		}
 		b.WriteString("    return value_0\n\n\n")

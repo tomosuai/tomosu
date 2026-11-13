@@ -316,7 +316,7 @@ func runScan(args []string, out, errw io.Writer) error {
 	}
 	rep := &report.Report{Findings: res.Findings, Checks: byID, RulesVersion: src.version, Repo: idx.Repo, Commit: idx.Commit,
 		Summary: report.Summary{Files: res.Stats.Files, ChecksRun: res.Stats.ChecksRun, SkippedFiles: res.Stats.SkippedFiles,
-			TestFiles: res.Stats.TestFiles, Diff: *diff}}
+			TestFiles: res.Stats.TestFiles, Diff: *diff}, Model: stage.Summary()}
 	rep.Fill()
 
 	w := out
@@ -341,6 +341,9 @@ func runScan(args []string, out, errw io.Writer) error {
 	}
 	if rejected > 0 && *format == "text" {
 		fmt.Fprintf(errw, "%d rejected finding(s) hidden\n", rejected)
+	}
+	if rep.Model != nil && *format != "text" {
+		fmt.Fprintln(errw, rep.Model.Line())
 	}
 	if *outFile != "" && *format != "text" {
 		fmt.Fprintf(out, "%d findings written to %s (%s)\n", len(rep.Findings), *outFile, *format)
