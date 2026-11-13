@@ -21,9 +21,12 @@ import (
 // with exceptions — no other call stands between acquisition and release.
 
 var (
-	acquireAssigned   = regexp.MustCompile(`^(open|urlopen|connect|create_connection|socket|Session|ClientSession|getConnection|createConnection|createPool|createReadStream|createWriteStream|Open|OpenFile|Create|CreateTemp|Dial|DialContext|DialTimeout|DialTCP|Listen|ListenTCP|Begin|BeginTx|Get|Post|Do|Head|NewRequest|acquire|begin|transaction|cursor|NamedTemporaryFile|TemporaryFile|connect_async|open_connection)$`)
+	acquireAssigned   = regexp.MustCompile(`^(open|urlopen|connect|create_connection|socket|Session|ClientSession|getConnection|createConnection|createPool|createReadStream|createWriteStream|Open|OpenFile|Create|CreateTemp|Dial|DialContext|DialTimeout|DialTCP|Listen|ListenTCP|Begin|BeginTx|Get|Post|Do|Head|NewRequest|acquire|getconn|get_connection|checkout|begin|transaction|cursor|NamedTemporaryFile|TemporaryFile|connect_async|open_connection)$`)
 	acquireOnReceiver = regexp.MustCompile(`^(acquire|Lock|RLock|lock|lock_shared|try_lock|TryLock)$`)
 	releaseName       = regexp.MustCompile(`^(close|Close|aclose|release|Release|unlock|Unlock|RUnlock|unlock_shared|disconnect|end|destroy|quit|shutdown|Shutdown|commit|Commit|rollback|Rollback|dispose|terminate|abort|cleanup|Stop|stop)$`)
+	// releaseWithArg names calls that give a handle back by argument:
+	// pool.putconn(conn), pool.release(conn).
+	releaseWithArg = regexp.MustCompile(`^(putconn|put_connection|return_connection|releaseConnection|release|Release|checkin|close)$`)
 )
 
 // acquireContext narrows generic names to the libraries that make them an
@@ -138,7 +141,18 @@ func AnnotateExitPaths(f *File, exceptions, raii bool) {
 				continue
 			}
 			recv := str(c.Facts["receiver"])
-			if !releaseName.MatchString(str(c.Facts["name"])) || !(recv == handle || strings.HasPrefix(recv, handle+".")) {
+			onHandle := releaseName.MatchString(str(c.Facts["name"])) && (recv == handle || strings.HasPrefix(recv, handle+"."))
+			byArg := false
+			if releaseWithArg.MatchString(str(c.Facts["name"])) {
+				if args, ok := c.Facts["args"].([]any); ok {
+					for _, a := range args {
+						if a == handle {
+							byArg = true
+						}
+					}
+				}
+			}
+			if !onHandle && !byArg {
 				continue
 			}
 			if c.Line < s.Line && c.Facts["deferred"] != true {

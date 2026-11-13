@@ -1,0 +1,26 @@
+# Detection logic for one check. Overlays the catalogue entry with the same id.
+# Reads regex sites: nested unbounded quantifiers ((a+)+, (\w+)*x) in a
+# backtracking engine can take exponential time on a crafted input. Examples
+# written from scratch for this repository.
+checks:
+  - id: 11.regex-catastrophic-backtracking
+    category: "11"
+    kind: pre-merge
+    name: 'Regular expression with catastrophic backtracking on input'
+    version: 1
+    # Shadow until precision on real projects is measured: nested quantifiers
+    # are only dangerous when the pattern can fail after a long partial match.
+    status: shadow
+    weight: 0.7
+    scope: {languages: [python]}
+    detect:
+      analyzer: cel
+      target: regex
+      condition: |-
+        site.engine == "backtracking" && site.star_height >= params.min_star_height
+      params:
+        min_star_height: 2
+    risk: 'This pattern nests unbounded repetition, so on an input that almost matches, the regex engine tries an exponential number of ways before failing. One such request can pin a CPU core for seconds or minutes.'
+    remediation:
+      summary: 'Remove the nested repetition (for example `(a+)+` becomes `a+`), bound it (`{1,50}`), or match untrusted input with a linear-time engine such as the `re2` or `regex` module with a timeout.'
+      behavior_note: 'Depends on the rewrite; a bound changes which inputs match only beyond the bound.'

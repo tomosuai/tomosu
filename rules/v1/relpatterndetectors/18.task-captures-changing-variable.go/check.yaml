@@ -1,0 +1,25 @@
+# Detection logic for one check. The Go counterpart of
+# 18.task-captures-changing-variable. Before Go 1.22 a loop variable was one
+# variable for the whole loop, so goroutines started in the loop could all
+# see its last value. Projects whose go.mod says 1.22 or later are not
+# affected. Examples written from scratch.
+checks:
+  - id: 18.task-captures-changing-variable.go
+    category: "18"
+    kind: pre-merge
+    name: 'Goroutine captures the loop variable (Go before 1.22)'
+    prevents: 'Work applied to the wrong item: some items processed twice, others skipped.'
+    version: 1
+    status: shadow
+    weight: 0.8
+    scope: {languages: [go]}
+    detect:
+      analyzer: cel
+      target: spawn
+      condition: |-
+        site.captures_loop_var &&
+          !(has(code.runtime_major) && (code.runtime_major > 1 || code.runtime_minor >= 22))
+    risk: 'This goroutine uses the loop variable without receiving it as an argument. Before Go 1.22 every iteration shares one variable, so goroutines that run after the loop moves on see a later value.'
+    remediation:
+      summary: 'Pass the loop variable to the goroutine (`go func(x T) { ... }(x)`), or set `go 1.22` or later in go.mod.'
+      behavior_note: 'None: each goroutine gets the value of its own iteration, as intended.'

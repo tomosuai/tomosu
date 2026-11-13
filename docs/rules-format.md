@@ -277,6 +277,14 @@ Analyses CEL can't express well (for example, "the lock is released on every exi
 - active, trusted and shadow checks have detection logic, and every condition compiles within limits
 - `pro_only` checks aren't tier `community`
 
+`tomosu rules coverage [paths]` shows how much of the pre-merge catalogue has detection logic. For each category it gives:
+
+- checks in scope (not deferred or retired);
+- how many are implemented, and how many of those are active or in shadow;
+- how many cover each indexed language.
+
+A language variant counts toward the check it varies. `--missing` lists the checks that are still catalogue entries only, and `--json` prints the same as data.
+
 ## Where checks live
 
 The catalogue (`rules/v1/*.yaml`) names every check. Detection logic for one check lives in its own folder, `rules/v1/relpatterndetectors/<id>/check.yaml`, which overlays the catalogue entry with the same id. Shallower files load first, so an implementation always wins over the catalogue.

@@ -190,6 +190,8 @@ func runRules(sub string, args []string, out, errw io.Writer) error {
 			st.Total, st.PreMerge, st.PreMergePaired, st.Runtime, st.Implemented, st.Scored)
 		fmt.Fprintf(out, "by status:     %v\nby tier:       %v\n", st.ByStatus, st.ByTier)
 		return nil
+	case "coverage":
+		return rulesCoverage(args, out)
 	case "test":
 		dirs, err := ruletest.Discover(pathsOrDefault(args)...)
 		if err != nil {

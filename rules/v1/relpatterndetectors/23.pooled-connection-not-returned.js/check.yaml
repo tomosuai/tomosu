@@ -1,0 +1,26 @@
+# Detection logic for one check. The JavaScript and TypeScript counterpart of
+# 23.pooled-connection-not-returned (node-postgres, mysql2 and generic pools:
+# pool.connect() / getConnection() / acquire() must be released in finally).
+# Examples written from scratch.
+checks:
+  - id: 23.pooled-connection-not-returned.js
+    category: "23"
+    kind: pre-merge
+    name: 'Pooled connection not returned on error (JavaScript)'
+    prevents: 'Each failed request drains one database connection until every request waits forever.'
+    version: 1
+    status: shadow
+    weight: 0.8
+    scope: {languages: [javascript, typescript]}
+    detect:
+      analyzer: cel
+      target: call
+      condition: |-
+        has(site.resource) && site.name in params.checkout &&
+          site.resource.released && !site.resource.released_on_all_paths
+      params:
+        checkout: ['connect', 'getConnection', 'acquire']
+    risk: 'The client checked out here is released only when everything goes right. A thrown error or early return keeps it checked out, and each failure drains one connection from the pool.'
+    remediation:
+      summary: 'Release the client in a `finally` block: `const client = await pool.connect(); try { ... } finally { client.release(); }`.'
+      behavior_note: 'None: the client is released on the paths that leaked it as well.'
