@@ -9,6 +9,8 @@ import (
 	"flag"
 	"fmt"
 	"github.com/tomosuai/tomosu/engine/bundle"
+	"github.com/tomosuai/tomosu/engine/fixpr"
+	"github.com/tomosuai/tomosu/engine/ghapp"
 	"github.com/tomosuai/tomosu/engine/indexsync"
 	"github.com/tomosuai/tomosu/engine/objstore"
 	"io"
@@ -487,6 +489,9 @@ func runEngineCtx(ctx context.Context, args []string, out, errw io.Writer) error
 		}
 		cfg.Token = tok
 		cfg.GitHub = con.github()
+		prs := &fixPRService{store: fixpr.OpenStore(dataDir), gh: ghapp.OpenStore(dataDir), recs: recs, eval: ev, rules: live.Current, evlog: evlog}
+		cfg.FixPRs = prs
+		go prs.watch(ctx, 5*time.Minute)
 		h, err := ui.Handler(cfg)
 		if err != nil {
 			return err

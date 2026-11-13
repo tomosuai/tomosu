@@ -293,6 +293,9 @@ func runFix(args []string, out, errw io.Writer) error {
 	if len(args) > 0 && args[0] == "draft" {
 		return runFixDraft(args[1:], out, errw)
 	}
+	if len(args) > 0 && args[0] == "prs" {
+		return runFixPRs(args[1:], out, errw)
+	}
 	if len(args) == 0 || (args[0] != "accept" && args[0] != "reject") {
 		return usageError{"usage: fix accept|reject|draft [flags] <finding-id> [path]"}
 	}
@@ -308,6 +311,7 @@ func runFix(args []string, out, errw io.Writer) error {
 	dryRun := fs.Bool("dry-run", false, "show the change without writing it")
 	yes := fs.Bool("yes", false, "write an AI-drafted change without asking (only after you have reviewed it)")
 	noModel := fs.Bool("no-model", false, "do not ask your model for a fix when the rules have none")
+	openPR := fs.Bool("pr", false, "open a fix pull request on GitHub as you, with auto-merge, instead of changing your checkout (needs `login github`)")
 	cf := configFlag(fs)
 	pos, err := parseAnywhere(fs, args[1:])
 	if err != nil {
@@ -363,6 +367,9 @@ func runFix(args []string, out, errw io.Writer) error {
 		fmt.Fprintf(out, "  %s\n", firstNonEmpty(remote.Finding.Reasoning.WhyThisFix, remote.Finding.Risk))
 		return record(out, ef, client, reaction, "accepted")
 	}
+	if *openPR {
+		return acceptAsPR(out, errw, ef, client, remote, reaction, root, *repo, *rulesFlag, *dryRun)
+	}
 	ls, err := scanLocal(root, *repo, *rulesFlag, ef, errw, true)
 	if err != nil {
 		return err
@@ -414,6 +421,12 @@ func runFix(args []string, out, errw io.Writer) error {
 }
 
 func record(out io.Writer, ef engineFlags, client *engineClient, r graph.Reaction, what string) error {
+	return recordWith(out, ef, client, r, what, nil)
+}
+
+// recordWith is record with extra form values for the engine (a pull
+// request the CLI opened).
+func recordWith(out io.Writer, ef engineFlags, client *engineClient, r graph.Reaction, what string, extra url.Values) error {
 	if err := recordReaction(ef, r); err != nil {
 		return fmt.Errorf("recording the decision: %w", err)
 	}
@@ -424,7 +437,11 @@ func record(out io.Writer, ef engineFlags, client *engineClient, r graph.Reactio
 			path = "/api/findings/" + url.PathEscape(r.FindingID) + "/reject"
 		}
 		var resp map[string]any
-		if err := client.post(path, url.Values{"reason": {r.Reason}, "note": {r.Note}, "source": {"cli"}}, &resp); err != nil {
+		form := url.Values{"reason": {r.Reason}, "note": {r.Note}, "source": {"cli"}}
+		for k, v := range extra {
+			form[k] = v
+		}
+		if err := client.post(path, form, &resp); err != nil {
 			return fmt.Errorf("recorded locally, but the engine did not accept it: %w", err)
 		}
 		fmt.Fprintf(out, "%s %s (recorded here and in the engine)\n", r.FindingID, what)

@@ -298,3 +298,63 @@ jobs:
       - name: Remove everything (reset, step 8)
         if: always()
         run: $COMPOSE down -v
+
+  try-it-fix-pr:
+    runs-on: ubuntu-latest
+    env:
+      COMPOSE: docker compose -f demo/docker-compose.yml -f demo/docker-compose.github.yml
+      UI: http://127.0.0.1:7600
+      GH: http://127.0.0.1:7701
+      TOKEN: demo-token-change-me
+      JAR: /tmp/jar.txt
+    steps:
+      - uses: actions/checkout@v4
+      - name: Start the demo and connect GitHub (guide 08, steps 2 and 3)
+        run: |
+          $COMPOSE up -d --build
+          for i in $(seq 1 60); do curl -fsS $UI/api/runtime/status > /dev/null && curl -fsS $GH/apps/x/installations/new > /dev/null && break; sleep 2; done
+          curl -fsS -c $JAR -b $JAR -X POST -d token=$TOKEN $UI/connect/github/start > /tmp/continue.html
+          python3 - <<'EOF'
+          import html, re
+          p = open("/tmp/continue.html").read()
+          open("/tmp/action", "w").write(html.unescape(re.search(r'action="([^"]+)"', p).group(1)))
+          open("/tmp/manifest", "w").write(html.unescape(re.search(r'name="manifest" value="([^"]*)"', p).group(1)))
+          EOF
+          curl -fsS -L -c $JAR -b $JAR --data-urlencode "manifest@/tmp/manifest" "$(cat /tmp/action)" > /dev/null
+          curl -fsS -L -c $JAR -b $JAR "$UI/auth/github/login?next=/findings" | grep -q 'class="inline"'
+      - name: Accept opens a fix pull request (step 4)
+        run: |
+          csrf=$(awk '$6=="eng_csrf"{print $7}' $JAR)
+          for i in $(seq 1 60); do
+            curl -fsS "$UI/api/findings?view=pre-merge" > /tmp/f.json
+            python3 - <<'EOF' && break
+          import json
+          f = [x for x in json.load(open("/tmp/f.json"))["findings"] if x["location"]["repo"] == "demo/shop" and (x.get("fix") or {}).get("patch")]
+          assert f
+          open("/tmp/id", "w").write(f[0]["id"])
+          EOF
+            sleep 3
+          done
+          id=$(cat /tmp/id)
+          curl -fsS -b $JAR -X POST -d csrf=$csrf $UI/api/findings/$id/accept | tee /tmp/acc.json
+          python3 -c 'import json; p=json.load(open("/tmp/acc.json"))["pull_request"]; assert p["number"]==1 and p["auto_merge"], p'
+          curl -fsS $GH/demo/shop/pull/1 | grep -q 'auto-merge on'
+          curl -fsS $GH/demo/shop/pull/1 | grep -q 'opened by octo'
+          curl -fsS $UI/findings/$id | grep -q 'demo/shop#1'
+      - name: Merged on GitHub, counted on the dashboard (step 5)
+        run: |
+          csrf=$(awk '$6=="eng_csrf"{print $7}' $JAR)
+          curl -fsS -X POST $GH/demo/shop/pull/1/merge > /dev/null
+          curl -fsS -b $JAR -X POST -d csrf=$csrf $UI/api/fix-prs/refresh | python3 -c 'import json,sys; s=json.load(sys.stdin)["stats"]; assert s["merged"]==1, s'
+          curl -fsS $UI/dashboard | grep -q 'Fix pull requests'
+          curl -fsS $UI/api/dashboard | grep -q '"fix_pr"'
+      - name: The machine key still gives a patch, not a pull request (step 6)
+        run: |
+          id=$(python3 -c 'import json; f=[x for x in json.load(open("/tmp/f.json"))["findings"] if x["location"]["repo"]=="demo/shop" and (x.get("fix") or {}).get("patch")]; print(f[1]["id"] if len(f)>1 else "")')
+          [ -z "$id" ] || curl -fsS -X POST -H "Authorization: Bearer $TOKEN" $UI/api/findings/$id/accept | python3 -c 'import json,sys; d=json.load(sys.stdin); assert "patch" in d and "pull_request" not in d, d'
+      - name: Show logs if anything failed
+        if: failure()
+        run: $COMPOSE logs --tail 100
+      - name: Remove everything (reset, step 7)
+        if: always()
+        run: $COMPOSE down -v

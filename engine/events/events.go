@@ -34,6 +34,7 @@ const (
 	KindContribution = "contribution" // a contribution sent or saved
 	KindPublish      = "publish"      // a report or comment published to a code host
 	KindAccess       = "access"       // GitHub connected or disconnected, sign-in and sign-out
+	KindFixPR        = "fix_pr"       // a fix pull request: Label opened, merged or closed; Data number, url, fix_source
 )
 
 // Event is one entry.

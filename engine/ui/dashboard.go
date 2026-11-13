@@ -2,8 +2,10 @@ package ui
 
 import (
 	"fmt"
+	"github.com/tomosuai/tomosu/engine/fixpr"
 	"html/template"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/tomosuai/tomosu/engine/events"
@@ -57,7 +59,19 @@ func (s *server) dashboardData(r *http.Request) (map[string]any, error) {
 	recent, _ := s.cfg.Console.Events(events.Filter{Limit: 12, Repo: f.Repo, Service: f.Service, Env: f.Env})
 	d.Recent = recent
 	repos, services, envs := s.cfg.Console.Facets()
-	return map[string]any{"Dashboard": d, "Digest": s.cfg.Console.Digest(until.AddDate(0, 0, -7)), "Range": rng, "Repo": f.Repo, "Service": f.Service, "Env": f.Env,
+	var prs any
+	if s.cfg.FixPRs != nil {
+		rs, _ := s.cfg.FixPRs.List()
+		var keep []fixpr.Record
+		for _, x := range rs {
+			if f.Repo == "" || x.Repo == f.Repo || strings.HasSuffix(f.Repo, "/"+x.Repo) {
+				keep = append(keep, x)
+			}
+		}
+		st := fixpr.Summarise(keep, since)
+		prs = st
+	}
+	return map[string]any{"PRs": prs, "GitHubOn": s.app() != nil, "Dashboard": d, "Digest": s.cfg.Console.Digest(until.AddDate(0, 0, -7)), "Range": rng, "Repo": f.Repo, "Service": f.Service, "Env": f.Env,
 		"Repos": repos, "Services": services, "Envs": envs}, nil
 }
 
@@ -70,6 +84,7 @@ func (s *server) dashboardPage(w http.ResponseWriter, r *http.Request) {
 		data = map[string]any{}
 	}
 	data["Error"] = errString(err)
+	data["Done"], data["Problem"] = r.URL.Query().Get("done"), r.URL.Query().Get("problem")
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	_ = dashTmpl.ExecuteTemplate(w, "dashboard", data)
 }
@@ -134,7 +149,7 @@ var dashTmpl = template.Must(template.Must(pageTmpl.Clone()).Funcs(template.Func
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Dashboard</title>{{template "style"}}` + chartCSS + `</head><body><main class="wide viz">
 {{template "nav" "dashboard"}}
 <h1>Dashboard</h1><div class="muted">Everything this engine and its scans did, from the local operations log. Nothing here leaves this machine.</div>
-{{with .Error}}<div class="banner bad">{{.}}</div>{{end}}
+{{with .Error}}<div class="banner bad">{{.}}</div>{{end}}{{with .Problem}}<div class="banner bad">{{.}}</div>{{end}}{{with .Done}}<div class="banner good">{{.}}</div>{{end}}
 <form class="filters" method="get">
 <label>Period<select name="range" data-autosubmit>{{range $r := list "7d" "30d" "90d" "365d"}}<option{{if eq $r $.Range}} selected{{end}}>{{$r}}</option>{{end}}</select></label>
 <label>Repository<select name="repo" data-autosubmit><option value="">All</option>{{range .Repos}}<option{{if eq . $.Repo}} selected{{end}}>{{.}}</option>{{end}}</select></label>
@@ -148,6 +163,21 @@ var dashTmpl = template.Must(template.Must(pageTmpl.Clone()).Funcs(template.Func
 <div class="tile"><b>{{if .Headline.MedianTTFHrs}}{{printf "%.0f" .Headline.MedianTTFHrs}} h{{else}}—{{end}}</b><span>median time to fix</span></div>
 <div class="tile"><b>{{.Headline.Scans}}</b><span>scans</span></div>
 <div class="tile"><b>{{.Headline.ModelRequests}}</b><span>model requests</span></div>
+</div>{{end}}
+<h2>Fix pull requests</h2>
+{{with .PRs}}<div class="tiles">
+<div class="tile"><b>{{.Opened}}</b><span>opened from Accept</span></div>
+<div class="tile"><b>{{.Merged}}</b><span>merged after the repository's checks passed</span></div>
+<div class="tile"><b>{{.Open}}</b><span>still open ({{.AutoMerge}} with auto-merge)</span></div>
+<div class="tile"><b>{{.Closed}}</b><span>closed without merging</span></div>
+<div class="tile"><b>{{if .MedianHoursToMerge}}{{printf "%.1f" .MedianHoursToMerge}} h{{else}}—{{end}}</b><span>median time to merge</span></div>
+</div>
+<div class="dash">
+<div class="card table"><h3 style="font-size:14px;margin:0 0 8px">By fix source</h3><table><tr><th>Source</th><th class="num">Opened</th><th class="num">Merged</th><th class="num">Open</th><th class="num">Closed</th></tr>
+{{range $src, $m := .BySource}}<tr><td>{{$src}}</td><td class="num">{{index $m "opened"}}</td><td class="num">{{index $m "merged"}}</td><td class="num">{{index $m "open"}}</td><td class="num">{{index $m "closed"}}</td></tr>{{else}}<tr><td colspan="5" class="muted">None yet.</td></tr>{{end}}</table></div>
+<div class="card table"><h3 style="font-size:14px;margin:0 0 8px">Latest</h3><table>{{range .Recent}}<tr><td><a href="{{.URL}}">{{.Repo}}#{{.Number}}</a></td><td>{{.State}}{{if and (eq .State "open") .AutoMerge}} · auto-merge{{end}}</td><td><a href="/findings/{{.FindingID}}" class="code">{{.CheckID}}</a></td><td>{{.OpenedBy}}</td><td style="white-space:nowrap">{{stamp .OpenedAt}}</td></tr>{{else}}<tr><td class="muted">{{if $.GitHubOn}}None yet: accept a finding with a drop-in fix while signed in with GitHub.{{else}}Connect GitHub (Integrations) and Accept opens fix pull requests.{{end}}</td></tr>{{end}}</table>
+{{if $.GitHubOn}}<form method="post" action="/api/fix-prs/refresh" class="inline" style="margin-top:8px"><input type="hidden" name="format" value="html"><input type="password" name="token" autocomplete="off" placeholder="UI token" aria-label="UI token"><button class="secondary" type="submit">Check status on GitHub now</button></form>{{end}}</div>
+<div class="card chart" id="c-prs"><h3>Fix pull requests per day</h3></div>
 </div>{{end}}
 {{with .Digest}}<div class="card" style="margin-bottom:12px"><strong>This week's agent digest.</strong> {{.Runs}} model run(s), {{.Confirmed}} confirmed, {{.Doubted}} doubted, {{.FixesDrafted}} fixes drafted, {{.NewPatterns}} new patterns, {{.Accepted}} accepted and {{.Rejected}} rejected. <a href="/agent">More</a></div>{{end}}
 <div class="dash">

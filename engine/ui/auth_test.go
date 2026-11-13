@@ -1,19 +1,24 @@
 package ui
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"strings"
 	"sync"
 	"testing"
 
+	"github.com/tomosuai/tomosu/engine/book"
+	"github.com/tomosuai/tomosu/engine/fixpr"
 	"github.com/tomosuai/tomosu/engine/ghapp"
 	"github.com/tomosuai/tomosu/engine/ghapp/ghtest"
 	"github.com/tomosuai/tomosu/engine/internal/booktest"
+	"github.com/tomosuai/tomosu/engine/rules"
 )
 
 type authRig struct {
@@ -229,5 +234,87 @@ func TestNoWriteAccessNoChange(t *testing.T) {
 	b, _ := io.ReadAll(resp.Body)
 	if !strings.Contains(string(b), "no write access to demo/shop") {
 		t.Fatalf("the refusal names the repository: %s", b)
+	}
+}
+
+// testPRs opens fix pull requests with the real fixpr package.
+type testPRs struct {
+	gh     *ghtest.Fake
+	store  *fixpr.Store
+	checks map[string]*rules.Check
+}
+
+func (p *testPRs) Open(ctx context.Context, it *book.Item, token, login, link string) (*fixpr.Record, error) {
+	ev, _ := rules.NewEvaluator(rules.DefaultLimits)
+	rec, err := fixpr.Open(ctx, fixpr.Request{Finding: it.Finding, Check: p.checks[it.CheckID], Eval: ev, Hosts: p.gh.Hosts(), Token: token, Login: login, Link: link})
+	if err == nil {
+		_, err = p.store.Put(*rec)
+	}
+	return rec, err
+}
+func (p *testPRs) Record(r fixpr.Record) error        { _, err := p.store.Put(r); return err }
+func (p *testPRs) List() ([]fixpr.Record, error)      { return p.store.List() }
+func (p *testPRs) ForFinding(id string) *fixpr.Record { return p.store.ForFinding(id) }
+func (p *testPRs) Refresh(ctx context.Context) error {
+	_, err := p.store.Refresh(ctx, p.gh.Hosts(), func(context.Context, string) (string, error) { return "", nil })
+	return err
+}
+
+func TestAcceptOpensAFixPullRequestAsTheUser(t *testing.T) {
+	b, _, checks := booktest.Setup(t, "../..", true)
+	gh := ghtest.New()
+	t.Cleanup(gh.Close)
+	gh.Repos = []ghtest.Repo{{FullName: "demo/shop", Push: true, Private: true}}
+	src, _ := os.ReadFile("../../demo/shop/app.py")
+	gh.AddFile("demo/shop", "app.py", string(src))
+	byID := map[string]*rules.Check{}
+	for _, c := range checks {
+		byID[c.ID] = c
+	}
+	store := ghapp.OpenStore(t.TempDir())
+	prs := &testPRs{gh: gh, store: fixpr.OpenStore(t.TempDir()), checks: byID}
+	h, err := Handler(Config{Recs: b, Runtime: stubRuntime{}, Token: testToken, FixPRs: prs,
+		GitHub: &GitHub{Store: store, Hosts: gh.Hosts, Admins: func() []string { return nil }}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(h)
+	t.Cleanup(srv.Close)
+	rig := &authRig{srv: srv, gh: gh, store: store}
+	id := findingID(t, srv, "01.retry-backoff", "checkout")
+
+	// Every open card in the list carries Accept and Reject.
+	list := get(t, srv.URL+"/findings")
+	if a, c := strings.Count(list, "/accept\" class=\"inline\""), strings.Count(list, "class=\"card rec\""); a == 0 || a != c {
+		t.Fatalf("accept forms %d for %d cards", a, c)
+	}
+
+	rig.connect(t)
+	c := rig.signIn(t)
+	resp, err := c.PostForm(srv.URL+"/api/findings/"+id+"/accept", url.Values{"format": {"html"}, "back": {"/findings?view=open"}, "csrf": {csrfOf(c, srv.URL)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	q := resp.Request.URL.Query()
+	if resp.Request.URL.Path != "/findings" || q.Get("done") != "accepted" || q.Get("view") != "open" || !strings.Contains(q.Get("pr"), "/demo/shop/pull/1") {
+		t.Fatalf("accept from the list should come back to it with the pull request: %s", resp.Request.URL)
+	}
+	if !strings.Contains(string(body), "Pull request opened") {
+		t.Fatal("the list says a pull request was opened")
+	}
+	ps := gh.Pulls("demo/shop")
+	if len(ps) != 1 || ps[0].AutoMerge == "" || !strings.Contains(ps[0].Body, "@octo") {
+		t.Fatalf("pull: %+v", ps)
+	}
+	if !strings.Contains(get(t, srv.URL+"/findings/"+id), "demo/shop#1") {
+		t.Fatal("the finding shows its pull request")
+	}
+	var api struct {
+		Stats fixpr.Stats `json:"stats"`
+	}
+	json.Unmarshal([]byte(get(t, srv.URL+"/api/fix-prs")), &api)
+	if api.Stats.Opened != 1 || api.Stats.Open != 1 {
+		t.Fatalf("stats: %+v", api.Stats)
 	}
 }
