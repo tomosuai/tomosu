@@ -77,6 +77,7 @@ Model assist (your own model, off by default; see docs/model-assist.md):
   %[1]s memory reset --yes               delete the local agent memory
   %[1]s digest [--since 7d] [--json]     summary of the agent's work: verdicts, drafts, patterns, reactions
   %[1]s rules propose [--min N]          turn often-accepted AI-suggested patterns into candidate rules (shadow)
+  %[1]s rules contribute <id> --signoff "Name <email>" [--yes]   contribute one of your rules (shows what is sent first)
 
 Pre-merge analysis (see docs/scan.md):
   %[1]s scan [flags] [path]              find reliability risks in code (text, json, sarif); with no path, scans the path in config.yaml
@@ -88,6 +89,7 @@ Pre-merge analysis (see docs/scan.md):
   %[1]s fix accept <finding-id> [path]   write a finding's drop-in fix into your checkout (with a model configured, also a confirmed AI-drafted fix)
   %[1]s fix reject <finding-id> --reason <r>   dismiss a finding for this code
   %[1]s fix draft <finding-id> [path]    ask your own model for a fix where no template exists (off by default)
+  %[1]s publish --to github|gitlab|bitbucket --report results.json   post or update the PR/MR comment (and Bitbucket Code Insights) from CI
 
 Runtime (see docs/runtime.md):
   %[1]s run [flags]                      receive OpenTelemetry, link it to code, serve the local UI
@@ -153,6 +155,8 @@ func run(args []string, out, errw io.Writer) error {
 		return runUI(args[1:], out, errw)
 	case "memory":
 		return runMemory(args[1:], out, errw)
+	case "publish":
+		return runPublish(args[1:], out, errw)
 	case "digest":
 		return runDigest(args[1:], out, errw)
 	case "dev":
@@ -243,6 +247,8 @@ func runRules(sub string, args []string, out, errw io.Writer) error {
 		return nil
 	case "propose":
 		return rulesPropose(args, out, errw)
+	case "contribute":
+		return rulesContribute(args, out, errw)
 	case "new":
 		return rulesNew(args, out)
 	case "bundle":

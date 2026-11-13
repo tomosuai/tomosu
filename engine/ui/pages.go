@@ -1,0 +1,418 @@
+package ui
+
+import (
+	"html/template"
+	"net/http"
+	"net/url"
+	"sort"
+	"strconv"
+	"strings"
+)
+
+// redirectOr answers an HTML form with a redirect carrying a message, and an
+// API call with JSON.
+func redirectOr(w http.ResponseWriter, r *http.Request, to string, code int, msg string, v any) {
+	if wantsHTML(r) {
+		key := "done"
+		if code >= 400 {
+			key = "problem"
+		}
+		sep := "?"
+		if strings.Contains(to, "?") {
+			sep = "&"
+		}
+		http.Redirect(w, r, to+sep+key+"="+url.QueryEscape(msg), http.StatusSeeOther)
+		return
+	}
+	if v == nil {
+		v = map[string]string{"message": msg}
+		if code >= 400 {
+			v = map[string]string{"error": msg}
+		}
+	}
+	writeJSON(w, code, v)
+}
+
+const tokenMsg = "the UI token is missing or wrong (it is printed when the engine starts)"
+
+// --- settings ---
+
+func (s *server) settingsPage(w http.ResponseWriter, r *http.Request) {
+	if s.consoleOff(w, "settings", "Settings") {
+		return
+	}
+	groups := map[string][]Setting{}
+	var order []string
+	for _, st := range s.cfg.Console.Settings() {
+		if _, ok := groups[st.Group]; !ok {
+			order = append(order, st.Group)
+		}
+		groups[st.Group] = append(groups[st.Group], st)
+	}
+	type group struct {
+		Name     string
+		Settings []Setting
+	}
+	var gs []group
+	for _, g := range order {
+		gs = append(gs, group{g, groups[g]})
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	_ = pagesTmpl.ExecuteTemplate(w, "settings", map[string]any{"Groups": gs, "Done": r.URL.Query().Get("done"), "Problem": r.URL.Query().Get("problem")})
+}
+
+func (s *server) apiSettings(w http.ResponseWriter, r *http.Request) {
+	if s.cfg.Console == nil {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "needs the running engine"})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"settings": s.cfg.Console.Settings()})
+}
+
+func (s *server) saveSettings(w http.ResponseWriter, r *http.Request) {
+	if s.cfg.Console == nil {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "needs the running engine"})
+		return
+	}
+	if !s.authorized(r) {
+		redirectOr(w, r, "/settings", http.StatusUnauthorized, tokenMsg, nil)
+		return
+	}
+	_ = r.ParseForm()
+	changes := map[string]string{}
+	for k, v := range r.PostForm {
+		if !strings.HasPrefix(k, "set.") || len(v) == 0 {
+			continue
+		}
+		key := strings.TrimPrefix(k, "set.")
+		// An untouched secret field is empty: keep the stored value.
+		if v[0] == "" && r.PostFormValue("secret."+key) == "1" {
+			continue
+		}
+		changes[key] = v[0]
+	}
+	res, err := s.cfg.Console.SaveSettings(changes, s.actor(r))
+	if err != nil {
+		redirectOr(w, r, "/settings", http.StatusBadRequest, err.Error(), nil)
+		return
+	}
+	msg := "Nothing changed."
+	if len(res.Saved) > 0 {
+		msg = "Saved " + strings.Join(res.Saved, ", ") + " to " + res.File
+		if res.EnvFile != "" {
+			msg += " (secrets to " + res.EnvFile + ")"
+		}
+		msg += "."
+		if res.Restart {
+			msg += " Restart the engine to apply."
+		}
+	}
+	redirectOr(w, r, "/settings", http.StatusOK, msg, res)
+}
+
+// --- rules catalogue and editor ---
+
+func (s *server) catalogPage(w http.ResponseWriter, r *http.Request) {
+	if s.consoleOff(w, "rules", "Rules") {
+		return
+	}
+	q := r.URL.Query()
+	origin, text, cat := q.Get("origin"), strings.ToLower(q.Get("q")), q.Get("category")
+	var rows []RuleRow
+	cats := map[string]bool{}
+	for _, row := range s.cfg.Console.Rules() {
+		cats[row.Category] = true
+		if origin != "" && row.Origin != origin || cat != "" && row.Category != cat ||
+			text != "" && !strings.Contains(strings.ToLower(row.ID+" "+row.Name), text) {
+			continue
+		}
+		rows = append(rows, row)
+	}
+	var cl []string
+	for c := range cats {
+		cl = append(cl, c)
+	}
+	sort.Strings(cl)
+	if len(rows) > 400 {
+		rows = rows[:400]
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	_ = pagesTmpl.ExecuteTemplate(w, "catalog", map[string]any{"Rows": rows, "Origin": origin, "Q": q.Get("q"), "Category": cat, "Categories": cl})
+}
+
+func (s *server) apiCatalog(w http.ResponseWriter, r *http.Request) {
+	if s.cfg.Console == nil {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "needs the running engine"})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"rules": s.cfg.Console.Rules()})
+}
+
+func (s *server) rulePage(w http.ResponseWriter, r *http.Request) {
+	if s.consoleOff(w, "rules", "Rules") {
+		return
+	}
+	d, err := s.cfg.Console.Rule(r.PathValue("id"))
+	if err == nil && d == nil {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	_ = pagesTmpl.ExecuteTemplate(w, "rule", map[string]any{"Rule": d, "Error": errString(err), "Done": r.URL.Query().Get("done"), "Problem": r.URL.Query().Get("problem")})
+}
+
+func (s *server) ruleAction(w http.ResponseWriter, r *http.Request, f func(id string) (string, string, any, error)) {
+	id := r.PathValue("id")
+	back := "/rules/catalog/" + url.PathEscape(id)
+	if s.cfg.Console == nil {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "needs the running engine"})
+		return
+	}
+	if !s.authorized(r) {
+		redirectOr(w, r, back, http.StatusUnauthorized, tokenMsg, nil)
+		return
+	}
+	to, msg, v, err := f(id)
+	if err != nil {
+		redirectOr(w, r, back, http.StatusBadRequest, err.Error(), nil)
+		return
+	}
+	if to == "" {
+		to = back
+	}
+	redirectOr(w, r, to, http.StatusOK, msg, v)
+}
+
+func (s *server) customizeRule(w http.ResponseWriter, r *http.Request) {
+	s.ruleAction(w, r, func(id string) (string, string, any, error) {
+		nid, err := s.cfg.Console.CustomizeRule(id, s.actor(r))
+		return "/rules/catalog/" + url.PathEscape(nid), "Copied to your custom rules as " + nid + ", in shadow. Edit, test and save it below.", map[string]string{"id": nid}, err
+	})
+}
+
+func testSummary(t *RuleTest) string {
+	if t == nil {
+		return ""
+	}
+	m := strconv.Itoa(len(t.Matches)) + " match(es) in your indexed code."
+	if t.NoExamples && len(t.Errors) == 0 {
+		return "Valid. It has no examples yet: add tests/positive and tests/negative to its folder before making it active. " + m
+	}
+	if t.OK {
+		return "Passes all its examples. " + m
+	}
+	return "Does not pass: " + strings.Join(append(t.Errors, failing(t.Examples)...), "; ")
+}
+
+func failing(lines []string) []string {
+	var out []string
+	for _, l := range lines {
+		if strings.HasPrefix(l, "FAIL") {
+			out = append(out, l)
+		}
+	}
+	return out
+}
+
+func (s *server) testRule(w http.ResponseWriter, r *http.Request) {
+	s.ruleAction(w, r, func(id string) (string, string, any, error) {
+		t, err := s.cfg.Console.TestRule(id, r.FormValue("yaml"))
+		return "", testSummary(t), t, err
+	})
+}
+
+func (s *server) saveRule(w http.ResponseWriter, r *http.Request) {
+	s.ruleAction(w, r, func(id string) (string, string, any, error) {
+		t, err := s.cfg.Console.SaveRule(id, r.FormValue("yaml"), s.actor(r))
+		return "", "Saved a new version (in shadow). " + testSummary(t), t, err
+	})
+}
+
+func (s *server) rollbackRule(w http.ResponseWriter, r *http.Request) {
+	s.ruleAction(w, r, func(id string) (string, string, any, error) {
+		v, _ := strconv.Atoi(r.FormValue("version"))
+		err := s.cfg.Console.RollbackRule(id, v, s.actor(r))
+		return "", "Rolled back to version " + strconv.Itoa(v) + ".", nil, err
+	})
+}
+
+// --- integrations ---
+
+func (s *server) integrationsPage(w http.ResponseWriter, r *http.Request) {
+	if s.consoleOff(w, "integrations", "Integrations") {
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	_ = pagesTmpl.ExecuteTemplate(w, "integrations", map[string]any{"Hosts": s.cfg.Console.Integrations(), "Done": r.URL.Query().Get("done"), "Problem": r.URL.Query().Get("problem")})
+}
+
+func (s *server) testIntegration(w http.ResponseWriter, r *http.Request) {
+	if s.cfg.Console == nil {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "needs the running engine"})
+		return
+	}
+	if !s.authorized(r) {
+		redirectOr(w, r, "/integrations", http.StatusUnauthorized, tokenMsg, nil)
+		return
+	}
+	msg, err := s.cfg.Console.TestIntegration(r.PathValue("host"))
+	if err != nil {
+		redirectOr(w, r, "/integrations", http.StatusBadGateway, err.Error(), nil)
+		return
+	}
+	redirectOr(w, r, "/integrations", http.StatusOK, msg, nil)
+}
+
+// --- contributions ---
+
+func (s *server) contributionsPage(w http.ResponseWriter, r *http.Request) {
+	if s.consoleOff(w, "contributions", "Contributions") {
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	_ = pagesTmpl.ExecuteTemplate(w, "contributions", map[string]any{"List": s.cfg.Console.Contributions(), "Done": r.URL.Query().Get("done"), "Problem": r.URL.Query().Get("problem")})
+}
+
+func (s *server) apiContributions(w http.ResponseWriter, r *http.Request) {
+	if s.cfg.Console == nil {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "needs the running engine"})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"contributions": s.cfg.Console.Contributions()})
+}
+
+func (s *server) newContributionPage(w http.ResponseWriter, r *http.Request) {
+	if s.consoleOff(w, "contributions", "Contributions") {
+		return
+	}
+	d, err := s.cfg.Console.PrepareContribution(r.URL.Query().Get("from"))
+	var files []struct{ Path, Content string }
+	if d != nil {
+		for p, c := range d.Files {
+			files = append(files, struct{ Path, Content string }{p, c})
+		}
+		sort.Slice(files, func(i, j int) bool { return files[i].Path < files[j].Path })
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	_ = pagesTmpl.ExecuteTemplate(w, "newcontribution", map[string]any{"Draft": d, "Files": files, "Error": errString(err), "From": r.URL.Query().Get("from")})
+}
+
+func (s *server) submitContribution(w http.ResponseWriter, r *http.Request) {
+	if s.cfg.Console == nil {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "needs the running engine"})
+		return
+	}
+	from := r.FormValue("source")
+	back := "/contributions/new?from=" + url.QueryEscape(from)
+	if !s.authorized(r) {
+		redirectOr(w, r, back, http.StatusUnauthorized, tokenMsg, nil)
+		return
+	}
+	_ = r.ParseForm()
+	d := ContributionDraft{Source: from, Kind: r.FormValue("kind"), Title: r.FormValue("title"), Body: r.FormValue("body"),
+		Target: r.FormValue("target"), SignOff: strings.TrimSpace(r.FormValue("signoff")), Credit: r.FormValue("credit"), Files: map[string]string{}}
+	for k, v := range r.PostForm {
+		if strings.HasPrefix(k, "file.") && len(v) > 0 {
+			d.Files[strings.TrimPrefix(k, "file.")] = v[0]
+		}
+	}
+	if r.FormValue("dco") != "1" || d.SignOff == "" {
+		redirectOr(w, r, back, http.StatusBadRequest, "tick the DCO box and give your sign-off (Name <email>) to send a contribution", nil)
+		return
+	}
+	c, err := s.cfg.Console.SubmitContribution(d, s.actor(r))
+	if err != nil {
+		redirectOr(w, r, back, http.StatusBadRequest, err.Error(), nil)
+		return
+	}
+	msg := "Contribution " + c.ID + ": " + c.Status
+	if c.URL != "" {
+		msg += " — " + c.URL
+	}
+	redirectOr(w, r, "/contributions", http.StatusOK, msg, c)
+}
+
+const head = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">`
+
+var pagesTmpl = template.Must(template.Must(pageTmpl.Clone()).Parse(`
+{{define "msgs"}}{{with .Done}}<div class="banner good">{{.}}</div>{{end}}{{with .Problem}}<div class="banner bad">{{.}}</div>{{end}}{{end}}
+{{define "settings"}}` + head + `<title>Settings</title>{{template "style"}}</head><body><main class="wide">
+{{template "nav" "settings"}}<h1>Settings</h1>
+<div class="muted">Every setting, its value and where it came from. Precedence: command-line flag &gt; environment variable &gt; .env &gt; config file &gt; default. Secrets are saved to <span class="code">.env</span> and never shown again. Changes apply when the engine restarts, and are recorded in the operations log.</div>
+{{template "msgs" .}}
+<form method="post" action="/api/settings"><input type="hidden" name="format" value="html">
+{{range .Groups}}<h2>{{.Name}}</h2><div class="card table"><table><tr><th>Setting</th><th>Value</th><th>From</th></tr>
+{{range .Settings}}<tr><td><strong>{{.Key}}</strong><div class="muted" style="font-size:12px">{{.About}}</div><div class="code muted">{{.Variable}}</div></td>
+<td>{{if .FromEnv}}<span class="code">{{.Value}}</span><div class="chip" title="Set by an environment variable; change it where the engine is started">environment override</div>
+{{else if .Secret}}<input type="password" name="set.{{.Key}}" placeholder="{{if .Value}}{{.Value}} (leave empty to keep){{else}}not set{{end}}" autocomplete="off"><input type="hidden" name="secret.{{.Key}}" value="1">
+{{else}}<input type="text" name="set.{{.Key}}" value="{{.Value}}">{{end}}</td>
+<td class="muted">{{.Source}}</td></tr>{{end}}</table></div>{{end}}
+<div class="card" style="margin-top:12px"><label>UI token<input type="password" name="token" autocomplete="off" required></label>
+<label>Your name, for the audit log (optional)<input type="text" name="actor" maxlength="80"></label>
+<button type="submit">Validate and save</button><div class="muted" style="font-size:12px">Nothing is saved unless every value is valid.</div></div>
+</form></main></body></html>{{end}}
+
+{{define "catalog"}}` + head + `<title>Rules</title>{{template "style"}}</head><body><main class="wide">
+{{template "nav" "rules"}}<h1>Rules</h1>
+<div class="muted">Shipped rules, your custom rules and rules proposed from accepted AI suggestions. <a href="/rules">Bundles, upload and rollback</a></div>
+<form class="chips" method="get"><select name="origin" data-autosubmit><option value="">All origins</option>{{range $o := list "shipped" "custom" "proposed"}}<option{{if eq $o $.Origin}} selected{{end}}>{{$o}}</option>{{end}}</select>
+<select name="category" data-autosubmit><option value="">All categories</option>{{range .Categories}}<option{{if eq . $.Category}} selected{{end}}>{{.}}</option>{{end}}</select>
+<input type="text" name="q" value="{{.Q}}" placeholder="Search id or name"><button class="secondary" type="submit">Filter</button></form>
+<div class="card table"><table><tr><th>Rule</th><th>Category</th><th>Origin</th><th>Status</th><th class="num">Shown</th><th class="num">Accepted</th><th class="num">Rejected</th></tr>
+{{range .Rows}}<tr><td><a href="/rules/catalog/{{.ID}}">{{.ID}}</a><div class="muted">{{.Name}}{{if .Pro}} · Pro (logic hidden){{end}}</div></td><td>{{.Category}}</td><td>{{.Origin}}</td><td>{{.Status}}{{if not .Implemented}} · not implemented{{end}}</td>
+<td class="num">{{.Shown}}</td><td class="num">{{.Accepted}}</td><td class="num">{{.Rejected}}</td></tr>{{else}}<tr><td colspan="7" class="muted">No rule matches.</td></tr>{{end}}</table></div>
+</main></body></html>{{end}}
+
+{{define "rule"}}` + head + `<title>Rule</title>{{template "style"}}</head><body><main class="wide">
+{{template "nav" "rules"}}<p><a href="/rules/catalog">← All rules</a></p>
+{{with .Error}}<div class="banner bad">{{.}}</div>{{end}}{{template "msgs" .}}
+{{with .Rule}}<div class="chips"><span class="chip">{{.Origin}}</span><span class="chip">{{.Status}}</span><span class="chip">category {{.Category}}</span><span class="chip">tier {{.Tier}}</span></div>
+<h1>{{.Name}}</h1><div class="code muted">{{.ID}}</div>
+<div class="card" style="margin-top:12px"><dl><dt>Risk</dt><dd>{{.Risk}}</dd><dt>Prevents</dt><dd>{{.Prevents}}</dd><dt>Fix</dt><dd>{{.Fix}}</dd><dt>Track record</dt><dd>shown {{.Shown}}, accepted {{.Accepted}}, rejected {{.Rejected}}</dd></dl></div>
+{{if .Pro}}<div class="banner">This is a Pro rule: its detection logic is never shown. You can still see its findings and their fixes.</div>
+{{else if .Editable}}<h2>Edit (saved in shadow; making it active is your decision)</h2>
+<form method="post" action="/api/rules/catalog/{{.ID}}/test"><input type="hidden" name="format" value="html">
+<textarea name="yaml" rows="24" style="width:100%;font:12px/1.5 ui-monospace,Menlo,monospace">{{.YAML}}</textarea>
+<label>UI token<input type="password" name="token" autocomplete="off" required></label>
+<div class="chips"><button type="submit">Test on its examples and my code</button><button class="secondary" type="submit" formaction="/api/rules/catalog/{{.ID}}/save">Validate, test and save</button></div></form>
+{{with .Versions}}<h2>Versions</h2><div class="card table"><table>{{range .}}<tr><td>v{{.Version}}</td><td>{{when .At}}</td><td>{{.Actor}}</td><td><form method="post" action="/api/rules/catalog/{{$.Rule.ID}}/rollback" style="display:flex;gap:6px"><input type="hidden" name="format" value="html"><input type="hidden" name="version" value="{{.Version}}"><input type="password" name="token" placeholder="UI token" required><button class="secondary" type="submit">Roll back</button></form></td></tr>{{end}}</table></div>{{end}}
+<p><a href="/contributions/new?from=rule:{{.ID}}">Contribute this rule</a></p>
+{{else}}<h2>Definition</h2><pre class="diff"><span>{{.YAML}}</span></pre>
+<form method="post" action="/api/rules/catalog/{{.ID}}/customize"><input type="hidden" name="format" value="html"><label>UI token<input type="password" name="token" autocomplete="off" required></label><button type="submit">Customize (copy to my rules)</button></form>{{end}}
+{{end}}</main></body></html>{{end}}
+
+{{define "integrations"}}` + head + `<title>Integrations</title>{{template "style"}}</head><body><main class="wide">
+{{template "nav" "integrations"}}<h1>Integrations</h1>
+<div class="muted">Pull and merge request comments and native scan reports on GitHub, GitLab and Bitbucket. Comments are updated in place, never duplicated. Runtime evidence is never posted to a public repository. Tokens live in <span class="code">.env</span> (Settings) and are never shown.</div>
+{{template "msgs" .}}
+{{range .Hosts}}<h2>{{.Name}}</h2><div class="card"><dl>
+<dt>Posts</dt><dd>{{.Reports}}</dd><dt>Repository</dt><dd>{{or .Repo "—"}}</dd>
+<dt>Token</dt><dd>{{if .TokenSet}}set ({{.TokenVar}}){{else}}not set: add {{.TokenVar}} in Settings or your CI secrets{{end}}</dd>{{with .LastActivity}}<dt>Last activity</dt><dd>{{.}}</dd>{{end}}</dl>
+<h3 style="font-size:14px">Add to your CI: <span class="code">{{.SnippetFile}}</span></h3><pre class="diff"><span>{{.Snippet}}</span></pre>
+<form method="post" action="/api/integrations/{{.Host}}/test" style="display:flex;gap:8px;align-items:end"><input type="hidden" name="format" value="html"><label>UI token<input type="password" name="token" autocomplete="off" required></label><button class="secondary" type="submit">Test connection</button></form></div>{{end}}
+</main></body></html>{{end}}
+
+{{define "contributions"}}` + head + `<title>Contributions</title>{{template "style"}}</head><body><main class="wide">
+{{template "nav" "contributions"}}<h1>Contributions</h1>
+<div class="muted">Turn a rejected finding (a false positive, or a wrong fix) or one of your rules into a contribution to the rules matrix. You review exactly what is sent, edit the examples, and sign off (DCO). Nothing is sent automatically, and nothing goes to a public repository while rule tiers are unassigned.</div>
+{{template "msgs" .}}
+<p>Start from a <a href="/findings?view=rejected">rejected finding</a> or a <a href="/rules/catalog?origin=custom">custom</a> or <a href="/rules/catalog?origin=proposed">proposed</a> rule.</p>
+<div class="card table"><table><tr><th>When</th><th>What</th><th>Status</th><th>Where</th></tr>
+{{range .List}}<tr><td>{{when .At}}</td><td>{{.Kind}}: {{.Title}}<div class="muted">{{.Actor}}</div></td><td>{{.Status}}</td><td>{{if .URL}}<a href="{{.URL}}">{{.Target}}</a>{{else}}{{.Target}}{{end}}</td></tr>{{else}}<tr><td colspan="4" class="muted">None yet.</td></tr>{{end}}</table></div>
+</main></body></html>{{end}}
+
+{{define "newcontribution"}}` + head + `<title>New contribution</title>{{template "style"}}</head><body><main class="wide">
+{{template "nav" "contributions"}}<p><a href="/contributions">← Contributions</a></p><h1>Review what will be sent</h1>
+{{with .Error}}<div class="banner bad">{{.}}</div>{{end}}
+{{with .Draft}}<form method="post" action="/api/contributions"><input type="hidden" name="format" value="html"><input type="hidden" name="source" value="{{.Source}}"><input type="hidden" name="kind" value="{{.Kind}}">
+<div class="banner">Check every file below: replace names, URLs, secrets and anything else from your own code with neutral examples. Only what is in these boxes is sent.</div>
+<label>Title<input type="text" name="title" value="{{.Title}}"></label>
+<label>Description<textarea name="body" rows="6" style="width:100%">{{.Body}}</textarea></label>
+{{range $.Files}}<label>{{.Path}}<textarea name="file.{{.Path}}" rows="10" style="width:100%;font:12px/1.5 ui-monospace,Menlo,monospace">{{.Content}}</textarea></label>{{end}}
+<label>Send to<input type="text" name="target" value="{{.Target}}"><span class="muted">the rules repository (owner/name), or "bundle" to download a file you send yourself</span></label>
+<label>Credit (name shown as contributor)<input type="text" name="credit" value="{{.Credit}}"></label>
+<label>Sign-off (Name &lt;email&gt;)<input type="text" name="signoff" value="{{.SignOff}}" required></label>
+<label style="display:flex;gap:8px;align-items:center;color:var(--fg)"><input type="checkbox" name="dco" value="1" required> I certify the Developer Certificate of Origin (developercertificate.org) for this contribution.</label>
+<label>UI token<input type="password" name="token" autocomplete="off" required></label>
+<button type="submit">Send contribution</button></form>{{end}}
+</main></body></html>{{end}}`))

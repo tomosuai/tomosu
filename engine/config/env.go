@@ -267,9 +267,10 @@ var envKeys = []envKey{
 	{"repo", func(c *Config, v string) error { c.Repo = v; return nil }, "repository name in findings and indexes"},
 	{"exclude", func(c *Config, v string) error { c.Exclude = listVal(v); return nil }, "folders to skip, comma-separated"},
 	{"include_tests", func(c *Config, v string) (err error) { c.IncludeTests, err = boolVal(v); return }, "also scan test files"},
-	{"format", func(c *Config, v string) error { c.Format = v; return nil }, "scan report format: text, json or sarif"},
+	{"format", func(c *Config, v string) error { c.Format = v; return nil }, "scan report format: text, json, sarif or gitlab"},
 	{"rules", func(c *Config, v string) error { c.Rules = v; return nil }, "rules directory or signed bundle"},
 	{"data_dir", func(c *Config, v string) error { c.DataDir = v; return nil }, "engine data directory"},
+	{"events_days", func(c *Config, v string) (err error) { c.EventsDays, err = intVal(v); return }, "days the operations log behind the dashboard is kept (default 365)"},
 	{"llm.enabled", func(c *Config, v string) (err error) { c.LLM.Enabled, err = boolVal(v); return }, "turn model assist on"},
 	{"llm.provider", func(c *Config, v string) error { c.LLM.Provider = strings.ToLower(v); return nil }, "openai, anthropic, gemini or openai-compatible"},
 	{"llm.model", func(c *Config, v string) error { c.LLM.Model = v; return nil }, "model name"},
@@ -290,6 +291,18 @@ var envKeys = []envKey{
 	{"llm.max_run_tokens", func(c *Config, v string) (err error) { c.LLM.MaxRunTokens, err = intVal(v); return }, "most estimated tokens sent in one run"},
 	{"llm.max_run_time", func(c *Config, v string) (err error) { c.LLM.MaxRunTime, err = time.ParseDuration(v); return }, "most time model work may take in one run, e.g. 5m"},
 	{"llm.memory_days", func(c *Config, v string) (err error) { c.LLM.MemoryDays, err = intVal(v); return }, "days agent memory is kept"},
+	{"integrations.github.api", func(c *Config, v string) error { c.Integrations.GitHub.API = v; return nil }, "GitHub API URL (empty: the public service)"},
+	{"integrations.github.repo", func(c *Config, v string) error { c.Integrations.GitHub.Repo = v; return nil }, "GitHub repository (owner/name)"},
+	{"integrations.github.token", func(c *Config, v string) error { c.Integrations.GitHub.Token = v; return nil }, "GitHub token (secret)"},
+	{"integrations.gitlab.api", func(c *Config, v string) error { c.Integrations.GitLab.API = v; return nil }, "GitLab API URL (empty: the public service)"},
+	{"integrations.gitlab.repo", func(c *Config, v string) error { c.Integrations.GitLab.Repo = v; return nil }, "GitLab repository (project path or id)"},
+	{"integrations.gitlab.token", func(c *Config, v string) error { c.Integrations.GitLab.Token = v; return nil }, "GitLab token (secret)"},
+	{"integrations.bitbucket.api", func(c *Config, v string) error { c.Integrations.Bitbucket.API = v; return nil }, "Bitbucket API URL (empty: the public service)"},
+	{"integrations.bitbucket.repo", func(c *Config, v string) error { c.Integrations.Bitbucket.Repo = v; return nil }, "Bitbucket repository (workspace/repository)"},
+	{"integrations.bitbucket.token", func(c *Config, v string) error { c.Integrations.Bitbucket.Token = v; return nil }, "Bitbucket token (secret)"},
+	{"contrib.repo", func(c *Config, v string) error { c.Contrib.Repo = v; return nil }, "rules repository contributions are sent to (GitHub owner/name); empty saves bundles only"},
+	{"contrib.api", func(c *Config, v string) error { c.Contrib.API = v; return nil }, "GitHub API URL for contributions (empty: api.github.com)"},
+	{"contrib.token", func(c *Config, v string) error { c.Contrib.Token = v; return nil }, "token that may open pull requests on the rules repository (secret)"},
 	{"index.out", func(c *Config, v string) error { c.Index.Out = v; return nil }, "where `index` writes"},
 	{"index.services", func(c *Config, v string) error { c.Index.Services = listVal(v); return nil }, "service.name values built from this code"},
 	{"run.listen", func(c *Config, v string) error { c.Run.Listen = v; return nil }, "address the engine listens on"},
@@ -315,7 +328,11 @@ func absFromCwd(p string) string {
 }
 
 // secretKeys are never printed.
-var secretKeys = map[string]bool{"llm.api_key": true}
+var secretKeys = map[string]bool{"llm.api_key": true, "integrations.github.token": true, "integrations.gitlab.token": true,
+	"integrations.bitbucket.token": true, "contrib.token": true}
+
+// IsSecret reports whether a key holds a secret (stored in .env, masked).
+func IsSecret(key string) bool { return secretKeys[key] }
 
 // applyEnv overlays the environment on a decoded config and records where
 // each key came from. Environment variables win over the file.
@@ -441,6 +458,11 @@ func (c *Config) valueOf(key string) string {
 		return c.Rules
 	case "data_dir":
 		return c.DataDir
+	case "events_days":
+		if c.EventsDays == 0 {
+			return ""
+		}
+		return strconv.Itoa(c.EventsDays)
 	case "llm.enabled":
 		return strconv.FormatBool(c.LLM.Enabled)
 	case "llm.provider":
@@ -481,6 +503,30 @@ func (c *Config) valueOf(key string) string {
 		return c.LLM.MaxRunTime.String()
 	case "llm.memory_days":
 		return strconv.Itoa(c.LLM.MemoryDays)
+	case "integrations.github.api":
+		return c.Integrations.GitHub.API
+	case "integrations.github.repo":
+		return c.Integrations.GitHub.Repo
+	case "integrations.github.token":
+		return c.Integrations.GitHub.Token
+	case "integrations.gitlab.api":
+		return c.Integrations.GitLab.API
+	case "integrations.gitlab.repo":
+		return c.Integrations.GitLab.Repo
+	case "integrations.gitlab.token":
+		return c.Integrations.GitLab.Token
+	case "integrations.bitbucket.api":
+		return c.Integrations.Bitbucket.API
+	case "integrations.bitbucket.repo":
+		return c.Integrations.Bitbucket.Repo
+	case "integrations.bitbucket.token":
+		return c.Integrations.Bitbucket.Token
+	case "contrib.repo":
+		return c.Contrib.Repo
+	case "contrib.api":
+		return c.Contrib.API
+	case "contrib.token":
+		return c.Contrib.Token
 	case "index.out":
 		return c.Index.Out
 	case "index.services":
@@ -516,7 +562,8 @@ func EnvExample() string {
 		}
 		if s != section {
 			section = s
-			title := map[string]string{"general": "General (scan, index, run)", "llm": "Model assist (off unless LLM_ENABLED=true)", "index": "Index", "run": "Runtime (`run`)"}[s]
+			title := map[string]string{"general": "General (scan, index, run)", "llm": "Model assist (off unless LLM_ENABLED=true)", "index": "Index", "run": "Runtime (`run`)",
+				"integrations": "Code hosts (GitHub, GitLab, Bitbucket)", "contrib": "Contributions"}[s]
 			fmt.Fprintf(&b, "# --- %s ---\n", title)
 		}
 		fmt.Fprintf(&b, "# %s\n# %s=\n", k.about, KeyEnv(k.key))

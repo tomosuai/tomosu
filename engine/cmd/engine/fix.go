@@ -417,6 +417,7 @@ func record(out io.Writer, ef engineFlags, client *engineClient, r graph.Reactio
 	if err := recordReaction(ef, r); err != nil {
 		return fmt.Errorf("recording the decision: %w", err)
 	}
+	logEvents(ef.dir(), nil, reactionEvent(r, nil, "cli"))
 	if client != nil {
 		path := "/api/findings/" + url.PathEscape(r.FindingID) + "/accept"
 		if r.Reaction == graph.ReactionRejected {

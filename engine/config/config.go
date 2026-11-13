@@ -56,9 +56,14 @@ type Config struct {
 	Format       string   `yaml:"format"`
 	Rules        string   `yaml:"rules"`
 	DataDir      string   `yaml:"data_dir"`
-	LLM          LLM      `yaml:"llm"`
-	Index        Index    `yaml:"index"`
-	Run          Run      `yaml:"run"`
+	// EventsDays is how long the operations log behind the dashboard is
+	// kept (default 365).
+	EventsDays   int          `yaml:"events_days"`
+	LLM          LLM          `yaml:"llm"`
+	Integrations Integrations `yaml:"integrations"`
+	Contrib      Contrib      `yaml:"contrib"`
+	Index        Index        `yaml:"index"`
+	Run          Run          `yaml:"run"`
 
 	// File is the path the config was read from; Dir is its folder.
 	File string `yaml:"-"`
@@ -114,6 +119,31 @@ type LLM struct {
 
 // On reports a switch, treating unset as on.
 func On(b *bool) bool { return b == nil || *b }
+
+// Integrations are the code hosts findings are posted to (CLAUDE.md §4.1).
+// Tokens are best kept in .env or CI secrets.
+type Integrations struct {
+	GitHub    HostSettings `yaml:"github"`
+	GitLab    HostSettings `yaml:"gitlab"`
+	Bitbucket HostSettings `yaml:"bitbucket"`
+}
+
+// HostSettings is one code host: its API (empty for the public service),
+// the repository (GitHub owner/name, GitLab project path or id, Bitbucket
+// workspace/repository) and a token.
+type HostSettings struct {
+	API   string `yaml:"api"`
+	Repo  string `yaml:"repo"`
+	Token string `yaml:"token"`
+}
+
+// Contrib is where contributions go (CLAUDE.md §6.4e): a GitHub repository
+// (owner/name) for pull requests, or empty to save bundles only.
+type Contrib struct {
+	Repo  string `yaml:"repo"`
+	API   string `yaml:"api"`
+	Token string `yaml:"token"`
+}
 
 // Index holds the settings of `index`.
 type Index struct {
@@ -242,9 +272,12 @@ func (c *Config) validate() error {
 		return fmt.Errorf("version %d is not supported (this engine reads version %d); the file is out of date, run `%s config init` to see the current format", c.Version, Version, brand.BinaryName)
 	}
 	switch c.Format {
-	case "", "text", "json", "sarif":
+	case "", "text", "json", "sarif", "gitlab":
 	default:
-		return fmt.Errorf("format %q is not valid; use text, json or sarif", c.Format)
+		return fmt.Errorf("format %q is not valid; use text, json, sarif or gitlab", c.Format)
+	}
+	if c.EventsDays < 0 {
+		return errors.New("events_days cannot be negative")
 	}
 	if c.LLM.Timeout < 0 || c.LLM.MaxFunctions < 0 || c.LLM.MaxCalls < 0 || c.LLM.MaxBatchTokens < 0 || c.LLM.RepairAttempts < 0 || c.LLM.MemoryDays < 0 || c.LLM.MaxRunTokens < 0 || c.LLM.MaxRunTime < 0 {
 		return errors.New("llm.timeout, llm.max_functions, llm.max_calls, llm.max_batch_tokens, llm.repair_attempts, llm.memory_days, llm.max_run_tokens and llm.max_run_time cannot be negative")
@@ -308,6 +341,9 @@ func (c *Config) resolve() error {
 	c.LLM.Model = strings.TrimSpace(expand(c.LLM.Model))
 	c.LLM.BaseURL = strings.TrimSpace(expand(c.LLM.BaseURL))
 	c.LLM.APIKey = strings.TrimSpace(expand(c.LLM.APIKey))
+	for _, t := range []*string{&c.Integrations.GitHub.Token, &c.Integrations.GitLab.Token, &c.Integrations.Bitbucket.Token, &c.Contrib.Token} {
+		*t = strings.TrimSpace(expand(*t))
+	}
 	if c.LLM.APIKey == "" {
 		if name := models.KeyEnv(c.LLM.Provider); name != "" {
 			c.LLM.APIKey = strings.TrimSpace(os.Getenv(name))

@@ -43,6 +43,9 @@ type Config struct {
 	// Agent, when set (model assist is on), adds the "Recent agent work"
 	// panel and the weekly digest.
 	Agent Agent
+	// Console, when set (by `run`), adds the dashboard, settings, rules
+	// editor, integrations, contributions, indexes and setup health pages.
+	Console Console
 }
 
 // Agent supplies model assist's recent work and digest.
@@ -89,6 +92,11 @@ func Handler(cfg Config) (http.Handler, error) {
 	mux.HandleFunc("GET /api/runtime/status", s.runtimeStatus)
 	mux.HandleFunc("GET /api/runtime/services", s.runtimeServices)
 	mux.HandleFunc("GET /api/runtime/services/{id}", s.runtimeService)
+	mux.HandleFunc("GET /favicon.svg", serveLogo("favicon"))
+	mux.HandleFunc("GET /static/logo-light.svg", serveLogo("light"))
+	mux.HandleFunc("GET /static/logo-dark.svg", serveLogo("dark"))
+	mux.HandleFunc("GET /static/", serveStatic)
+	s.consoleRoutes(mux)
 	mux.HandleFunc("GET /agent", s.agentPage)
 	mux.HandleFunc("GET /api/agent", s.apiAgent)
 	mux.HandleFunc("GET /api/rules/status", s.status)
@@ -101,7 +109,7 @@ type server struct{ cfg Config }
 
 func secure(h http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'")
+		w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; script-src 'self'; img-src 'self'; form-action 'self'; frame-ancestors 'none'")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Referrer-Policy", "no-referrer")
 		w.Header().Set("Cache-Control", "no-store")
@@ -287,7 +295,12 @@ var pageTmpl = template.Must(template.New("page").Funcs(template.FuncMap{
 	"reasonlabel": reasonLabel,
 	"count":       countFor,
 	"sub":         func(a, b int) int { return a - b },
-}).Parse(pageHTML + styleHTML + servicesHTML + serviceHTML + findingsHTML + recsHTML))
+	"navitems":    func() []navItem { return navItems },
+	"icon":        func(s string) template.HTML { return template.HTML(s) },
+	"logo":        func() template.HTML { return template.HTML(logoSVG()) },
+	"product":     func() string { return brand.DisplayName },
+	"list":        func(v ...string) []string { return v },
+}).Parse(navHTML + pageHTML + styleHTML + servicesHTML + serviceHTML + findingsHTML + recsHTML))
 
 const pageHTML = `{{define "rules"}}<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -361,5 +374,5 @@ pre.diff .del{background:color-mix(in srgb,var(--bad) 14%,transparent)}pre.diff 
 .tabs{gap:12px;border-bottom:1px solid var(--line);padding-bottom:8px}.grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:12px}
 input[type=text],select{font:inherit;padding:8px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--fg)}
 ol.trail{margin:0;padding-left:20px;display:grid;gap:10px}ol.trail div{overflow-wrap:anywhere}
-</style>{{end}}
-{{define "nav"}}<nav><a href="/" {{if eq . "services"}}class="on"{{end}}>Services</a><a href="/findings" {{if eq . "findings"}}class="on"{{end}}>Findings</a><a href="/rules" {{if eq . "rules"}}class="on"{{end}}>Rules</a><a href="/agent" {{if eq . "agent"}}class="on"{{end}}>Agent</a></nav>{{end}}`
+` + layoutCSS + `</style><link rel="icon" href="/favicon.svg" type="image/svg+xml">{{end}}
+`

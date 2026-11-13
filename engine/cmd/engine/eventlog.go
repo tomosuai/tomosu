@@ -1,0 +1,132 @@
+package main
+
+// Writing the operations log (engine/events) from the commands. Every write
+// is best effort: a log that cannot be opened or written never stops a
+// command.
+
+import (
+	"strings"
+
+	"github.com/tomosuai/tomosu/engine/agentmem"
+	"github.com/tomosuai/tomosu/engine/config"
+	"github.com/tomosuai/tomosu/engine/events"
+	"github.com/tomosuai/tomosu/engine/finding"
+	"github.com/tomosuai/tomosu/engine/graph"
+	"github.com/tomosuai/tomosu/engine/report"
+)
+
+func eventsDays(cfg *config.Config) int {
+	if cfg != nil && cfg.EventsDays > 0 {
+		return cfg.EventsDays
+	}
+	return events.DefaultDays
+}
+
+// openEvents opens the log, or returns nil.
+func openEvents(dataDir string, cfg *config.Config) *events.Store {
+	st, err := events.Open(dataDir, eventsDays(cfg))
+	if err != nil {
+		return nil
+	}
+	return st
+}
+
+// logEvents writes events to the log in the data folder.
+func logEvents(dataDir string, cfg *config.Config, es ...events.Event) {
+	st := openEvents(dataDir, cfg)
+	if st == nil {
+		return
+	}
+	defer st.Close()
+	_ = st.Add(es...)
+}
+
+// findingCounts counts findings by label, category and service.
+func findingCounts(fs []finding.Finding) (byLabel, byCategory, byService map[string]int) {
+	byLabel, byCategory, byService = map[string]int{}, map[string]int{}, map[string]int{}
+	for _, f := range fs {
+		byLabel[f.Origin.Label()]++
+		byCategory[f.Category]++
+		for _, e := range f.Evidence {
+			if e.Service != "" {
+				byService[e.Service]++
+				break
+			}
+		}
+	}
+	return
+}
+
+func categoryOf(checkID string) string {
+	if strings.HasPrefix(checkID, finding.AICheckPrefix) {
+		return strings.TrimPrefix(checkID, finding.AICheckPrefix)
+	}
+	c, _, _ := strings.Cut(checkID, ".")
+	return c
+}
+
+// scanEvent records one scan and, when the model ran, its run.
+func scanEvent(rep *report.Report) []events.Event {
+	l, c, s := findingCounts(rep.Findings)
+	es := []events.Event{{Kind: events.KindScan, Repo: rep.Repo, Source: "cli", Count: len(rep.Findings), Data: events.Snapshot(l, c, s)}}
+	if rep.Model != nil {
+		es = append(es, modelRunEvent(rep.Repo, "scan", rep.Model))
+	}
+	return es
+}
+
+func modelRunEvent(repo, mode string, m *report.ModelSummary) events.Event {
+	return events.Event{Kind: events.KindModelRun, Repo: repo, Source: mode, Label: m.Provider, Count: m.Requests, Data: map[string]any{
+		"requests": m.Requests, "request_budget": m.RequestBudget, "tokens_estimate": m.TokensEstimate,
+		"confirmed": m.Confirmed, "doubted": m.Doubted, "fix_unsuitable": m.FixUnsuitable, "fixes_drafted": m.FixesDrafted,
+		"drafts_failed": m.DraftsFailed, "new_patterns": m.NewPatterns, "shadow": m.Shadow, "ungrounded": m.Ungrounded, "reused": m.Reused,
+		"stopped": m.Stopped,
+	}}
+}
+
+// reactionEvent records an Accept or Reject. Free-text notes stay out.
+func reactionEvent(r graph.Reaction, f *finding.Finding, source string) events.Event {
+	e := events.Event{At: r.At, Kind: events.KindReaction, CheckID: r.CheckID, Category: categoryOf(r.CheckID), Label: r.Reaction, Detail: r.Reason, Source: source, Data: map[string]any{}}
+	if f != nil {
+		e.Repo, e.Category = f.Location.Repo, firstNonEmpty(f.Category, e.Category)
+		for _, ev := range f.Evidence {
+			if ev.Service != "" {
+				e.Service = ev.Service
+				break
+			}
+		}
+		if f.Fix != nil {
+			e.Data["fix_source"] = f.Fix.Kind
+		}
+		if !f.CreatedAt.IsZero() && r.Reaction == graph.ReactionAccepted {
+			e.Data["time_to_fix_hours"] = r.At.Sub(f.CreatedAt).Hours()
+		}
+	}
+	return e
+}
+
+// seedEvents fills a new log from data that existed before it: reactions
+// and the model runs in agent memory. It runs once per log.
+func seedEvents(st *events.Store, reactions []agentmem.Reaction, mem []agentmem.Entry) {
+	if st == nil {
+		return
+	}
+	if done, err := st.Seeded("history"); err != nil || done {
+		return
+	}
+	var es []events.Event
+	for _, r := range reactions {
+		es = append(es, events.Event{At: r.At, Kind: events.KindReaction, CheckID: r.CheckID, Category: categoryOf(r.CheckID), Label: r.Reaction, Detail: r.Reason, Source: "seed"})
+	}
+	for _, m := range mem {
+		if m.Kind != agentmem.KindRun || m.Run == nil {
+			continue
+		}
+		r := m.Run
+		es = append(es, events.Event{At: m.At, Kind: events.KindModelRun, Repo: m.Repo, Source: "seed", Label: r.Provider, Count: r.Requests, Data: map[string]any{
+			"requests": r.Requests, "tokens_estimate": r.Tokens, "confirmed": r.Confirmed, "doubted": r.Doubted,
+			"fixes_drafted": r.FixesDrafted, "drafts_failed": r.DraftsFailed, "new_patterns": r.NewPatterns, "shadow": r.Shadow, "ungrounded": r.Ungrounded,
+		}})
+	}
+	_ = st.Add(es...)
+}

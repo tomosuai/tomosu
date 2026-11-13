@@ -1,0 +1,464 @@
+package main
+
+// Integrations and contributions for the console, and `rules contribute`.
+//
+// Contributions (CLAUDE.md §6.4e): a rejected finding (false positive, wrong
+// fix) or one of the user's rules becomes a contribution. The user reviews
+// and edits exactly what is sent, signs off (DCO), and it goes as a pull
+// request to the configured rules repository or is saved as a bundle. Nothing
+// is sent automatically, and nothing goes to a public repository while rule
+// tiers are unassigned.
+
+import (
+	"archive/tar"
+	"bufio"
+	"compress/gzip"
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strings"
+	"time"
+
+	"gopkg.in/yaml.v3"
+
+	"github.com/tomosuai/tomosu/engine/codehost"
+	"github.com/tomosuai/tomosu/engine/config"
+	"github.com/tomosuai/tomosu/engine/events"
+	"github.com/tomosuai/tomosu/engine/graph"
+	"github.com/tomosuai/tomosu/engine/internal/brand"
+	"github.com/tomosuai/tomosu/engine/rules"
+	"github.com/tomosuai/tomosu/engine/ui"
+)
+
+// --- integrations ---
+
+func ciSnippets() map[string][2]string {
+	img := brand.ContainerRegistry + "/" + brand.BinaryName + ":latest"
+	b := brand.BinaryName
+	return map[string][2]string{
+		"github": {".github/workflows/reliability.yml", fmt.Sprintf(`name: reliability
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+  pull-requests: write      # the summary comment
+  security-events: write    # SARIF in code scanning
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - uses: %s/%s/action@main
+        with:
+          mode: scan
+`, brand.Org, brand.Repo)},
+		"gitlab": {".gitlab-ci.yml", fmt.Sprintf(`reliability:
+  stage: test
+  image: { name: %s, entrypoint: [""] }
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+  script:
+    - %s scan . --format gitlab --out gl-code-quality-report.json || true
+    - %s scan . --format json --out results.json || true
+    - %s publish --to gitlab --report results.json   # needs GITLAB_TOKEN (project access token, api scope)
+  artifacts:
+    reports:
+      codequality: gl-code-quality-report.json
+`, img, b, b, b)},
+		"bitbucket": {"bitbucket-pipelines.yml", fmt.Sprintf(`pipelines:
+  pull-requests:
+    '**':
+      - step:
+          name: reliability
+          image: %s
+          script:
+            - %s scan . --format json --out results.json || true
+            - %s publish --to bitbucket --report results.json   # needs BITBUCKET_TOKEN (repository access token: pull requests write)
+`, img, b, b)},
+	}
+}
+
+func (c *console) Integrations() []ui.Integration {
+	cfg := c.current()
+	sn := ciSnippets()
+	last := map[string]string{}
+	if c.evlog != nil {
+		es, _ := c.evlog.Query(events.Filter{Kinds: []string{events.KindPublish}, Limit: 50})
+		for _, e := range es {
+			if _, ok := last[e.Label]; !ok {
+				last[e.Label] = e.At.Local().Format("2006-01-02 15:04") + " · " + firstNonEmpty(e.Repo, "") + fmt.Sprintf(" · %d finding(s)", e.Count)
+			}
+		}
+	}
+	mk := func(host, name, reports string, hs config.HostSettings, std string) ui.Integration {
+		return ui.Integration{Host: host, Name: name, Repo: hs.Repo, TokenVar: config.KeyEnv("integrations."+host+".token") + " (or " + std + " in CI)",
+			TokenSet: hostToken(cfg, host) != "", Configured: hs.Repo != "", Reports: reports, SnippetFile: sn[host][0], Snippet: sn[host][1], LastActivity: last[host]}
+	}
+	return []ui.Integration{
+		mk("github", "GitHub", "a pull request comment updated in place, and SARIF in code scanning (the GitHub Action)", cfg.Integrations.GitHub, "GITHUB_TOKEN"),
+		mk("gitlab", "GitLab", "a merge request comment updated in place, and the Code Quality report (scan --format gitlab)", cfg.Integrations.GitLab, "GITLAB_TOKEN"),
+		mk("bitbucket", "Bitbucket", "a pull request comment updated in place, and a Code Insights report with one annotation per finding", cfg.Integrations.Bitbucket, "BITBUCKET_TOKEN"),
+	}
+}
+
+func (c *console) TestIntegration(host string) (string, error) {
+	t, err := resolveHost(host, "", "", "", 0, c.current())
+	if err != nil {
+		return "", err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	public, desc, err := t.host.Check(ctx)
+	if err != nil {
+		return "", err
+	}
+	msg := "Connected to " + desc + "."
+	if public {
+		msg += " It is public: comments there never include runtime evidence."
+	}
+	return msg, nil
+}
+
+// --- contributions ---
+
+type contribRecord struct {
+	ui.Contribution
+	PR    int    `json:"pr,omitempty"`
+	Files int    `json:"files"`
+	Repo  string `json:"repo,omitempty"`
+}
+
+func contribDir(dataDir string) string { return filepath.Join(dataDir, "contributions") }
+
+func loadContribs(dataDir string) []contribRecord {
+	f, err := os.Open(filepath.Join(contribDir(dataDir), "index.jsonl"))
+	if err != nil {
+		return nil
+	}
+	defer f.Close()
+	byID := map[string]contribRecord{}
+	var order []string
+	sc := bufio.NewScanner(f)
+	for sc.Scan() {
+		var r contribRecord
+		if json.Unmarshal(sc.Bytes(), &r) == nil && r.ID != "" {
+			if _, ok := byID[r.ID]; !ok {
+				order = append(order, r.ID)
+			}
+			byID[r.ID] = r
+		}
+	}
+	out := make([]contribRecord, 0, len(order))
+	for i := len(order) - 1; i >= 0; i-- {
+		out = append(out, byID[order[i]])
+	}
+	return out
+}
+
+func saveContrib(dataDir string, r contribRecord) error {
+	if err := os.MkdirAll(contribDir(dataDir), 0o700); err != nil {
+		return err
+	}
+	f, err := os.OpenFile(filepath.Join(contribDir(dataDir), "index.jsonl"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	return json.NewEncoder(f).Encode(r)
+}
+
+func (c *console) Contributions() []ui.Contribution {
+	cfg := c.current()
+	var out []ui.Contribution
+	refreshed := 0
+	for _, r := range loadContribs(c.dataDir) {
+		// Keep the status of open pull requests current, a few at a time.
+		if r.PR > 0 && r.Status == "pull request open" && refreshed < 5 {
+			refreshed++
+			if tok := firstNonEmpty(cfg.Contrib.Token, os.Getenv("GITHUB_TOKEN")); tok != "" {
+				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+				if st, err := codehost.NewGitHub(cfg.Contrib.API, r.Repo, tok).PullState(ctx, r.PR); err == nil && st != "open" {
+					r.Status = "pull request " + st
+					_ = saveContrib(c.dataDir, r)
+				}
+				cancel()
+			}
+		}
+		out = append(out, r.Contribution)
+	}
+	return out
+}
+
+var signOffRe = regexp.MustCompile(`^[^<>]+ <[^<>@\s]+@[^<>\s]+>$`)
+
+// prepareRule builds the draft for one of the user's rules.
+func prepareRule(dataDir string, id string, target string) (*ui.ContributionDraft, error) {
+	var dir string
+	for _, root := range []string{filepath.Join(dataDir, "custom-rules"), filepath.Join(dataDir, "proposed-rules")} {
+		if _, err := os.Stat(filepath.Join(root, id, "check.yaml")); err == nil {
+			dir = filepath.Join(root, id)
+			break
+		}
+	}
+	if dir == "" {
+		return nil, fmt.Errorf("%s is not one of your custom or proposed rules", id)
+	}
+	set, err := rules.LoadPaths(filepath.Join(dir, "check.yaml"))
+	if err != nil {
+		return nil, err
+	}
+	d := &ui.ContributionDraft{Source: "rule:" + id, Kind: "rule", Target: target, Files: map[string]string{}}
+	for _, ch := range set.Sorted() {
+		if ch.Tier == rules.TierPro {
+			return nil, errors.New("Pro rules cannot be contributed")
+		}
+		ch.Tier, ch.Contributor = rules.TierUnassigned, "community contributor"
+		d.Title = "New rule: " + ch.Name + " (" + ch.ID + ")"
+		d.Body = fmt.Sprintf("Proposes rule %s (category %s).\n\nWhat goes wrong in production: %s\n\nThe fix: %s\n\nPlease add the public sources for the failure it prevents (CONTRIBUTING).", ch.ID, ch.Category, ch.Risk, ch.Remediation.Summary)
+		b, _ := yaml.Marshal(map[string]any{"checks": []*rules.Check{ch}})
+		d.Files["contributions/"+id+"/check.yaml"] = string(b)
+	}
+	_ = filepath.WalkDir(filepath.Join(dir, "tests"), func(p string, e os.DirEntry, err error) error {
+		if err != nil || e.IsDir() {
+			return nil
+		}
+		rel, _ := filepath.Rel(dir, p)
+		if b, err := os.ReadFile(p); err == nil && len(b) < 64*1024 {
+			d.Files["contributions/"+id+"/"+filepath.ToSlash(rel)] = string(b)
+		}
+		return nil
+	})
+	return d, nil
+}
+
+func (c *console) PrepareContribution(source string) (*ui.ContributionDraft, error) {
+	cfg := c.current()
+	target := firstNonEmpty(cfg.Contrib.Repo, "bundle")
+	kind, id, _ := strings.Cut(source, ":")
+	switch kind {
+	case "rule":
+		return prepareRule(c.dataDir, id, target)
+	case "finding":
+		it, err := c.recs.Get(context.Background(), id)
+		if err != nil || it == nil {
+			return nil, fmt.Errorf("no finding %s", id)
+		}
+		reason := ""
+		if it.Reaction != nil && it.Reaction.Reaction == graph.ReactionRejected {
+			reason = it.Reaction.Reason
+		}
+		d := &ui.ContributionDraft{Source: source, Target: target, Files: map[string]string{}}
+		dir := "contributions/" + it.CheckID + "/"
+		code := c.codeAround(it.Location.Repo, it.Location.File, it.Location.StartLine)
+		ext := filepath.Ext(it.Location.File)
+		switch reason {
+		case "fix-wrong":
+			d.Kind, d.Title = "precision-report", "Wrong fix: "+it.CheckID
+			d.Body = "The fix this check proposed was wrong for this code. Explain why, and what the right fix is."
+			d.Files[dir+"tests/fixes/"+it.ID+ext] = code
+		default:
+			d.Kind, d.Title = "negative-example", "False positive: "+it.CheckID
+			d.Body = "This check flagged code that is fine (reason: " + firstNonEmpty(reason, "not given") + "). The example below should be a negative example: the check must not flag it. Explain why the code is safe."
+			d.Files[dir+"tests/negative/"+it.ID+ext] = code
+		}
+		d.Body += "\n\nCheck: " + it.CheckID + "\nCategory: " + it.Category
+		return d, nil
+	}
+	return nil, errors.New("start from a finding (finding:<id>) or one of your rules (rule:<id>)")
+}
+
+// codeAround returns lines around a location from the repository's source
+// folder, marked for the user to neutralise before sending.
+func (c *console) codeAround(repo, file string, line int) string {
+	root := ""
+	if c.recs != nil {
+		root = c.recs.Source(repo)
+	}
+	head := "# Replace names, URLs and anything specific to your code with neutral examples before sending.\n"
+	if root == "" {
+		return head + "# (The engine has no source folder for this repository; paste a minimal example here.)\n"
+	}
+	b, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(file)))
+	if err != nil {
+		return head
+	}
+	lines := strings.Split(string(b), "\n")
+	lo, hi := max(line-15, 1), min(line+15, len(lines))
+	return head + strings.Join(lines[lo-1:hi], "\n") + "\n"
+}
+
+func newContribID() string {
+	var b [4]byte
+	_, _ = rand.Read(b[:])
+	return "c-" + hex.EncodeToString(b[:])
+}
+
+// submitContribution sends or saves a reviewed draft.
+func submitContribution(ctx context.Context, dataDir string, cfg *config.Config, d ui.ContributionDraft, actor string) (*contribRecord, error) {
+	d.SignOff = strings.TrimSpace(d.SignOff)
+	if !signOffRe.MatchString(d.SignOff) {
+		return nil, errors.New("the sign-off must look like: Your Name <you@example.com>")
+	}
+	if len(d.Files) == 0 {
+		return nil, errors.New("nothing to send")
+	}
+	total := 0
+	for p, content := range d.Files {
+		if strings.Contains(p, "..") || strings.HasPrefix(p, "/") {
+			return nil, fmt.Errorf("bad file path %q", p)
+		}
+		if strings.Contains(p, "check.yaml") && regexp.MustCompile(`(?m)^\s*tier:\s*(pro|community)\b`).MatchString(content) {
+			return nil, errors.New("contributed rules keep tier: unassigned; the maintainers assign tiers")
+		}
+		total += len(content)
+	}
+	if total > 1<<20 {
+		return nil, errors.New("a contribution is limited to 1 MB")
+	}
+	rec := &contribRecord{Contribution: ui.Contribution{ID: newContribID(), Kind: d.Kind, Title: d.Title, Actor: firstNonEmpty(d.Credit, actor), At: time.Now().UTC()}, Files: len(d.Files)}
+	body := strings.TrimSpace(d.Body)
+	if d.Credit != "" {
+		body += "\n\nContributed by " + d.Credit + "."
+	}
+	body += "\n\nSigned-off-by: " + d.SignOff
+	target := strings.TrimSpace(d.Target)
+	if target == "" || target == "bundle" {
+		path := filepath.Join(contribDir(dataDir), rec.ID+".tar.gz")
+		if err := writeBundle(path, d.Files, body); err != nil {
+			return nil, err
+		}
+		rec.Status, rec.Target = "saved as a bundle", path
+	} else {
+		tok := firstNonEmpty(cfg.Contrib.Token, os.Getenv("GITHUB_TOKEN"))
+		if tok == "" {
+			return nil, fmt.Errorf("no token for %s: set %s in Settings, or choose \"bundle\"", target, config.KeyEnv("contrib.token"))
+		}
+		gh := codehost.NewGitHub(cfg.Contrib.API, target, tok)
+		public, _, err := gh.Check(ctx)
+		if err != nil {
+			return nil, fmt.Errorf("checking %s: %v", target, err)
+		}
+		if public {
+			return nil, fmt.Errorf("%s is public: while rule tiers are unassigned, contributions go only to the private rules repository (or a bundle)", target)
+		}
+		url, n, err := gh.PullRequest(ctx, "contrib/"+rec.ID, d.Title, body, d.Title+"\n\nSigned-off-by: "+d.SignOff, d.Files)
+		if err != nil {
+			return nil, fmt.Errorf("opening the pull request on %s: %v", target, err)
+		}
+		rec.Status, rec.Target, rec.URL, rec.PR, rec.Repo = "pull request open", target, url, n, target
+	}
+	if err := saveContrib(dataDir, *rec); err != nil {
+		return nil, err
+	}
+	logEvents(dataDir, cfg, events.Event{Kind: events.KindContribution, Source: "ui", Actor: actor, Label: rec.Kind, Detail: rec.Status + " " + rec.Target})
+	return rec, nil
+}
+
+func writeBundle(path string, files map[string]string, body string) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	gz := gzip.NewWriter(f)
+	tw := tar.NewWriter(gz)
+	all := map[string]string{"CONTRIBUTION.md": body + "\n"}
+	for p, c := range files {
+		all[p] = c
+	}
+	names := make([]string, 0, len(all))
+	for n := range all {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	for _, n := range names {
+		if err := tw.WriteHeader(&tar.Header{Name: n, Mode: 0o644, Size: int64(len(all[n])), ModTime: time.Now()}); err != nil {
+			return err
+		}
+		if _, err := io.WriteString(tw, all[n]); err != nil {
+			return err
+		}
+	}
+	if err := tw.Close(); err != nil {
+		return err
+	}
+	return gz.Close()
+}
+
+func (c *console) SubmitContribution(d ui.ContributionDraft, actor string) (*ui.Contribution, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	rec, err := submitContribution(ctx, c.dataDir, c.current(), d, actor)
+	if err != nil {
+		return nil, err
+	}
+	return &rec.Contribution, nil
+}
+
+// `rules contribute <rule-id>`: the same flow from the command line. It prints
+// exactly what would be sent and sends only with --yes.
+func rulesContribute(args []string, out, errw io.Writer) error {
+	fs := flag.NewFlagSet("rules contribute", flag.ContinueOnError)
+	ef := addEngineFlags(fs)
+	cf := configFlag(fs)
+	signoff := fs.String("signoff", "", "your DCO sign-off: \"Name <email>\" (required to send)")
+	target := fs.String("target", "", "rules repository owner/name, or bundle (default: contrib.repo, else bundle)")
+	credit := fs.String("credit", "", "name to credit as contributor")
+	yes := fs.Bool("yes", false, "send it (without --yes, only show what would be sent)")
+	pos, err := parseAnywhere(fs, args)
+	if err != nil {
+		return err
+	}
+	if len(pos) != 1 {
+		return usageError{"usage: rules contribute <rule-id> --signoff \"Name <email>\" [--target owner/repo|bundle] [--yes]"}
+	}
+	if _, err := agentConfig(fs, *cf, errw); err != nil {
+		return err
+	}
+	cfg, _ := loadConfig(*cf, false, io.Discard)
+	if cfg == nil {
+		wd, _ := os.Getwd()
+		cfg = config.Default(wd)
+	}
+	d, err := prepareRule(ef.dir(), strings.TrimPrefix(pos[0], "rule:"), firstNonEmpty(*target, cfg.Contrib.Repo, "bundle"))
+	if err != nil {
+		return codeError{code: exitScanError, msg: err.Error()}
+	}
+	d.SignOff, d.Credit = *signoff, *credit
+	fmt.Fprintf(out, "Contribution: %s\nTo: %s\n\n%s\n\nFiles:\n", d.Title, d.Target, d.Body)
+	names := make([]string, 0, len(d.Files))
+	for n := range d.Files {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	for _, n := range names {
+		fmt.Fprintf(out, "--- %s\n%s\n", n, d.Files[n])
+	}
+	if !*yes {
+		fmt.Fprintln(out, "Nothing was sent. Edit the rule folder to neutralise the examples, then run again with --yes and --signoff.")
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	rec, err := submitContribution(ctx, ef.dir(), cfg, *d, "cli")
+	if err != nil {
+		return codeError{code: exitScanError, msg: err.Error()}
+	}
+	fmt.Fprintf(out, "%s: %s %s\n", rec.ID, rec.Status, firstNonEmpty(rec.URL, rec.Target))
+	return nil
+}

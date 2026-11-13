@@ -185,7 +185,7 @@ func fromBundle(b *bundle.Bundle, from string) *ruleSource {
 func runScan(args []string, out, errw io.Writer) error {
 	fs := flag.NewFlagSet("scan", flag.ContinueOnError)
 	ef := addEngineFlags(fs)
-	format := fs.String("format", "text", "text, json or sarif")
+	format := fs.String("format", "text", "text, json, sarif or gitlab (GitLab Code Quality report)")
 	outFile := fs.String("out", "", "write the report to this file instead of stdout")
 	diff := fs.String("diff", "", "only report findings on lines changed since the merge base with this git ref (e.g. origin/main)")
 	rulesFlag := fs.String("rules", "", "rules directory or signed bundle file (env "+brand.Env("RULES_DIR")+")")
@@ -220,9 +220,9 @@ func runScan(args []string, out, errw io.Writer) error {
 		}
 	}
 	switch *format {
-	case "text", "json", "sarif":
+	case "text", "json", "sarif", "gitlab":
 	default:
-		return usageError{"--format must be text, json or sarif"}
+		return usageError{"--format must be text, json, sarif or gitlab"}
 	}
 	root := "."
 	switch {
@@ -322,6 +322,7 @@ func runScan(args []string, out, errw io.Writer) error {
 		Summary: report.Summary{Files: res.Stats.Files, ChecksRun: res.Stats.ChecksRun, SkippedFiles: res.Stats.SkippedFiles,
 			TestFiles: res.Stats.TestFiles, Diff: *diff}, Model: stage.Summary()}
 	rep.Fill()
+	logEvents(ef.dir(), cfg, scanEvent(rep)...)
 
 	w := out
 	if *outFile != "" {
@@ -337,6 +338,8 @@ func runScan(args []string, out, errw io.Writer) error {
 		err = report.JSON(w, rep)
 	case "sarif":
 		err = report.SARIF(w, rep)
+	case "gitlab":
+		err = report.GitLabCodeQuality(w, rep)
 	default:
 		err = report.Text(w, rep)
 	}

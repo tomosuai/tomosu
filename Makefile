@@ -16,7 +16,8 @@ LDFLAGS := -s -w \
   -X '$(PKG).ProductName=$(PRODUCT)' -X '$(PKG).DisplayName=$(DISPLAY)' \
   -X '$(PKG).BinaryName=$(BINARY)' -X '$(PKG).EnvPrefix=$(ENV_PREFIX)' \
   -X '$(PKG).ConfigDir=$(CONFIG_DIR)' -X '$(PKG).RulesRegistryURL=$(RULES_URL)' \
-  -X '$(PKG).DocsURL=$(DOCS_URL)' -X '$(PKG).Version=$(VERSION)' -X '$(PKG).Commit=$(COMMIT)'
+  -X '$(PKG).DocsURL=$(DOCS_URL)' -X '$(PKG).Version=$(VERSION)' -X '$(PKG).Commit=$(COMMIT)' \
+  -X '$(PKG).ContainerRegistry=$(call brand,container_registry)' -X '$(PKG).Org=$(call brand,org)' -X '$(PKG).Repo=$(call brand,repo)'
 
 .PHONY: all build test vet fmt-check deps dev-keys rules-validate rules-test bundle-dev snapshot scan-smoke rename-test ci clean eval eval-live
 

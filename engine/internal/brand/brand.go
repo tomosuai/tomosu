@@ -20,6 +20,12 @@ var (
 	RulesRegistryURL = "https://rules.example.invalid"
 	// DocsURL is the placeholder documentation site.
 	DocsURL = "https://docs.example.invalid"
+	// ContainerRegistry is where the engine image is published.
+	ContainerRegistry = "ghcr.io/tomosuai"
+	// Org and Repo name the engine's own source repository (for the GitHub
+	// Action reference in generated CI files).
+	Org  = "tomosuai"
+	Repo = "tomosu"
 
 	// Version and Commit are set by the build.
 	Version = "dev"

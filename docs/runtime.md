@@ -106,9 +106,9 @@ A joined finding keeps the code finding's location and fix and carries the produ
 
 ## The local UI
 
-Open `http://localhost:7600`.
+Open `http://localhost:7600`. A menu on the left (icons only, opens when you point at it; **Keep open** pins it) leads to every page: Dashboard, Findings, Runtime, Rules, Agent, Contributions, Integrations, Indexes & storage, Settings and Setup health. The console pages (dashboard, settings, rules editor, integrations, contributions) are described in [console.md](console.md).
 
-- **Services:** every service, its instances and versions, requests, error rate and p95 over the last 15 minutes. It also shows how many endpoints are linked to code and which code index applies. It warns when `service.version` or the environment is missing, or when logs carry no trace ids.
+- **Runtime (services):** every service, its instances and versions, requests, error rate and p95 over the last 15 minutes. It also shows how many endpoints are linked to code and which code index applies. It warns when `service.version` or the environment is missing, or when logs carry no trace ids.
 - **A service:** endpoints, dependencies it calls, exceptions, log message templates, instances and metrics. Each item shows its linked code, the method used and the confidence.
 - **Findings:** every open recommendation, seen-in-production first, with tabs per label and for accepted, rejected and resolved ones. Each card shows the code location, the production evidence, and the drop-in change or the written guidance. Each finding's own page shows the full reasoning (the same as `tomosu explain`), a patch download, and Accept / Reject.
 - **Engine health,** on every page: load mode, items received, accepted and dropped, when data last arrived, code indexes, uptime.
@@ -123,6 +123,12 @@ The same data is available as JSON:
 | `GET /api/findings/{id}` | One recommendation with its reasoning trail |
 | `GET /api/findings/{id}/patch` | Its drop-in change as a unified diff |
 | `POST /api/findings/{id}/accept`, `/reject` (`reason`, `note`) | Record a decision; needs `Authorization: Bearer <UI token>` |
+| `GET /api/dashboard?range=7d\|30d\|90d\|365d&repo=&service=&env=` | The dashboard's figures, from the operations log |
+| `GET /api/settings`, `POST /api/settings` | Every setting with its source; change settings (token) |
+| `GET /api/rules/catalog`, `POST /api/rules/catalog/{id}/customize\|test\|save\|rollback` | Rules catalogue and the custom-rule editor (changes need the token) |
+| `POST /api/integrations/{github\|gitlab\|bitbucket}/test` | Test a code-host connection (token) |
+| `GET /api/contributions`, `POST /api/contributions` | Contributions and their status; send one (token, DCO sign-off) |
+| `GET /api/health`, `GET /api/agent` | Setup checks; model assist's recent work and digest |
 
 The UI token is printed when the engine starts, or set with `--ui-token-file` or `TOMOSU_UI_TOKEN` (at least 16 characters).
 

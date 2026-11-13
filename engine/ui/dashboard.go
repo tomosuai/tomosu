@@ -1,0 +1,186 @@
+package ui
+
+import (
+	"fmt"
+	"html/template"
+	"net/http"
+	"time"
+
+	"github.com/tomosuai/tomosu/engine/events"
+)
+
+// consoleRoutes adds the console pages.
+func (s *server) consoleRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /dashboard", s.dashboardPage)
+	mux.HandleFunc("GET /api/dashboard", s.apiDashboard)
+	mux.HandleFunc("GET /health", s.healthPage)
+	mux.HandleFunc("GET /api/health", s.apiHealth)
+	mux.HandleFunc("GET /indexes", s.indexesPage)
+	mux.HandleFunc("GET /settings", s.settingsPage)
+	mux.HandleFunc("GET /api/settings", s.apiSettings)
+	mux.HandleFunc("POST /api/settings", s.saveSettings)
+	mux.HandleFunc("GET /rules/catalog", s.catalogPage)
+	mux.HandleFunc("GET /api/rules/catalog", s.apiCatalog)
+	mux.HandleFunc("GET /rules/catalog/{id}", s.rulePage)
+	mux.HandleFunc("POST /api/rules/catalog/{id}/customize", s.customizeRule)
+	mux.HandleFunc("POST /api/rules/catalog/{id}/test", s.testRule)
+	mux.HandleFunc("POST /api/rules/catalog/{id}/save", s.saveRule)
+	mux.HandleFunc("POST /api/rules/catalog/{id}/rollback", s.rollbackRule)
+	mux.HandleFunc("GET /integrations", s.integrationsPage)
+	mux.HandleFunc("POST /api/integrations/{host}/test", s.testIntegration)
+	mux.HandleFunc("GET /contributions", s.contributionsPage)
+	mux.HandleFunc("GET /contributions/new", s.newContributionPage)
+	mux.HandleFunc("POST /api/contributions", s.submitContribution)
+	mux.HandleFunc("GET /api/contributions", s.apiContributions)
+}
+
+// dashboardFilter reads the page's filters.
+func dashboardFilter(r *http.Request) (events.Filter, time.Time, time.Time, string) {
+	q := r.URL.Query()
+	rng := firstOr(q.Get("range"), "30d")
+	days := map[string]int{"7d": 7, "30d": 30, "90d": 90, "365d": 365}[rng]
+	if days == 0 {
+		days, rng = 30, "30d"
+	}
+	until := time.Now()
+	since := until.AddDate(0, 0, -days+1).Truncate(24 * time.Hour)
+	return events.Filter{Since: since, Until: until, Repo: q.Get("repo"), Service: q.Get("service"), Env: q.Get("env")}, since, until, rng
+}
+
+func (s *server) dashboardData(r *http.Request) (map[string]any, error) {
+	f, since, until, rng := dashboardFilter(r)
+	es, err := s.cfg.Console.Events(f)
+	if err != nil {
+		return nil, err
+	}
+	d := events.Build(es, since, until)
+	recent, _ := s.cfg.Console.Events(events.Filter{Limit: 12, Repo: f.Repo, Service: f.Service, Env: f.Env})
+	d.Recent = recent
+	repos, services, envs := s.cfg.Console.Facets()
+	return map[string]any{"Dashboard": d, "Digest": s.cfg.Console.Digest(until.AddDate(0, 0, -7)), "Range": rng, "Repo": f.Repo, "Service": f.Service, "Env": f.Env,
+		"Repos": repos, "Services": services, "Envs": envs}, nil
+}
+
+func (s *server) dashboardPage(w http.ResponseWriter, r *http.Request) {
+	if s.consoleOff(w, "dashboard", "Dashboard") {
+		return
+	}
+	data, err := s.dashboardData(r)
+	if data == nil {
+		data = map[string]any{}
+	}
+	data["Error"] = errString(err)
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	_ = dashTmpl.ExecuteTemplate(w, "dashboard", data)
+}
+
+func (s *server) apiDashboard(w http.ResponseWriter, r *http.Request) {
+	if s.cfg.Console == nil {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "the dashboard needs the running engine"})
+		return
+	}
+	data, err := s.dashboardData(r)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, data)
+}
+
+func (s *server) healthPage(w http.ResponseWriter, r *http.Request) {
+	if s.consoleOff(w, "health", "Setup health") {
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	_ = dashTmpl.ExecuteTemplate(w, "health", map[string]any{"Checks": s.cfg.Console.Health()})
+}
+
+func (s *server) apiHealth(w http.ResponseWriter, r *http.Request) {
+	if s.cfg.Console == nil {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "needs the running engine"})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"checks": s.cfg.Console.Health()})
+}
+
+func (s *server) indexesPage(w http.ResponseWriter, r *http.Request) {
+	if s.consoleOff(w, "indexes", "Indexes & storage") {
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	_ = dashTmpl.ExecuteTemplate(w, "indexes", s.cfg.Console.Indexes())
+}
+
+const chartCSS = `<style>
+.viz{--series-1:#2a78d6;--series-2:#eb6834;--series-3:#1baf7a}
+@media (prefers-color-scheme:dark){.viz{--series-1:#3987e5;--series-2:#d95926;--series-3:#199e70}}
+.dash{display:grid;grid-template-columns:repeat(auto-fit,minmax(360px,1fr));gap:12px}
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin:12px 0}
+.tile{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px 14px}.tile b{display:block;font-size:24px;font-variant-numeric:tabular-nums}.tile span{color:var(--muted);font-size:13px}
+.chart{position:relative}.chart h3{font-size:14px;margin:0 0 8px}.chart svg{display:block;overflow:visible}
+.chart .grid{stroke:var(--line);stroke-width:1}.chart .axis{fill:var(--muted);font-size:11px}.chart .dlabel{fill:var(--fg);font-size:11px}
+.chart .cross{stroke:var(--muted);stroke-width:1}
+.legend{display:flex;flex-wrap:wrap;gap:12px;font-size:12px;color:var(--muted);margin-top:6px}.legend i,.tip i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:5px;vertical-align:-1px}
+.tip{position:absolute;pointer-events:none;background:var(--card);border:1px solid var(--line);border-radius:8px;padding:6px 10px;font-size:12px;box-shadow:0 2px 8px rgba(0,0,0,.12);z-index:5;white-space:nowrap}
+.tableview{margin-top:6px;font-size:12px}.tableview summary{cursor:pointer;color:var(--muted)}
+.filters{display:flex;flex-wrap:wrap;gap:8px;align-items:end;margin:8px 0 4px}.filters label{font-size:12px}
+.ok{color:var(--ok)}.bad{color:var(--bad)}
+</style><script src="/static/charts.js"></script>`
+
+var dashTmpl = template.Must(template.Must(pageTmpl.Clone()).Funcs(template.FuncMap{
+	"stamp": func(t time.Time) string { return t.Local().Format("2006-01-02 15:04") },
+	"pct0":  fmtPct,
+}).Parse(`{{define "dashboard"}}<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Dashboard</title>{{template "style"}}` + chartCSS + `</head><body><main class="wide viz">
+{{template "nav" "dashboard"}}
+<h1>Dashboard</h1><div class="muted">Everything this engine and its scans did, from the local operations log. Nothing here leaves this machine.</div>
+{{with .Error}}<div class="banner bad">{{.}}</div>{{end}}
+<form class="filters" method="get">
+<label>Period<select name="range" data-autosubmit>{{range $r := list "7d" "30d" "90d" "365d"}}<option{{if eq $r $.Range}} selected{{end}}>{{$r}}</option>{{end}}</select></label>
+<label>Repository<select name="repo" data-autosubmit><option value="">All</option>{{range .Repos}}<option{{if eq . $.Repo}} selected{{end}}>{{.}}</option>{{end}}</select></label>
+<label>Service<select name="service" data-autosubmit><option value="">All</option>{{range .Services}}<option{{if eq . $.Service}} selected{{end}}>{{.}}</option>{{end}}</select></label>
+<label>Environment<select name="env" data-autosubmit><option value="">All</option>{{range .Envs}}<option{{if eq . $.Env}} selected{{end}}>{{.}}</option>{{end}}</select></label>
+</form>
+{{with .Dashboard}}<div class="tiles">
+<div class="tile"><b>{{.Headline.Open}}</b><span>open findings</span></div>
+<div class="tile"><b>{{.Headline.SeenInProd}}</b><span>seen in production</span></div>
+<div class="tile"><b>{{.Headline.Accepted}} / {{.Headline.Rejected}}</b><span>accepted / rejected ({{pct0 .Headline.AcceptRate}} accepted)</span></div>
+<div class="tile"><b>{{if .Headline.MedianTTFHrs}}{{printf "%.0f" .Headline.MedianTTFHrs}} h{{else}}—{{end}}</b><span>median time to fix</span></div>
+<div class="tile"><b>{{.Headline.Scans}}</b><span>scans</span></div>
+<div class="tile"><b>{{.Headline.ModelRequests}}</b><span>model requests</span></div>
+</div>{{end}}
+{{with .Digest}}<div class="card" style="margin-bottom:12px"><strong>This week's agent digest.</strong> {{.Runs}} model run(s), {{.Confirmed}} confirmed, {{.Doubted}} doubted, {{.FixesDrafted}} fixes drafted, {{.NewPatterns}} new patterns, {{.Accepted}} accepted and {{.Rejected}} rejected. <a href="/agent">More</a></div>{{end}}
+<div class="dash">
+<div class="card chart" id="c-findings"><h3>Findings over time, by label</h3></div>
+<div class="card chart" id="c-reactions"><h3>Accepted and rejected, per day</h3></div>
+<div class="card chart" id="c-category"><h3>Open and fixed, by category</h3></div>
+<div class="card chart" id="c-service"><h3>Open and fixed, by service</h3></div>
+<div class="card chart" id="c-reasons"><h3>Why findings were rejected</h3></div>
+<div class="card chart" id="c-kept"><h3>Fixes kept or reverted</h3></div>
+<div class="card chart" id="c-ttf"><h3>Time to fix</h3></div>
+<div class="card chart" id="c-sources"><h3>Accepted fixes, by source</h3></div>
+<div class="card chart" id="c-signals"><h3>Runtime signals firing</h3></div>
+<div class="card chart" id="c-impact"><h3>Impact of applied fixes</h3></div>
+<div class="card chart" id="c-model"><h3>Model requests per day</h3></div>
+<div class="card chart" id="c-agent"><h3>Agent outcomes</h3></div>
+<div class="card chart" id="c-index"><h3>Code indexes pulled</h3></div>
+<div class="card"><h3 style="font-size:14px;margin:0 0 8px">Recent operations</h3><table>{{range .Dashboard.Recent}}<tr><td style="white-space:nowrap">{{stamp .At}}</td><td>{{.Kind}}</td><td>{{.Repo}}{{with .CheckID}} · {{.}}{{end}}{{with .Label}} · {{.}}{{end}}{{with .Detail}} · {{.}}{{end}}</td></tr>{{else}}<tr><td class="muted">Nothing yet.</td></tr>{{end}}</table></div>
+</div>
+<script id="dash-data" type="application/json">{{.Dashboard}}</script>
+</main></body></html>{{end}}
+{{define "health"}}<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Setup health</title>{{template "style"}}` + chartCSS + `</head><body><main>
+{{template "nav" "health"}}<h1>Setup health</h1><div class="muted">What this engine checked about its own setup, and how to fix what is missing.</div>
+<div class="card table" style="margin-top:12px"><table><tr><th>Check</th><th>Status</th><th>Detail</th><th>Fix</th></tr>
+{{range .Checks}}<tr><td>{{.Name}}</td><td class="{{if eq .Status "ok"}}ok{{else}}bad{{end}}">{{if eq .Status "ok"}}✓ ok{{else if eq .Status "warn"}}! check{{else}}✗ missing{{end}}</td><td>{{.Detail}}</td><td>{{.Fix}}</td></tr>{{end}}</table></div>
+</main></body></html>{{end}}
+{{define "indexes"}}<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Indexes & storage</title>{{template "style"}}</head><body><main class="wide">
+{{template "nav" "indexes"}}<h1>Indexes & storage</h1><div class="muted">Code indexes describe your code at each commit; the engine never needs repository credentials. See docs/code-indexes.md.</div>
+<div class="card" style="margin-top:12px"><dl><dt>Index folder</dt><dd class="code">{{.Dir}}</dd><dt>Pulled from</dt><dd class="code">{{or .Store "— (not configured: set --index-source or TOMOSU_INDEX_STORE)"}}</dd><dt>Last pull</dt><dd>{{or .LastPull "—"}}</dd></dl></div>
+<h2>Loaded indexes</h2><div class="card table"><table><tr><th>Repository</th><th>Commit</th><th>Version</th><th>Services</th><th class="num">Files</th><th>Age</th></tr>
+{{range .Indexes}}<tr><td>{{.Repo}}</td><td class="code">{{short .Commit}}</td><td>{{.Version}}</td><td>{{.Services}}</td><td class="num">{{.Files}}</td><td>{{.Age}}</td></tr>{{else}}<tr><td colspan="6" class="muted">No index loaded yet.</td></tr>{{end}}</table></div>
+{{with .Errors}}<h2>Unreadable</h2><div class="card">{{range .}}<div class="bad">{{.}}</div>{{end}}</div>{{end}}
+</main></body></html>{{end}}`))
+
+func fmtPct(f float64) string { return fmt.Sprintf("%.0f%%", f*100) }

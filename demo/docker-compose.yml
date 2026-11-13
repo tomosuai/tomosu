@@ -21,6 +21,8 @@ services:
     build:
       context: ..
       dockerfile: Dockerfile
+    # Settings saved in the UI go to /data/config.yaml (the data volume).
+    working_dir: /data
     # Index the demo's code (in real use CI does this per commit), then run.
     entrypoint: ["sh", "-c"]
     command:
