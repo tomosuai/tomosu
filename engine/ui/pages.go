@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"github.com/tomosuai/tomosu/engine/ghapp"
 	"html/template"
 	"net/http"
 	"net/url"
@@ -32,8 +33,6 @@ func redirectOr(w http.ResponseWriter, r *http.Request, to string, code int, msg
 	}
 	writeJSON(w, code, v)
 }
-
-const tokenMsg = "the UI token is missing or wrong (it is printed when the engine starts)"
 
 // --- settings ---
 
@@ -74,8 +73,8 @@ func (s *server) saveSettings(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "needs the running engine"})
 		return
 	}
-	if !s.authorized(r) {
-		redirectOr(w, r, "/settings", http.StatusUnauthorized, tokenMsg, nil)
+	if _, msg, ok := s.allow(r, scopeAdmin, ""); !ok {
+		redirectOr(w, r, "/settings", http.StatusUnauthorized, msg, nil)
 		return
 	}
 	_ = r.ParseForm()
@@ -168,8 +167,8 @@ func (s *server) ruleAction(w http.ResponseWriter, r *http.Request, f func(id st
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "needs the running engine"})
 		return
 	}
-	if !s.authorized(r) {
-		redirectOr(w, r, back, http.StatusUnauthorized, tokenMsg, nil)
+	if _, msg, ok := s.allow(r, scopeWrite, ""); !ok {
+		redirectOr(w, r, back, http.StatusUnauthorized, msg, nil)
 		return
 	}
 	to, msg, v, err := f(id)
@@ -238,12 +237,20 @@ func (s *server) rollbackRule(w http.ResponseWriter, r *http.Request) {
 
 // --- integrations ---
 
+// githubApp is the connected GitHub App, or nil.
+func (s *server) githubApp() *ghapp.App {
+	if s.cfg.GitHub == nil || s.cfg.GitHub.Store == nil {
+		return nil
+	}
+	return s.cfg.GitHub.Store.App()
+}
+
 func (s *server) integrationsPage(w http.ResponseWriter, r *http.Request) {
 	if s.consoleOff(w, "integrations", "Integrations") {
 		return
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	_ = pagesTmpl.ExecuteTemplate(w, "integrations", map[string]any{"Hosts": s.cfg.Console.Integrations(), "Done": r.URL.Query().Get("done"), "Problem": r.URL.Query().Get("problem")})
+	_ = pagesTmpl.ExecuteTemplate(w, "integrations", map[string]any{"Hosts": s.cfg.Console.Integrations(), "GitHubApp": s.githubApp(), "Done": r.URL.Query().Get("done"), "Problem": r.URL.Query().Get("problem")})
 }
 
 func (s *server) testIntegration(w http.ResponseWriter, r *http.Request) {
@@ -251,8 +258,8 @@ func (s *server) testIntegration(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "needs the running engine"})
 		return
 	}
-	if !s.authorized(r) {
-		redirectOr(w, r, "/integrations", http.StatusUnauthorized, tokenMsg, nil)
+	if _, msg, ok := s.allow(r, scopeAdmin, ""); !ok {
+		redirectOr(w, r, "/integrations", http.StatusUnauthorized, msg, nil)
 		return
 	}
 	msg, err := s.cfg.Console.TestIntegration(r.PathValue("host"))
@@ -304,8 +311,8 @@ func (s *server) submitContribution(w http.ResponseWriter, r *http.Request) {
 	}
 	from := r.FormValue("source")
 	back := "/contributions/new?from=" + url.QueryEscape(from)
-	if !s.authorized(r) {
-		redirectOr(w, r, back, http.StatusUnauthorized, tokenMsg, nil)
+	if _, msg, ok := s.allow(r, scopeWrite, ""); !ok {
+		redirectOr(w, r, back, http.StatusUnauthorized, msg, nil)
 		return
 	}
 	_ = r.ParseForm()
@@ -385,6 +392,7 @@ var pagesTmpl = template.Must(template.Must(pageTmpl.Clone()).Parse(`
 {{template "nav" "integrations"}}<h1>Integrations</h1>
 <div class="muted">Pull and merge request comments and native scan reports on GitHub, GitLab and Bitbucket. Comments are updated in place, never duplicated. Runtime evidence is never posted to a public repository. Tokens live in <span class="code">.env</span> (Settings) and are never shown.</div>
 {{template "msgs" .}}
+<h2>Sign-in and fix pull requests (GitHub)</h2><div class="card">{{with .GitHubApp}}<dl><dt>GitHub App</dt><dd><a href="{{.SettingsURL}}">{{.Slug}}</a>, owned by {{.Owner}} — your own app; its keys stay on this engine</dd></dl><p><a href="{{.InstallURL}}">Choose repositories</a> · <a href="/connect/github">Manage</a></p>{{else}}<p>Not connected. People change things here with the start-up key. <a href="/connect/github">Connect GitHub</a> to let people sign in with their GitHub account and to open fix pull requests as them.</p>{{end}}</div>
 {{range .Hosts}}<h2>{{.Name}}</h2><div class="card"><dl>
 <dt>Posts</dt><dd>{{.Reports}}</dd><dt>Repository</dt><dd>{{or .Repo "—"}}</dd>
 <dt>Token</dt><dd>{{if .TokenSet}}set ({{.TokenVar}}){{else}}not set: add {{.TokenVar}} in Settings or your CI secrets{{end}}</dd>{{with .LastActivity}}<dt>Last activity</dt><dd>{{.}}</dd>{{end}}</dl>

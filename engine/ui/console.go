@@ -155,13 +155,6 @@ func (s *server) consoleOff(w http.ResponseWriter, page, title string) bool {
 	return true
 }
 
-func (s *server) actor(r *http.Request) string {
-	if a := r.FormValue("actor"); a != "" {
-		return a
-	}
-	return "ui"
-}
-
 var consoleTmpl = template.Must(template.Must(pageTmpl.Clone()).Parse(`{{define "off"}}<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{{.Title}}</title>{{template "style"}}</head><body><main>
 {{template "nav" .Page}}<h1>{{.Title}}</h1><div class="banner">This page needs the running engine (<span class="code">run</span>).</div></main></body></html>{{end}}`))

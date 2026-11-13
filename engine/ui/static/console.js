@@ -12,6 +12,39 @@
       h.classList.toggle("pinned");
       try { localStorage.setItem("nav-pinned", h.classList.contains("pinned") ? "1" : "0"); } catch (e) {}
     });
+    // Signed-in browsers carry an anti-forgery value with every change.
+    var csrf = (document.cookie.match(/(?:^|; )eng_csrf=([^;]+)/) || [])[1];
+    document.querySelectorAll('form[method="post"]').forEach(function (f) {
+      if (!csrf || f.action.indexOf(location.origin) !== 0) return;
+      var i = document.createElement("input");
+      i.type = "hidden"; i.name = "csrf"; i.value = decodeURIComponent(csrf);
+      f.appendChild(i);
+    });
+    fetch("/api/auth/me", { credentials: "same-origin" }).then(function (r) { return r.json(); }).then(function (me) {
+      if (!me.github_connected) return; // the start-up key is used, as before
+      var who = document.querySelector(".side .who");
+      if (who) {
+        who.hidden = false;
+        if (me.signed_in) {
+          who.innerHTML = '<span class="dot"></span><span class="label">' + '<span class="u"></span> · <form method="post" action="/auth/logout" style="display:inline"><button type="submit">Sign out</button></form></span>';
+          who.querySelector(".dot").textContent = (me.user || "?").slice(0, 1).toUpperCase();
+          who.querySelector(".u").textContent = me.user;
+        } else {
+          who.innerHTML = '<span class="dot">G</span><span class="label"><a href="/auth/github/login?next=' + encodeURIComponent(location.pathname + location.search) + '">Sign in with GitHub</a></span>';
+        }
+      }
+      // With GitHub connected, people sign in instead of typing the key.
+      document.querySelectorAll('input[name="token"]').forEach(function (inp) {
+        if (inp.closest('form[action^="/connect/github"]')) return;
+        var label = inp.closest("label") || inp;
+        inp.required = false;
+        if (me.signed_in) { label.hidden = true; return; }
+        var note = document.createElement("div");
+        note.className = "signin-note";
+        note.innerHTML = '<a href="/auth/github/login?next=' + encodeURIComponent(location.pathname + location.search) + '">Sign in with GitHub</a> to make changes.';
+        label.replaceWith(note);
+      });
+    }).catch(function () {});
     document.querySelectorAll("select[data-autosubmit]").forEach(function (s) {
       s.addEventListener("change", function () { s.form.submit(); });
     });

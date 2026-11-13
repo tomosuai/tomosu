@@ -132,7 +132,10 @@ type Integrations struct {
 // the repository (GitHub owner/name, GitLab project path or id, Bitbucket
 // workspace/repository) and a token.
 type HostSettings struct {
-	API   string `yaml:"api"`
+	API string `yaml:"api"`
+	// Web is the host's web address (GitHub Enterprise Server); empty for
+	// the public service or when it follows from API.
+	Web   string `yaml:"web,omitempty"`
 	Repo  string `yaml:"repo"`
 	Token string `yaml:"token"`
 }
@@ -160,6 +163,9 @@ type Run struct {
 	OTLPHTTPPort *string  `yaml:"otlp_http_port"`
 	IndexDir     string   `yaml:"index_dir"`
 	Sources      []string `yaml:"sources"`
+	// Admins are GitHub logins allowed to change settings in the console
+	// once GitHub is connected.
+	Admins []string `yaml:"admins"`
 }
 
 // Defaults for the model limits when the file leaves them out.

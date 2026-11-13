@@ -1,0 +1,500 @@
+package ui
+
+// Who may change things in the console.
+//
+// Without GitHub connected, a change needs the engine's start-up key (the
+// UI token), as before. Once GitHub is connected (the customer's own GitHub
+// App, see engine/ghapp), people sign in with GitHub instead:
+//
+//   - accepting or rejecting a finding needs write access to its repository;
+//   - rules, contributions and the like need write access to any connected
+//     repository;
+//   - settings, connecting and rule bundles need an admin: a login on the
+//     admin list (run.admins), or an admin of a connected repository, or,
+//     when the list is empty, anyone with write access.
+//
+// The start-up key keeps working as a machine key (Authorization: Bearer),
+// for CI, scripts and installs that never connect GitHub. Browser sessions
+// are cookies (HttpOnly, SameSite=Lax) with a separate anti-forgery value
+// every change must carry.
+
+import (
+	"context"
+	"crypto/subtle"
+	"html/template"
+	"net/http"
+	"net/url"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/tomosuai/tomosu/engine/ghapp"
+	"github.com/tomosuai/tomosu/engine/internal/brand"
+)
+
+// GitHub wires sign-in with the customer's own GitHub App.
+type GitHub struct {
+	Store *ghapp.Store
+	// Hosts returns where GitHub is (github.com or an Enterprise Server).
+	Hosts func() ghapp.Hosts
+	// Admins returns the GitHub logins allowed to change settings.
+	Admins func() []string
+	// OnEvent records a sign-in, connect or disconnect in the operations log.
+	OnEvent func(kind, actor, detail string)
+}
+
+const (
+	sessionCookie = "eng_session"
+	csrfCookie    = "eng_csrf"
+	stateCookie   = "eng_state"
+	sessionTTL    = 12 * time.Hour
+)
+
+// session is one signed-in browser.
+type session struct {
+	id, csrf string
+	user     ghapp.User
+	token    ghapp.Token
+	repos    map[string]ghapp.Repo
+	expires  time.Time
+}
+
+type sessions struct {
+	mu sync.Mutex
+	m  map[string]*session
+}
+
+func (ss *sessions) get(id string) *session {
+	ss.mu.Lock()
+	defer ss.mu.Unlock()
+	s := ss.m[id]
+	if s == nil || time.Now().After(s.expires) {
+		delete(ss.m, id)
+		return nil
+	}
+	return s
+}
+
+func (ss *sessions) put(s *session) {
+	ss.mu.Lock()
+	defer ss.mu.Unlock()
+	for id, o := range ss.m {
+		if time.Now().After(o.expires) {
+			delete(ss.m, id)
+		}
+	}
+	ss.m[s.id] = s
+}
+
+func (ss *sessions) drop(id string) {
+	ss.mu.Lock()
+	defer ss.mu.Unlock()
+	delete(ss.m, id)
+}
+
+// connecting holds the state of Connect flows in progress.
+type connecting struct {
+	mu sync.Mutex
+	m  map[string]time.Time
+}
+
+func (c *connecting) add(state string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.m[state] = time.Now()
+}
+
+func (c *connecting) take(state string) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	at, ok := c.m[state]
+	delete(c.m, state)
+	return ok && time.Since(at) < 30*time.Minute
+}
+
+func (s *server) app() *ghapp.App {
+	if s.cfg.GitHub == nil || s.cfg.GitHub.Store == nil {
+		return nil
+	}
+	return s.cfg.GitHub.Store.App()
+}
+
+func (s *server) session(r *http.Request) *session {
+	c, err := r.Cookie(sessionCookie)
+	if err != nil || s.app() == nil {
+		return nil
+	}
+	return s.sess.get(c.Value)
+}
+
+func (s *server) machineKey(r *http.Request) bool {
+	tok := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+	if tok == "" {
+		tok = r.FormValue("token")
+	}
+	return tok != "" && subtle.ConstantTimeCompare([]byte(tok), []byte(s.cfg.Token)) == 1
+}
+
+func (s *server) isAdmin(se *session) bool {
+	admins := []string(nil)
+	if s.cfg.GitHub != nil && s.cfg.GitHub.Admins != nil {
+		admins = s.cfg.GitHub.Admins()
+	}
+	for _, a := range admins {
+		if strings.EqualFold(strings.TrimPrefix(a, "@"), se.user.Login) {
+			return true
+		}
+	}
+	anyPush := false
+	for _, r := range se.repos {
+		if r.Admin {
+			return true
+		}
+		anyPush = anyPush || r.Push
+	}
+	return len(admins) == 0 && anyPush
+}
+
+// canWrite says whether the signed-in person may act on a finding in repo.
+// For a repository the app is installed on, GitHub decides: they need push
+// access to it (being an admin here does not widen that). For code that is
+// not in such a repository, admins and anyone with push access somewhere
+// may act.
+func (s *server) canWrite(se *session, repo string) bool {
+	if repo != "" {
+		if r, ok := se.repos[strings.ToLower(ghapp.NormalizeRepo(repo, s.hosts().Web))]; ok {
+			return r.Push
+		}
+	}
+	if s.isAdmin(se) {
+		return true
+	}
+	for _, r := range se.repos {
+		if r.Push {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *server) hosts() ghapp.Hosts {
+	if a := s.app(); a != nil {
+		return a.Hosts()
+	}
+	if s.cfg.GitHub != nil && s.cfg.GitHub.Hosts != nil {
+		return s.cfg.GitHub.Hosts()
+	}
+	return ghapp.DefaultHosts
+}
+
+// Scopes of a change.
+const (
+	scopeAdmin = "admin"
+	scopeWrite = "write"
+)
+
+// allow decides whether this request may make a change. repo matters for
+// scopeWrite. It returns who is acting, for the audit log, or a message.
+func (s *server) allow(r *http.Request, scope, repo string) (actor string, msg string, ok bool) {
+	if s.machineKey(r) {
+		return "machine key", "", true
+	}
+	se := s.session(r)
+	if se == nil {
+		if s.app() != nil {
+			return "", "sign in with GitHub to make changes", false
+		}
+		return "", "the UI token is missing or wrong (it is printed when the engine starts)", false
+	}
+	sent := r.Header.Get("X-CSRF-Token")
+	if sent == "" {
+		sent = r.FormValue("csrf")
+	}
+	if subtle.ConstantTimeCompare([]byte(sent), []byte(se.csrf)) != 1 {
+		return "", "this form is out of date; reload the page and try again", false
+	}
+	switch {
+	case scope == scopeAdmin && !s.isAdmin(se):
+		return "", se.user.Login + " is not an admin here (ask to be added to run.admins)", false
+	case scope == scopeWrite && !s.canWrite(se, repo):
+		return "", se.user.Login + " has no write access to " + firstOr(repo, "a connected repository"), false
+	}
+	return se.user.Login, "", true
+}
+
+// authorized is the admin check, for the changes that were token-only.
+func (s *server) authorized(r *http.Request) bool {
+	_, _, ok := s.allow(r, scopeAdmin, "")
+	return ok
+}
+
+// actor names who made a change: the signed-in login, the name typed in a
+// form, or the machine key.
+func (s *server) actor(r *http.Request) string {
+	if se := s.session(r); se != nil {
+		return se.user.Login
+	}
+	if a := r.FormValue("actor"); a != "" {
+		return a
+	}
+	if s.machineKey(r) {
+		return "machine key"
+	}
+	return "ui"
+}
+
+func secureCookie(r *http.Request) bool {
+	return r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https"
+}
+
+func (s *server) authRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /api/auth/me", s.me)
+	mux.HandleFunc("GET /connect/github", s.connectPage)
+	mux.HandleFunc("POST /connect/github/start", s.connectStart)
+	mux.HandleFunc("GET /connect/github/created", s.connectCreated)
+	mux.HandleFunc("GET /connect/github/installed", s.connectInstalled)
+	mux.HandleFunc("POST /connect/github/disconnect", s.disconnect)
+	mux.HandleFunc("GET /auth/github/login", s.login)
+	mux.HandleFunc("GET /auth/github/callback", s.callback)
+	mux.HandleFunc("POST /auth/logout", s.logout)
+}
+
+// me tells the page who is signed in, so it can show the right controls.
+func (s *server) me(w http.ResponseWriter, r *http.Request) {
+	out := map[string]any{"github_connected": s.app() != nil, "signed_in": false}
+	if a := s.app(); a != nil {
+		out["app"] = a.Slug
+		out["login_url"] = "/auth/github/login"
+	}
+	if se := s.session(r); se != nil {
+		repos := make([]string, 0, len(se.repos))
+		for _, rp := range se.repos {
+			repos = append(repos, rp.FullName)
+		}
+		out["signed_in"], out["user"], out["admin"], out["repos"] = true, se.user.Login, s.isAdmin(se), repos
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+func baseURL(r *http.Request) string {
+	scheme := "http"
+	if secureCookie(r) {
+		scheme = "https"
+	}
+	return scheme + "://" + r.Host
+}
+
+func (s *server) connectPage(w http.ResponseWriter, r *http.Request) {
+	data := map[string]any{"App": s.app(), "Base": baseURL(r), "Name": brand.DisplayName + " engine " + ghapp.NewState()[:6],
+		"Problem": r.URL.Query().Get("problem"), "Done": r.URL.Query().Get("done"), "Web": s.hosts().Web, "Perms": ghapp.Permissions}
+	if se := s.session(r); se != nil {
+		data["User"] = se.user.Login
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	_ = authTmpl.ExecuteTemplate(w, "connect", data)
+}
+
+// connectStart checks who is asking, then shows the button that sends the
+// app description to GitHub.
+func (s *server) connectStart(w http.ResponseWriter, r *http.Request) {
+	if s.cfg.GitHub == nil {
+		http.Error(w, "GitHub connection is not available here", http.StatusNotFound)
+		return
+	}
+	if !s.authorized(r) {
+		http.Redirect(w, r, "/connect/github?problem="+url.QueryEscape("enter the start-up key printed when the engine started (or sign in as an admin)"), http.StatusSeeOther)
+		return
+	}
+	base := strings.TrimRight(firstOr(r.FormValue("base"), baseURL(r)), "/")
+	if u, err := url.Parse(base); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		http.Redirect(w, r, "/connect/github?problem="+url.QueryEscape("the console address must look like http://host:port"), http.StatusSeeOther)
+		return
+	}
+	name := strings.TrimSpace(firstOr(r.FormValue("name"), brand.DisplayName+" engine"))
+	if len(name) > 34 {
+		name = name[:34]
+	}
+	state := ghapp.NewState()
+	s.conn.add(state)
+	m := ghapp.NewManifest(name, base, base)
+	h := s.hosts()
+	action := h.NewURL(strings.TrimSpace(r.FormValue("org")), state)
+	// This page posts to GitHub, so its own policy must allow that.
+	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; script-src 'self'; img-src 'self'; connect-src 'self'; form-action 'self' "+h.Web+"; frame-ancestors 'none'")
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	_ = authTmpl.ExecuteTemplate(w, "continue", map[string]any{"Action": action, "Manifest": m, "Org": r.FormValue("org"), "Perms": ghapp.Permissions})
+}
+
+// connectCreated receives the app GitHub created and keeps its keys.
+func (s *server) connectCreated(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	if !s.conn.take(q.Get("state")) {
+		http.Redirect(w, r, "/connect/github?problem="+url.QueryEscape("this connect link is unknown or expired; start again"), http.StatusSeeOther)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+	defer cancel()
+	a, err := ghapp.NewClient(s.hosts()).Convert(ctx, q.Get("code"), baseURL(r))
+	if err == nil {
+		err = s.cfg.GitHub.Store.SaveApp(a)
+	}
+	if err != nil {
+		http.Redirect(w, r, "/connect/github?problem="+url.QueryEscape("GitHub created the app but its keys could not be kept: "+err.Error()), http.StatusSeeOther)
+		return
+	}
+	s.event("github", a.Owner, "connected app "+a.Slug)
+	http.Redirect(w, r, a.InstallURL(), http.StatusSeeOther)
+}
+
+func (s *server) connectInstalled(w http.ResponseWriter, r *http.Request) {
+	s.event("github", "", "app installed or updated")
+	http.Redirect(w, r, "/connect/github?done="+url.QueryEscape("The app is installed. Sign in with GitHub to make changes."), http.StatusSeeOther)
+}
+
+func (s *server) disconnect(w http.ResponseWriter, r *http.Request) {
+	actor, msg, ok := s.allow(r, scopeAdmin, "")
+	if !ok {
+		http.Redirect(w, r, "/connect/github?problem="+url.QueryEscape(msg), http.StatusSeeOther)
+		return
+	}
+	a := s.app()
+	if err := s.cfg.GitHub.Store.Disconnect(); err != nil {
+		http.Redirect(w, r, "/connect/github?problem="+url.QueryEscape(err.Error()), http.StatusSeeOther)
+		return
+	}
+	s.sess.mu.Lock()
+	s.sess.m = map[string]*session{}
+	s.sess.mu.Unlock()
+	done := "Disconnected. Changes need the start-up key again."
+	if a != nil {
+		done += " The app still exists on GitHub; delete it at " + a.SettingsURL()
+	}
+	s.event("github", actor, "disconnected")
+	http.Redirect(w, r, "/connect/github?done="+url.QueryEscape(done), http.StatusSeeOther)
+}
+
+func (s *server) login(w http.ResponseWriter, r *http.Request) {
+	a := s.app()
+	if a == nil {
+		http.Redirect(w, r, "/connect/github", http.StatusSeeOther)
+		return
+	}
+	state := ghapp.NewState()
+	next := r.URL.Query().Get("next")
+	if !strings.HasPrefix(next, "/") || strings.HasPrefix(next, "//") {
+		next = "/findings"
+	}
+	http.SetCookie(w, &http.Cookie{Name: stateCookie, Value: state + "|" + next, Path: "/auth/github", MaxAge: 600, HttpOnly: true, SameSite: http.SameSiteLaxMode, Secure: secureCookie(r)})
+	http.Redirect(w, r, a.AuthorizeURL(a.Base+"/auth/github/callback", state), http.StatusSeeOther)
+}
+
+func (s *server) callback(w http.ResponseWriter, r *http.Request) {
+	a := s.app()
+	c, err := r.Cookie(stateCookie)
+	state, next, _ := strings.Cut(func() string {
+		if err != nil {
+			return ""
+		}
+		return c.Value
+	}(), "|")
+	if a == nil || state == "" || r.URL.Query().Get("state") != state {
+		http.Redirect(w, r, "/connect/github?problem="+url.QueryEscape("the sign-in could not be verified; try again"), http.StatusSeeOther)
+		return
+	}
+	http.SetCookie(w, &http.Cookie{Name: stateCookie, Path: "/auth/github", MaxAge: -1})
+	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+	defer cancel()
+	cl := ghapp.NewClient(a.Hosts())
+	tok, err := cl.Exchange(ctx, a, r.URL.Query().Get("code"), a.Base+"/auth/github/callback")
+	var user *ghapp.User
+	var repos []ghapp.Repo
+	if err == nil {
+		user, err = cl.Me(ctx, tok.Access)
+	}
+	if err == nil {
+		repos, err = cl.Repos(ctx, tok.Access)
+	}
+	if err != nil {
+		http.Redirect(w, r, "/connect/github?problem="+url.QueryEscape("sign-in failed: "+err.Error()), http.StatusSeeOther)
+		return
+	}
+	se := &session{id: ghapp.NewState() + ghapp.NewState(), csrf: ghapp.NewState(), user: *user, token: *tok, repos: map[string]ghapp.Repo{}, expires: time.Now().Add(sessionTTL)}
+	for _, rp := range repos {
+		se.repos[strings.ToLower(rp.FullName)] = rp
+	}
+	s.sess.put(se)
+	sec := secureCookie(r)
+	http.SetCookie(w, &http.Cookie{Name: sessionCookie, Value: se.id, Path: "/", MaxAge: int(sessionTTL.Seconds()), HttpOnly: true, SameSite: http.SameSiteLaxMode, Secure: sec})
+	http.SetCookie(w, &http.Cookie{Name: csrfCookie, Value: se.csrf, Path: "/", MaxAge: int(sessionTTL.Seconds()), SameSite: http.SameSiteStrictMode, Secure: sec})
+	s.event("sign-in", user.Login, "signed in with GitHub")
+	if next == "" {
+		next = "/findings"
+	}
+	http.Redirect(w, r, next, http.StatusSeeOther)
+}
+
+func (s *server) logout(w http.ResponseWriter, r *http.Request) {
+	if se := s.session(r); se != nil {
+		s.sess.drop(se.id)
+		s.event("sign-in", se.user.Login, "signed out")
+	}
+	http.SetCookie(w, &http.Cookie{Name: sessionCookie, Path: "/", MaxAge: -1})
+	http.SetCookie(w, &http.Cookie{Name: csrfCookie, Path: "/", MaxAge: -1})
+	http.Redirect(w, r, "/dashboard", http.StatusSeeOther)
+}
+
+func (s *server) event(kind, actor, detail string) {
+	if s.cfg.GitHub != nil && s.cfg.GitHub.OnEvent != nil {
+		s.cfg.GitHub.OnEvent(kind, actor, detail)
+	}
+}
+
+// GitHubToken returns a usable token for a signed-in request (refreshing it
+// when it expired), for actions taken on the user's behalf.
+func (s *server) GitHubToken(ctx context.Context, r *http.Request) (string, *ghapp.User, error) {
+	se := s.session(r)
+	a := s.app()
+	if se == nil || a == nil {
+		return "", nil, errNotSignedIn
+	}
+	if se.token.Expired() {
+		t, err := ghapp.NewClient(a.Hosts()).Refresh(ctx, a, &se.token)
+		if err != nil {
+			return "", nil, err
+		}
+		se.token = *t
+	}
+	return se.token.Access, &se.user, nil
+}
+
+type authErr string
+
+func (e authErr) Error() string { return string(e) }
+
+const errNotSignedIn = authErr("sign in with GitHub first")
+
+var authTmpl = template.Must(template.Must(pageTmpl.Clone()).Parse(`
+{{define "connect"}}<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Connect GitHub</title>{{template "style"}}</head><body><main>
+{{template "nav" "integrations"}}<p><a href="/integrations">← Integrations</a></p><h1>Connect GitHub</h1>
+{{with .Done}}<div class="banner good">{{.}}</div>{{end}}{{with .Problem}}<div class="banner bad">{{.}}</div>{{end}}
+{{with .App}}<div class="card"><dl>
+<dt>App</dt><dd><a href="{{.SettingsURL}}">{{.Name}}</a> ({{.Slug}}), owned by <strong>{{.Owner}}</strong></dd>
+<dt>Connected</dt><dd>{{when .CreatedAt}}</dd><dt>Sign-in address</dt><dd class="code">{{.Base}}/auth/github/callback</dd></dl>
+<p>Its keys are kept in this engine's data folder only. {{if $.User}}You are signed in as <strong>{{$.User}}</strong>.{{else}}<a href="/auth/github/login">Sign in with GitHub</a> to make changes.{{end}}</p>
+<p><a href="{{.InstallURL}}">Choose repositories for the app</a> · <a href="{{.SettingsURL}}">App settings on GitHub</a> (tick "Enable Device Flow" there to sign in from a terminal without a browser)</p>
+<form method="post" action="/connect/github/disconnect"><label>Start-up key, unless you are signed in as an admin<input type="password" name="token" autocomplete="off"></label><button class="secondary" type="submit">Disconnect</button></form></div>
+{{else}}<div class="card"><p>This creates a <strong>private GitHub App in your own account or organisation</strong>. GitHub returns its keys to this engine only; they are never sent to us. The app asks for:</p>
+<ul>{{range $k, $v := .Perms}}<li>{{$k}}: {{$v}}</li>{{end}}</ul><p>Its webhook is off, so GitHub sends nothing anywhere. After it is created you choose which repositories it may use, then people sign in with GitHub instead of using the start-up key.</p>
+<form method="post" action="/connect/github/start">
+<label>Organisation (leave empty to create it in your personal account)<input type="text" name="org" placeholder="your-org"></label>
+<label>App name (must be unique on GitHub)<input type="text" name="name" value="{{.Name}}" maxlength="34"></label>
+<label>Address of this console, as people open it<input type="text" name="base" value="{{.Base}}"></label>
+<label>Start-up key (printed when the engine started)<input type="password" name="token" autocomplete="off" required></label>
+<button type="submit">Continue</button></form></div>{{end}}
+</main></body></html>{{end}}
+{{define "continue"}}<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Create the app on GitHub</title>{{template "style"}}</head><body><main>
+{{template "nav" "integrations"}}<h1>Create the app on GitHub</h1>
+<div class="card"><p>GitHub will show the app {{if .Org}}for <strong>{{.Org}}</strong>{{else}}in your personal account{{end}} with the permissions below. Approve it there; you then come back here and choose its repositories.</p>
+<ul>{{range $k, $v := .Perms}}<li>{{$k}}: {{$v}}</li>{{end}}</ul>
+<form method="post" action="{{.Action}}"><input type="hidden" name="manifest" value="{{json .Manifest}}"><button type="submit">Create the app on GitHub</button></form></div>
+</main></body></html>{{end}}`))

@@ -236,3 +236,65 @@ jobs:
       - name: Remove everything (reset, step 9)
         if: always()
         run: $COMPOSE down -v
+
+  try-it-github:
+    runs-on: ubuntu-latest
+    env:
+      COMPOSE: docker compose -f demo/docker-compose.yml -f demo/docker-compose.github.yml
+      UI: http://127.0.0.1:7600
+      TOKEN: demo-token-change-me
+      JAR: /tmp/jar.txt
+    steps:
+      - uses: actions/checkout@v4
+      - name: Start the demo with the stand-in GitHub (guide step 2)
+        run: |
+          $COMPOSE up -d --build
+          for i in $(seq 1 60); do curl -fsS $UI/api/runtime/status > /dev/null && curl -fsS http://127.0.0.1:7701/apps/x/installations/new > /dev/null && break; sleep 2; done
+          curl -fsS $UI/integrations | grep -q 'Not connected'
+      - name: Create the app (step 3)
+        run: |
+          code=$(curl -s -o /dev/null -w '%{http_code}' -X POST -d token=wrong-token-000000 $UI/connect/github/start)
+          [ "$code" = 303 ]
+          curl -fsS -c $JAR -b $JAR -X POST -d token=$TOKEN $UI/connect/github/start > /tmp/continue.html
+          python3 - <<'EOF'
+          import html, re
+          p = open("/tmp/continue.html").read()
+          action = html.unescape(re.search(r'action="([^"]+)"', p).group(1))
+          manifest = html.unescape(re.search(r'name="manifest" value="([^"]*)"', p).group(1))
+          open("/tmp/action", "w").write(action)
+          open("/tmp/manifest", "w").write(manifest)
+          EOF
+          grep -q '"contents":"write"' /tmp/manifest
+          curl -fsS -L -c $JAR -b $JAR --data-urlencode "manifest@/tmp/manifest" "$(cat /tmp/action)" | grep -q 'Install'
+          curl -fsS -L -c $JAR -b $JAR "$UI/connect/github/installed?installation_id=7" | grep -q 'The app is installed'
+          curl -fsS $UI/api/auth/me | grep -q '"github_connected": *true'
+      - name: Sign in and act on a finding (step 4)
+        run: |
+          curl -fsS -L -c $JAR -b $JAR "$UI/auth/github/login?next=/dashboard" > /dev/null
+          curl -fsS -b $JAR $UI/api/auth/me | grep -q '"user": *"octo"'
+          csrf=$(awk '$6=="eng_csrf"{print $7}' $JAR)
+          for i in $(seq 1 60); do
+            curl -fsS "$UI/api/findings?view=pre-merge" > /tmp/f.json
+            python3 -c 'import json; f=json.load(open("/tmp/f.json"))["findings"]; assert any(x["location"]["repo"]=="demo/shop" for x in f) and any(x["location"]["repo"]=="demo/partners" for x in f)' && break; sleep 3
+          done
+          shop=$(python3 -c 'import json; print(next(x["id"] for x in json.load(open("/tmp/f.json"))["findings"] if x["location"]["repo"]=="demo/shop"))')
+          python3 -c 'import json; print(next(x["id"] for x in json.load(open("/tmp/f.json"))["findings"] if x["location"]["repo"]=="demo/partners"))' > /tmp/partners
+          [ "$(curl -s -o /dev/null -w '%{http_code}' -X POST -d reason=false-positive $UI/api/findings/$shop/reject)" = 401 ]
+          [ "$(curl -s -o /dev/null -w '%{http_code}' -b $JAR -X POST -d reason=false-positive $UI/api/findings/$shop/reject)" = 401 ]
+          curl -fsS -b $JAR -X POST -d reason=false-positive -d csrf=$csrf $UI/api/findings/$shop/reject > /dev/null
+      - name: Write access matters (step 5)
+        run: |
+          csrf=$(awk '$6=="eng_csrf"{print $7}' $JAR)
+          curl -s -b $JAR -X POST -d reason=false-positive -d csrf=$csrf $UI/api/findings/$(cat /tmp/partners)/reject | grep -q 'no write access to demo/partners'
+      - name: Who did what, and the machine key still works (step 6)
+        run: |
+          curl -fsS $UI/api/dashboard > /tmp/d.json
+          grep -q 'signed in with GitHub' /tmp/d.json
+          grep -q '"actor": *"octo"' /tmp/d.json
+          [ "$(curl -s -o /dev/null -w '%{http_code}' -X POST -H "Authorization: Bearer $TOKEN" -d reason=false-positive $UI/api/findings/$(cat /tmp/partners)/reject)" = 200 ]
+      - name: Show logs if anything failed
+        if: failure()
+        run: $COMPOSE logs --tail 100
+      - name: Remove everything (reset, step 8)
+        if: always()
+        run: $COMPOSE down -v

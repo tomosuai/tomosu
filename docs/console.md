@@ -1,6 +1,6 @@
 # The console (local UI)
 
-`tomosu run` serves a web console at `http://localhost:7600` (`--ui`). It needs no account and no cloud connection, and it is bound to localhost by default. Looking needs nothing. **Every change needs the UI token** (printed when the engine starts, or set with `TOMOSU_UI_TOKEN` / `--ui-token-file`), and every change is recorded in the operations log.
+`tomosu run` serves a web console at `http://localhost:7600` (`--ui`). It needs no account and no cloud connection, and it is bound to localhost by default. Looking needs nothing. **Every change needs sign-in with GitHub** (once GitHub is connected, see [github.md](github.md)) **or the machine key** (the UI token printed when the engine starts, or set with `TOMOSU_UI_TOKEN` / `--ui-token-file`). Every change is recorded in the operations log with who made it.
 
 ## Navigation
 

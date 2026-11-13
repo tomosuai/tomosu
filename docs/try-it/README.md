@@ -10,5 +10,6 @@ Step-by-step guides to see each part of the product working on your own computer
 | [Code indexes delivered through your own storage](04-code-indexes.md) | A CI step building a code index and uploading it to a private bucket, and the engine picking it up by itself, verified, with no restart | Indexer coverage and batch delivery |
 | [Model assist](05-model-assist.md) | A model (a practice one, or your own) confirming or doubting the rules' findings, drafting fixes that pass the same checks, and spotting a problem no rule covers, without changing what the rules found | Model assist, agents and evals |
 | [The console](06-console.md) | The left menu, the dashboard, settings, the rules editor, GitHub/GitLab/Bitbucket and turning a rejected finding into a contribution | Console and integrations |
+| [Sign in with GitHub](07-connect-github.md) | Creating your own GitHub App in one click, signing in with GitHub instead of a key, and write access to a repository deciding who may accept or reject its findings | Connect GitHub |
 
 Later milestones add guides here: the full demo, including applying a fix and watching the problem go away (6), and a real open-source project.

@@ -486,6 +486,7 @@ func runEngineCtx(ctx context.Context, args []string, out, errw io.Writer) error
 			tok = firstNonEmpty(os.Getenv(brand.Env("UI_TOKEN")), ui.NewToken())
 		}
 		cfg.Token = tok
+		cfg.GitHub = con.github()
 		h, err := ui.Handler(cfg)
 		if err != nil {
 			return err

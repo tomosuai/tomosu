@@ -33,6 +33,7 @@ const (
 	KindSetting      = "setting"      // a setting changed in the UI (audit); secrets masked
 	KindContribution = "contribution" // a contribution sent or saved
 	KindPublish      = "publish"      // a report or comment published to a code host
+	KindAccess       = "access"       // GitHub connected or disconnected, sign-in and sign-out
 )
 
 // Event is one entry.

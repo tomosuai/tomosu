@@ -143,8 +143,13 @@ func (s *server) react(reaction string) http.HandlerFunc {
 			}
 			writeJSON(w, code, map[string]string{"error": msg})
 		}
-		if !s.authorized(r) {
-			fail(http.StatusUnauthorized, "the UI token is missing or wrong (it is printed when the engine starts)")
+		repo := ""
+		if it, err := s.cfg.Recs.Get(r.Context(), id); err == nil && it != nil {
+			repo = it.Location.Repo
+		}
+		actor, msg, ok := s.allow(r, scopeWrite, repo)
+		if !ok {
+			fail(http.StatusUnauthorized, msg)
 			return
 		}
 		reason := r.FormValue("reason")
@@ -165,6 +170,9 @@ func (s *server) react(reaction string) http.HandlerFunc {
 			source = "ui"
 		case r.FormValue("source") == "cli":
 			source = "cli"
+		}
+		if actor != "machine key" {
+			source += ":" + actor
 		}
 		it, err := s.cfg.Recs.React(r.Context(), id, reaction, reason, note, source)
 		if err != nil {

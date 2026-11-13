@@ -1,0 +1,24 @@
+# Adds a stand-in GitHub to the demo, so Connect GitHub and sign-in can be
+# tried without a GitHub organisation (docs/try-it/07-connect-github.md):
+#
+#   docker compose -f demo/docker-compose.yml -f demo/docker-compose.github.yml up -d --build
+#
+# The fake runs inside the engine's network, so the browser and the engine
+# both reach it at http://127.0.0.1:7701. It is not GitHub: it signs in
+# everyone as "octo", with write access to demo/shop and read access to
+# demo/partners.
+services:
+  engine:
+    ports:
+      - "127.0.0.1:7701:7701"
+    environment:
+      TOMOSU_INTEGRATIONS_GITHUB_API: http://127.0.0.1:7701/api/v3
+      TOMOSU_INTEGRATIONS_GITHUB_WEB: http://127.0.0.1:7701
+
+  fake-github:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    network_mode: "service:engine"
+    entrypoint: ["tomosu", "dev", "fake-github", "--listen", "0.0.0.0:7701", "--repos", "demo/shop", "--read-only", "demo/partners"]
+    depends_on: [engine]
