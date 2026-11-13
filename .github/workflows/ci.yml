@@ -171,3 +171,68 @@ jobs:
       - name: Remove everything (reset, step 9)
         if: always()
         run: $COMPOSE down -v
+
+  # Follows docs/try-it/06-console.md: the console's pages, a rejected finding
+  # turned into a contribution, a customized rule, settings and integrations.
+  try-it-console:
+    runs-on: ubuntu-latest
+    env:
+      COMPOSE: docker compose -f demo/docker-compose.yml
+      UI: http://127.0.0.1:7600
+      TOKEN: demo-token-change-me
+    steps:
+      - uses: actions/checkout@v4
+      - name: Start the demo (guide step 2)
+        run: |
+          $COMPOSE up -d --build
+          for i in $(seq 1 60); do curl -fsS $UI/api/runtime/status > /dev/null && break; sleep 2; done
+      - name: The menu and the dashboard (steps 3 and 4)
+        run: |
+          for p in /dashboard /findings / /rules/catalog /agent /contributions /integrations /indexes /settings /health; do
+            curl -fsS "$UI$p" | grep -q 'Keep open' || { echo "no menu on $p"; exit 1; }
+          done
+          curl -fsS $UI/favicon.svg | grep -q '<svg'
+          for i in $(seq 1 60); do
+            open=$(curl -fsS $UI/api/dashboard | python3 -c 'import json,sys; print(json.load(sys.stdin)["Dashboard"]["headline"]["open"])')
+            [ "$open" -gt 0 ] && break; sleep 3
+          done
+          echo "open findings: $open"; [ "$open" -gt 0 ]
+      - name: Reject a finding and contribute it as a bundle (step 5)
+        run: |
+          id=$(curl -fsS "$UI/api/findings?view=pre-merge" | python3 -c 'import json,sys; print(json.load(sys.stdin)["findings"][0]["id"])')
+          curl -fsS -X POST -H "Authorization: Bearer $TOKEN" -d reason=false-positive $UI/api/findings/$id/reject > /dev/null
+          page=$(curl -fsS "$UI/contributions/new?from=finding:$id")
+          echo "$page" | grep -q "Developer Certificate of Origin"
+          field=$(echo "$page" | grep -o 'name="file\.[^"]*"' | head -1 | sed 's/name="//; s/"$//')
+          code=$(curl -s -o /tmp/c.json -w '%{http_code}' -X POST -H "Authorization: Bearer $TOKEN" \
+            --data-urlencode "source=finding:$id" --data-urlencode kind=negative-example --data-urlencode title=t --data-urlencode target=bundle \
+            --data-urlencode dco=1 --data-urlencode "signoff=Ana B <ana@example.com>" --data-urlencode "$field=x = 1" $UI/api/contributions)
+          cat /tmp/c.json; [ "$code" = 200 ]
+          curl -fsS $UI/api/contributions | grep -q "saved as a bundle"
+      - name: Customize, test, save and roll back a rule (step 6)
+        run: |
+          curl -fsS -X POST -H "Authorization: Bearer $TOKEN" $UI/api/rules/catalog/01.external-call-timeouts/customize | grep -q '01.external-call-timeouts.custom'
+          y=$($COMPOSE exec -T engine cat /data/custom-rules/01.external-call-timeouts.custom/check.yaml | sed 's/^\(\s*\)name: .*/\1name: My timeouts/')
+          curl -fsS -X POST -H "Authorization: Bearer $TOKEN" --data-urlencode "yaml=$y" $UI/api/rules/catalog/01.external-call-timeouts.custom/test | tee /tmp/t.json
+          python3 -c 'import json; d=json.load(open("/tmp/t.json")); assert not d["Errors"] and d["Matches"], d'
+          curl -fsS -X POST -H "Authorization: Bearer $TOKEN" --data-urlencode "yaml=$y" $UI/api/rules/catalog/01.external-call-timeouts.custom/save > /dev/null
+          curl -fsS $UI/rules/catalog/01.external-call-timeouts.custom | grep -q "My timeouts"
+          curl -fsS -X POST -H "Authorization: Bearer $TOKEN" -d version=1 $UI/api/rules/catalog/01.external-call-timeouts.custom/rollback > /dev/null
+          ! curl -fsS $UI/rules/catalog/01.external-call-timeouts.custom | grep -q "name: My timeouts"
+      - name: Settings are validated, saved and audited (step 7)
+        run: |
+          [ "$(curl -s -o /dev/null -w '%{http_code}' -X POST -H "Authorization: Bearer $TOKEN" -d set.llm.max_calls=ten $UI/api/settings)" = 400 ]
+          curl -fsS -X POST -H "Authorization: Bearer $TOKEN" -d set.llm.max_calls=10 $UI/api/settings | grep -q 'llm.max_calls'
+          $COMPOSE exec -T engine cat /data/config.yaml | grep -q 'max_calls: 10'
+          curl -fsS $UI/api/dashboard | grep -q '"detail": *"llm.max_calls"'
+      - name: Integrations, indexes and setup health (step 8)
+        run: |
+          curl -fsS $UI/integrations | grep -q 'gitlab-ci.yml'
+          curl -fsS $UI/indexes | grep -q 'demo/shop'
+          curl -fsS $UI/api/health | grep -q 'Rules loaded'
+      - name: Show logs if anything failed
+        if: failure()
+        run: $COMPOSE logs --tail 100
+      - name: Remove everything (reset, step 9)
+        if: always()
+        run: $COMPOSE down -v

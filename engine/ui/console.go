@@ -87,10 +87,11 @@ type RuleVersion struct {
 
 // RuleTest is the result of testing a rule.
 type RuleTest struct {
-	OK       bool
-	Errors   []string
-	Examples []string // PASS/FAIL lines from its examples
-	Matches  []string // where it matches the engine's indexed code
+	OK         bool
+	NoExamples bool // the rule has no examples yet
+	Errors     []string
+	Examples   []string // PASS/FAIL lines from its examples
+	Matches    []string // where it matches the engine's indexed code
 }
 
 // Integration is one code host.

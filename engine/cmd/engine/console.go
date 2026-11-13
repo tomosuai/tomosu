@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"sync"
@@ -50,9 +51,9 @@ func (c *console) proposedDir() string { return filepath.Join(c.dataDir, "propos
 
 // current reads the settings as they are now on disk and in the environment.
 func (c *console) current() *config.Config {
-	if c.cfgFile != "" {
-		if _, err := os.Stat(c.cfgFile); err == nil {
-			if cfg, err := config.Load(c.cfgFile); err == nil {
+	if p := c.settingsFile(); p != "" {
+		if _, err := os.Stat(p); err == nil {
+			if cfg, err := config.Load(p); err == nil {
 				return cfg
 			}
 		}
@@ -391,7 +392,18 @@ func (c *console) testIn(rf *ruleFile, src string) (*ui.RuleTest, *rules.Check, 
 		return &ui.RuleTest{Errors: []string{"check.yaml must hold exactly one check"}}, nil, nil
 	}
 	ch := checks[0]
+	known := map[string]bool{}
+	if all, _ := c.live.Current(); all != nil {
+		for _, k := range all {
+			known[k.ID] = true
+		}
+	}
 	for _, p := range rules.Validate(set, c.eval) {
+		// The rule is checked on its own, so a pairing with a shipped
+		// runtime signal looks unknown here; it is not.
+		if m := unknownRef.FindStringSubmatch(p.Msg); m != nil && known[m[1]] {
+			continue
+		}
 		if p.Error {
 			t.OK = false
 			t.Errors = append(t.Errors, p.String())
@@ -400,7 +412,9 @@ func (c *console) testIn(rf *ruleFile, src string) (*ui.RuleTest, *rules.Check, 
 	if !t.OK {
 		return t, ch, nil
 	}
-	if _, err := os.Stat(filepath.Join(tmp, "tests")); err == nil && ch.Implemented() {
+	if !hasFiles(filepath.Join(tmp, "tests")) {
+		t.NoExamples, t.OK = true, false
+	} else if ch.Implemented() {
 		res, err := ruletest.Run(context.Background(), c.eval, tmp)
 		if err != nil {
 			t.OK = false
@@ -429,6 +443,20 @@ func (c *console) testIn(rf *ruleFile, src string) (*ui.RuleTest, *rules.Check, 
 		}
 	}
 	return t, ch, nil
+}
+
+var unknownRef = regexp.MustCompile(`references unknown check "([^"]+)"`)
+
+func hasFiles(dir string) bool {
+	found := false
+	_ = filepath.WalkDir(dir, func(p string, d os.DirEntry, err error) error {
+		if err == nil && !d.IsDir() {
+			found = true
+			return filepath.SkipAll
+		}
+		return nil
+	})
+	return found
 }
 
 func (c *console) editable(id string) (*ruleFile, error) {
@@ -508,7 +536,7 @@ func (c *console) SaveRule(id, src, actor string) (*ui.RuleTest, error) {
 	if ch.ID != id {
 		return t, fmt.Errorf("not saved: the id must stay %s (create a new rule for a new id)", id)
 	}
-	if ch.Scored() && !t.OK {
+	if ch.Scored() && (!t.OK || t.NoExamples) {
 		return t, fmt.Errorf("not saved: a rule must pass its examples before it is made active; keep status: shadow until it does")
 	}
 	if ch.Tier != rules.TierUnassigned && ch.Tier != "" {

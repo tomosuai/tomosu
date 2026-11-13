@@ -194,8 +194,12 @@ func testSummary(t *RuleTest) string {
 	if t == nil {
 		return ""
 	}
+	m := strconv.Itoa(len(t.Matches)) + " match(es) in your indexed code."
+	if t.NoExamples && len(t.Errors) == 0 {
+		return "Valid. It has no examples yet: add tests/positive and tests/negative to its folder before making it active. " + m
+	}
 	if t.OK {
-		return "Passes all its examples. " + strconv.Itoa(len(t.Matches)) + " match(es) in your indexed code."
+		return "Passes all its examples. " + m
 	}
 	return "Does not pass: " + strings.Join(append(t.Errors, failing(t.Examples)...), "; ")
 }
