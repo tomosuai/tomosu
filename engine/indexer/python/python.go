@@ -12,6 +12,7 @@ import (
 	"errors"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 
 	sitter "github.com/tree-sitter/go-tree-sitter"
@@ -489,10 +490,13 @@ type argFacts struct {
 	firstStringIsString bool
 	anyString           string // first string literal among the positionals
 	anyStringFound      bool
+	args                []any          // positional argument texts
+	argValues           map[string]any // position -> literal value
+	kwargValues         map[string]any // keyword -> literal value
 }
 
 func (w *walker) args(al *node) argFacts {
-	a := argFacts{kwargs: []any{}, kwarg: map[string]any{}}
+	a := argFacts{kwargs: []any{}, kwarg: map[string]any{}, args: []any{}, argValues: map[string]any{}, kwargValues: map[string]any{}}
 	if al == nil {
 		return a
 	}
@@ -504,6 +508,9 @@ func (w *walker) args(al *node) argFacts {
 			a.kwargs = append(a.kwargs, k)
 			if v := c.ChildByFieldName("value"); v != nil {
 				a.kwarg[k] = w.frag(v)
+				if lit, ok := w.literal(v); ok {
+					a.kwargValues[k] = lit
+				}
 			}
 		case "dictionary_splat":
 			a.kwSplat = true
@@ -511,6 +518,10 @@ func (w *walker) args(al *node) argFacts {
 			a.argSplat = true
 		case "comment":
 		default:
+			if lit, ok := w.literal(c); ok {
+				a.argValues[strconv.FormatInt(a.nargs, 10)] = lit
+			}
+			a.args = append(a.args, w.frag(c))
 			a.nargs++
 			s, ok := w.stringValue(c)
 			if first && ok {
@@ -552,6 +563,50 @@ func (w *walker) stringValue(n *node) (string, bool) {
 	return "", false
 }
 
+// literal returns the value of a literal expression: a number, a string
+// without interpolation, or a boolean.
+func (w *walker) literal(n *node) (any, bool) {
+	switch n.Kind() {
+	case "integer", "float":
+		return indexer.ParseNumber(w.text(n))
+	case "true":
+		return true, true
+	case "false":
+		return false, true
+	case "unary_operator":
+		if op := n.ChildByFieldName("operator"); op != nil && w.text(op) == "-" {
+			if v, ok := w.literal(n.ChildByFieldName("argument")); ok {
+				switch x := v.(type) {
+				case int64:
+					return -x, true
+				case float64:
+					return -x, true
+				}
+			}
+		}
+	case "string", "concatenated_string":
+		var interp func(*node) bool
+		interp = func(m *node) bool {
+			if m.Kind() == "interpolation" {
+				return true
+			}
+			for _, c := range named(m) {
+				if interp(c) {
+					return true
+				}
+			}
+			return false
+		}
+		if interp(n) {
+			return nil, false
+		}
+		return w.stringValue(n)
+	}
+	return nil, false
+}
+
+var pyRegexCall = regexp.MustCompile(`^(re|regex)\.(compile|match|search|fullmatch|sub|subn|findall|finditer|split)$`)
+
 func (w *walker) callInfo(n *node) map[string]any {
 	fnode := n.ChildByFieldName("function")
 	callee, ok := w.resolve(fnode)
@@ -581,6 +636,7 @@ func (w *walker) call(n *node) {
 	discarded := stmt != nil && stmt.Kind() == "expression_statement"
 	fc := w.fn()
 	f["kwargs"], f["kwarg"], f["nargs"] = a.kwargs, a.kwarg, a.nargs
+	f["args"], f["arg_values"], f["kwarg_values"] = a.args, a.argValues, a.kwargValues
 	f["has_kwargs_splat"], f["has_args_splat"] = a.kwSplat, a.argSplat
 	f["first_string"] = a.firstString
 	f["sql_verb"] = ""
@@ -600,6 +656,12 @@ func (w *walker) call(n *node) {
 	f["in_route"] = fc.route
 	f["function"] = fc.name
 	w.add(indexer.SiteCall, n, f)
+	if callee, _ := f["callee"].(string); pyRegexCall.MatchString(callee) && a.firstStringIsString {
+		w.add(indexer.SiteRegex, n, indexer.RegexFacts(a.firstString, indexer.RegexBacktracking, callee, map[string]any{
+			"function": fc.name, "in_async": fc.async, "in_function": len(w.fns) > 1, "in_route": fc.route,
+			"loop_depth": int64(w.loopDepth),
+		}))
+	}
 	if lvl := logLevel(f); lvl != "" && a.anyStringFound {
 		w.add(indexer.SiteLog, n, map[string]any{
 			"level": lvl, "template": a.anyString, "logger": f["receiver"], "function": fc.name,

@@ -79,12 +79,15 @@ Project facts are absent for a file with no manifest, so guard with `has()`: `ha
 
 | Target | Facts |
 |---|---|
-| `call` | `callee`, `resolved`, `name`, `receiver` (expression text), `receiver_type`, `kwargs` (names), `kwarg` (name → value text), `nargs`, `has_kwargs_splat`, `has_args_splat`, `first_string`, `sql_verb`, `chain` (methods called on the result), `awaited`, `discarded`, `is_decorator`, `context_manager`, `in_async`, `loop_depth` (loop bodies only, not the iterable), `in_comprehension`, `in_try`, `in_except`, `in_function`, `in_route`, `function` |
+| `call` | `callee`, `resolved`, `name`, `receiver` (expression text), `receiver_type`, `kwargs` (names), `kwarg` (name → value text), `nargs`, `args` (argument texts), `arg_values` (position `"0"`, `"1"`… → value, literal arguments only), `kwarg_values` (name → value, literal arguments only), `has_kwargs_splat`, `has_args_splat`, `first_string`, `sql_verb`, `chain` (methods called on the result), `awaited`, `discarded`, `is_decorator`, `context_manager`, `in_async`, `loop_depth` (loop bodies only, not the iterable), `in_comprehension`, `in_try`, `in_except`, `in_function`, `in_route`, `function` |
 | `except` | `types`, `bare`, `broad` (bare, `Exception` or `BaseException`), `alias`, `uses_alias`, `only_pass` (only `pass`/`...`/`continue`), `statements`, `raises`, `returns`, `return_kinds` (`none`, `empty_list`, `number`, `string`, `other`, ...), `continues`, `breaks`, `calls`, `comments` (lowercased), `names`, `try_calls` (calls in the guarded block), `loop_depth`, `in_async`, `in_function`, `in_route`, `function` |
 | `loop` | `kind` (`for`/`while`), `async`, `infinite` (`while True`), `iter_call`, `calls`, `try_calls`, `handlers` (each with the `except` facts above), `try_exits` (a guarded block breaks or returns), `breaks`, `returns`, `strings` (lowercased literals), `names`, `fn_strings` and `fn_names` (the same for the enclosing function), `in_async`, `loop_depth`, `function` |
 | `function` | `name`, `qualname`, `async`, `is_method`, `decorators` (each `name`, `kwargs`, `kwarg`, `nargs`), `params`, `calls`, `route` (`method`, `path` for web framework handlers) |
 | `if_none` | `var`, `source` (facts of the call that produced it: `callee`, `name`, `receiver`, `receiver_type`, `awaited`), `body_calls`, `function_calls`, `in_async`, `loop_depth` |
 | `sql` | `text` (whitespace collapsed, up to 300 chars), `verb`, `loop_depth`, `in_call` |
+| `regex` | `pattern` (up to 300 chars), `engine` (`backtracking`: Python `re`, JavaScript, `fancy_regex`; `linear`: Go `regexp`, Rust `regex`), `via` (the call, or `literal`), `star_height` (how deeply unbounded quantifiers nest: 2 or more means `(a+)+`-style catastrophic backtracking is possible), `length`, `flags` (JavaScript), `function`, `in_function`, `in_async`, `loop_depth` |
+
+**Literal values.** `arg_values` and `kwarg_values` hold only arguments written as literals — numbers (`1_000`, `30u64`, `0x10`, `-2`), strings without interpolation, and booleans — as numbers, strings or booleans, so a check can compare them: `site.kwarg_values.timeout > 60`. An argument computed at run time is absent, so test with `has()` or `in` first.
 
 The indexer describes code neutrally. Deciding what is risky belongs in the check, not the indexer.
 

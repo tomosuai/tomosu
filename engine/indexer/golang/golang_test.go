@@ -205,3 +205,28 @@ func TestTestPathDetected(t *testing.T) {
 		t.Error("_test.go must be a test path")
 	}
 }
+
+func TestLiteralValuesAndRegex(t *testing.T) {
+	_, sites := index(t, "package shop\n\nimport (\n\t\"net/http\"\n\t\"regexp\"\n\t\"time\"\n)\n\nvar re = regexp.MustCompile(`^(a+)+$`)\n\nfunc f() {\n\tc := &http.Client{Timeout: 30}\n\t_ = c\n\ttime.Sleep(5)\n\tg(\"x\", 0x10, -2, true)\n}\n")
+	var regex, client, g map[string]any
+	for _, s := range sites {
+		switch {
+		case s["kind"] == "regex":
+			regex = s
+		case s["kind"] == "call" && s["callee"] == "net/http.Client":
+			client = s
+		case s["kind"] == "call" && s["callee"] == "g":
+			g = s
+		}
+	}
+	if regex == nil || regex["pattern"] != "^(a+)+$" || regex["engine"] != "linear" {
+		t.Errorf("regex = %v", regex)
+	}
+	if client == nil || client["kwarg_values"].(map[string]any)["Timeout"] != int64(30) {
+		t.Errorf("client = %v", client)
+	}
+	av := g["arg_values"].(map[string]any)
+	if av["0"] != "x" || av["1"] != int64(16) || av["2"] != int64(-2) || av["3"] != true {
+		t.Errorf("arg_values = %v", av)
+	}
+}

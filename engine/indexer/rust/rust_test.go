@@ -275,3 +275,29 @@ mod tests {
 		t.Error("a #[cfg(test)] file must be a test path")
 	}
 }
+
+func TestLiteralValuesAndRegex(t *testing.T) {
+	_, sites := index(t, "use fancy_regex::Regex as FR;\nuse regex::Regex;\nfn f() {\n    let r = Regex::new(r\"^(a+)+$\").unwrap();\n    let s = FR::new(\"(\\\\w+)*x\").unwrap();\n    let d = std::time::Duration::from_secs(30u64);\n    foo(-3, 2.5, true, \"hi\\n\");\n}\n")
+	var regexes []map[string]any
+	var foo, secs map[string]any
+	for _, s := range sites {
+		switch {
+		case s["kind"] == "regex":
+			regexes = append(regexes, s)
+		case s["kind"] == "call" && s["callee"] == "foo":
+			foo = s
+		case s["kind"] == "call" && s["callee"] == "std::time::Duration::from_secs":
+			secs = s
+		}
+	}
+	if len(regexes) != 2 || regexes[0]["engine"] != "linear" || regexes[1]["engine"] != "backtracking" || regexes[1]["pattern"] != `(\w+)*x` {
+		t.Fatalf("regexes = %v", regexes)
+	}
+	if secs["arg_values"].(map[string]any)["0"] != int64(30) {
+		t.Errorf("from_secs = %v", secs["arg_values"])
+	}
+	av := foo["arg_values"].(map[string]any)
+	if av["0"] != int64(-3) || av["1"] != 2.5 || av["2"] != true || av["3"] != "hi\n" {
+		t.Errorf("arg_values = %v", av)
+	}
+}

@@ -475,6 +475,8 @@ func (w *walker) visit(n *node) {
 		w.assignment(n)
 	case "call_expression", "new_expression":
 		w.call(n)
+	case "regex":
+		w.regexLiteral(n)
 	case "try_statement":
 		w.try(n)
 		return
@@ -571,13 +573,16 @@ type argFacts struct {
 	firstStringIsString bool
 	anyString           string
 	anyStringFound      bool
+	args                []any          // positional argument texts
+	argValues           map[string]any // position -> literal value
+	kwargValues         map[string]any // option -> literal value
 }
 
 // args reads a call's arguments. The keys of the options object — the last
 // object literal argument — stand in for Python's keyword arguments, because
 // that is how JavaScript APIs take named settings.
 func (w *walker) args(al *node) argFacts {
-	a := argFacts{kwargs: []any{}, kwarg: map[string]any{}}
+	a := argFacts{kwargs: []any{}, kwarg: map[string]any{}, args: []any{}, argValues: map[string]any{}, kwargValues: map[string]any{}}
 	if al == nil {
 		return a
 	}
@@ -586,6 +591,10 @@ func (w *walker) args(al *node) argFacts {
 		if c.Kind() == "comment" {
 			continue
 		}
+		if lit, ok := w.literal(c); ok {
+			a.argValues[strconv.FormatInt(a.nargs, 10)] = lit
+		}
+		a.args = append(a.args, w.frag(c))
 		a.nargs++
 		switch c.Kind() {
 		case "spread_element":
@@ -621,6 +630,9 @@ func (w *walker) args(al *node) argFacts {
 			if len(a.kwargs) < maxList {
 				a.kwargs = append(a.kwargs, key)
 				a.kwarg[key] = w.frag(p.ChildByFieldName("value"))
+				if lit, ok := w.literal(p.ChildByFieldName("value")); ok {
+					a.kwargValues[key] = lit
+				}
 			}
 		case "shorthand_property_identifier":
 			key := w.text(p)
@@ -637,6 +649,52 @@ func (w *walker) args(al *node) argFacts {
 
 // stringValue returns the text of a string or a template string with no
 // substitutions, so a check sees a literal or nothing.
+// literal returns the value of a literal expression: a number, a string or
+// a template without substitutions, or a boolean.
+func (w *walker) literal(n *node) (any, bool) {
+	if n == nil {
+		return nil, false
+	}
+	switch n.Kind() {
+	case "number":
+		return indexer.ParseNumber(w.text(n))
+	case "true":
+		return true, true
+	case "false":
+		return false, true
+	case "unary_expression":
+		if op := n.ChildByFieldName("operator"); op != nil && w.text(op) == "-" {
+			if v, ok := w.literal(n.ChildByFieldName("argument")); ok {
+				switch x := v.(type) {
+				case int64:
+					return -x, true
+				case float64:
+					return -x, true
+				}
+			}
+		}
+	case "string":
+		return w.stringValue(n)
+	case "template_string":
+		for _, c := range children(n) {
+			if c.Kind() == "template_substitution" {
+				return nil, false
+			}
+		}
+		return w.stringValue(n)
+	}
+	return nil, false
+}
+
+// regexLiteral records a /pattern/flags literal.
+func (w *walker) regexLiteral(n *node) {
+	fc := w.fn()
+	w.add(indexer.SiteRegex, n, indexer.RegexFacts(w.text(n.ChildByFieldName("pattern")), indexer.RegexBacktracking, "literal", map[string]any{
+		"flags": w.text(n.ChildByFieldName("flags")), "function": fc.name, "in_async": fc.async,
+		"in_function": len(w.fns) > 1, "in_route": fc.route, "loop_depth": int64(w.loopDepth),
+	}))
+}
+
 func (w *walker) stringValue(n *node) (string, bool) {
 	if n == nil {
 		return "", false
@@ -703,6 +761,7 @@ func (w *walker) call(n *node) {
 	discarded := stmt != nil && stmt.Kind() == "expression_statement"
 	fc := w.fn()
 	f["kwargs"], f["kwarg"], f["nargs"] = a.kwargs, a.kwarg, a.nargs
+	f["args"], f["arg_values"], f["kwarg_values"] = a.args, a.argValues, a.kwargValues
 	f["has_kwargs_splat"], f["has_args_splat"] = a.kwSplat, a.argSplat
 	f["first_string"] = a.firstString
 	f["sql_verb"] = ""
@@ -726,6 +785,12 @@ func (w *walker) call(n *node) {
 	f["handled"] = w.promiseHandled(n)
 	f["arg_calls"] = w.argCalls(n)
 	w.add(indexer.SiteCall, n, f)
+	if callee, _ := f["callee"].(string); (callee == "RegExp" || callee == "globalThis.RegExp") && a.firstStringIsString {
+		w.add(indexer.SiteRegex, n, indexer.RegexFacts(a.firstString, indexer.RegexBacktracking, "RegExp", map[string]any{
+			"flags": func() string { s, _ := a.argValues["1"].(string); return s }(), "function": fc.name, "in_async": fc.async,
+			"in_function": len(w.fns) > 1, "in_route": fc.route, "loop_depth": int64(w.loopDepth),
+		}))
+	}
 	if lvl := logLevel(f); lvl != "" && a.anyStringFound {
 		w.add(indexer.SiteLog, n, map[string]any{
 			"level": lvl, "template": a.anyString, "logger": f["receiver"], "function": fc.name,

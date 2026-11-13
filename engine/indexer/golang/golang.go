@@ -25,6 +25,7 @@ package golang
 import (
 	"errors"
 	"sort"
+	"strconv"
 	"strings"
 
 	sitter "github.com/tree-sitter/go-tree-sitter"
@@ -431,9 +432,19 @@ func (w *walker) call(n *node) {
 	args := n.ChildByFieldName("arguments")
 	var kwargs []any
 	kwarg := map[string]any{}
+	argTexts := []any{}
+	argValues := map[string]any{}
+	kwargValues := map[string]any{}
 	nargs := int64(0)
 	if args != nil {
 		for _, a := range named(args) {
+			if a.Kind() == "comment" {
+				continue
+			}
+			if v, ok := goLiteral(w.text(a)); ok {
+				argValues[strconv.FormatInt(nargs, 10)] = v
+			}
+			argTexts = append(argTexts, w.text(a))
 			nargs++
 			// A composite literal argument is Go's named-settings equivalent.
 			lit := a
@@ -444,6 +455,9 @@ func (w *walker) call(n *node) {
 				for k, v := range w.literalFields(lit) {
 					kwargs = append(kwargs, k)
 					kwarg[k] = v
+					if lv, ok := goLiteral(v); ok {
+						kwargValues[k] = lv
+					}
 				}
 			}
 		}
@@ -462,6 +476,7 @@ func (w *walker) call(n *node) {
 			"callee": callee, "resolved": resolved, "name": name,
 			"receiver": recv, "receiver_type": w.receiverType(n),
 			"kwargs": orEmpty(kwargs), "kwarg": kwarg, "nargs": nargs,
+			"args": argTexts, "arg_values": argValues, "kwarg_values": kwargValues,
 			"has_kwargs_splat": false, "has_args_splat": false,
 			"is_decorator": false, "is_new": false,
 			"in_try": w.errN > 0, "awaited": false,
@@ -470,6 +485,44 @@ func (w *walker) call(n *node) {
 			"line":       int64(int(n.Row()) + 1),
 		},
 	})
+	if goRegexCall[callee] {
+		if pat, ok := argValues["0"].(string); ok {
+			w.sites = append(w.sites, indexer.Site{
+				Kind: indexer.SiteRegex, Line: int(n.Row()) + 1, EndLine: int(n.EndRow()) + 1,
+				Col: int(n.Col()) + 1, Symbol: w.fn().qual,
+				Facts: indexer.RegexFacts(pat, indexer.RegexLinear, callee, map[string]any{
+					"function": w.fn().qual, "loop_depth": int64(w.loopN), "in_function": w.fn().qual != "",
+				}),
+			})
+		}
+	}
+}
+
+// goRegexCall lists the regexp functions whose first argument is a pattern.
+// Go's regexp engine is RE2: linear time, no catastrophic backtracking.
+var goRegexCall = map[string]bool{
+	"regexp.Compile": true, "regexp.MustCompile": true, "regexp.CompilePOSIX": true,
+	"regexp.MustCompilePOSIX": true, "regexp.MatchString": true, "regexp.Match": true,
+}
+
+// goLiteral returns the value of a Go literal written as text: a number, an
+// interpreted or raw string, or true/false.
+func goLiteral(t string) (any, bool) {
+	t = strings.TrimSpace(t)
+	switch {
+	case t == "true":
+		return true, true
+	case t == "false":
+		return false, true
+	case len(t) >= 2 && strings.HasPrefix(t, "`") && strings.HasSuffix(t, "`"):
+		return t[1 : len(t)-1], true
+	case strings.HasPrefix(t, `"`):
+		if s, err := strconv.Unquote(t); err == nil {
+			return s, true
+		}
+		return nil, false
+	}
+	return indexer.ParseNumber(t)
 }
 
 // composite records a struct literal as a construction site, the Go
@@ -484,9 +537,13 @@ func (w *walker) composite(n *node) {
 	fields := w.literalFields(n)
 	kwargs := make([]any, 0, len(fields))
 	kwarg := map[string]any{}
+	kwargValues := map[string]any{}
 	for k, v := range fields {
 		kwargs = append(kwargs, k)
 		kwarg[k] = v
+		if lv, ok := goLiteral(v); ok {
+			kwargValues[k] = lv
+		}
 	}
 	sort.Slice(kwargs, func(i, j int) bool { return kwargs[i].(string) < kwargs[j].(string) })
 	w.sites = append(w.sites, indexer.Site{
@@ -496,6 +553,7 @@ func (w *walker) composite(n *node) {
 			"callee": callee, "resolved": resolved, "name": lastSeg(callee),
 			"receiver": "", "receiver_type": "",
 			"kwargs": kwargs, "kwarg": kwarg, "nargs": int64(0),
+			"args": []any{}, "arg_values": map[string]any{}, "kwarg_values": kwargValues,
 			"has_kwargs_splat": false, "has_args_splat": false,
 			"is_decorator": false, "is_new": true,
 			"in_try": w.errN > 0, "awaited": false,

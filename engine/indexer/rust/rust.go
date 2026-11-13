@@ -28,6 +28,7 @@ package rust
 import (
 	"errors"
 	"sort"
+	"strconv"
 	"strings"
 
 	sitter "github.com/tree-sitter/go-tree-sitter"
@@ -477,7 +478,20 @@ func (w *walker) call(n *node) {
 		recv = w.text(fnNode.ChildByFieldName("value"))
 	}
 	nargs := int64(0)
-	if args := n.ChildByFieldName("arguments"); args != nil {
+	argTexts := []any{}
+	argValues := map[string]any{}
+	if args := n.ChildByFieldName("arguments"); args != nil && !isMacro {
+		for _, a := range named(args) {
+			if a.Kind() == "comment" {
+				continue
+			}
+			if v, ok := w.literal(a); ok {
+				argValues[strconv.FormatInt(nargs, 10)] = v
+			}
+			argTexts = append(argTexts, w.text(a))
+			nargs++
+		}
+	} else if args := n.ChildByFieldName("arguments"); args != nil {
 		for _, a := range named(args) {
 			if a.Kind() != "comment" {
 				nargs++
@@ -504,6 +518,7 @@ func (w *walker) call(n *node) {
 			"callee": callee, "resolved": resolved, "name": name,
 			"receiver": recv, "receiver_type": w.receiverType(fnNode),
 			"kwargs": []any{}, "kwarg": map[string]any{}, "nargs": nargs,
+			"args": argTexts, "arg_values": argValues, "kwarg_values": map[string]any{},
 			"has_kwargs_splat": false, "has_args_splat": false,
 			"is_decorator": false, "is_new": name == "new",
 			"is_macro": isMacro,
@@ -515,6 +530,82 @@ func (w *walker) call(n *node) {
 			"line":       int64(row),
 		},
 	})
+	if pat, ok := argValues["0"].(string); ok && rustRegexCall(callee) {
+		eng := indexer.RegexLinear
+		if strings.Contains(callee, "fancy_regex") {
+			eng = indexer.RegexBacktracking
+		}
+		w.sites = append(w.sites, indexer.Site{
+			Kind: indexer.SiteRegex, Line: row, EndLine: int(n.EndRow()) + 1,
+			Col: col, Symbol: w.fn().qual,
+			Facts: indexer.RegexFacts(pat, eng, callee, map[string]any{
+				"function": w.fn().qual, "in_async": w.fn().isAsync,
+				"loop_depth": int64(w.loopN), "in_function": w.fn().qual != "",
+			}),
+		})
+	}
+}
+
+// rustRegexCall reports whether a callee builds a regex from its first
+// argument: Regex::new, RegexBuilder::new or RegexSet::new, from the regex
+// crate (linear time) or fancy_regex (backtracking).
+func rustRegexCall(callee string) bool {
+	for _, s := range []string{"Regex::new", "RegexBuilder::new", "RegexSet::new", "bytes::Regex::new"} {
+		if callee == s || strings.HasSuffix(callee, "::"+s) {
+			return true
+		}
+	}
+	return false
+}
+
+// literal returns the value of a Rust literal: an integer or float (suffixes
+// such as 30u64 allowed), a string or raw string, or a boolean.
+func (w *walker) literal(n *node) (any, bool) {
+	if n == nil {
+		return nil, false
+	}
+	switch n.Kind() {
+	case "integer_literal", "float_literal":
+		return indexer.ParseNumber(w.text(n))
+	case "negative_literal":
+		if v, ok := indexer.ParseNumber(w.text(n)); ok {
+			return v, true
+		}
+	case "unary_expression":
+		if t := w.text(n); strings.HasPrefix(t, "-") {
+			if v, ok := w.literal(n.NamedChild(0)); ok {
+				switch x := v.(type) {
+				case int64:
+					return -x, true
+				case float64:
+					return -x, true
+				}
+			}
+		}
+	case "boolean_literal":
+		return w.text(n) == "true", true
+	case "string_literal":
+		var b strings.Builder
+		for _, c := range named(n) {
+			switch c.Kind() {
+			case "string_content":
+				b.WriteString(w.text(c))
+			case "escape_sequence":
+				if s, err := strconv.Unquote(`"` + w.text(c) + `"`); err == nil {
+					b.WriteString(s)
+				} else {
+					b.WriteString(w.text(c))
+				}
+			}
+		}
+		return b.String(), true
+	case "raw_string_literal":
+		t := w.text(n)
+		if i, j := strings.IndexByte(t, '"'), strings.LastIndexByte(t, '"'); i >= 0 && j > i {
+			return t[i+1 : j], true
+		}
+	}
+	return nil, false
 }
 
 func (w *walker) receiverType(fnNode *node) string {

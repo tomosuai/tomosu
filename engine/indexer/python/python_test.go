@@ -226,3 +226,39 @@ func TestMigrationFact(t *testing.T) {
 		}
 	}
 }
+
+func TestLiteralValuesAndRegex(t *testing.T) {
+	f := index(t, `import re
+import requests
+
+def get(u):
+    requests.get(u, timeout=30, verify=False)
+    re.compile(r"^(a+)+$")
+    ttl(-5, 2.5, "x", f"{u}")
+`)
+	var call, regex, ttl map[string]any
+	for _, s := range f.Sites {
+		switch {
+		case s.Kind == indexer.SiteRegex:
+			regex = s.Facts
+		case s.Kind == indexer.SiteCall && s.Facts["callee"] == "requests.get":
+			call = s.Facts
+		case s.Kind == indexer.SiteCall && s.Facts["callee"] == "ttl":
+			ttl = s.Facts
+		}
+	}
+	kv := call["kwarg_values"].(map[string]any)
+	if kv["timeout"] != int64(30) || kv["verify"] != false {
+		t.Errorf("kwarg_values = %v", kv)
+	}
+	av := ttl["arg_values"].(map[string]any)
+	if av["0"] != int64(-5) || av["1"] != 2.5 || av["2"] != "x" {
+		t.Errorf("arg_values = %v", av)
+	}
+	if _, ok := av["3"]; ok {
+		t.Errorf("an f-string is not a literal: %v", av)
+	}
+	if regex == nil || regex["pattern"] != "^(a+)+$" || regex["engine"] != indexer.RegexBacktracking || regex["star_height"] != int64(2) {
+		t.Errorf("regex = %v", regex)
+	}
+}

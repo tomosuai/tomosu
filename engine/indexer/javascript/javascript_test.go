@@ -585,3 +585,32 @@ async function run(url) {
 		t.Errorf("a plain module has no route kind, got %v", f.Facts["route_kind"])
 	}
 }
+
+func TestLiteralValuesAndRegex(t *testing.T) {
+	f := index(t, "a.ts", "const re = /^(a+)+$/gi;\nconst r2 = new RegExp(\"(x*)*y\", \"u\");\nfetch(url, { timeout: 5000, retries: -1, keepalive: true, mode: `cors`, x: `${a}` });\nsetTimeout(cb, 1_000);\n")
+	var regexes []map[string]any
+	var fetch, timer map[string]any
+	for _, s := range f.Sites {
+		switch {
+		case s.Kind == indexer.SiteRegex:
+			regexes = append(regexes, s.Facts)
+		case s.Kind == indexer.SiteCall && s.Facts["callee"] == "fetch":
+			fetch = s.Facts
+		case s.Kind == indexer.SiteCall && s.Facts["callee"] == "setTimeout":
+			timer = s.Facts
+		}
+	}
+	if len(regexes) != 2 || regexes[0]["flags"] != "gi" || regexes[1]["pattern"] != "(x*)*y" || regexes[1]["via"] != "RegExp" {
+		t.Fatalf("regexes = %v", regexes)
+	}
+	kv := fetch["kwarg_values"].(map[string]any)
+	if kv["timeout"] != int64(5000) || kv["retries"] != int64(-1) || kv["keepalive"] != true || kv["mode"] != "cors" {
+		t.Errorf("kwarg_values = %v", kv)
+	}
+	if _, ok := kv["x"]; ok {
+		t.Errorf("a template with a substitution is not a literal: %v", kv)
+	}
+	if timer["arg_values"].(map[string]any)["1"] != int64(1000) {
+		t.Errorf("arg_values = %v", timer["arg_values"])
+	}
+}
