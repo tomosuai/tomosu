@@ -164,6 +164,72 @@ There is no configuration file. Every flag has a `TOMOSU_*` environment variable
 CI secrets work without a file on disk. Sampling, retention, evaluation windows and the full flag
 list are in [`docs/runtime.md`](docs/runtime.md).
 
+## Pre-merge and runtime together: connect GitHub and OpenTelemetry
+
+Two shared names tie your repository and your telemetry together: the **service name** and the
+**commit**. CI stamps every code index with the repository, commit and services built from it;
+your running apps report `service.name` and `service.version` (the deployed commit). When they
+match, one engine runs both the pre-merge checks and the runtime signals, and joins them.
+
+```
+GitHub                                  your storage           engine (tomosu run)            your apps
+PR    → scan --diff → comment + SARIF                          ◄── OTLP copy from Collector ◄── OTel SDK
+main  → index --pack → index push ────► S3 / GCS / Azure ────► matches service + commit       service.name
+                                                               pre-merge checks + runtime     service.version=<commit>
+                                                               signals → Pre-merge + Runtime
+```
+
+**1. GitHub (code facts).** Add the bundled action ([`action/README.md`](action/README.md)) with two jobs:
+
+- **Every pull request:** `tomosu scan --diff origin/main` checks the changed lines, posts one
+  summary comment and uploads SARIF. This needs no telemetry.
+- **Every merge to main:** `tomosu index . --pack --service shop`, then
+  `tomosu index push --to s3://your-bucket/shop`, publishes that commit's index.
+
+**2. OpenTelemetry (production facts).** In each app, set:
+
+```bash
+OTEL_SERVICE_NAME=shop
+OTEL_RESOURCE_ATTRIBUTES=service.version=<git commit>,deployment.environment.name=prod
+```
+
+Your deploy pipeline usually has the commit already. Then add the engine as one extra exporter in
+the Collector you already run, beside your current backend, with the safe settings shown under
+[Connect your own telemetry](#connect-your-own-telemetry).
+
+**3. Start the engine.**
+
+```bash
+tomosu run --listen 0.0.0.0 --index-source s3://your-bucket/shop --data-dir /var/lib/tomosu
+```
+
+That one process:
+
+- receives telemetry on 4317/4318;
+- pulls new indexes from the bucket every minute;
+- matches each running service and version to its index (`"match": "commit"` in
+  `/api/runtime/services`);
+- runs pre-merge checks on the deployed code and runtime signals on live traffic;
+- joins them by category and code location.
+
+A weakness in the code whose matching symptom is showing in production is labelled
+**Pre-merge + Runtime** and ranked first. Review in the local UI on port 7600 or with
+`tomosu explain`, then Accept or Reject.
+
+**Bring production into PR reviews too.** Point the scan at the running engine:
+`tomosu scan --diff origin/main --engine http://engine:7600`. A PR finding on code that is
+already misbehaving in production then shows as **Pre-merge + Runtime**.
+
+| Works today | Still to come |
+|---|---|
+| GitHub Action: scan on PRs, index on main | Helm chart (milestone 9); use Docker or the binary for now |
+| Index push / pull through your own bucket | `tomosu doctor` to check the whole setup (milestone 9) |
+| `tomosu run` with telemetry and indexes together | GitHub App so Accept opens a fix PR; today Accept gives a patch |
+| Service + commit matching, correlation, labels, local UI, `explain`, Accept / Reject | A guided first-run setup |
+
+To see it working end to end, follow [`docs/try-it/`](docs/try-it/README.md) (guide 3 for labels
+and fixes, guide 4 for index delivery).
+
 ## Where code indexes are stored
 
 A code index is what the engine knows about your code at one commit:
