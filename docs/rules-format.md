@@ -132,6 +132,8 @@ A pre-merge check may carry `remediation.fix`: a short list of steps that only e
 | `insert-before` | any statement site | A statement on its own line just before the site. |
 | `add-option` | call (JavaScript, TypeScript) | A property in the call's options object: the object literal at argument position `arg` (set per value), created when the call does not pass one yet (skipped positions are filled with `undefined`). `values` picks the value by callee; a step whose values match no callee is skipped, so one template can carry a step per client library. Refused when the options are not written inline, spread another object, use computed keys, or already set the property. |
 | `insert-after` | call (Go) | A statement on its own line after the statement holding the call and its `if err != nil` check, which must leave the function. Refused in loops and function literals, when the error is discarded, or when the result escapes: it is returned, stored or passed on whole, or the field the statement releases (`Body` in `{result}.Body.Close()`) is passed to a call that `calls` does not allow. |
+| `append-call` | call (Rust) | A method call appended right after the site's call, such as `.timeout(...)` on `Client::builder()`. `values` picks the text by callee (each starts with `.`); a step whose values match no callee is skipped. |
+| `insert-in-chain` | call (Rust) | A method call inserted in the chain just before the site's method, such as `.inspect_err(...)` before `.unwrap_or_default()`. `calls` names the methods the value must come straight from (optionally through `.await`), so the inserted method is known to exist on it. |
 
 Which actions each language supports:
 
@@ -140,6 +142,7 @@ Which actions each language supports:
 | Python | `add-kwarg`, `insert-in-handler`, `insert-before` |
 | JavaScript, TypeScript | `insert-in-handler`, `add-option` |
 | Go | `insert-after` |
+| Rust | `append-call`, `insert-in-chain` |
 
 A language without a fixer, or an action its fixer does not support, leaves the finding with its written guidance.
 
@@ -150,7 +153,7 @@ Other fields:
 - `requires_unused`: names the fix introduces, which must not already appear in the function.
 - Placeholders: `{loop_var}` (the loop's variable; refused for `while` loops or `_`), `{logger}` (the module's `getLogger` variable, else `logging.getLogger(__name__)` plus the import; `console` in JavaScript) and `{function}` (the enclosing function's name). JavaScript and TypeScript add `{error}`: the catch clause's binding; a `catch {}` with no binding gets `(err)` added, unless the handler already uses that name. Go adds `{result}`: the variable the call's result is assigned to.
 - `calls` (for `insert-after`): the only calls the released field may be passed to, as a regex over the call as written, e.g. `^(io\.ReadAll|json\.NewDecoder)$`. A wrapper such as `json.NewDecoder(...)` must be used in the same expression (`.Decode(...)`), not kept.
-- Every added line ends with a marker comment naming the check (`# tomosu: <id>` in Python, `// tomosu: <id>` in JavaScript, TypeScript and Go), except where a comment would change the program (inside a string, template or JSX).
+- Every added line ends with a marker comment naming the check (`# tomosu: <id>` in Python, `// tomosu: <id>` in JavaScript, TypeScript, Go and Rust), except where a comment would change the program (inside a string, template or JSX).
 
 Every result is verified before it is shown: it only adds code, parses, keeps every function signature, and the check no longer matches. A template that cannot be applied safely to a particular piece of code is refused for that code, and the finding keeps its written guidance.
 

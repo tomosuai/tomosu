@@ -1,0 +1,8 @@
+use reqwest::Client;
+
+pub fn client() -> Client {
+    Client::builder().timeout(std::time::Duration::from_secs(10)) // tomosu: 01.external-call-timeouts.rs
+        .user_agent("shop")
+        .build()
+        .expect("client config is valid")
+}

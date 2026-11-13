@@ -27,5 +27,10 @@ checks:
     risk: 'When the dependency fails, this turns the error into a default value that callers cannot tell apart from a real answer, and nothing records the failure.'
     remediation:
       summary: 'Propagate the error with `?`, or log it before substituting a default: `.inspect_err(|e| tracing::warn!(error = %e, "..."))` then `.unwrap_or_default()`.'
-      behavior_note: 'The caller now sees the failure instead of a default value.'
+      behavior_note: 'The caller now sees the failure instead of a default value. The drop-in fix logs the error before the fallback (the returned value is unchanged) and needs Rust 1.76+ for inspect_err.'
+      fix:
+        steps:
+          - action: insert-in-chain
+            statement: '.inspect_err(|e| eprintln!("{function} failed; using a fallback value: {}", e))'
+            calls: '^(send|send_json|execute|execute_batch|query|query_one|fetch_all|fetch_one|recv|publish)$'
     notes: 'Reports each swallowing step in a chain, so two independent failures swallowed in one expression produce two findings. It cannot tell a Result from an Option, so unwrap_or on an Option that follows a remote call in the same chain is a known false positive; keep the chain short or bind the result first.'
