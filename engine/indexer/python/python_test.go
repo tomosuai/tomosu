@@ -377,3 +377,55 @@ def h(TIMEOUT):
 		t.Errorf("shadowing parameter resolved: %v", kv)
 	}
 }
+
+func TestExitPaths(t *testing.T) {
+	f := index(t, `import threading
+lock = threading.Lock()
+
+def leak(p):
+    f = open(p)
+    if not p:
+        return None
+    data = f.read()
+    f.close()
+    return data
+
+def safe(p):
+    f = open(p)
+    try:
+        return f.read()
+    finally:
+        f.close()
+
+def managed(p):
+    with open(p) as f:
+        return f.read()
+
+def locked():
+    lock.acquire()
+    do_work()
+    lock.release()
+
+def never(p):
+    f = open(p)
+    return f.read()
+`)
+	res := map[int]map[string]any{}
+	for _, s := range f.Sites {
+		if r, ok := s.Facts["resource"].(map[string]any); ok {
+			res[s.Line] = r
+		}
+	}
+	want := map[int][2]any{5: {"explicit", false}, 13: {"finally", true}, 20: {"with", true}, 24: {"explicit", false}, 29: {"none", false}}
+	if len(res) != len(want) {
+		t.Fatalf("resources = %v", res)
+	}
+	for l, w := range want {
+		if res[l]["release_via"] != w[0] || res[l]["released_on_all_paths"] != w[1] {
+			t.Errorf("line %d: %v, want %v", l, res[l], w)
+		}
+	}
+	if res[5]["exits_before_release"] != int64(1) || res[24]["calls_between"] != int64(1) {
+		t.Errorf("leak detail: %v %v", res[5], res[24])
+	}
+}

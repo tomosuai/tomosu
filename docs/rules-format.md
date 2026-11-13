@@ -138,6 +138,32 @@ findings in code nobody wrote. One minified bundle in a repository was good for 
 
 **SQL files** (`.sql`, language `sql`), usually schema migrations, are split into statements (strings, comments and `$$` function bodies are respected). Each statement is a `sql` site with `text`, `verb`, `has_where`, `has_limit`, `table`, `in_transaction` (between `BEGIN` and `COMMIT`) and `statement_kind`: `create_index` (with `concurrently`, `unique`), `drop_index`, `create_table`, `drop_table`, `alter_table` (with `actions`: `add_column`, `add_constraint`, `validate_constraint`, `set_not_null`, `change_type`, `drop_column`, `rename`, `set_default`; a new column has `not_null`, `has_default`, `volatile_default`; a constraint has `not_valid` and `constraint_type`), `update`, `delete`, `insert` (`from_select`), `set`, `lock` and `maintenance`. File facts add `is_migration`, `sets_lock_timeout`, `sets_statement_timeout` and `statements`. Python files carry `is_migration` too: a migrations folder, or importing `alembic` or `django.db.migrations`. Their operations (`op.create_index(...)`, `migrations.AddField(...)`) are ordinary `call` sites, and SQL passed to `op.execute(...)` is a `sql` site.
 
+**Resources and exit paths.** A call that acquires something gets a `resource` fact saying whether it is released on every way out of the function. Acquisitions include:
+
+- opening a file, socket or connection;
+- `pool.connect()`, `pool.acquire()`;
+- `http.Get` and `os.Open` in Go;
+- starting a transaction;
+- `lock.acquire()` and `mu.Lock()`.
+
+| `resource` field | Meaning |
+|---|---|
+| `handle` | The variable holding it (`f`, `conn`, `resp`), the lock (`mu`), or `with`. |
+| `released` | A release (`close`, `release`, `Unlock`, `Close`, `commit`…) on that handle exists in the function. |
+| `release_via` | `with` (Python), `finally`, `defer` (Go), `drop` (Rust), `explicit` (a plain call) or `none`. |
+| `released_on_all_paths` | True for `with`, `finally`, `defer` and `drop`. For a plain release it is true only if no `return`, `raise`/`throw` or `panic` comes between acquisition and release. In Python and JavaScript it also needs no other call in between, since any call can throw. |
+| `exits_before_release`, `calls_between`, `release_lines` | The detail behind that verdict. |
+
+In Go, an `if err != nil { return … }` right after the acquisition is not counted, because nothing was acquired on that path.
+
+Function sites also carry `exits` (each `line` and `kind`: `return`, `raise`, `throw`, `panic`, `exit`, `propagate` for Rust `?`) and `finally` (line ranges). Call sites carry `assigned_to` (the variable the result is stored in), and `deferred` in Go.
+
+Example, a connection not released when an early return happens:
+
+```
+has(site.resource) && site.resource.released && !site.resource.released_on_all_paths
+```
+
 **Agent constructs** are found in every language from the provider SDKs a file imports (OpenAI, Anthropic, Gemini/Vertex AI, LiteLLM, LangChain, the Vercel AI SDK, and OpenAI-compatible SDKs such as Groq, Mistral and Ollama). Without one of those imports no agent site is produced.
 
 | Target | Facts |

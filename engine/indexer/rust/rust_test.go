@@ -401,3 +401,16 @@ fn h(TIMEOUT_SECS: u64) { g(TIMEOUT_SECS); }
 		t.Errorf("shadowing parameter resolved: %v", av)
 	}
 }
+
+func TestExitPathsDrop(t *testing.T) {
+	_, sites := index(t, "use std::sync::Mutex;\nfn f(m: &Mutex<u32>) -> u32 {\n    let g = m.lock().unwrap();\n    if *g == 0 {\n        return 0;\n    }\n    *g\n}\n")
+	for _, s := range sites {
+		if r, ok := s["resource"].(map[string]any); ok {
+			if r["release_via"] != "drop" || r["released_on_all_paths"] != true {
+				t.Fatalf("resource = %v", r)
+			}
+			return
+		}
+	}
+	t.Fatal("lock() not recorded as an acquisition")
+}

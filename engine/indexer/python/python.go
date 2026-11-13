@@ -96,6 +96,7 @@ func (ix *Indexer) Index(p string, src []byte) (indexer.File, error) {
 	}
 	f.ParseErrors = w.errors
 	f.Sites = w.sites
+	indexer.AnnotateExitPaths(&f, true, false)
 	indexer.AnnotateService(&f, indexer.PythonService)
 	indexer.AnnotateAgents(&f)
 	return f, nil
@@ -460,9 +461,11 @@ func (w *walker) function(n *node, decs []*node) {
 		sum := w.summarize(body)
 		ctx.calls, ctx.strings, ctx.names = sum.calls, sum.strings, sum.names
 	}
+	ex := w.exits(body)
 	facts := map[string]any{
 		"name": name, "qualname": qual, "async": async, "is_method": len(w.classes) > 0,
 		"decorators": orEmpty(decFacts), "params": orEmpty(params), "calls": orEmpty(ctx.calls),
+		"exits": orEmpty(ex.Exits), "finally": orEmpty(ex.Finally),
 	}
 	if route != nil {
 		facts["route"] = route
@@ -578,6 +581,50 @@ func (w *walker) stringValue(n *node) (string, bool) {
 
 // literal returns the value of a literal expression: a number, a string
 // without interpolation, or a boolean.
+// assignedTo returns the variable a call's result is stored in:
+// `f = open(p)` and `conn = await pool.acquire()` give f and conn.
+func (w *walker) assignedTo(call *node) string {
+	cur := call
+	p := cur.Parent()
+	if p != nil && p.Kind() == "await" {
+		cur, p = p, p.Parent()
+	}
+	if p == nil || p.Kind() != "assignment" || !sameNode(p.ChildByFieldName("right"), cur) {
+		return ""
+	}
+	if l := p.ChildByFieldName("left"); l != nil && (l.Kind() == "identifier" || l.Kind() == "attribute") {
+		return w.text(l)
+	}
+	return ""
+}
+
+// exits lists a function body's returns and raises, and its finally
+// blocks, without entering nested functions.
+func (w *walker) exits(body *node) indexer.ExitFacts {
+	var e indexer.ExitFacts
+	if body == nil {
+		return e
+	}
+	var walk func(n *node)
+	walk = func(n *node) {
+		switch n.Kind() {
+		case "function_definition", "lambda", "class_definition":
+			return
+		case "return_statement":
+			e.Exit(line(n), "return")
+		case "raise_statement":
+			e.Exit(line(n), "raise")
+		case "finally_clause":
+			e.FinallyBlock(line(n), int(n.EndRow())+1)
+		}
+		for _, c := range named(n) {
+			walk(c)
+		}
+	}
+	walk(body)
+	return e
+}
+
 // constValue resolves a variable to the literal it was assigned, when it is
 // assigned exactly once in the innermost scope that binds it.
 func (w *walker) constValue(n *node) (any, bool) {
@@ -793,6 +840,7 @@ func (w *walker) call(n *node) {
 	f["in_function"] = len(w.fns) > 1
 	f["in_route"] = fc.route
 	f["function"] = fc.name
+	f["assigned_to"] = w.assignedTo(n)
 	w.add(indexer.SiteCall, n, f)
 	if callee, _ := f["callee"].(string); pyRegexCall.MatchString(callee) && a.firstStringIsString {
 		w.add(indexer.SiteRegex, n, indexer.RegexFacts(a.firstString, indexer.RegexBacktracking, callee, map[string]any{

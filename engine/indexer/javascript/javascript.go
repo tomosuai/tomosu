@@ -209,6 +209,7 @@ func (ix *Indexer) Index(p string, src []byte) (indexer.File, error) {
 	}
 	f.ParseErrors = w.errors
 	f.Sites = w.sites
+	indexer.AnnotateExitPaths(&f, true, false)
 	indexer.AnnotateAgents(&f)
 	return f, nil
 }
@@ -524,7 +525,9 @@ func (w *walker) function(n *node) {
 	}
 	body := n.ChildByFieldName("body")
 	s := w.summarize(body)
+	ex := w.exits(body)
 	w.add(indexer.SiteFunction, n, map[string]any{
+		"exits": orEmpty(ex.Exits), "finally": orEmpty(ex.Finally),
 		"name": name, "qualified": qual, "async": async, "is_async": async,
 		"params": int64(nparams), "in_class": len(w.classes) > 0,
 		"is_route": w.routeFns[n.StartByte()], "is_test": false,
@@ -700,6 +703,60 @@ func (w *walker) literal(n *node) (any, bool) {
 		return w.stringValue(n)
 	}
 	return nil, false
+}
+
+// assignedTo returns the variable a call's result is stored in:
+// `const conn = await pool.connect()` gives conn.
+func (w *walker) assignedTo(call *node) string {
+	cur := call
+	p := cur.Parent()
+	if p != nil && p.Kind() == "await_expression" {
+		cur, p = p, p.Parent()
+	}
+	if p == nil {
+		return ""
+	}
+	switch p.Kind() {
+	case "variable_declarator":
+		if nm := p.ChildByFieldName("name"); nm != nil && nm.Kind() == "identifier" && p.ChildByFieldName("value") != nil && p.ChildByFieldName("value").StartByte() == cur.StartByte() {
+			return w.text(nm)
+		}
+	case "assignment_expression":
+		if r := p.ChildByFieldName("right"); r != nil && r.StartByte() == cur.StartByte() {
+			if l := p.ChildByFieldName("left"); l != nil && (l.Kind() == "identifier" || l.Kind() == "member_expression") {
+				return w.text(l)
+			}
+		}
+	}
+	return ""
+}
+
+// exits lists a function body's returns and throws, and its finally
+// blocks, without entering nested functions.
+func (w *walker) exits(body *node) indexer.ExitFacts {
+	var e indexer.ExitFacts
+	if body == nil {
+		return e
+	}
+	var walk func(n *node)
+	walk = func(n *node) {
+		if jsFunctionKinds[n.Kind()] || n.Kind() == "class_declaration" {
+			return
+		}
+		switch n.Kind() {
+		case "return_statement":
+			e.Exit(int(n.Row())+1, "return")
+		case "throw_statement":
+			e.Exit(int(n.Row())+1, "throw")
+		case "finally_clause":
+			e.FinallyBlock(int(n.Row())+1, int(n.EndRow())+1)
+		}
+		for _, c := range named(n) {
+			walk(c)
+		}
+	}
+	walk(body)
+	return e
 }
 
 // constValue resolves a variable to the literal it was assigned, when it is
@@ -903,6 +960,7 @@ func (w *walker) call(n *node) {
 	f["function"] = fc.name
 	f["handled"] = w.promiseHandled(n)
 	f["arg_calls"] = w.argCalls(n)
+	f["assigned_to"] = w.assignedTo(n)
 	w.add(indexer.SiteCall, n, f)
 	if callee, _ := f["callee"].(string); (callee == "RegExp" || callee == "globalThis.RegExp") && a.firstStringIsString {
 		w.add(indexer.SiteRegex, n, indexer.RegexFacts(a.firstString, indexer.RegexBacktracking, "RegExp", map[string]any{

@@ -126,6 +126,7 @@ func (ix *Indexer) Index(p string, src []byte) (indexer.File, error) {
 	f.ParseErrors = w.errors
 	f.Sites = w.sites
 	indexer.MarkRoutes(&f, w.handlers)
+	indexer.AnnotateExitPaths(&f, false, false)
 	indexer.AnnotateService(&f, indexer.GoService)
 	indexer.AnnotateAgents(&f)
 	return f, nil
@@ -351,6 +352,7 @@ func (w *walker) function(n *node) {
 		ctx.defers = w.collectDefers(body)
 	}
 	ctx.scope = w.scanScope(body, params, false)
+	ex := w.exits(body)
 	w.fns = append(w.fns, ctx)
 	if body != nil {
 		for _, c := range named(body) {
@@ -365,6 +367,7 @@ func (w *walker) function(n *node) {
 		Facts: map[string]any{
 			"name": name, "qualname": qual, "async": false, "is_method": isMethod,
 			"decorators": []any{}, "params": orEmpty(params), "param_types": orEmpty(paramTypes),
+			"exits": orEmpty(ex.Exits), "finally": []any{},
 			"calls": orEmpty(ctx.calls), "defers": orEmpty(ctx.defers),
 			"route": route,
 		},
@@ -517,9 +520,11 @@ func (w *walker) call(n *node) {
 			"has_kwargs_splat": false, "has_args_splat": false,
 			"is_decorator": false, "is_new": false,
 			"in_try": w.errN > 0, "awaited": false,
-			"loop_depth": int64(w.loopN),
-			"fn_defers":  orEmpty(w.fn().defers),
-			"line":       int64(int(n.Row()) + 1),
+			"loop_depth":  int64(w.loopN),
+			"fn_defers":   orEmpty(w.fn().defers),
+			"line":        int64(int(n.Row()) + 1),
+			"assigned_to": w.assignedTo(n),
+			"deferred":    n.Parent() != nil && n.Parent().Kind() == "defer_statement",
 		},
 	})
 	if lvl := goLogLevel(callee, name, recv); lvl != "" {
@@ -696,6 +701,69 @@ func (w *walker) ifMissing(n *node) {
 var goRegexCall = map[string]bool{
 	"regexp.Compile": true, "regexp.MustCompile": true, "regexp.CompilePOSIX": true,
 	"regexp.MustCompilePOSIX": true, "regexp.MatchString": true, "regexp.Match": true,
+}
+
+// assignedTo returns the variable a call's result is stored in:
+// `f, err := os.Open(p)` gives f.
+func (w *walker) assignedTo(call *node) string {
+	list := call.Parent()
+	if list == nil || list.Kind() != "expression_list" {
+		return ""
+	}
+	stmt := list.Parent()
+	if stmt == nil || (stmt.Kind() != "short_var_declaration" && stmt.Kind() != "assignment_statement") {
+		return ""
+	}
+	left := stmt.ChildByFieldName("left")
+	if left == nil {
+		return ""
+	}
+	idx := 0
+	for i, r := range named(list) {
+		if r.StartByte() == call.StartByte() {
+			idx = i
+		}
+	}
+	ls := named(left)
+	if len(named(list)) == 1 {
+		idx = 0 // v, err := f(): the first name holds the value
+	}
+	if idx < len(ls) && ls[idx].Kind() == "identifier" && w.text(ls[idx]) != "_" {
+		return w.text(ls[idx])
+	}
+	return ""
+}
+
+// exits lists a function body's returns and panics (Go has no finally;
+// defer covers it).
+func (w *walker) exits(body *node) indexer.ExitFacts {
+	var e indexer.ExitFacts
+	if body == nil {
+		return e
+	}
+	var walk func(n *node)
+	walk = func(n *node) {
+		switch n.Kind() {
+		case "func_literal":
+			return
+		case "return_statement":
+			e.Exit(int(n.Row())+1, "return")
+		case "call_expression":
+			if fn := n.ChildByFieldName("function"); fn != nil {
+				switch w.text(fn) {
+				case "panic":
+					e.Exit(int(n.Row())+1, "panic")
+				case "os.Exit", "log.Fatal", "log.Fatalf", "log.Fatalln", "log.Panic", "log.Panicf":
+					e.Exit(int(n.Row())+1, "exit")
+				}
+			}
+		}
+		for _, c := range named(n) {
+			walk(c)
+		}
+	}
+	walk(body)
+	return e
 }
 
 // constValue resolves an identifier to the literal it was assigned, when it

@@ -129,6 +129,8 @@ func (ix *Indexer) Index(p string, src []byte) (indexer.File, error) {
 	f.ParseErrors = w.errors
 	f.Sites = w.sites
 	indexer.MarkRoutes(&f, w.handlers)
+	// Rust releases on drop, so every acquisition is released on all paths.
+	indexer.AnnotateExitPaths(&f, false, true)
 	indexer.AnnotateService(&f, indexer.RustService)
 	indexer.AnnotateAgents(&f)
 	return f, nil
@@ -414,12 +416,14 @@ func (w *walker) function(n *node) {
 	w.fns = w.fns[:len(w.fns)-1]
 
 	attrs, route := w.attributes(n)
+	ex := w.exits(n.ChildByFieldName("body"))
 	w.sites = append(w.sites, indexer.Site{
 		Kind: indexer.SiteFunction, Line: int(n.Row()) + 1, EndLine: int(n.EndRow()) + 1,
 		Col: int(n.Col()) + 1, Symbol: qual,
 		Facts: map[string]any{
 			"name": name, "qualname": qual, "async": isAsync, "is_method": isMethod,
 			"decorators": orEmpty(attrs), "params": orEmpty(params),
+			"exits": orEmpty(ex.Exits), "finally": []any{},
 			"calls": orEmpty(ctx.calls), "defers": []any{},
 			"route": route,
 		},
@@ -546,11 +550,12 @@ func (w *walker) call(n *node) {
 			"is_decorator": false, "is_new": name == "new",
 			"is_macro": isMacro,
 			"in_try":   w.errN > 0, "awaited": awaited, "propagates": propagates,
-			"in_async":   w.fn().isAsync,
-			"chain":      orEmpty(chain),
-			"loop_depth": int64(w.loopN),
-			"fn_defers":  []any{},
-			"line":       int64(row),
+			"in_async":    w.fn().isAsync,
+			"chain":       orEmpty(chain),
+			"loop_depth":  int64(w.loopN),
+			"fn_defers":   []any{},
+			"line":        int64(row),
+			"assigned_to": w.assignedTo(n),
 		},
 	})
 	if isMacro {
@@ -801,6 +806,59 @@ func rustRegexCall(callee string) bool {
 		}
 	}
 	return false
+}
+
+// assignedTo returns the variable a call's result is bound to:
+// `let conn = pool.get().await?;` gives conn.
+func (w *walker) assignedTo(call *node) string {
+	cur := call
+	p := cur.Parent()
+	for p != nil && (p.Kind() == "await_expression" || p.Kind() == "try_expression") {
+		cur, p = p, p.Parent()
+	}
+	if p == nil || p.Kind() != "let_declaration" {
+		return ""
+	}
+	if v := p.ChildByFieldName("value"); v == nil || v.StartByte() != cur.StartByte() {
+		return ""
+	}
+	if pat := p.ChildByFieldName("pattern"); pat != nil && pat.Kind() == "identifier" {
+		return w.text(pat)
+	}
+	return ""
+}
+
+// exits lists a function body's returns, `?` propagations and panics.
+func (w *walker) exits(body *node) indexer.ExitFacts {
+	var e indexer.ExitFacts
+	if body == nil {
+		return e
+	}
+	var walk func(n *node)
+	walk = func(n *node) {
+		switch n.Kind() {
+		case "closure_expression", "function_item":
+			if n != body {
+				return
+			}
+		case "return_expression":
+			e.Exit(int(n.Row())+1, "return")
+		case "try_expression":
+			e.Exit(int(n.EndRow())+1, "propagate")
+		case "macro_invocation":
+			if m := n.ChildByFieldName("macro"); m != nil {
+				switch strings.TrimPrefix(w.text(m), "std::") {
+				case "panic", "unreachable", "todo", "unimplemented":
+					e.Exit(int(n.Row())+1, "panic")
+				}
+			}
+		}
+		for _, c := range named(n) {
+			walk(c)
+		}
+	}
+	walk(body)
+	return e
 }
 
 // constValue resolves an identifier to the literal it was bound to, when the

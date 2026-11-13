@@ -361,3 +361,58 @@ func h(maxRetries int) { g(maxRetries) }
 		t.Errorf("shadowing parameter resolved: %v", h["arg_values"])
 	}
 }
+
+func TestExitPaths(t *testing.T) {
+	_, sites := index(t, `package c
+
+import (
+	"net/http"
+	"os"
+	"sync"
+)
+
+var mu sync.Mutex
+
+func leak(p string) ([]byte, error) {
+	f, err := os.Open(p)
+	if err != nil {
+		return nil, err
+	}
+	if p == "" {
+		return nil, nil
+	}
+	f.Close()
+	return nil, nil
+}
+
+func safe(u string) error {
+	resp, err := http.Get(u)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	return nil
+}
+
+func locked() int {
+	mu.Lock()
+	if x {
+		return 1
+	}
+	mu.Unlock()
+	return 0
+}
+`)
+	res := map[int]map[string]any{}
+	for _, s := range sites {
+		if r, ok := s["resource"].(map[string]any); ok {
+			res[s["line"].(int)] = r
+		}
+	}
+	// The err-check return after os.Open does not count: nothing was opened.
+	if len(res) != 3 || res[12]["exits_before_release"] != int64(1) || res[12]["released_on_all_paths"] != false ||
+		res[24]["release_via"] != "defer" || res[24]["released_on_all_paths"] != true ||
+		res[33]["handle"] != "mu" || res[33]["released_on_all_paths"] != false {
+		t.Fatalf("resources = %v", res)
+	}
+}

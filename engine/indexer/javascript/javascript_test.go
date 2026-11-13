@@ -688,3 +688,34 @@ const k = (x) => setTimeout(x, TIMEOUT_MS);
 		t.Errorf("shadowing parameter resolved: %v", av)
 	}
 }
+
+func TestExitPaths(t *testing.T) {
+	f := index(t, "b.js", `const { Pool } = require("pg");
+const pool = new Pool();
+async function leak(q) {
+  const client = await pool.connect();
+  if (!q) return null;
+  const r = await client.query(q);
+  client.release();
+  return r;
+}
+async function safe(q) {
+  const client = await pool.connect();
+  try {
+    return await client.query(q);
+  } finally {
+    client.release();
+  }
+}
+`)
+	res := map[int]map[string]any{}
+	for _, s := range f.Sites {
+		if r, ok := s.Facts["resource"].(map[string]any); ok {
+			res[s.Line] = r
+		}
+	}
+	if len(res) != 2 || res[4]["released_on_all_paths"] != false || res[4]["exits_before_release"] != int64(1) ||
+		res[11]["release_via"] != "finally" || res[11]["released_on_all_paths"] != true {
+		t.Fatalf("resources = %v", res)
+	}
+}
