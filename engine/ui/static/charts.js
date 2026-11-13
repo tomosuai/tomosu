@@ -1,0 +1,164 @@
+// Small, dependency-free charts for the local console. Every chart has a
+// legend when it has two or more series, a hover tooltip and a table view.
+// Colors come from CSS variables (--series-1..3), one per entity in a fixed
+// order, so a filter never repaints the survivors.
+(function () {
+  "use strict";
+  const NS = "http://www.w3.org/2000/svg";
+  const el = (tag, attrs, parent) => {
+    const n = document.createElementNS(NS, tag);
+    for (const k in attrs || {}) n.setAttribute(k, attrs[k]);
+    if (parent) parent.appendChild(n);
+    return n;
+  };
+  const fmt = (v) => (Math.abs(v) >= 1000 ? (v / 1000).toFixed(1) + "k" : Number.isInteger(v) ? String(v) : v.toFixed(1));
+  const color = (i) => "var(--series-" + ((i % 3) + 1) + ")";
+
+  function tooltip(host) {
+    let t = host.querySelector(".tip");
+    if (!t) {
+      t = document.createElement("div");
+      t.className = "tip";
+      t.hidden = true;
+      host.appendChild(t);
+    }
+    return {
+      show(x, y, html) {
+        t.innerHTML = html;
+        t.hidden = false;
+        const w = host.clientWidth;
+        t.style.left = Math.min(Math.max(x + 12, 0), w - t.offsetWidth - 4) + "px";
+        t.style.top = Math.max(y - t.offsetHeight - 8, 0) + "px";
+      },
+      hide() { t.hidden = true; },
+    };
+  }
+
+  function esc(s) {
+    return String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+  }
+
+  function legend(host, names) {
+    if (names.length < 2) return;
+    const l = document.createElement("div");
+    l.className = "legend";
+    names.forEach((n, i) => {
+      const s = document.createElement("span");
+      s.innerHTML = '<i style="background:' + color(i) + '"></i>' + esc(n);
+      l.appendChild(s);
+    });
+    host.appendChild(l);
+  }
+
+  function table(host, head, rows) {
+    const d = document.createElement("details");
+    d.className = "tableview";
+    d.innerHTML = "<summary>Table</summary>";
+    const t = document.createElement("table");
+    t.innerHTML = "<tr>" + head.map((h, i) => "<th" + (i ? ' class="num"' : "") + ">" + esc(h) + "</th>").join("") + "</tr>" +
+      rows.map((r) => "<tr>" + r.map((c, i) => "<td" + (i ? ' class="num"' : "") + ">" + esc(c) + "</td>").join("") + "</tr>").join("");
+    d.appendChild(t);
+    host.appendChild(d);
+  }
+
+  function empty(host, msg) {
+    const p = document.createElement("p");
+    p.className = "muted empty";
+    p.textContent = msg || "No data for this period yet.";
+    host.appendChild(p);
+  }
+
+  // line: days on x, one or more series, crosshair tooltip.
+  function line(host, days, series, opts) {
+    opts = opts || {};
+    host.innerHTML = "";
+    const total = series.reduce((a, s) => a + s.values.reduce((x, y) => x + y, 0), 0);
+    if (!series.length || total === 0) return empty(host, opts.empty);
+    const direct = series.length > 1 && series.length <= 4;
+    const W = host.clientWidth || 520, H = 180, L = 36, T = 10, B = 22;
+    const R = direct ? Math.min(110, 12 + 6.5 * Math.max(...series.map((s) => s.name.length))) : 16;
+    const max = Math.max(1, ...series.flatMap((s) => s.values));
+    const x = (i) => L + (days.length < 2 ? 0 : (i * (W - L - R)) / (days.length - 1));
+    const y = (v) => T + (H - T - B) * (1 - v / max);
+    const svg = el("svg", { viewBox: "0 0 " + W + " " + H, width: "100%", height: H, role: "img", "aria-label": opts.title || "line chart" }, host);
+    [0, 0.5, 1].forEach((f) => {
+      const v = max * f;
+      el("line", { x1: L, x2: W - R, y1: y(v), y2: y(v), class: "grid" }, svg);
+      el("text", { x: L - 6, y: y(v) + 4, "text-anchor": "end", class: "axis" }, svg).textContent = fmt(Math.round(v * 10) / 10);
+    });
+    const step = Math.max(1, Math.ceil(days.length / Math.max(2, Math.floor((W - L - R) / 64))));
+    days.forEach((d, i) => {
+      if (i % step === 0 && (days.length - 1 - i >= step / 2 || i === days.length - 1) || i === days.length - 1) el("text", { x: x(i), y: H - 6, "text-anchor": "middle", class: "axis" }, svg).textContent = d.slice(5);
+    });
+    series.forEach((s, si) => {
+      el("polyline", { points: s.values.map((v, i) => x(i) + "," + y(v)).join(" "), fill: "none", stroke: color(si), "stroke-width": 2, "stroke-linejoin": "round" }, svg);
+      if (direct) {
+        const last = s.values.length - 1;
+        el("text", { x: x(last) + 6, y: y(s.values[last]) + 4, class: "dlabel" }, svg).textContent = s.name;
+      }
+    });
+    const cross = el("line", { y1: T, y2: H - B, class: "cross", visibility: "hidden" }, svg);
+    const tip = tooltip(host);
+    const hit = el("rect", { x: L, y: 0, width: W - L - R, height: H, fill: "transparent" }, svg);
+    hit.addEventListener("mousemove", (ev) => {
+      const r = svg.getBoundingClientRect();
+      const px = ((ev.clientX - r.left) * W) / r.width;
+      const i = Math.max(0, Math.min(days.length - 1, Math.round(((px - L) * (days.length - 1)) / (W - L - R))));
+      cross.setAttribute("x1", x(i));
+      cross.setAttribute("x2", x(i));
+      cross.setAttribute("visibility", "visible");
+      tip.show((x(i) * r.width) / W, (y(Math.max(...series.map((s) => s.values[i]))) * r.height) / H,
+        "<b>" + days[i] + "</b>" + series.map((s, si) => '<div><i style="background:' + color(si) + '"></i>' + esc(s.name) + " <b>" + fmt(s.values[i]) + "</b></div>").join(""));
+    });
+    hit.addEventListener("mouseleave", () => { cross.setAttribute("visibility", "hidden"); tip.hide(); });
+    legend(host, series.map((s) => s.name));
+    table(host, ["Day"].concat(series.map((s) => s.name)), days.map((d, i) => [d].concat(series.map((s) => fmt(s.values[i])))));
+  }
+
+  // stacked: horizontal bars with segments in a fixed order (e.g. open, fixed).
+  function stacked(host, rows, keys, opts) {
+    opts = opts || {};
+    host.innerHTML = "";
+    if (!rows.length) return empty(host, opts.empty);
+    const W = host.clientWidth || 520, rowH = 22, gap = 8, L = 120, R = 40;
+    const H = rows.length * (rowH + gap) + 4;
+    const max = Math.max(1, ...rows.map((r) => keys.reduce((a, k) => a + (r[k] || 0), 0)));
+    const svg = el("svg", { viewBox: "0 0 " + W + " " + H, width: "100%", height: H, role: "img", "aria-label": opts.title || "bar chart" }, host);
+    const tip = tooltip(host);
+    rows.forEach((r, ri) => {
+      const top = ri * (rowH + gap);
+      el("text", { x: L - 8, y: top + rowH / 2 + 4, "text-anchor": "end", class: "axis" }, svg).textContent = (opts.label ? opts.label(r.name) : r.name).slice(0, 18);
+      let x0 = L;
+      let total = 0;
+      keys.forEach((k, ki) => {
+        const v = r[k] || 0;
+        total += v;
+        if (!v) return;
+        const w = ((W - L - R) * v) / max;
+        el("rect", { x: x0, y: top, width: Math.max(w - 2, 1), height: rowH, rx: 4, fill: color(ki) }, svg);
+        x0 += w;
+      });
+      el("text", { x: x0 + 6, y: top + rowH / 2 + 4, class: "dlabel" }, svg).textContent = fmt(total);
+      const hit = el("rect", { x: 0, y: top - gap / 2, width: W, height: rowH + gap, fill: "transparent" }, svg);
+      hit.addEventListener("mousemove", (ev) => {
+        const b = svg.getBoundingClientRect();
+        tip.show(ev.clientX - b.left, ev.clientY - b.top, "<b>" + esc(opts.label ? opts.label(r.name) : r.name) + "</b>" +
+          keys.map((k, ki) => '<div><i style="background:' + color(ki) + '"></i>' + esc(k) + " <b>" + fmt(r[k] || 0) + "</b></div>").join(""));
+      });
+      hit.addEventListener("mouseleave", () => tip.hide());
+    });
+    legend(host, keys);
+    table(host, ["Name"].concat(keys), rows.map((r) => [opts.label ? opts.label(r.name) : r.name].concat(keys.map((k) => fmt(r[k] || 0)))));
+  }
+
+  // bars: one series of named values, largest first.
+  function bars(host, obj, opts) {
+    const human = (k) => k.replace(/_/g, " ").replace(/-/g, " ");
+    const rows = Object.keys(obj || {}).map((k) => ({ name: human(k), value: obj[k] })).sort((a, b) => b.value - a.value || a.name.localeCompare(b.name));
+    stacked(host, rows, ["value"], opts);
+    const l = host.querySelector(".legend");
+    if (l) l.remove();
+  }
+
+  window.Charts = { line, stacked, bars };
+})();

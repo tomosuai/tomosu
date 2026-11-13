@@ -1,0 +1,166 @@
+package ui
+
+// The console: dashboard, settings, rules catalogue and editor,
+// integrations, contributions, indexes and setup health. The engine supplies
+// a Console; without one these pages say they are not available here.
+// Everything that changes something needs the UI token and is recorded in
+// the operations log (CLAUDE.md §5.2 item 14).
+
+import (
+	"html/template"
+	"net/http"
+	"time"
+
+	"github.com/tomosuai/tomosu/engine/agentmem"
+	"github.com/tomosuai/tomosu/engine/events"
+)
+
+// Console supplies the console pages.
+type Console interface {
+	Events(f events.Filter) ([]events.Event, error)
+	Facets() (repos, services, envs []string)
+	Digest(since time.Time) *agentmem.Digest
+
+	Settings() []Setting
+	SaveSettings(changes map[string]string, actor string) (SaveResult, error)
+
+	Rules() []RuleRow
+	Rule(id string) (*RuleDetail, error)
+	CustomizeRule(id, actor string) (string, error)
+	TestRule(id, yaml string) (*RuleTest, error)
+	SaveRule(id, yaml, actor string) (*RuleTest, error)
+	RollbackRule(id string, version int, actor string) error
+
+	Integrations() []Integration
+	TestIntegration(host string) (string, error)
+
+	Contributions() []Contribution
+	PrepareContribution(source string) (*ContributionDraft, error)
+	SubmitContribution(d ContributionDraft, actor string) (*Contribution, error)
+
+	Indexes() IndexesView
+	Health() []HealthCheck
+}
+
+// Setting is one setting as the settings page shows it.
+type Setting struct {
+	Key, Value, Source, Variable, About, Group string
+	Secret                                     bool // stored in .env, shown masked, never sent back to the page
+	FromEnv                                    bool // set by a real environment variable: the page cannot override it
+	NeedsRestart                               bool
+}
+
+// SaveResult says what a save did.
+type SaveResult struct {
+	Saved   []string `json:"saved"`
+	Restart bool     `json:"restart"`
+	File    string   `json:"file"`
+	EnvFile string   `json:"env_file,omitempty"`
+}
+
+// RuleRow is one rule in the catalogue.
+type RuleRow struct {
+	ID, Name, Category, Kind, Status, Tier, Origin string // Origin: shipped, custom, proposed
+	Pro                                            bool
+	Implemented                                    bool
+	Shown, Accepted, Rejected                      int
+}
+
+// RuleDetail is one rule for the editor. YAML is empty for Pro rules: their
+// detection logic is never shown.
+type RuleDetail struct {
+	RuleRow
+	YAML     string
+	Risk     string
+	Prevents string
+	Fix      string
+	Versions []RuleVersion
+	Editable bool
+}
+
+// RuleVersion is a saved version of a custom rule.
+type RuleVersion struct {
+	Version int
+	At      time.Time
+	Actor   string
+}
+
+// RuleTest is the result of testing a rule.
+type RuleTest struct {
+	OK       bool
+	Errors   []string
+	Examples []string // PASS/FAIL lines from its examples
+	Matches  []string // where it matches the engine's indexed code
+}
+
+// Integration is one code host.
+type Integration struct {
+	Host, Name   string
+	Configured   bool
+	TokenVar     string
+	TokenSet     bool
+	Repo         string
+	Reports      string // what it posts
+	Snippet      string // CI file to add
+	SnippetFile  string
+	LastActivity string
+}
+
+// Contribution is one contribution and its status.
+type Contribution struct {
+	ID, Kind, Title, Status, URL, Target, Actor string
+	At                                          time.Time
+}
+
+// ContributionDraft is what will be sent, for the user to review and edit.
+type ContributionDraft struct {
+	Source  string // finding:<id> or rule:<id>
+	Kind    string // precision-report, negative-example, rule
+	Title   string
+	Body    string            // the description sent with it
+	Files   map[string]string // path -> content, editable
+	Target  string            // where it goes: owner/repo, or "bundle"
+	SignOff string            // "Name <email>"; required
+	Credit  string
+}
+
+// IndexesView is the indexes and storage page.
+type IndexesView struct {
+	Dir      string
+	Store    string
+	Indexes  []IndexRow
+	Errors   []string
+	LastPull string
+}
+
+// IndexRow is one loaded index.
+type IndexRow struct {
+	Repo, Commit, Version, Services, Path string
+	Files                                 int
+	Age                                   string
+}
+
+// HealthCheck is one setup check.
+type HealthCheck struct {
+	Name, Status, Detail, Fix string // Status: ok, warn, bad
+}
+
+func (s *server) consoleOff(w http.ResponseWriter, page, title string) bool {
+	if s.cfg.Console != nil {
+		return false
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	_ = consoleTmpl.ExecuteTemplate(w, "off", map[string]any{"Page": page, "Title": title})
+	return true
+}
+
+func (s *server) actor(r *http.Request) string {
+	if a := r.FormValue("actor"); a != "" {
+		return a
+	}
+	return "ui"
+}
+
+var consoleTmpl = template.Must(template.Must(pageTmpl.Clone()).Parse(`{{define "off"}}<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{{.Title}}</title>{{template "style"}}</head><body><main>
+{{template "nav" .Page}}<h1>{{.Title}}</h1><div class="banner">This page needs the running engine (<span class="code">run</span>).</div></main></body></html>{{end}}`))

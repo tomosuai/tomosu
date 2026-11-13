@@ -48,6 +48,9 @@ type Config struct {
 	// never waits for it, and its result is dropped if the index or rules
 	// changed meanwhile.
 	Assist func(ctx context.Context, e *codestore.Entry, root string, fs []finding.Finding) []finding.Finding
+	// OnReaction, when set, is told about every Accept and Reject (for the
+	// operations log).
+	OnReaction func(it *Item, r graph.Reaction)
 }
 
 // Book is safe for concurrent use.
@@ -89,6 +92,9 @@ type Filter struct {
 	// "resolved" (runtime signals that stopped firing).
 	View string
 }
+
+// Source returns the source folder configured for a repository, or "".
+func (b *Book) Source(repo string) string { return b.cfg.Sources[repo] }
 
 // Checks returns the current checks by id.
 func (b *Book) Checks() map[string]*rules.Check {
@@ -278,5 +284,8 @@ func (b *Book) React(ctx context.Context, id, reaction, reason, note, source str
 		return nil, err
 	}
 	it.Reaction = &r
+	if b.cfg.OnReaction != nil {
+		b.cfg.OnReaction(it, r)
+	}
 	return it, nil
 }

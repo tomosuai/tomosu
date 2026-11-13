@@ -12,6 +12,9 @@ repo: tomosu
 container_registry: ghcr.io/tomosuai
 env_prefix: TOMOSU_
 config_dir: ~/.tomosu
+# The product logo (one SVG drawn in currentColor; the UI derives the light,
+# dark and favicon variants from it). Replace this file to rebrand.
+logo: engine/ui/static/logo.svg
 
 # Placeholder hostnames until real domains exist (CLAUDE.md §21, §22)
 helm_repo_url: https://charts.example.invalid

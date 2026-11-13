@@ -1,0 +1,631 @@
+package main
+
+// The running engine's console (ui.Console): settings, the rules catalogue
+// and editor, integrations, contributions, indexes and setup health, backed
+// by the config file, .env, the data folder and the operations log.
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"gopkg.in/yaml.v3"
+
+	"github.com/tomosuai/tomosu/engine/agentmem"
+	"github.com/tomosuai/tomosu/engine/book"
+	"github.com/tomosuai/tomosu/engine/codestore"
+	"github.com/tomosuai/tomosu/engine/config"
+	"github.com/tomosuai/tomosu/engine/events"
+	"github.com/tomosuai/tomosu/engine/graph"
+	"github.com/tomosuai/tomosu/engine/indexsync"
+	"github.com/tomosuai/tomosu/engine/internal/brand"
+	"github.com/tomosuai/tomosu/engine/premerge"
+	"github.com/tomosuai/tomosu/engine/rules"
+	"github.com/tomosuai/tomosu/engine/ruletest"
+	"github.com/tomosuai/tomosu/engine/ui"
+)
+
+type console struct {
+	cfgFile  string // the config file settings are saved to
+	dataDir  string
+	evlog    *events.Store
+	live     *liveRules
+	eval     *rules.Evaluator
+	code     *codestore.Store
+	recs     *book.Book
+	store    *graph.Store
+	puller   *indexsync.Puller
+	view     *runtimeView
+	tokenSet bool
+	mu       sync.Mutex
+}
+
+func (c *console) customDir() string   { return filepath.Join(c.dataDir, "custom-rules") }
+func (c *console) proposedDir() string { return filepath.Join(c.dataDir, "proposed-rules") }
+
+// current reads the settings as they are now on disk and in the environment.
+func (c *console) current() *config.Config {
+	if c.cfgFile != "" {
+		if _, err := os.Stat(c.cfgFile); err == nil {
+			if cfg, err := config.Load(c.cfgFile); err == nil {
+				return cfg
+			}
+		}
+	}
+	wd, _ := os.Getwd()
+	if config.EnvConfigured() {
+		if cfg, err := config.FromEnvironment(wd); err == nil {
+			return cfg
+		}
+	}
+	return config.Default(wd)
+}
+
+// --- events and digest ---
+
+func (c *console) Events(f events.Filter) ([]events.Event, error) {
+	if c.evlog == nil {
+		return nil, nil
+	}
+	return c.evlog.Query(f)
+}
+
+func (c *console) Facets() ([]string, []string, []string) {
+	if c.evlog == nil {
+		return nil, nil, nil
+	}
+	return c.evlog.Facets()
+}
+
+func (c *console) Digest(since time.Time) *agentmem.Digest {
+	cfg := c.current()
+	if !cfg.LLM.Enabled {
+		return nil
+	}
+	es, _ := agentmem.Open(c.dataDir, cfg.LLM.MemoryDays).Load()
+	var rs []agentmem.Reaction
+	if m, err := c.store.LatestReactions(); err == nil {
+		for _, r := range m {
+			rs = append(rs, agentmem.Reaction{FindingID: r.FindingID, CheckID: r.CheckID, Reaction: r.Reaction, Reason: r.Reason, At: r.At})
+		}
+	}
+	d := agentmem.BuildDigest(es, rs, since, time.Now())
+	return &d
+}
+
+// --- settings ---
+
+var settingGroups = map[string]string{"llm": "Model assist", "index": "Index", "run": "Runtime (run)", "integrations": "Code hosts", "contrib": "Contributions"}
+
+func (c *console) Settings() []ui.Setting {
+	var out []ui.Setting
+	for _, s := range c.current().Settings() {
+		g := "General"
+		if i := strings.Index(s.Key, "."); i > 0 {
+			g = settingGroups[s.Key[:i]]
+		}
+		out = append(out, ui.Setting{Key: s.Key, Value: s.Value, Source: s.Source, Variable: s.Variable, About: s.About, Group: g,
+			Secret: config.IsSecret(s.Key), FromEnv: strings.HasPrefix(s.Source, "env "), NeedsRestart: true})
+	}
+	return out
+}
+
+func (c *console) settingsFile() string {
+	if c.cfgFile != "" {
+		return c.cfgFile
+	}
+	return config.DefaultFile
+}
+
+func (c *console) SaveSettings(changes map[string]string, actor string) (ui.SaveResult, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	cur := c.current()
+	before := map[string]ui.Setting{}
+	for _, s := range c.Settings() {
+		before[s.Key] = s
+	}
+	next := *cur
+	plain, secret := map[string]string{}, map[string]string{}
+	var saved []string
+	for k, v := range changes {
+		b, ok := before[k]
+		if !ok || !config.Known(k) {
+			return ui.SaveResult{}, fmt.Errorf("unknown setting %q", k)
+		}
+		v = strings.TrimSpace(v)
+		if !b.Secret && v == b.Value {
+			continue
+		}
+		if b.FromEnv {
+			return ui.SaveResult{}, fmt.Errorf("%s is set by the environment variable %s where the engine was started; change it there", k, b.Variable)
+		}
+		if err := next.Set(k, v); err != nil {
+			return ui.SaveResult{}, err
+		}
+		if b.Secret {
+			secret[config.KeyEnv(k)] = v
+		} else {
+			plain[k] = v
+		}
+		saved = append(saved, k)
+	}
+	if len(saved) == 0 {
+		return ui.SaveResult{File: c.settingsFile()}, nil
+	}
+	if err := next.Check(); err != nil {
+		return ui.SaveResult{}, fmt.Errorf("not saved: %v", err)
+	}
+	res := ui.SaveResult{File: c.settingsFile(), Restart: true}
+	if len(plain) > 0 {
+		if err := config.SaveFile(res.File, plain); err != nil {
+			return ui.SaveResult{}, err
+		}
+	}
+	if len(secret) > 0 {
+		res.EnvFile = firstNonEmpty(config.DotEnvPath(), config.DotEnvFile)
+		if err := config.SaveDotEnv(res.EnvFile, secret); err != nil {
+			return ui.SaveResult{}, err
+		}
+		for k, v := range secret {
+			if config.Source(k) == config.DotEnvFile || os.Getenv(k) == "" {
+				os.Setenv(k, v)
+			}
+		}
+	}
+	sort.Strings(saved)
+	res.Saved = saved
+	var es []events.Event
+	for _, k := range saved {
+		old, nv := before[k].Value, changes[k]
+		if before[k].Secret {
+			old, nv = "(secret)", "(secret changed)"
+		}
+		es = append(es, events.Event{Kind: events.KindSetting, Source: "ui", Actor: actor, Detail: k, Data: map[string]any{"from": old, "to": nv}})
+	}
+	if c.evlog != nil {
+		_ = c.evlog.Add(es...)
+	}
+	return res, nil
+}
+
+// --- rules ---
+
+type ruleFile struct {
+	origin string
+	dir    string
+	check  *rules.Check
+}
+
+// localRules reads the custom and proposed rule folders.
+func (c *console) localRules() []ruleFile {
+	var out []ruleFile
+	for origin, root := range map[string]string{"custom": c.customDir(), "proposed": c.proposedDir()} {
+		ents, _ := os.ReadDir(root)
+		for _, e := range ents {
+			dir := filepath.Join(root, e.Name())
+			set, err := rules.LoadPaths(filepath.Join(dir, "check.yaml"))
+			if err != nil {
+				continue
+			}
+			for _, ch := range set.Sorted() {
+				out = append(out, ruleFile{origin: origin, dir: dir, check: ch})
+			}
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].check.ID < out[j].check.ID })
+	return out
+}
+
+// reloadCustom gives the running engine the user's rules.
+func (c *console) reloadCustom() {
+	var cs []*rules.Check
+	for _, r := range c.localRules() {
+		cs = append(cs, r.check)
+	}
+	c.live.setCustom(cs)
+}
+
+func (c *console) ruleCounts() (shown, accepted, rejected map[string]int) {
+	shown, accepted, rejected = map[string]int{}, map[string]int{}, map[string]int{}
+	if items, err := c.recs.List(context.Background(), book.Filter{View: "open"}); err == nil {
+		for _, it := range items {
+			shown[it.CheckID]++
+		}
+	}
+	if m, err := c.store.LatestReactions(); err == nil {
+		for _, r := range m {
+			switch r.Reaction {
+			case graph.ReactionAccepted:
+				accepted[r.CheckID]++
+			case graph.ReactionRejected:
+				rejected[r.CheckID]++
+			}
+		}
+	}
+	return
+}
+
+func row(ch *rules.Check, origin string, shown, acc, rej map[string]int) ui.RuleRow {
+	return ui.RuleRow{ID: ch.ID, Name: ch.Name, Category: ch.Category, Kind: string(ch.Kind), Status: string(ch.Status), Tier: string(ch.Tier),
+		Origin: origin, Pro: ch.Tier == rules.TierPro, Implemented: ch.Implemented(), Shown: shown[ch.ID], Accepted: acc[ch.ID], Rejected: rej[ch.ID]}
+}
+
+func (c *console) Rules() []ui.RuleRow {
+	shown, acc, rej := c.ruleCounts()
+	var out []ui.RuleRow
+	if src := c.live.p.Load(); src != nil {
+		for _, ch := range src.checks {
+			out = append(out, row(ch, "shipped", shown, acc, rej))
+		}
+	}
+	for _, r := range c.localRules() {
+		out = append(out, row(r.check, r.origin, shown, acc, rej))
+	}
+	return out
+}
+
+func (c *console) find(id string) (*rules.Check, *ruleFile) {
+	for _, r := range c.localRules() {
+		if r.check.ID == id {
+			r := r
+			return r.check, &r
+		}
+	}
+	if src := c.live.p.Load(); src != nil {
+		for _, ch := range src.checks {
+			if ch.ID == id {
+				return ch, nil
+			}
+		}
+	}
+	return nil, nil
+}
+
+func checkYAML(ch *rules.Check) string {
+	b, _ := yaml.Marshal(map[string]any{"checks": []*rules.Check{ch}})
+	return string(b)
+}
+
+func (c *console) Rule(id string) (*ui.RuleDetail, error) {
+	ch, rf := c.find(id)
+	if ch == nil {
+		return nil, nil
+	}
+	shown, acc, rej := c.ruleCounts()
+	origin := "shipped"
+	if rf != nil {
+		origin = rf.origin
+	}
+	d := &ui.RuleDetail{RuleRow: row(ch, origin, shown, acc, rej), Risk: ch.Risk, Prevents: ch.Prevents, Fix: ch.Remediation.Summary}
+	switch {
+	case d.Pro:
+		// Pro detection logic is never shown (CLAUDE.md §23).
+	case rf != nil:
+		b, _ := os.ReadFile(filepath.Join(rf.dir, "check.yaml"))
+		d.YAML, d.Editable = string(b), true
+		d.Versions = versions(rf.dir)
+	default:
+		d.YAML = checkYAML(ch)
+	}
+	return d, nil
+}
+
+func (c *console) CustomizeRule(id, actor string) (string, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	ch, rf := c.find(id)
+	switch {
+	case ch == nil:
+		return "", fmt.Errorf("no rule %s", id)
+	case rf != nil:
+		return id, nil
+	case ch.Tier == rules.TierPro:
+		return "", fmt.Errorf("%s is a Pro rule; its logic cannot be copied", id)
+	}
+	cp := *ch
+	cp.ID = ch.ID + ".custom"
+	cp.Status = rules.StatusShadow
+	cp.Contributor = "local"
+	cp.Version = 1
+	cp.Notes = strings.TrimSpace("Customized from " + ch.ID + ". " + ch.Notes)
+	dir := filepath.Join(c.customDir(), cp.ID)
+	if _, err := os.Stat(dir); err == nil {
+		return cp.ID, nil
+	}
+	if err := os.MkdirAll(filepath.Join(dir, "tests"), 0o755); err != nil {
+		return "", err
+	}
+	if ch.Source != "" {
+		_ = copyTree(filepath.Join(filepath.Dir(ch.Source), "tests"), filepath.Join(dir, "tests"))
+	}
+	if err := os.WriteFile(filepath.Join(dir, "check.yaml"), []byte(checkYAML(&cp)), 0o644); err != nil {
+		return "", err
+	}
+	c.logRule(cp.ID, "customized from "+id, actor)
+	c.reloadCustom()
+	return cp.ID, nil
+}
+
+func copyTree(src, dst string) error {
+	return filepath.WalkDir(src, func(p string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, _ := filepath.Rel(src, p)
+		if d.IsDir() {
+			return os.MkdirAll(filepath.Join(dst, rel), 0o755)
+		}
+		b, err := os.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		return os.WriteFile(filepath.Join(dst, rel), b, 0o644)
+	})
+}
+
+// testIn writes yaml as the rule's check.yaml in a scratch copy of its
+// folder, then validates, runs its examples and runs it on the indexed code.
+func (c *console) testIn(rf *ruleFile, src string) (*ui.RuleTest, *rules.Check, error) {
+	tmp, err := os.MkdirTemp("", "rule-test-")
+	if err != nil {
+		return nil, nil, err
+	}
+	defer os.RemoveAll(tmp)
+	_ = copyTree(filepath.Join(rf.dir, "tests"), filepath.Join(tmp, "tests"))
+	if err := os.WriteFile(filepath.Join(tmp, "check.yaml"), []byte(src), 0o644); err != nil {
+		return nil, nil, err
+	}
+	t := &ui.RuleTest{OK: true}
+	set, err := rules.LoadPaths(filepath.Join(tmp, "check.yaml"))
+	if err != nil {
+		return &ui.RuleTest{Errors: []string{err.Error()}}, nil, nil
+	}
+	checks := set.Sorted()
+	if len(checks) != 1 {
+		return &ui.RuleTest{Errors: []string{"check.yaml must hold exactly one check"}}, nil, nil
+	}
+	ch := checks[0]
+	for _, p := range rules.Validate(set, c.eval) {
+		if p.Error {
+			t.OK = false
+			t.Errors = append(t.Errors, p.String())
+		}
+	}
+	if !t.OK {
+		return t, ch, nil
+	}
+	if _, err := os.Stat(filepath.Join(tmp, "tests")); err == nil && ch.Implemented() {
+		res, err := ruletest.Run(context.Background(), c.eval, tmp)
+		if err != nil {
+			t.OK = false
+			t.Errors = append(t.Errors, err.Error())
+		}
+		for _, r := range res {
+			t.Examples = append(t.Examples, strings.Replace(r.String(), tmp+string(os.PathSeparator), "", 1))
+			if !r.OK() {
+				t.OK = false
+			}
+		}
+	}
+	if ch.Implemented() && ch.Kind == rules.KindPreMerge {
+		run := *ch
+		run.Status = rules.StatusActive
+		for _, e := range c.code.Latest() {
+			res, err := premerge.Evaluate(context.Background(), c.eval, []*rules.Check{&run}, e.Index, premerge.Options{})
+			if err != nil {
+				continue
+			}
+			for _, f := range res.Findings {
+				if len(t.Matches) < 50 {
+					t.Matches = append(t.Matches, fmt.Sprintf("%s %s:%d", e.Repo, f.Location.File, f.Location.StartLine))
+				}
+			}
+		}
+	}
+	return t, ch, nil
+}
+
+func (c *console) editable(id string) (*ruleFile, error) {
+	_, rf := c.find(id)
+	if rf == nil {
+		return nil, fmt.Errorf("%s is not one of your rules; customize it first", id)
+	}
+	return rf, nil
+}
+
+func (c *console) TestRule(id, src string) (*ui.RuleTest, error) {
+	rf, err := c.editable(id)
+	if err != nil {
+		return nil, err
+	}
+	t, _, err := c.testIn(rf, src)
+	return t, err
+}
+
+type versionMeta struct {
+	Version int       `yaml:"version"`
+	At      time.Time `yaml:"at"`
+	Actor   string    `yaml:"actor"`
+}
+
+func versions(dir string) []ui.RuleVersion {
+	b, err := os.ReadFile(filepath.Join(dir, "versions", "history.yaml"))
+	if err != nil {
+		return nil
+	}
+	var vs []versionMeta
+	_ = yaml.Unmarshal(b, &vs)
+	var out []ui.RuleVersion
+	for i := len(vs) - 1; i >= 0; i-- {
+		out = append(out, ui.RuleVersion{Version: vs[i].Version, At: vs[i].At, Actor: vs[i].Actor})
+	}
+	return out
+}
+
+// keepVersion saves the rule's current check.yaml as the next version.
+func keepVersion(dir, actor string) error {
+	cur, err := os.ReadFile(filepath.Join(dir, "check.yaml"))
+	if err != nil {
+		return err
+	}
+	vdir := filepath.Join(dir, "versions")
+	if err := os.MkdirAll(vdir, 0o755); err != nil {
+		return err
+	}
+	var vs []versionMeta
+	if b, err := os.ReadFile(filepath.Join(vdir, "history.yaml")); err == nil {
+		_ = yaml.Unmarshal(b, &vs)
+	}
+	n := len(vs) + 1
+	if err := os.WriteFile(filepath.Join(vdir, fmt.Sprintf("v%d.yaml", n)), cur, 0o644); err != nil {
+		return err
+	}
+	vs = append(vs, versionMeta{Version: n, At: time.Now().UTC(), Actor: actor})
+	b, _ := yaml.Marshal(vs)
+	return os.WriteFile(filepath.Join(vdir, "history.yaml"), b, 0o644)
+}
+
+func (c *console) SaveRule(id, src, actor string) (*ui.RuleTest, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	rf, err := c.editable(id)
+	if err != nil {
+		return nil, err
+	}
+	t, ch, err := c.testIn(rf, src)
+	if err != nil {
+		return nil, err
+	}
+	if ch == nil || len(t.Errors) > 0 {
+		return t, fmt.Errorf("not saved: %s", strings.Join(t.Errors, "; "))
+	}
+	if ch.ID != id {
+		return t, fmt.Errorf("not saved: the id must stay %s (create a new rule for a new id)", id)
+	}
+	if ch.Scored() && !t.OK {
+		return t, fmt.Errorf("not saved: a rule must pass its examples before it is made active; keep status: shadow until it does")
+	}
+	if ch.Tier != rules.TierUnassigned && ch.Tier != "" {
+		return t, fmt.Errorf("not saved: your rules keep tier: unassigned")
+	}
+	if err := keepVersion(rf.dir, actor); err != nil {
+		return nil, err
+	}
+	if err := os.WriteFile(filepath.Join(rf.dir, "check.yaml"), []byte(src), 0o644); err != nil {
+		return nil, err
+	}
+	c.logRule(id, "saved ("+string(ch.Status)+")", actor)
+	c.reloadCustom()
+	return t, nil
+}
+
+func (c *console) RollbackRule(id string, version int, actor string) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	rf, err := c.editable(id)
+	if err != nil {
+		return err
+	}
+	b, err := os.ReadFile(filepath.Join(rf.dir, "versions", fmt.Sprintf("v%d.yaml", version)))
+	if err != nil {
+		return fmt.Errorf("no version %d of %s", version, id)
+	}
+	if err := keepVersion(rf.dir, actor); err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(rf.dir, "check.yaml"), b, 0o644); err != nil {
+		return err
+	}
+	c.logRule(id, fmt.Sprintf("rolled back to version %d", version), actor)
+	c.reloadCustom()
+	return nil
+}
+
+func (c *console) logRule(id, what, actor string) {
+	if c.evlog != nil {
+		_ = c.evlog.Add(events.Event{Kind: events.KindRuleChange, Source: "ui", Actor: actor, CheckID: id, Category: categoryOf(id), Label: "custom rule", Detail: what})
+	}
+}
+
+// --- indexes and health ---
+
+func (c *console) Indexes() ui.IndexesView {
+	cs := c.code.Summary()
+	v := ui.IndexesView{Dir: cs.Dir}
+	for _, ix := range cs.Indexes {
+		age := "—"
+		if !ix.Loaded.IsZero() {
+			age = time.Since(ix.Loaded).Round(time.Minute).String()
+		}
+		v.Indexes = append(v.Indexes, ui.IndexRow{Repo: ix.Repo, Commit: ix.Commit, Version: ix.Version, Services: strings.Join(ix.Services, ", "), Files: ix.Files, Path: ix.File, Age: age})
+	}
+	for f, e := range cs.Errors {
+		v.Errors = append(v.Errors, f+": "+e)
+	}
+	if c.puller != nil {
+		last := c.puller.Last()
+		v.Store = last.Store
+		if !last.At.IsZero() {
+			v.LastPull = last.At.Local().Format("2006-01-02 15:04")
+			if last.Error != "" {
+				v.LastPull += " (failed: " + last.Error + ")"
+			}
+		}
+	}
+	return v
+}
+
+func (c *console) Health() []ui.HealthCheck {
+	var out []ui.HealthCheck
+	add := func(name string, ok bool, warn bool, detail, fix string) {
+		st := "ok"
+		if !ok {
+			st = "bad"
+			if warn {
+				st = "warn"
+			}
+		}
+		out = append(out, ui.HealthCheck{Name: name, Status: st, Detail: detail, Fix: fix})
+	}
+	st := c.view.Status()
+	add("Rules loaded", st.RulesVersion != "" && st.RulesVersion != "none", false, "rules "+st.RulesVersion,
+		"install a bundle (Rules → Bundles and upload) or start with --rules")
+	add("Code indexes", st.Indexes > 0 && st.IndexErrors == 0, st.Indexes > 0, fmt.Sprintf("%d loaded, %d unreadable", st.Indexes, st.IndexErrors),
+		"build one in CI with `"+brand.BinaryName+" index` and put it in the index folder or your bucket (docs/code-indexes.md)")
+	add("Telemetry arriving", st.Received > 0, true, firstNonEmpty(st.LastReceived, "nothing received yet"),
+		"point your OpenTelemetry Collector at this engine's OTLP ports with the safe exporter settings (docs/runtime.md)")
+	add("Load", st.Dropped == 0, true, fmt.Sprintf("mode %s, %d dropped", st.Mode, st.Dropped),
+		"drops under load are expected and never slow the collector; see the capacity guide if they persist")
+	add("Code index delivery", c.puller != nil, true, map[bool]string{true: "pulling from your bucket", false: "reading the index folder only"}[c.puller != nil],
+		"optional: set --index-source or "+brand.Env("INDEX_STORE")+" to pull indexes from your bucket")
+	cfg := c.current()
+	add("Model assist", true, false, map[bool]string{true: "on: " + cfg.ModelsConfig().Name(), false: "off (nothing is sent anywhere)"}[cfg.LLM.Enabled], "")
+	add("UI token", c.tokenSet, true, map[bool]string{true: "a fixed token is configured", false: "a one-time token printed at start-up"}[c.tokenSet],
+		"for a long-running engine set "+brand.Env("UI_TOKEN")+" or --ui-token-file")
+	add("Operations log", c.evlog != nil, true, map[bool]string{true: "recording (dashboard on)", false: "unavailable: the data folder is not writable"}[c.evlog != nil],
+		"make the data folder writable by the engine")
+	for _, h := range []struct{ name, host, repo string }{{"GitHub", "github", cfg.Integrations.GitHub.Repo}, {"GitLab", "gitlab", cfg.Integrations.GitLab.Repo}, {"Bitbucket", "bitbucket", cfg.Integrations.Bitbucket.Repo}} {
+		if h.repo != "" {
+			add(h.name+" integration", hostToken(cfg, h.host) != "", true, h.repo, "set "+config.KeyEnv("integrations."+h.host+".token")+" in Settings")
+		}
+	}
+	return out
+}
+
+func hostToken(cfg *config.Config, host string) string {
+	switch host {
+	case "github":
+		return firstNonEmpty(cfg.Integrations.GitHub.Token, os.Getenv("GITHUB_TOKEN"))
+	case "gitlab":
+		return firstNonEmpty(cfg.Integrations.GitLab.Token, os.Getenv("GITLAB_TOKEN"))
+	case "bitbucket":
+		return firstNonEmpty(cfg.Integrations.Bitbucket.Token, os.Getenv("BITBUCKET_TOKEN"))
+	}
+	return ""
+}

@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="165 150 1100 1090" role="img" aria-label="logo">
+  <path d="M 1193 612 A 487 487 0 1 0 1192 763 L 1043 763" fill="none" stroke="currentColor" stroke-width="37"/>
+  <rect x="498" y="486" width="435" height="70" rx="9" fill="currentColor"/>
+  <path d="M 498 612 Q 498 600 510 600 L 655 600 Q 688 600 688 633 L 688 995 L 622 1062 L 618 1058 L 618 681 L 520 681 Q 498 681 498 659 Z" fill="currentColor"/>
+  <path d="M 933 600 L 933 659 Q 933 681 911 681 L 812 681 L 812 906 L 746 972 L 742 968 L 742 633 Q 742 600 775 600 Z" fill="currentColor"/>
+</svg>

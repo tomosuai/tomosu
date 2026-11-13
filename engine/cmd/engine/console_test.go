@@ -1,0 +1,265 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/tomosuai/tomosu/engine/internal/brand"
+)
+
+type consoleEnv struct {
+	ui, data, cfg, rules, src string
+	stop                      func()
+}
+
+const consoleToken = "console-test-token-123456"
+
+func startConsole(t *testing.T, extraCfg string) *consoleEnv {
+	t.Helper()
+	rulesDir, src := scanFixture(t)
+	data := t.TempDir()
+	if _, err := cli(t, "index", src, "--repo", "acme/svc", "--commit", "c1", "--out", filepath.Join(data, "indexes", "svc.json")); err != nil {
+		t.Fatal(err)
+	}
+	cfg := filepath.Join(t.TempDir(), "config.yaml")
+	os.WriteFile(cfg, []byte("# test config\nversion: 1\nllm:\n  enabled: false\n  max_calls: 5\n"+extraCfg), 0o600)
+	t.Setenv(envName("UI_TOKEN"), consoleToken)
+	t.Setenv(envName("CONFIG"), "")
+	t.Chdir(t.TempDir())
+	hp, gp, up := freePort(t), freePort(t), freePort(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		done <- runEngineCtx(ctx, []string{"--config", cfg, "--data-dir", data, "--rules", rulesDir, "--source", "acme/svc=" + src,
+			"--otlp-http-port", hp, "--otlp-grpc-port", gp, "--ui", "127.0.0.1:" + up, "--trust", "/nonexistent"}, &syncBuf{}, io.Discard)
+	}()
+	e := &consoleEnv{ui: "http://127.0.0.1:" + up, data: data, cfg: cfg, rules: rulesDir, src: src}
+	e.stop = func() { cancel(); <-done }
+	t.Cleanup(e.stop)
+	waitFor(t, func() bool {
+		r, err := http.Get(e.ui + "/api/runtime/status")
+		return err == nil && r.StatusCode == 200
+	})
+	return e
+}
+
+func (e *consoleEnv) get(t *testing.T, path string) string {
+	t.Helper()
+	r, err := http.Get(e.ui + path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Body.Close()
+	b, _ := io.ReadAll(r.Body)
+	if r.StatusCode != 200 {
+		t.Fatalf("GET %s: %d\n%s", path, r.StatusCode, b)
+	}
+	return string(b)
+}
+
+func (e *consoleEnv) post(t *testing.T, path string, form url.Values) (int, map[string]any) {
+	t.Helper()
+	if form.Get("token") == "" {
+		form.Set("token", consoleToken)
+	}
+	r, err := http.PostForm(e.ui+path, form)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Body.Close()
+	var out map[string]any
+	json.NewDecoder(r.Body).Decode(&out)
+	return r.StatusCode, out
+}
+
+func TestConsolePagesAndDashboard(t *testing.T) {
+	e := startConsole(t, "")
+	for _, p := range []string{"/dashboard", "/findings", "/", "/rules/catalog", "/agent", "/contributions", "/integrations", "/indexes", "/settings", "/health", "/rules"} {
+		page := e.get(t, p)
+		if !strings.Contains(page, "Keep open") || !strings.Contains(page, `class="side"`) {
+			t.Errorf("%s lacks the left menu", p)
+		}
+	}
+	if fav := e.get(t, "/favicon.svg"); !strings.Contains(fav, "<svg") || !strings.Contains(fav, "prefers-color-scheme") {
+		t.Errorf("favicon: %s", fav)
+	}
+	if js := e.get(t, "/static/charts.js"); !strings.Contains(js, "window.Charts") {
+		t.Error("charts.js not served")
+	}
+	var d struct {
+		Dashboard struct {
+			Headline struct{ Open int }
+		}
+	}
+	waitFor(t, func() bool {
+		json.Unmarshal([]byte(e.get(t, "/api/dashboard")), &d)
+		return d.Dashboard.Headline.Open > 0
+	})
+	if !strings.Contains(e.get(t, "/indexes"), "acme/svc") {
+		t.Error("indexes page lacks the loaded index")
+	}
+	var h struct {
+		Checks []struct{ Name, Status string }
+	}
+	json.Unmarshal([]byte(e.get(t, "/api/health")), &h)
+	if len(h.Checks) < 5 {
+		t.Errorf("health: %+v", h)
+	}
+}
+
+func TestConsoleSettingsSaveValidateAndAudit(t *testing.T) {
+	e := startConsole(t, "")
+	t.Cleanup(func() { os.Unsetenv(envName("INTEGRATIONS_GITHUB_TOKEN")) })
+	if code, _ := e.post(t, "/api/settings", url.Values{"set.llm.max_calls": {"7"}, "token": {"wrong-token-wrong-token"}}); code != 401 {
+		t.Fatalf("a wrong token must be refused, got %d", code)
+	}
+	if code, out := e.post(t, "/api/settings", url.Values{"set.llm.max_calls": {"lots"}}); code != 400 {
+		t.Fatalf("an invalid value must be refused: %d %v", code, out)
+	}
+	code, out := e.post(t, "/api/settings", url.Values{"set.llm.max_calls": {"7"}, "set.integrations.github.token": {"ghp_secretvalue123"}, "secret.integrations.github.token": {"1"}, "actor": {"Ana"}})
+	if code != 200 {
+		t.Fatalf("save: %d %v", code, out)
+	}
+	b, _ := os.ReadFile(e.cfg)
+	if !strings.Contains(string(b), "max_calls: 7") || !strings.Contains(string(b), "# test config") || strings.Contains(string(b), "ghp_") {
+		t.Errorf("config file:\n%s", b)
+	}
+	env, _ := os.ReadFile(".env")
+	if !strings.Contains(string(env), envName("INTEGRATIONS_GITHUB_TOKEN")+"=ghp_secretvalue123") {
+		t.Errorf(".env:\n%s", env)
+	}
+	if page := e.get(t, "/settings"); strings.Contains(page, "ghp_secretvalue123") {
+		t.Error("the settings page shows a secret")
+	}
+	var evs struct {
+		Dashboard struct {
+			Recent []struct{ Kind, Detail, Actor string }
+		}
+	}
+	json.Unmarshal([]byte(e.get(t, "/api/dashboard")), &evs)
+	found := false
+	for _, ev := range evs.Dashboard.Recent {
+		found = found || (ev.Kind == "setting" && ev.Detail == "llm.max_calls" && ev.Actor == "Ana")
+	}
+	if !found {
+		t.Errorf("the change must be audited: %+v", evs.Dashboard.Recent)
+	}
+	t.Setenv(envName("LLM_TIMEOUT"), "90s")
+	if code, out := e.post(t, "/api/settings", url.Values{"set.llm.timeout": {"10s"}}); code != 400 || !strings.Contains(fmt.Sprint(out), "environment variable") {
+		t.Errorf("a setting from the environment must not be changed here: %d %v", code, out)
+	}
+}
+
+func TestConsoleRuleCustomizeEditRollback(t *testing.T) {
+	e := startConsole(t, "")
+	var cat struct{ Rules []struct{ ID, Origin string } }
+	json.Unmarshal([]byte(e.get(t, "/api/rules/catalog")), &cat)
+	if len(cat.Rules) == 0 || cat.Rules[0].ID != "01.marker" || cat.Rules[0].Origin != "shipped" {
+		t.Fatalf("catalog: %+v", cat)
+	}
+	code, out := e.post(t, "/api/rules/catalog/01.marker/customize", url.Values{})
+	if code != 200 || out["id"] != "01.marker.custom" {
+		t.Fatalf("customize: %d %v", code, out)
+	}
+	page := e.get(t, "/rules/catalog/01.marker.custom")
+	if !strings.Contains(page, "status: shadow") || !strings.Contains(page, "Test on its examples") {
+		t.Fatalf("editor:\n%s", page)
+	}
+	yamlB, _ := os.ReadFile(filepath.Join(e.data, "custom-rules", "01.marker.custom", "check.yaml"))
+	edited := strings.Replace(string(yamlB), "name: Marker check", "name: Marker check (mine)", 1)
+	code, out = e.post(t, "/api/rules/catalog/01.marker.custom/test", url.Values{"yaml": {edited}})
+	if code != 200 || out["Errors"] != nil || len(out["Matches"].([]any)) == 0 {
+		t.Fatalf("test: %d %v", code, out)
+	}
+	if code, out = e.post(t, "/api/rules/catalog/01.marker.custom/save", url.Values{"yaml": {"checks: [{id: x"}}); code != 400 {
+		t.Fatalf("invalid YAML must not be saved: %d %v", code, out)
+	}
+	if code, out = e.post(t, "/api/rules/catalog/01.marker.custom/save", url.Values{"yaml": {edited}}); code != 200 {
+		t.Fatalf("save: %d %v", code, out)
+	}
+	if !strings.Contains(e.get(t, "/rules/catalog/01.marker.custom"), "Marker check (mine)") {
+		t.Error("the saved version is not shown")
+	}
+	if code, out = e.post(t, "/api/rules/catalog/01.marker.custom/rollback", url.Values{"version": {"1"}}); code != 200 {
+		t.Fatalf("rollback: %d %v", code, out)
+	}
+	if strings.Contains(e.get(t, "/rules/catalog/01.marker.custom"), "name: Marker check (mine)") {
+		t.Error("rollback did not restore version 1")
+	}
+}
+
+func TestConsoleIntegrationsAndContributions(t *testing.T) {
+	f := &fakeHost{}
+	srv := f.serve(t, "github")
+	e := startConsole(t, fmt.Sprintf("integrations:\n  github:\n    api: %s\n    repo: acme/svc\n    token: t\ncontrib:\n  api: %s\n  repo: acme/rules\n  token: t\n", srv.URL, srv.URL))
+	page := e.get(t, "/integrations")
+	for _, want := range []string{".gitlab-ci.yml", "bitbucket-pipelines.yml", "publish --to gitlab", "codequality"} {
+		if !strings.Contains(page, want) {
+			t.Errorf("integrations page lacks %q", want)
+		}
+	}
+	if code, out := e.post(t, "/api/integrations/github/test", url.Values{}); code != 200 || !strings.Contains(fmt.Sprint(out), "acme/shop (private") {
+		t.Errorf("test connection: %d %v", code, out)
+	}
+	e.post(t, "/api/rules/catalog/01.marker/customize", url.Values{})
+	code, out := e.post(t, "/api/contributions", url.Values{"source": {"rule:01.marker.custom"}, "kind": {"rule"}, "title": {"t"}, "target": {"bundle"},
+		"file.contributions/x/check.yaml": {"checks: []"}, "signoff": {"Ana B <ana@example.com>"}})
+	if code != 400 {
+		t.Fatalf("without the DCO box nothing is sent: %d %v", code, out)
+	}
+	code, out = e.post(t, "/api/contributions", url.Values{"source": {"rule:01.marker.custom"}, "kind": {"rule"}, "title": {"t"}, "target": {"bundle"}, "dco": {"1"},
+		"file.contributions/x/check.yaml": {"checks: []"}, "signoff": {"Ana B <ana@example.com>"}})
+	if code != 200 || out["Status"] != "saved as a bundle" {
+		t.Fatalf("bundle: %d %v", code, out)
+	}
+	if _, err := os.Stat(out["Target"].(string)); err != nil {
+		t.Fatalf("bundle file: %v", err)
+	}
+	code, out = e.post(t, "/api/contributions", url.Values{"source": {"rule:01.marker.custom"}, "kind": {"rule"}, "title": {"t"}, "target": {"acme/rules"}, "dco": {"1"},
+		"file.contributions/x/check.yaml": {"checks: []"}, "signoff": {"Ana B <ana@example.com>"}})
+	if code != 200 || out["Status"] != "pull request open" {
+		t.Fatalf("pull request: %d %v", code, out)
+	}
+	f.public = true
+	code, out = e.post(t, "/api/contributions", url.Values{"source": {"rule:01.marker.custom"}, "kind": {"rule"}, "title": {"t"}, "target": {"acme/rules"}, "dco": {"1"},
+		"file.contributions/x/check.yaml": {"checks: []"}, "signoff": {"Ana B <ana@example.com>"}})
+	if code != 400 || !strings.Contains(fmt.Sprint(out), "public") {
+		t.Fatalf("a public repository must be refused while tiers are unassigned: %d %v", code, out)
+	}
+	if list := e.get(t, "/contributions"); !strings.Contains(list, "saved as a bundle") || !strings.Contains(list, "pull request open") {
+		t.Errorf("contributions list:\n%s", list)
+	}
+	draft := e.get(t, "/contributions/new?from=rule:01.marker.custom")
+	if !strings.Contains(draft, "contributions/01.marker.custom/check.yaml") || !strings.Contains(draft, "Developer Certificate of Origin") {
+		t.Errorf("review page:\n%s", draft)
+	}
+}
+
+func TestRulesContributeCLI(t *testing.T) {
+	data := t.TempDir()
+	dir := filepath.Join(data, "proposed-rules", "23.proposed-x")
+	os.MkdirAll(filepath.Join(dir, "tests", "positive"), 0o755)
+	os.WriteFile(filepath.Join(dir, "check.yaml"), []byte("checks:\n  - id: 23.proposed-x\n    category: \"23\"\n    kind: pre-merge\n    name: X\n    status: shadow\n    tier: unassigned\n    risk: r\n    remediation: {summary: s}\n"), 0o644)
+	os.WriteFile(filepath.Join(dir, "tests", "positive", "a.py"), []byte("x = 1  # expect-finding\n"), 0o644)
+	out := mustCLI(t, "rules", "contribute", "23.proposed-x", "--data-dir", data)
+	if !strings.Contains(out, "Nothing was sent") || !strings.Contains(out, "tests/positive/a.py") {
+		t.Fatalf("dry run:\n%s", out)
+	}
+	if _, err := cli(t, "rules", "contribute", "23.proposed-x", "--data-dir", data, "--yes", "--signoff", "nobody"); exitCode(err) != exitScanError {
+		t.Fatal("a bad sign-off must be refused")
+	}
+	out = mustCLI(t, "rules", "contribute", "23.proposed-x", "--data-dir", data, "--yes", "--signoff", "Ana B <ana@example.com>")
+	if !strings.Contains(out, "saved as a bundle") {
+		t.Fatalf("%s", out)
+	}
+}
+
+func envName(k string) string { return brand.Env(k) }

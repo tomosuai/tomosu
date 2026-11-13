@@ -17,6 +17,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -27,6 +28,7 @@ import (
 	"github.com/tomosuai/tomosu/engine/book"
 	"github.com/tomosuai/tomosu/engine/codestore"
 	"github.com/tomosuai/tomosu/engine/config"
+	"github.com/tomosuai/tomosu/engine/events"
 	"github.com/tomosuai/tomosu/engine/finding"
 	"github.com/tomosuai/tomosu/engine/graph"
 	"github.com/tomosuai/tomosu/engine/ingest"
@@ -49,16 +51,45 @@ const (
 const warmUp = 2 * time.Minute
 
 // liveRules holds the current rules for the runtime evaluator.
-type liveRules struct{ p atomic.Pointer[ruleSource] }
+type liveRules struct {
+	p atomic.Pointer[ruleSource]
+	// custom are the user's own rules (custom and proposed folders), added
+	// to the shipped ones. Only active ones produce findings.
+	custom atomic.Pointer[[]*rules.Check]
+}
 
 func (l *liveRules) set(s *ruleSource) { l.p.Store(s) }
+
+func (l *liveRules) setCustom(cs []*rules.Check) { l.custom.Store(&cs) }
 
 func (l *liveRules) Current() ([]*rules.Check, string) {
 	s := l.p.Load()
 	if s == nil {
 		return nil, ""
 	}
-	return s.checks, s.version
+	cp := l.custom.Load()
+	if cp == nil || len(*cp) == 0 {
+		return s.checks, s.version
+	}
+	seen := map[string]bool{}
+	out := make([]*rules.Check, 0, len(s.checks)+len(*cp))
+	for _, c := range s.checks {
+		seen[c.ID] = true
+		out = append(out, c)
+	}
+	n := 0
+	for _, c := range *cp {
+		if !seen[c.ID] {
+			out = append(out, c)
+			if c.Scored() {
+				n++
+			}
+		}
+	}
+	if n == 0 {
+		return out, s.version
+	}
+	return out, fmt.Sprintf("%s+custom%d", s.version, n)
 }
 
 func (l *liveRules) from() string {
@@ -231,6 +262,15 @@ func runEngineCtx(ctx context.Context, args []string, out, errw io.Writer) error
 		return err
 	}
 	defer store.Close()
+	evlog := openEvents(dataDir, cfg)
+	if evlog != nil {
+		defer evlog.Close()
+	}
+	addEvents := func(es ...events.Event) {
+		if evlog != nil {
+			_ = evlog.Add(es...)
+		}
+	}
 	code := codestore.Open(*indexDir, maps)
 	verify, err := indexVerify(indexKeys, *indexSigned)
 	if err != nil {
@@ -250,6 +290,7 @@ func runEngineCtx(ctx context.Context, args []string, out, errw io.Writer) error
 			if r.Error != "" {
 				fmt.Fprintf(errw, "warning: code indexes from %s: %s\n", r.Store, r.Error)
 			}
+			addEvents(events.Event{Kind: events.KindIndexPull, Source: "run", Detail: r.Store, Count: len(r.Downloaded), Label: map[bool]string{true: "error", false: "ok"}[r.Error != ""]})
 			if len(r.Downloaded) > 0 || len(r.Removed) > 0 {
 				_ = code.Reload()
 			}
@@ -338,7 +379,10 @@ func runEngineCtx(ctx context.Context, args []string, out, errw io.Writer) error
 	if kr, err := ef.keyring(); err == nil {
 		inst, _ = install.New(install.Config{DataDir: dataDir, Keyring: kr,
 			LicenseID: firstNonEmpty(*ef.licenseID, os.Getenv(brand.Env("LICENSE_ID"))),
-			OnInstall: func(b *bundle.Bundle) { live.set(fromBundle(b, "installed bundle")) }})
+			OnInstall: func(b *bundle.Bundle) {
+				live.set(fromBundle(b, "installed bundle"))
+				addEvents(events.Event{Kind: events.KindRuleChange, Source: "run", Label: "bundle installed", Detail: b.Manifest.Version})
+			}})
 	}
 	ev, err := rules.NewEvaluator(rules.DefaultLimits)
 	if err != nil {
@@ -369,20 +413,48 @@ func runEngineCtx(ctx context.Context, args []string, out, errw io.Writer) error
 				out := st.apply(actx, len(fs), fs)
 				if sum := st.Summary(); sum != nil {
 					fmt.Fprintf(errw, "%s: %s\n", e.Repo, sum.Line())
+					addEvents(modelRunEvent(e.Repo, "run", sum))
 				}
 				return out
 			}
 			fmt.Fprintf(out, "model      %s (runtime assist for repositories with --source)\n", cfg.ModelsConfig().Name())
 		}
 	}
+	bookCfg.OnReaction = func(it *book.Item, r graph.Reaction) { addEvents(reactionEvent(r, &it.Finding, "ui")) }
+	if evlog != nil {
+		var rs []agentmem.Reaction
+		if m, err := store.LatestReactions(); err == nil {
+			for _, r := range m {
+				rs = append(rs, agentmem.Reaction{FindingID: r.FindingID, CheckID: r.CheckID, Reaction: r.Reaction, Reason: r.Reason, At: r.At})
+			}
+		}
+		var mem []agentmem.Entry
+		if cfg != nil {
+			mem, _ = agentmem.Open(dataDir, cfg.LLM.MemoryDays).Load()
+		}
+		seedEvents(evlog, rs, mem)
+	}
 	recs := book.New(bookCfg)
 	go func() {
 		// Pre-merge checks re-run when an index or the rules change.
 		t := time.NewTicker(15 * time.Second)
 		defer t.Stop()
+		var lastSnap time.Time
+		lastKey := ""
 		for {
 			if err := recs.Refresh(ctx); err != nil && ctx.Err() == nil {
 				fmt.Fprintln(errw, "warning:", err)
+			}
+			// The dashboard's open-findings and signals lines: a snapshot when
+			// something changed, and at least every 30 minutes.
+			if items, err := recs.List(ctx, book.Filter{View: "open"}); err == nil && evlog != nil {
+				snap, key := findingsSnapshots(items)
+				active, _ := evaluator.Findings(rt.Filter{Status: "active"})
+				key += fmt.Sprintf("|signals=%d", len(active))
+				if key != lastKey || time.Since(lastSnap) > 30*time.Minute {
+					addEvents(append(snap, events.Event{Kind: events.KindSignals, Source: "run", Count: len(active)})...)
+					lastKey, lastSnap = key, time.Now()
+				}
 			}
 			select {
 			case <-ctx.Done():
@@ -391,8 +463,16 @@ func runEngineCtx(ctx context.Context, args []string, out, errw io.Writer) error
 			}
 		}
 	}()
+	cfgFile := ""
+	if cfg != nil && cfg.File != "(environment)" {
+		cfgFile = cfg.File
+	} else {
+		cfgFile = firstNonEmpty(*cf, os.Getenv(brand.Env("CONFIG")))
+	}
+	con := &console{cfgFile: cfgFile, dataDir: dataDir, evlog: evlog, live: live, eval: ev, code: code, recs: recs, store: store, puller: puller, view: view}
+	con.reloadCustom()
 	if *uiAddr != "" {
-		cfg := ui.Config{Runtime: view, Installer: inst, Recs: recs}
+		cfg := ui.Config{Runtime: view, Installer: inst, Recs: recs, Console: con}
 		if mem != nil {
 			cfg.Agent = agentView{mem: mem, store: store}
 		}
@@ -401,6 +481,7 @@ func runEngineCtx(ctx context.Context, args []string, out, errw io.Writer) error
 			return err
 		}
 		oneTime := tok == ""
+		con.tokenSet = !oneTime || os.Getenv(brand.Env("UI_TOKEN")) != ""
 		if oneTime {
 			tok = firstNonEmpty(os.Getenv(brand.Env("UI_TOKEN")), ui.NewToken())
 		}
@@ -460,4 +541,27 @@ func (a agentView) Digest(since time.Time) agentmem.Digest {
 		}
 	}
 	return agentmem.BuildDigest(es, rs, since, time.Now())
+}
+
+// findingsSnapshots builds one open-findings event per repository and a key
+// that changes when any count does.
+func findingsSnapshots(items []book.Item) ([]events.Event, string) {
+	byRepo := map[string][]finding.Finding{}
+	for _, it := range items {
+		byRepo[it.Location.Repo] = append(byRepo[it.Location.Repo], it.Finding)
+	}
+	repos := make([]string, 0, len(byRepo))
+	for r := range byRepo {
+		repos = append(repos, r)
+	}
+	sort.Strings(repos)
+	var es []events.Event
+	var key strings.Builder
+	for _, r := range repos {
+		fs := byRepo[r]
+		l, c, s := findingCounts(fs)
+		es = append(es, events.Event{Kind: events.KindFindings, Repo: r, Source: "run", Count: len(fs), Data: events.Snapshot(l, c, s)})
+		fmt.Fprintf(&key, "%s=%d:%v;", r, len(fs), l)
+	}
+	return es, key.String()
 }

@@ -1,0 +1,97 @@
+package ui
+
+// The console layout: a left navigation bar with icons, collapsed by default,
+// expanding on hover, with a pin to keep it open (CLAUDE.md §5.2 item 14).
+// Every page draws it through the "nav" template, so existing pages keep
+// their addresses and gain the bar.
+
+import (
+	"embed"
+	"net/http"
+	"strings"
+)
+
+//go:embed static/*
+var static embed.FS
+
+// logoSVG is the product logo (branding.yaml `logo`), drawn in currentColor.
+func logoSVG() string {
+	b, _ := static.ReadFile("static/logo.svg")
+	return string(b)
+}
+
+// serveLogo serves the logo in a fixed color, or as a favicon that follows
+// the browser's light or dark scheme.
+func serveLogo(variant string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		svg := logoSVG()
+		switch variant {
+		case "light":
+			svg = strings.ReplaceAll(svg, "currentColor", "#1d1d1b")
+		case "dark":
+			svg = strings.ReplaceAll(svg, "currentColor", "#ecebe7")
+		case "favicon":
+			svg = strings.Replace(svg, ">", "><style>*{color:#1d1d1b}@media (prefers-color-scheme:dark){*{color:#ecebe7}}</style>", 1)
+		}
+		w.Header().Set("Content-Type", "image/svg+xml")
+		w.Header().Set("Cache-Control", "max-age=3600")
+		_, _ = w.Write([]byte(svg))
+	}
+}
+
+func serveStatic(w http.ResponseWriter, r *http.Request) {
+	name := strings.TrimPrefix(r.URL.Path, "/static/")
+	b, err := static.ReadFile("static/" + name)
+	if err != nil || strings.Contains(name, "..") {
+		http.NotFound(w, r)
+		return
+	}
+	switch {
+	case strings.HasSuffix(name, ".js"):
+		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+	case strings.HasSuffix(name, ".svg"):
+		w.Header().Set("Content-Type", "image/svg+xml")
+	case strings.HasSuffix(name, ".css"):
+		w.Header().Set("Content-Type", "text/css; charset=utf-8")
+	}
+	w.Header().Set("Cache-Control", "max-age=300")
+	_, _ = w.Write(b)
+}
+
+type navItem struct{ Key, Href, Label, Icon string }
+
+// Icons are 24-unit stroke paths.
+var navItems = []navItem{
+	{"dashboard", "/dashboard", "Dashboard", `<path d="M4 13h6V4H4zM14 20h6v-9h-6zM4 20h6v-4H4zM14 4v4h6V4z"/>`},
+	{"findings", "/findings", "Findings", `<path d="M9 6h11M9 12h11M9 18h11"/><circle cx="4.5" cy="6" r="1"/><circle cx="4.5" cy="12" r="1"/><circle cx="4.5" cy="18" r="1"/>`},
+	{"services", "/", "Runtime", `<path d="M3 12h4l3-8 4 16 3-8h4"/>`},
+	{"rules", "/rules/catalog", "Rules", `<path d="M5 4h11l3 3v13H5z"/><path d="M8 10h8M8 14h8M8 18h5"/>`},
+	{"agent", "/agent", "Agent", `<rect x="5" y="8" width="14" height="11" rx="3"/><path d="M12 4v4M9 13h.01M15 13h.01M9 16h6"/>`},
+	{"contributions", "/contributions", "Contributions", `<path d="M12 21s-7-4.5-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 11c0 5.5-7 10-7 10z"/>`},
+	{"integrations", "/integrations", "Integrations", `<circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="6" r="2.5"/><circle cx="6" cy="18" r="2.5"/><path d="M6 8.5v7M8.5 6h7M18 8.5c0 6-6 9.5-9.5 9.5"/>`},
+	{"indexes", "/indexes", "Indexes & storage", `<ellipse cx="12" cy="6" rx="7" ry="2.5"/><path d="M5 6v12c0 1.4 3.1 2.5 7 2.5s7-1.1 7-2.5V6M5 12c0 1.4 3.1 2.5 7 2.5s7-1.1 7-2.5"/>`},
+	{"settings", "/settings", "Settings", `<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1 7 17M17 7l2.1-2.1"/>`},
+	{"health", "/health", "Setup health", `<path d="M4 12h3l2-4 4 8 2-4h5"/><rect x="2.5" y="3.5" width="19" height="17" rx="3"/>`},
+}
+
+const layoutCSS = `
+.side{position:fixed;inset:0 auto 0 0;width:56px;background:var(--card);border-right:1px solid var(--line);z-index:20;overflow:hidden;transition:width .15s ease;display:flex;flex-direction:column}
+.side:hover,.side:focus-within,html.pinned .side{width:232px;box-shadow:0 0 0 1px var(--line)}
+html.pinned .side{box-shadow:none}
+body:has(.side){padding-left:56px}html.pinned body:has(.side){padding-left:232px}
+.side .brand{display:flex;align-items:center;gap:12px;padding:14px 14px 10px;color:var(--fg);text-decoration:none;font-weight:650;white-space:nowrap}
+.side .brand svg{width:28px;height:28px;flex:none}
+.side a.item{display:flex;align-items:center;gap:14px;padding:9px 16px;color:var(--muted);text-decoration:none;white-space:nowrap;font-size:14px;border-left:3px solid transparent}
+.side a.item svg{width:20px;height:20px;flex:none;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.side a.item:hover{color:var(--fg);background:var(--bg)}.side a.item.on{color:var(--fg);border-left-color:var(--accent);font-weight:600}
+.side .pin{margin-top:auto;display:flex;align-items:center;gap:14px;padding:12px 16px;border:0;background:none;color:var(--muted);cursor:pointer;font:inherit;font-size:13px;white-space:nowrap;border-radius:0}
+.side .pin svg{width:20px;height:20px;flex:none;fill:none;stroke:currentColor;stroke-width:1.7}
+.side .label{opacity:0;transition:opacity .1s}.side:hover .label,.side:focus-within .label,html.pinned .side .label{opacity:1}
+main.wide{max-width:1200px}
+`
+
+const navHTML = `{{define "nav"}}<script src="/static/console.js"></script>
+<aside class="side" aria-label="Main menu"><a class="brand" href="/dashboard" title="{{product}}">{{logo}}<span class="label">{{product}}</span></a>
+{{$on := .}}{{range navitems}}<a class="item{{if eq .Key $on}} on{{end}}" href="{{.Href}}" title="{{.Label}}"{{if eq .Key $on}} aria-current="page"{{end}}><svg viewBox="0 0 24 24" aria-hidden="true">{{icon .Icon}}</svg><span class="label">{{.Label}}</span></a>{{end}}
+<button class="pin" type="button" title="Keep the menu open"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4h6l-1 6 3 3H7l3-3zM12 13v7"/></svg><span class="label">Keep open</span></button>
+</aside>{{end}}`

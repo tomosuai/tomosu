@@ -237,3 +237,55 @@ func TestTemplateHasEveryKey(t *testing.T) {
 		}
 	}
 }
+
+func TestSaveFileKeepsCommentsAndValidates(t *testing.T) {
+	p := writeConfig(t, "# my settings\nversion: 1\nllm:\n  enabled: false # off\n  max_calls: 5\n")
+	if err := SaveFile(p, map[string]string{"llm.max_calls": "9", "run.listen": "0.0.0.0", "exclude": "a, b"}); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := os.ReadFile(p)
+	if !strings.Contains(string(b), "# my settings") || !strings.Contains(string(b), "# off") {
+		t.Errorf("comments lost:\n%s", b)
+	}
+	c, err := Load(p)
+	if err != nil {
+		t.Fatalf("%v\n%s", err, b)
+	}
+	if c.LLM.MaxCalls != 9 || c.Run.Listen != "0.0.0.0" || len(c.Exclude) != 2 {
+		t.Errorf("%+v", c)
+	}
+	if err := SaveFile(p, map[string]string{"llm.api_key": "x"}); err == nil {
+		t.Error("a secret must not go to the config file")
+	}
+	bad := *c
+	if err := bad.Set("llm.max_calls", "lots"); err == nil {
+		t.Error("bad value accepted")
+	}
+	bad.Set("format", "xml")
+	if err := bad.Check(); err == nil {
+		t.Error("Check accepted an invalid format")
+	}
+}
+
+func TestSaveDotEnv(t *testing.T) {
+	p := filepath.Join(t.TempDir(), ".env")
+	os.WriteFile(p, []byte("# keep\nA=1\nTOK=old\n"), 0o600)
+	if err := SaveDotEnv(p, map[string]string{"TOK": "new value", "B": "2"}); err != nil {
+		t.Fatal(err)
+	}
+	vals, _ := ParseDotEnv(strings.NewReader(mustRead(t, p)))
+	if vals["A"] != "1" || vals["TOK"] != "new value" || vals["B"] != "2" {
+		t.Errorf("%v", vals)
+	}
+	if st, _ := os.Stat(p); st.Mode().Perm() != 0o600 {
+		t.Errorf("mode %v", st.Mode())
+	}
+}
+
+func mustRead(t *testing.T, p string) string {
+	b, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
