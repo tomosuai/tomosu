@@ -138,6 +138,23 @@ func (c *engineClient) get(path string, v any) error {
 	return decodeEngine(resp, v)
 }
 
+// raw returns a response body as is (text and CSV reports).
+func (c *engineClient) raw(path string) ([]byte, error) {
+	resp, err := c.http.Get(c.base + path)
+	if err != nil {
+		return nil, fmt.Errorf("engine at %s: %w", c.base, err)
+	}
+	defer resp.Body.Close()
+	b, err := io.ReadAll(io.LimitReader(resp.Body, 64<<20))
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode/100 != 2 {
+		return nil, fmt.Errorf("engine at %s: %s: %s", c.base, resp.Status, strings.TrimSpace(string(b)))
+	}
+	return b, nil
+}
+
 func (c *engineClient) post(path string, form url.Values, v any) error {
 	req, err := http.NewRequest(http.MethodPost, c.base+path, strings.NewReader(form.Encode()))
 	if err != nil {

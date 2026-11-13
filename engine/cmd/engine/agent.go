@@ -42,7 +42,7 @@ func agentConfig(fs *flag.FlagSet, cfgPath string, errw io.Writer) (int, error) 
 
 func runMemory(args []string, out, errw io.Writer) error {
 	if len(args) == 0 {
-		return usageError{fmt.Sprintf("usage: %s memory show [--json] [-n N] | %s memory reset [--yes]", brand.BinaryName, brand.BinaryName)}
+		return usageError{fmt.Sprintf("usage: %s memory show [--json] [-n N] | %s memory stats [--json] | %s memory reset [--yes]", brand.BinaryName, brand.BinaryName, brand.BinaryName)}
 	}
 	fs := flag.NewFlagSet("memory "+args[0], flag.ContinueOnError)
 	ef := addEngineFlags(fs)
@@ -59,6 +59,8 @@ func runMemory(args []string, out, errw io.Writer) error {
 	}
 	mem := agentmem.Open(ef.dir(), days)
 	switch args[0] {
+	case "stats":
+		return memoryStats(mem, *asJSON, out)
 	case "show":
 		if err := mem.Prune(); err != nil {
 			fmt.Fprintf(errw, "warning: %v\n", err)

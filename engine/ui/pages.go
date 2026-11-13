@@ -277,7 +277,7 @@ func (s *server) contributionsPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	_ = pagesTmpl.ExecuteTemplate(w, "contributions", map[string]any{"List": s.cfg.Console.Contributions(), "Done": r.URL.Query().Get("done"), "Problem": r.URL.Query().Get("problem")})
+	_ = pagesTmpl.ExecuteTemplate(w, "contributions", map[string]any{"List": s.cfg.Console.Contributions(), "Queue": s.queue(r), "Done": r.URL.Query().Get("done"), "Problem": r.URL.Query().Get("problem")})
 }
 
 func (s *server) apiContributions(w http.ResponseWriter, r *http.Request) {
@@ -404,7 +404,13 @@ var pagesTmpl = template.Must(template.Must(pageTmpl.Clone()).Parse(`
 {{template "nav" "contributions"}}<h1>Contributions</h1>
 <div class="muted">Turn a rejected finding (a false positive, or a wrong fix) or one of your rules into a contribution to the rules matrix. You review exactly what is sent, edit the examples, and sign off (DCO). Nothing is sent automatically, and nothing goes to a public repository while rule tiers are unassigned.</div>
 {{template "msgs" .}}
-<p>Start from a <a href="/findings?view=rejected">rejected finding</a> or a <a href="/rules/catalog?origin=custom">custom</a> or <a href="/rules/catalog?origin=proposed">proposed</a> rule.</p>
+<h2>Ready to contribute{{with .Queue}} ({{len .}}){{end}}</h2>
+<div class="muted">Findings rejected as a false positive, not applicable, handled elsewhere or with a wrong fix. Each one can make its rule more precise for everyone. Open it to review exactly what would be sent.</div>
+<div class="card table"><table><tr><th>Rejected</th><th>Finding</th><th>Why</th><th>Becomes</th><th></th></tr>
+{{range .Queue}}<tr><td style="white-space:nowrap">{{when .At}}{{with .By}}<div class="muted">{{.}}</div>{{end}}</td><td><a href="/findings/{{.FindingID}}">{{or .Name .CheckID}}</a><div class="muted code">{{.CheckID}}{{with .File}} · {{.}}{{end}}{{if .Line}}:{{.Line}}{{end}}</div></td><td>{{reasonlabel .Reason}}{{with .Note}}<div class="muted">{{.}}</div>{{end}}</td><td>{{if eq .Kind "precision-report"}}a wrong-fix report{{else}}a negative example{{end}}</td><td><a href="/contributions/new?from=finding:{{.FindingID}}">Review and send →</a></td></tr>
+{{else}}<tr><td colspan="5" class="muted">Nothing waiting. Reject a finding as a false positive or with a wrong fix and it appears here.</td></tr>{{end}}</table></div>
+<h2>Sent and saved</h2>
+<p>You can also start from a <a href="/rules/catalog?origin=custom">custom</a> or <a href="/rules/catalog?origin=proposed">proposed</a> rule.</p>
 <div class="card table"><table><tr><th>When</th><th>What</th><th>Status</th><th>Where</th></tr>
 {{range .List}}<tr><td>{{when .At}}</td><td>{{.Kind}}: {{.Title}}<div class="muted">{{.Actor}}</div></td><td>{{.Status}}</td><td>{{if .URL}}<a href="{{.URL}}">{{.Target}}</a>{{else}}{{.Target}}{{end}}</td></tr>{{else}}<tr><td colspan="4" class="muted">None yet.</td></tr>{{end}}</table></div>
 </main></body></html>{{end}}

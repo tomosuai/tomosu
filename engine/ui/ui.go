@@ -50,6 +50,10 @@ type Config struct {
 	GitHub *GitHub
 	// FixPRs, when set, opens fix pull requests on Accept (needs GitHub).
 	FixPRs FixPRs
+	// Memory is model assist's local memory, for the Agent memory page.
+	Memory MemoryStore
+	// Audit builds audit reports.
+	Audit AuditSource
 }
 
 // Agent supplies model assist's recent work and digest.
@@ -103,6 +107,8 @@ func Handler(cfg Config) (http.Handler, error) {
 	s.consoleRoutes(mux)
 	s.authRoutes(mux)
 	s.fixPRRoutes(mux)
+	s.memoryRoutes(mux)
+	s.auditRoutes(mux)
 	mux.HandleFunc("GET /agent", s.agentPage)
 	mux.HandleFunc("GET /api/agent", s.apiAgent)
 	mux.HandleFunc("GET /api/rules/status", s.status)

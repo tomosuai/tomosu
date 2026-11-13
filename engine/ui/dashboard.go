@@ -34,6 +34,8 @@ func (s *server) consoleRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /contributions/new", s.newContributionPage)
 	mux.HandleFunc("POST /api/contributions", s.submitContribution)
 	mux.HandleFunc("GET /api/contributions", s.apiContributions)
+	mux.HandleFunc("GET /api/contributions/queue", s.apiQueue)
+	mux.HandleFunc("GET /api/contributions/draft", s.apiDraft)
 }
 
 // dashboardFilter reads the page's filters.

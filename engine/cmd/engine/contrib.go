@@ -33,6 +33,7 @@ import (
 	"github.com/tomosuai/tomosu/engine/codehost"
 	"github.com/tomosuai/tomosu/engine/config"
 	"github.com/tomosuai/tomosu/engine/events"
+	"github.com/tomosuai/tomosu/engine/finding"
 	"github.com/tomosuai/tomosu/engine/graph"
 	"github.com/tomosuai/tomosu/engine/internal/brand"
 	"github.com/tomosuai/tomosu/engine/rules"
@@ -259,24 +260,45 @@ func (c *console) PrepareContribution(source string) (*ui.ContributionDraft, err
 		if it.Reaction != nil && it.Reaction.Reaction == graph.ReactionRejected {
 			reason = it.Reaction.Reason
 		}
-		d := &ui.ContributionDraft{Source: source, Target: target, Files: map[string]string{}}
-		dir := "contributions/" + it.CheckID + "/"
-		code := c.codeAround(it.Location.Repo, it.Location.File, it.Location.StartLine)
-		ext := filepath.Ext(it.Location.File)
-		switch reason {
-		case "fix-wrong":
-			d.Kind, d.Title = "precision-report", "Wrong fix: "+it.CheckID
-			d.Body = "The fix this check proposed was wrong for this code. Explain why, and what the right fix is."
-			d.Files[dir+"tests/fixes/"+it.ID+ext] = code
-		default:
-			d.Kind, d.Title = "negative-example", "False positive: "+it.CheckID
-			d.Body = "This check flagged code that is fine (reason: " + firstNonEmpty(reason, "not given") + "). The example below should be a negative example: the check must not flag it. Explain why the code is safe."
-			d.Files[dir+"tests/negative/"+it.ID+ext] = code
-		}
-		d.Body += "\n\nCheck: " + it.CheckID + "\nCategory: " + it.Category
-		return d, nil
+		return findingDraft(it.Finding, reason, c.codeAround(it.Location.Repo, it.Location.File, it.Location.StartLine), target), nil
 	}
 	return nil, errors.New("start from a finding (finding:<id>) or one of your rules (rule:<id>)")
+}
+
+// findingDraft is the contribution a rejected finding becomes: a wrong-fix
+// report, or a negative example for its check. code is the example, for the
+// user to neutralise.
+func findingDraft(f finding.Finding, reason, code, target string) *ui.ContributionDraft {
+	d := &ui.ContributionDraft{Source: "finding:" + f.ID, Target: target, Files: map[string]string{}}
+	dir := "contributions/" + f.CheckID + "/"
+	ext := filepath.Ext(f.Location.File)
+	switch reason {
+	case "fix-wrong":
+		d.Kind, d.Title = "precision-report", "Wrong fix: "+f.CheckID
+		d.Body = "The fix this check proposed was wrong for this code. Explain why, and what the right fix is."
+		d.Files[dir+"tests/fixes/"+f.ID+ext] = code
+	default:
+		d.Kind, d.Title = "negative-example", "False positive: "+f.CheckID
+		d.Body = "This check flagged code that is fine (reason: " + firstNonEmpty(reason, "not given") + "). The example below should be a negative example: the check must not flag it. Explain why the code is safe."
+		d.Files[dir+"tests/negative/"+f.ID+ext] = code
+	}
+	d.Body += "\n\nCheck: " + f.CheckID + "\nCategory: " + f.Category
+	return d
+}
+
+// codeLines returns lines around line in src, marked for the user to
+// neutralise before sending.
+func codeLines(src []byte, line int) string {
+	head := "# Replace names, URLs and anything specific to your code with neutral examples before sending.\n"
+	if src == nil {
+		return head + "# (No source for this repository here; paste a minimal example.)\n"
+	}
+	lines := strings.Split(string(src), "\n")
+	lo, hi := max(line-15, 1), min(line+15, len(lines))
+	if lo > hi {
+		return head
+	}
+	return head + strings.Join(lines[lo-1:hi], "\n") + "\n"
 }
 
 // codeAround returns lines around a location from the repository's source
@@ -327,7 +349,7 @@ func submitContribution(ctx context.Context, dataDir string, cfg *config.Config,
 	if total > 1<<20 {
 		return nil, errors.New("a contribution is limited to 1 MB")
 	}
-	rec := &contribRecord{Contribution: ui.Contribution{ID: newContribID(), Kind: d.Kind, Title: d.Title, Actor: firstNonEmpty(d.Credit, actor), At: time.Now().UTC()}, Files: len(d.Files)}
+	rec := &contribRecord{Contribution: ui.Contribution{ID: newContribID(), Kind: d.Kind, Title: d.Title, Source: d.Source, Actor: firstNonEmpty(d.Credit, actor), At: time.Now().UTC()}, Files: len(d.Files)}
 	body := strings.TrimSpace(d.Body)
 	if d.Credit != "" {
 		body += "\n\nContributed by " + d.Credit + "."
@@ -420,12 +442,21 @@ func rulesContribute(args []string, out, errw io.Writer) error {
 	target := fs.String("target", "", "rules repository owner/name, or bundle (default: contrib.repo, else bundle)")
 	credit := fs.String("credit", "", "name to credit as contributor")
 	yes := fs.Bool("yes", false, "send it (without --yes, only show what would be sent)")
+	engine := fs.String("engine", "", "running engine the finding is in (for finding:<id>)")
+	token := fs.String("token", "", "the engine's UI token, to send through it (env "+brand.Env("UI_TOKEN")+")")
+	repo := fs.String("repo", "", "repository name, so finding ids match (for finding:<id> from a checkout)")
+	rulesFlag := fs.String("rules", "", "rules directory or signed bundle (for finding:<id> from a checkout)")
+	reason := fs.String("reason", "", "why it was rejected, when not recorded: "+strings.Join(graph.RejectReasons, ", "))
 	pos, err := parseAnywhere(fs, args)
 	if err != nil {
 		return err
 	}
-	if len(pos) != 1 {
-		return usageError{"usage: rules contribute <rule-id> --signoff \"Name <email>\" [--target owner/repo|bundle] [--yes]"}
+	if len(pos) < 1 || len(pos) > 2 || (len(pos) == 2 && !strings.HasPrefix(pos[0], "finding:")) {
+		return usageError{"usage: rules contribute <rule-id> | finding:<id> [path] --signoff \"Name <email>\" [--target owner/repo|bundle] [--engine URL] [--yes]"}
+	}
+	if strings.HasPrefix(pos[0], "finding:") {
+		return contributeFinding(out, errw, ef, *cf, strings.TrimPrefix(pos[0], "finding:"), pos[1:], contribFlags{signoff: *signoff, target: *target,
+			credit: *credit, yes: *yes, engine: *engine, token: *token, repo: *repo, rules: *rulesFlag, reason: *reason})
 	}
 	if _, err := agentConfig(fs, *cf, errw); err != nil {
 		return err

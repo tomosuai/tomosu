@@ -110,7 +110,9 @@ type Integration struct {
 // Contribution is one contribution and its status.
 type Contribution struct {
 	ID, Kind, Title, Status, URL, Target, Actor string
-	At                                          time.Time
+	// Source is what it was made from: finding:<id> or rule:<id>.
+	Source string `json:",omitempty"`
+	At     time.Time
 }
 
 // ContributionDraft is what will be sent, for the user to review and edit.

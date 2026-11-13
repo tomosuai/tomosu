@@ -1,0 +1,82 @@
+package audit
+
+import (
+	"bytes"
+	"encoding/csv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/tomosuai/tomosu/engine/events"
+	"github.com/tomosuai/tomosu/engine/finding"
+	"github.com/tomosuai/tomosu/engine/fixpr"
+	"github.com/tomosuai/tomosu/engine/indexer"
+)
+
+func fn(sym string) indexer.Site { return indexer.Site{Kind: "function", Symbol: sym} }
+
+func TestWeaknessRateAndSections(t *testing.T) {
+	now := time.Date(2026, 11, 13, 12, 0, 0, 0, time.UTC)
+	idx := &indexer.Index{Repo: "acme/shop", Files: []indexer.File{
+		{Path: "app.py", Sites: []indexer.Site{fn("checkout"), fn("pay"), {Kind: "call", Symbol: "pay"}}},
+		{Path: "db.py", Sites: []indexer.Site{fn("load")}},
+		{Path: "util.py", Sites: []indexer.Site{fn("a"), fn("b")}},
+		{Path: "cli.py"},
+	}}
+	f := func(file, sym string, o finding.Origin) finding.Finding {
+		return finding.Finding{CheckID: "01.x", Category: "01", Origin: o, Location: finding.Location{Repo: "acme/shop", File: file, Symbol: sym}}
+	}
+	in := Input{Since: now.AddDate(0, 0, -30), Until: now,
+		Code:     []Code{{Repo: "acme/shop", Commit: "abc", Index: idx, Loaded: now}},
+		Findings: []finding.Finding{f("app.py", "checkout", finding.OriginBoth), f("app.py", "checkout", finding.OriginPreMerge), f("db.py", "load", finding.OriginPreMerge)},
+		Events: []events.Event{
+			{At: now.Add(-time.Hour), Kind: events.KindScan, Repo: "acme/shop", Source: "cli", Count: 3},
+			{At: now.Add(-2 * time.Hour), Kind: events.KindModelRun, Repo: "acme/shop", Source: "run", Label: "anthropic", Data: map[string]any{"requests": float64(4), "confirmed": float64(2)}},
+			{At: now.Add(-3 * time.Hour), Kind: events.KindReaction, Label: "rejected", Detail: "false-positive", CheckID: "01.x", Source: "ui:octo"},
+			{At: now.Add(-4 * time.Hour), Kind: events.KindSetting, Actor: "ana", Detail: "llm.enabled"},
+			{At: now.AddDate(0, 0, -40), Kind: events.KindScan, Repo: "acme/shop"}, // outside the period
+		},
+		PRs: []fixpr.Record{{Repo: "acme/shop", Number: 1, State: fixpr.StateMerged, OpenedAt: now.Add(-time.Hour)}},
+	}
+	r := Build(in)
+	s := r.Summary
+	if s.Files != 4 || s.FilesWithFindings != 2 || s.FileWeaknessRate != 0.5 {
+		t.Fatalf("files: %+v", s)
+	}
+	if s.Functions != 5 || s.FunctionsWithFindings != 2 || s.FunctionWeaknessRate != 0.4 {
+		t.Fatalf("functions: %+v", s)
+	}
+	if s.OpenFindings != 3 || s.Scans != 1 || s.AgentRuns != 1 || s.ModelRequests != 4 || s.Rejected != 1 || s.PRsMerged != 1 || s.Changes != 1 {
+		t.Fatalf("summary: %+v", s)
+	}
+	if len(r.Files) != 2 || r.Files[0].File != "app.py" || r.Files[0].Findings != 2 {
+		t.Fatalf("files: %+v", r.Files)
+	}
+	if r.Activity[0].Actor != "octo" {
+		t.Fatalf("actor from source: %+v", r.Activity)
+	}
+	var b bytes.Buffer
+	r.Text(&b)
+	if !strings.Contains(b.String(), "reliability weakness rate 50.0%") {
+		t.Fatalf("text:\n%s", b.String())
+	}
+	for _, table := range Tables {
+		b.Reset()
+		if err := r.CSV(&b, table); err != nil {
+			t.Fatal(err)
+		}
+		rows, err := csv.NewReader(&b).ReadAll()
+		if err != nil || len(rows) < 2 {
+			t.Fatalf("%s csv: %v %v", table, err, rows)
+		}
+	}
+	if err := r.CSV(&b, "nope"); err == nil {
+		t.Fatal("unknown table")
+	}
+	if _, err := ParseSince("2w", now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ParseSince("soon", now); err == nil {
+		t.Fatal("bad since")
+	}
+}

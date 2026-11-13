@@ -1,0 +1,33 @@
+# Every feature, in the terminal and in the console
+
+Everything the product does can be done from the command line and from the web console. A test (`TestEveryFeatureInTerminalAndConsole`) checks every row on each change: the command is in the help, the page loads from a running engine, and this table lists both.
+
+Commands that read a running engine take `--engine http://host:7600` (or `TOMOSU_ENGINE`); changes through an engine need the start-up key (`--token`) or, in the console, sign-in with GitHub.
+
+| Feature | Terminal | Console | Notes |
+|---|---|---|---|
+| Findings and reasoning | `explain <finding-id>` | `/findings` | Every finding with its origin label, evidence, fix and step-by-step reasoning. |
+| Pre-merge scan | `scan` | `/findings?view=pre-merge` | Problems in the code, before it merges. |
+| Accept and Reject | `fix accept|reject` | `/findings` | On every finding, in the list and on its page. |
+| Fix pull request on Accept | `fix accept --pr` | `/findings` | Signed in with GitHub: a pull request with the fix, as you, with auto-merge. |
+| Fix pull requests and their status | `fix prs` | `/dashboard` | Opened, merged, open, closed; time to merge; by fix source. |
+| AI-drafted fix with your own model | `fix draft` | `/findings` | Off unless you configure your own provider. |
+| Dashboard numbers | `audit` | `/dashboard` | The terminal gets the same numbers as an audit report (text, JSON or CSV). |
+| Audit report | `audit` | `/audit` | Repositories, files, when they were checked, agents run, reliability weakness rate, decisions and changes. |
+| Agent work and weekly digest | `digest` | `/agent` | What model assist did this week. |
+| Agent memory: what, why, how much | `memory stats` | `/memory` | What is remembered locally, why, and statistics. |
+| Delete agent memory | `memory reset` | `/memory` | Model assist starts again from nothing. |
+| Ready to contribute | `contrib queue` | `/contributions` | Rejected findings that can make a rule more precise. |
+| Contribute a rejected finding | `rules contribute finding:<id>` | `/contributions` | You see and edit exactly what is sent; DCO sign-off. |
+| Contribute your own rule | `rules contribute <rule-id>` | `/rules/catalog` | Custom and proposed rules. |
+| Rules catalogue | `rules stats` | `/rules/catalog` | Every check, its status and scorecard. |
+| Write and test a rule | `rules new|test|try` | `/rules/catalog` | Scaffold, run on its examples and on your code. |
+| Install, check and roll back rule bundles | `rules import|status|rollback` | `/rules` | Signed bundles; air-gapped installs. |
+| Settings | `config init|check` | `/settings` | Also `.env` and `TOMOSU_*` variables. |
+| Code hosts: comments and reports | `publish` | `/integrations` | GitHub, GitLab and Bitbucket. |
+| Code indexes | `index push|pull` | `/indexes` | Built in CI, delivered through your own storage. |
+| Setup health | `health` | `/health` | What is missing and the exact fix. |
+| Production services | `runtime` | `/` | Services, endpoints and signals from OpenTelemetry. |
+| Connect GitHub | `connect github` | `/connect/github` | Your own GitHub App, in one click. |
+| Sign in with GitHub | `login github` | `/connect/github` | Instead of the start-up key. |
+| Who is signed in | `auth status` | `/connect/github` | And the repositories you can open pull requests on. |

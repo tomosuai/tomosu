@@ -358,3 +358,46 @@ jobs:
       - name: Remove everything (reset, step 7)
         if: always()
         run: $COMPOSE down -v
+
+  try-it-audit:
+    runs-on: ubuntu-latest
+    env:
+      COMPOSE: docker compose -f demo/docker-compose.yml
+      UI: http://127.0.0.1:7600
+      TOKEN: demo-token-change-me
+    steps:
+      - uses: actions/checkout@v4
+      - name: Start the demo (guide 09, step 2)
+        run: |
+          $COMPOSE up -d --build
+          for i in $(seq 1 60); do curl -fsS $UI/api/runtime/status > /dev/null && break; sleep 2; done
+      - name: Reject a finding, find it ready to contribute (step 3)
+        run: |
+          for i in $(seq 1 60); do
+            id=$(curl -fsS "$UI/api/findings?view=pre-merge" | python3 -c 'import json,sys; f=json.load(sys.stdin)["findings"]; print(f[0]["id"] if f else "")')
+            [ -n "$id" ] && break; sleep 3
+          done
+          curl -fsS -X POST -H "Authorization: Bearer $TOKEN" -d reason=false-positive $UI/api/findings/$id/reject > /dev/null
+          curl -fsS $UI/contributions | grep -q 'Ready to contribute (1)'
+          curl -fsS $UI/contributions | grep -q "from=finding:$id"
+      - name: Agent memory (step 4)
+        run: |
+          curl -fsS $UI/memory | grep -q 'What it stores, and why'
+          curl -fsS $UI/memory | grep -q 'kept, then deleted'
+      - name: Audit report (step 5)
+        run: |
+          page=$(curl -fsS $UI/audit)
+          for w in 'reliability weakness rate' 'demo/shop' 'Agents that ran' 'Decisions and changes'; do echo "$page" | grep -q "$w" || { echo "missing $w"; exit 1; }; done
+          curl -fsS "$UI/api/audit?format=csv&table=files" | head -1 | grep -q '^repo,file,findings'
+      - name: The same from the terminal (step 6)
+        run: |
+          $COMPOSE exec -T engine tomosu contrib queue --engine http://127.0.0.1:7600 | grep -q '1 rejected finding'
+          $COMPOSE exec -T engine tomosu audit --engine http://127.0.0.1:7600 | grep -q 'reliability weakness rate'
+          $COMPOSE exec -T engine tomosu memory stats --data-dir /data | grep -q 'What it stores'
+          $COMPOSE exec -T engine tomosu health --engine http://127.0.0.1:7600 --json | grep -q '"checks"'
+      - name: Show logs if anything failed
+        if: failure()
+        run: $COMPOSE logs --tail 100
+      - name: Remove everything (reset, step 7)
+        if: always()
+        run: $COMPOSE down -v
