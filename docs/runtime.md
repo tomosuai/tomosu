@@ -126,6 +126,10 @@ The same data is available as JSON:
 
 The UI token is printed when the engine starts, or set with `--ui-token-file` or `TOMOSU_UI_TOKEN` (at least 16 characters).
 
+## Model assist in the running engine
+
+With model assist on (your own model; off by default, see [model-assist.md](model-assist.md)) and `llm.runtime` left on, the engine asks your model about the findings of every repository it has a source folder for (`--source repo=dir`). It works in the background: the findings list shows the rules' findings at once, and the model's verdicts and drafts are added when they are ready. If the model is slow or failing, nothing changes. The UI's **Agent** page (`/agent`, or `/api/agent` as JSON) shows the recent agent work and the week's digest. A finding's page shows the model's verdict and any AI-drafted change, and a **Seen elsewhere** banner when the same check flags code in other repositories or services.
+
 ## Collector settings
 
 Send the engine a copy of what your collector already exports, with these **safe settings**: a small bounded queue, short retries and a short timeout. Then a stopped or overloaded engine can never back up your pipeline.

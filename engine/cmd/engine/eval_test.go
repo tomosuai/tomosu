@@ -9,136 +9,23 @@ package main
 import (
 	"encoding/json"
 	"fmt"
-	"io"
-	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"testing"
 
 	"github.com/tomosuai/tomosu/engine/rules"
 )
 
-type recording struct {
-	Validate map[string][]map[string]any `json:"validate"`
-	Draft    map[string]string           `json:"draft"`
-	Review   map[string][]map[string]any `json:"review"`
-	Planted  []struct{ File, Function, Category string }
-}
-
-var defName = regexp.MustCompile(`(?m)^\s*(?:\d+: )?(?:async\s+)?def\s+(\w+)\s*\(`)
-
-// blocks splits a request's user message on a block marker and returns, per
-// block number, the block text.
-func blocks(user string, marker *regexp.Regexp) map[int]string {
-	out := map[int]string{}
-	ms := marker.FindAllStringSubmatchIndex(user, -1)
-	for i, m := range ms {
-		var n int
-		fmt.Sscan(user[m[2]:m[3]], &n)
-		end := len(user)
-		if i+1 < len(ms) {
-			end = ms[i+1][0]
-		}
-		out[n] = user[m[1]:end]
-	}
-	return out
-}
-
-var (
-	hashBlock  = regexp.MustCompile(`(?m)^### FUNCTION (\d+)`)
-	equalBlock = regexp.MustCompile(`(?m)^=== FUNCTION (\d+) ===`)
-	problemNo  = regexp.MustCompile(`(?m)^Problem (\d+) `)
-)
-
 // replayProvider answers like a model, from the recording.
 func replayProvider(t *testing.T, rec recording) *provider {
 	t.Helper()
 	p := &provider{}
-	p.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		b, _ := io.ReadAll(r.Body)
+	p.Server = httptest.NewServer(practiceHandler(rec, func(body string) {
 		p.mu.Lock()
-		p.bodies = append(p.bodies, string(b))
+		p.bodies = append(p.bodies, body)
 		p.mu.Unlock()
-		var req struct {
-			Messages []struct{ Role, Content string }
-		}
-		json.Unmarshal(b, &req)
-		system, user := "", ""
-		for _, m := range req.Messages {
-			if m.Role == "system" {
-				system = m.Content
-			} else {
-				user = m.Content
-			}
-		}
-		var reply string
-		switch {
-		case strings.HasPrefix(system, "You check findings"):
-			var items []map[string]any
-			for n, blk := range blocks(user, hashBlock) {
-				name := ""
-				if m := defName.FindStringSubmatch(blk); m != nil {
-					name = m[1]
-				}
-				rec := rec.Validate[name]
-				for _, pm := range problemNo.FindAllStringSubmatch(blk, -1) {
-					var k int
-					fmt.Sscan(pm[1], &k)
-					item := map[string]any{"function": n, "problem": k, "verdict": "confirmed"}
-					for _, v := range rec {
-						if int(v["problem"].(float64)) == k {
-							for kk, vv := range v {
-								item[kk] = vv
-							}
-							item["function"] = n
-						}
-					}
-					items = append(items, item)
-				}
-			}
-			out, _ := json.Marshal(items)
-			reply = string(out)
-		case strings.HasPrefix(system, "You fix reliability problems"):
-			var sb strings.Builder
-			for n, blk := range blocks(user, equalBlock) {
-				m := defName.FindStringSubmatch(blk)
-				if m == nil {
-					continue
-				}
-				code, ok := rec.Draft[m[1]]
-				if !ok {
-					continue
-				}
-				fmt.Fprintf(&sb, "=== FUNCTION %d ===\n", n)
-				for k := 1; k <= strings.Count(blk, "\n   Why it matters:")+1 && strings.Contains(system, "VERDICT"); k++ {
-					fmt.Fprintf(&sb, "VERDICT %d: confirmed\n", k)
-				}
-				fmt.Fprintf(&sb, "```python\n%s\n```\n", code)
-			}
-			reply = sb.String()
-		case strings.Contains(system, "production-reliability reviewer"):
-			var items []map[string]any
-			for n, blk := range blocks(user, hashBlock) {
-				m := defName.FindStringSubmatch(blk)
-				if m == nil {
-					continue
-				}
-				for _, v := range rec.Review[m[1]] {
-					item := map[string]any{"function": n}
-					for kk, vv := range v {
-						item[kk] = vv
-					}
-					items = append(items, item)
-				}
-			}
-			out, _ := json.Marshal(items)
-			reply = string(out)
-		}
-		out, _ := json.Marshal(map[string]any{"choices": []map[string]any{{"message": map[string]string{"content": reply}}}})
-		w.Write(out)
 	}))
 	t.Cleanup(p.Close)
 	return p
@@ -146,12 +33,8 @@ func replayProvider(t *testing.T, rec recording) *provider {
 
 func TestEvalBench(t *testing.T) {
 	root := filepath.Join("..", "..", "..")
-	var rec recording
-	b, err := os.ReadFile(filepath.Join(root, "bench", "llm", "recorded.json"))
+	rec, err := loadRecording(filepath.Join(root, "bench", "llm", "recorded.json"))
 	if err != nil {
-		t.Fatal(err)
-	}
-	if err := json.Unmarshal(b, &rec); err != nil {
 		t.Fatal(err)
 	}
 	src := t.TempDir()

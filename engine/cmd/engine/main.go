@@ -100,6 +100,7 @@ Rule delivery (online and air-gapped; see docs/air-gapped.md):
   %[1]s rules rollback                   make the previous bundle active again
   %[1]s ui [flags]                       local web UI (status, token-protected upload)
   %[1]s dev registry [flags]             serve a folder of bundles as a local registry
+  %[1]s dev practice-model [flags]       a stand-in model with recorded answers, to try model assist without a key
 
 Environment:
   %[3]s   rules directory (default ./rules)
@@ -155,6 +156,9 @@ func run(args []string, out, errw io.Writer) error {
 	case "digest":
 		return runDigest(args[1:], out, errw)
 	case "dev":
+		if len(args) >= 2 && args[1] == "practice-model" {
+			return devPracticeModel(args[2:], out)
+		}
 		if len(args) < 2 || args[1] != "registry" {
 			return usageError{usage()}
 		}

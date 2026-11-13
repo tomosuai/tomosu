@@ -353,6 +353,9 @@ func (c *Config) absIfSet(p string) string {
 // or names one that is not a folder.
 func (c *Config) ScanPath() (string, error) {
 	if c.Path == "" {
+		if c.File == "(environment)" {
+			return "", fmt.Errorf("no path given: pass one (`%s scan <path>`) or set %s", brand.BinaryName, KeyEnv("path"))
+		}
 		return "", fmt.Errorf("config file %s has no path; set `path:` to the folder to scan", c.File)
 	}
 	st, err := os.Stat(c.Path)

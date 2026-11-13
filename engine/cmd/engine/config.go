@@ -189,8 +189,12 @@ func configCheck(args []string, out, errw io.Writer) error {
 		}
 		return err
 	}
-	fmt.Fprintf(out, "%s is OK\n", cfg.File)
-	if _, perr := cfg.ScanPath(); perr != nil {
+	if cfg.File == "(environment)" {
+		fmt.Fprintln(out, "no config file; the settings from the environment and .env are OK")
+	} else {
+		fmt.Fprintf(out, "%s is OK\n", cfg.File)
+	}
+	if _, perr := cfg.ScanPath(); perr != nil && cfg.File != "(environment)" {
 		fmt.Fprintf(out, "note: %v\n", perr)
 	}
 	if cfg.LLM.Enabled {

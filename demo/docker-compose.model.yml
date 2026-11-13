@@ -1,0 +1,48 @@
+# Adds model assist to the demo (docs/try-it/05-model-assist.md):
+#
+#   - practice-model: a stand-in for your model provider that answers from
+#     recorded answers (bench/llm/recorded.json). It is not a real model and
+#     needs no key. To use your own model instead, see the guide.
+#   - the engine runs with model assist on (TOMOSU_LLM_*), so its findings
+#     get verdicts and drafts in the background.
+#   - assist: the engine's command line with the same settings, for scans.
+#
+#   docker compose -f demo/docker-compose.yml -f demo/docker-compose.model.yml up -d --build
+#   docker compose -f demo/docker-compose.yml -f demo/docker-compose.model.yml run --rm assist scan /src/shop
+x-llm: &llm
+  TOMOSU_LLM_ENABLED: "true"
+  TOMOSU_LLM_PROVIDER: ${TOMOSU_LLM_PROVIDER:-openai-compatible}
+  TOMOSU_LLM_MODEL: ${TOMOSU_LLM_MODEL:-practice}
+  TOMOSU_LLM_BASE_URL: ${TOMOSU_LLM_BASE_URL:-http://practice-model:7700}
+  TOMOSU_LLM_API_KEY: ${TOMOSU_LLM_API_KEY:-}
+
+services:
+  practice-model:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    command: ["dev", "practice-model", "--listen", "0.0.0.0:7700", "--recordings", "/bench/recorded.json"]
+    volumes:
+      - ../bench/llm:/bench:ro
+
+  engine:
+    depends_on: [practice-model]
+    environment:
+      <<: *llm
+
+  assist:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    profiles: ["tools"]
+    depends_on: [practice-model]
+    environment:
+      <<: *llm
+      TOMOSU_DATA_DIR: /data
+    volumes:
+      - ./shop:/src/shop:ro
+      - ../bench/llm/fixtures:/src/practice:ro
+      - assist-data:/data
+
+volumes:
+  assist-data:

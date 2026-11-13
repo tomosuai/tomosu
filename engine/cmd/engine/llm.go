@@ -298,8 +298,8 @@ func (g *gatedWriter) close() {
 // work: how many requests, how many functions in them, and that secrets are
 // hidden. It prints counts only, never code.
 func (s *llmStage) notify(what string, requests, functions int) {
-	fmt.Fprintf(s.errw, "note: model fallback is on (%s), %s. Making %d request(s) with %d function(s) in total (at most about %d tokens each); likely secrets are redacted first.\n",
-		s.cfg.ModelsConfig().Describe(), what, requests, functions, s.cfg.LLM.MaxBatchTokens)
+	fmt.Fprintf(s.errw, "note: model assist, %s. Making %d request(s) with %d function(s) in total (at most about %d tokens each); likely secrets are redacted first.\n",
+		what, requests, functions, s.cfg.LLM.MaxBatchTokens)
 }
 
 // limitBatches keeps the first n batches and reports how many items were in
