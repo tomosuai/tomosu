@@ -132,6 +132,26 @@ tomosu index . --out code-index.json
 
 This writes the facts the checks run against, tagged with the repository and commit. It is what CI publishes for the running engine to link production signals to code (§5.2). The index holds facts, such as which function calls `requests.post` and with which keyword arguments, plus short fragments like a SQL string. It does not hold source files. `scan --index code-index.json` evaluates an index without the source.
 
+**Packaged indexes** are what CI should publish:
+
+```bash
+tomosu index . --pack --out dist/indexes                          # compressed package
+tomosu index . --sign-key ci-index-key.json --out dist/indexes    # also signed with your own key
+```
+
+This writes two files named after the repository and short commit, for example `acme-shop@0123456789ab.json.gz` and `acme-shop@0123456789ab.manifest.json`:
+
+- The `.json.gz` file is the index, gzip-compressed (typically about 10× smaller). The same commit always produces the same bytes, so re-publishing a commit overwrites rather than duplicates.
+- The manifest records the repository, commit, version, services, languages, file and site counts, and the size and SHA-256 of the compressed file. With `--sign-key` it also carries a detached ed25519 signature made with your own key; generate one with `tomosu keys generate`.
+
+`scan --index` and the running engine accept a manifest, a `.json.gz` file or a plain `.json` index. Before anything is used, a package is checked against its manifest: a truncated, corrupted or swapped file is refused.
+
+| Option (`index`) | Default | Meaning |
+|---|---|---|
+| `--out <path>` | `code-index.json`, or `code-index/` with `--pack` | Where to write the index. With `--pack` this is a folder. |
+| `--pack` | off | Write a compressed package with a manifest. |
+| `--sign-key <file>` | — | Sign the package with this private key file. Implies `--pack`. |
+
 ## Precision
 
 Each check ships with examples written from scratch: code it must flag, with the exact lines marked, and similar code it must not flag. The examples run in CI.

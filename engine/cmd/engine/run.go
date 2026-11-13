@@ -8,6 +8,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"github.com/tomosuai/tomosu/engine/indexpack"
 	"io"
 	"net"
 	"net/http"
@@ -154,6 +155,9 @@ func runEngineCtx(ctx context.Context, args []string, out, errw io.Writer) error
 	httpPort := fs.String("otlp-http-port", defaultHTTPPort, "OTLP/HTTP port (empty disables)")
 	uiAddr := fs.String("ui", defaultUIAddr, "local UI address (empty disables)")
 	indexDir := fs.String("index-dir", "", "folder of code indexes (default <data-dir>/indexes)")
+	var indexKeys listFlag
+	fs.Var(&indexKeys, "index-key", "public key file that signs code index packages (repeatable)")
+	indexSigned := fs.Bool("index-require-signed", false, "load only code index packages signed by an --index-key")
 	tokenFile := fs.String("ingest-token-file", "", "require collectors to send this bearer token")
 	uiTokenFile := fs.String("ui-token-file", "", "fixed UI token for rule uploads (default: one-time token)")
 	sample := fs.Int("sample", 20, "keep 1 in N ordinary traces in detail (errors and slow traces are always kept)")
@@ -198,6 +202,13 @@ func runEngineCtx(ctx context.Context, args []string, out, errw io.Writer) error
 	}
 	defer store.Close()
 	code := codestore.Open(*indexDir, maps)
+	if len(indexKeys) > 0 || *indexSigned {
+		kr, err := bundle.LoadKeyring(indexKeys...)
+		if err != nil {
+			return fmt.Errorf("--index-key: %w", err)
+		}
+		code.SetVerify(indexpack.Options{Keyring: kr, RequireSigned: *indexSigned})
+	}
 	if err := code.Reload(); err != nil {
 		fmt.Fprintf(errw, "warning: code indexes: %v\n", err)
 	}

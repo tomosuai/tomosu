@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/tomosuai/tomosu/engine/indexer"
+	"github.com/tomosuai/tomosu/engine/indexpack"
 )
 
 func write(t *testing.T, dir, name string, idx indexer.Index, mod time.Time) {
@@ -55,5 +56,36 @@ func TestResolve(t *testing.T) {
 	}
 	if sum := s.Summary(); len(sum.Indexes) != 3 || sum.Errors["broken.json"] == "" {
 		t.Errorf("summary %+v", sum)
+	}
+}
+
+func TestLoadsPackagesOnce(t *testing.T) {
+	dir := t.TempDir()
+	idx := &indexer.Index{SchemaVersion: indexer.SchemaVersion, Repo: "github.com/acme/shop", Commit: "4444444cccc"}
+	if _, _, err := indexpack.Write(dir, idx, nil, "test", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	// A compressed index with no manifest loads too.
+	other := *idx
+	other.Commit = "5555555dddd"
+	data, _, _ := indexpack.Pack(&other, nil, "test", time.Now())
+	os.WriteFile(filepath.Join(dir, "loose.json.gz"), data, 0o644)
+	s := Open(dir, nil)
+	if err := s.Reload(); err != nil {
+		t.Fatal(err)
+	}
+	sum := s.Summary()
+	if len(sum.Indexes) != 2 || len(sum.Errors) != 0 {
+		t.Fatalf("summary = %+v", sum)
+	}
+	if r := s.Resolve("shop", "4444444"); r.Match != "commit" {
+		t.Errorf("resolve = %+v", r)
+	}
+	// Requiring signatures drops the unsigned packages on the next load.
+	s2 := Open(dir, nil)
+	s2.SetVerify(indexpack.Options{RequireSigned: true})
+	s2.Reload()
+	if sum := s2.Summary(); len(sum.Indexes) != 0 || len(sum.Errors) != 2 {
+		t.Errorf("signed-only summary = %+v", sum)
 	}
 }

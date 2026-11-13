@@ -150,3 +150,27 @@ func TestScanFromSignedBundleAndIndex(t *testing.T) {
 		t.Fatalf("index scan: %v\n%s", err, out)
 	}
 }
+
+func TestScanFromPackedSignedIndex(t *testing.T) {
+	rulesDir, src := scanFixture(t)
+	keys := t.TempDir()
+	if _, err := cli(t, "keys", "generate", "--out", keys); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(t.TempDir(), "indexes")
+	out, err := cli(t, "index", src, "--sign-key", filepath.Join(keys, "signing.json"), "--out", dir)
+	if err != nil || !strings.Contains(out, "signed ed25519-") {
+		t.Fatalf("index --sign-key: %v\n%s", err, out)
+	}
+	ms, _ := filepath.Glob(filepath.Join(dir, "*.manifest.json"))
+	gz, _ := filepath.Glob(filepath.Join(dir, "*.json.gz"))
+	if len(ms) != 1 || len(gz) != 1 {
+		t.Fatalf("package files: %v %v", ms, gz)
+	}
+	for _, p := range []string{ms[0], gz[0]} {
+		out, err = cli(t, "scan", "--rules", rulesDir, "--index", p, "--format", "json")
+		if err != nil || !strings.Contains(out, `"check_id": "01.marker"`) {
+			t.Fatalf("scan --index %s: %v\n%s", p, err, out)
+		}
+	}
+}
