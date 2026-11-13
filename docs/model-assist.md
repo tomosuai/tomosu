@@ -1,0 +1,92 @@
+# Model assist (your own model)
+
+Model assist lets a model **you** choose help with the findings. It is **off by default**. While it is off, no model is ever called and nothing is sent anywhere. The rules' findings and their template fixes are the same whether it is on or off: a model can add notes, rank a finding lower and offer drafted fixes, but it never changes or removes what a rule found (unless you turn on `llm.hide_doubted`).
+
+Providers: OpenAI, Anthropic, Google Gemini, or any OpenAI-compatible endpoint (a gateway or a model you host). The engine never hosts or proxies the model. Your code goes only to the provider you configure.
+
+## Turning it on
+
+Put the settings in `config.yaml` (`llm:` block), in a `.env` file, or in environment variables. The order of precedence is flag, then environment variable, then `.env`, then `config.yaml`, then default. Example `.env`:
+
+```
+TOMOSU_LLM_ENABLED=true
+TOMOSU_LLM_PROVIDER=openai
+TOMOSU_LLM_MODEL=<a model your key can use>
+TOMOSU_LLM_API_KEY=<your key>
+```
+
+`tomosu config init --env` writes a `.env.example` with every variable. `tomosu config check` shows each setting, its value and where it came from. Keys are always masked.
+
+## What it does: one routing point, three cases
+
+| The rules found… | The model is asked to… | What you see |
+|---|---|---|
+| **1.** A finding with a template fix | Check that the finding is real and that the template fix suits this code | A verdict: *confirmed*, *doubtful* (ranked lower, still shown) or *fix does not suit* (an alternative AI-drafted fix is offered next to the unchanged template fix) |
+| **2.** A finding with no template fix | Give a verdict and draft a fix, in the same request | An *AI-drafted* fix, only if it passes the same checks as a template fix: the file still parses, no signature changes, and the rule stops matching. A draft that fails is sent back with the reason, up to `llm.repair_attempts` times. If none passes, the written guidance stays |
+| **3.** Nothing, in some functions | Review the riskiest functions (chosen from the index: outbound calls, error handling, loops, concurrency). It must name one of the loaded rules' categories and the exact lines | *AI-suggested* findings, ranked below rule findings. Each claim is **grounded**: if the quoted code is not on the lines named, or the category needs a dependency the function does not use (for example a caching claim with no cache call), the claim is dropped. Kept claims get a drafted fix like case 2 |
+
+Case 3 next to rule findings stays **in shadow**: suggestions are counted and remembered but not shown, until you turn on `llm.show_suggested` (do that once `make eval-live` passes with your model; see `bench/llm/README.md`). When the rules find nothing at all, suggestions are shown, as before.
+
+Every step is recorded on the finding and shown by `tomosu explain`, in the JSON and SARIF reports, in the pull request comment ("Why (agent steps)") and in the local UI.
+
+## Budget and safety
+
+- **One budget per run:** `llm.max_calls` requests, `llm.max_functions` functions reviewed, `llm.max_run_tokens` estimated tokens and `llm.max_run_time` (default 5 minutes). When it runs out, the work done so far is kept and the rest is skipped.
+- **Never blocking:** the model works on a copy of the findings. If the provider is missing, fails, is slow or runs out of time, you get exactly the rules' findings. This is enforced by tests.
+- **What is sent:** the function involved (every line numbered, likely secrets replaced by placeholders and restored locally), the file's import lines, the check's public name, risk and guidance, and the template fix's diff (case 1). Never other files, runtime evidence, or any check's detection logic.
+- **Visibility:** an opening notice says what is sent and to which provider, and a closing line counts what the model did, for example `model (openai gpt-x): 8 confirmed, 1 doubted, 2 fixes drafted, 0 new patterns, 5 of 30 requests used`.
+- **Nothing is applied automatically.** Drafted fixes are shown as patches. You apply them only by choosing Accept (§6.4c).
+
+## In the running engine
+
+With `llm.runtime` on (the default when model assist is on), `tomosu run` does the same for the findings of repositories it has a source folder for (`--source repo=dir`), in the background. The findings list never waits for it. The local UI's **Agent** page shows the recent agent work and this week's digest. A finding's page shows the model's verdict and drafts, and a **Seen elsewhere** banner when the same check flags code in other repositories or services.
+
+## Memory and digest
+
+Verdicts, drafts and suggestions are kept locally in the data folder (`agent/memory.jsonl`, readable by you only) for `llm.memory_days` (default 180). Nothing in it leaves the machine.
+
+- A finding that already has a verdict is not asked about again (the summary counts it as *reused*).
+- Earlier verdicts on the same check are shown to the model as examples.
+- `tomosu memory show` lists what is remembered. `tomosu memory reset --yes` deletes it.
+- `tomosu digest --since 7d [--json]` summarises the work: runs and requests, verdicts, drafts that passed or failed, new patterns, accept and reject counts with reasons, and the patterns most often seen.
+
+## From suggestions to rules
+
+When people accept the same AI-suggested pattern at least twice, `tomosu rules propose` turns it into a candidate deterministic rule:
+
+1. It writes a rule folder with the flagged code as positive examples and the verified AI drafts as negative examples (all taken from local memory).
+2. With model assist on, your model writes the rule's condition from the index facts of those examples. The engine runs `rules test`, sends failures back, and tries again (`--attempts`, default 3).
+3. A rule that passes is written with `status: shadow`: it is evaluated but never shown. One that does not pass is written as a `candidate` for a person to finish. Its tier stays `unassigned`.
+
+Making a proposed rule active is always a person's decision.
+
+## Settings
+
+| Key (`config.yaml`) | Variable | Default | What it does |
+|---|---|---|---|
+| `llm.enabled` | `TOMOSU_LLM_ENABLED` | `false` | Turns model assist on |
+| `llm.provider` | `TOMOSU_LLM_PROVIDER` | `openai` | `openai`, `anthropic`, `gemini` or `openai-compatible` |
+| `llm.model` | `TOMOSU_LLM_MODEL` | (required) | Model name |
+| `llm.api_key` | `TOMOSU_LLM_API_KEY` | the provider's usual variable | The key (write `${VAR}` in `config.yaml`) |
+| `llm.base_url` | `TOMOSU_LLM_BASE_URL` | the provider's | Gateway or self-hosted endpoint |
+| `llm.validate` | `TOMOSU_LLM_VALIDATE` | `true` | Case 1 |
+| `llm.draft` | `TOMOSU_LLM_DRAFT` | `true` | Drafted fixes (cases 2 and 3) |
+| `llm.review` | `TOMOSU_LLM_REVIEW` | `true` | Case 3 |
+| `llm.runtime` | `TOMOSU_LLM_RUNTIME` | `true` | Model assist inside `tomosu run` |
+| `llm.digest` | `TOMOSU_LLM_DIGEST` | `true` | Weekly digest |
+| `llm.repair_attempts` | `TOMOSU_LLM_REPAIR_ATTEMPTS` | `2` | Retries after a draft fails verification |
+| `llm.hide_doubted` | `TOMOSU_LLM_HIDE_DOUBTED` | `false` | Hide rule findings the model doubts |
+| `llm.show_suggested` | `TOMOSU_LLM_SHOW_SUGGESTED` | `false` | Show AI-suggested findings next to rule findings |
+| `llm.memory_days` | `TOMOSU_LLM_MEMORY_DAYS` | `180` | How long memory is kept |
+| `llm.timeout` | `TOMOSU_LLM_TIMEOUT` | `60s` | Per request |
+| `llm.max_calls` | `TOMOSU_LLM_MAX_CALLS` | `30` | Requests per run |
+| `llm.max_functions` | `TOMOSU_LLM_MAX_FUNCTIONS` | `20` | Functions reviewed per run (case 3) |
+| `llm.max_batch_tokens` | `TOMOSU_LLM_MAX_BATCH_TOKENS` | `6000` | Estimated tokens per request |
+| `llm.max_run_tokens` | `TOMOSU_LLM_MAX_RUN_TOKENS` | max_calls × max_batch_tokens | Estimated tokens per run |
+| `llm.max_run_time` | `TOMOSU_LLM_MAX_RUN_TIME` | `5m` | Time per run |
+
+The earlier variable names `TOMOSU_MODELS_PROVIDER`, `TOMOSU_MODELS_MODEL`, `TOMOSU_MODELS_BASE_URL` and `TOMOSU_MODELS_API_KEY` still work.
+
+## Trying it without a key
+
+`tomosu dev practice-model` is a stand-in provider that answers from recorded answers (`bench/llm/recorded.json`). It is not a real model. It knows only the demo's functions. It is used by the benchmark and by [the try-it guide](try-it/05-model-assist.md).

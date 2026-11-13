@@ -122,6 +122,9 @@ func (c Config) Describe() string {
 	return fmt.Sprintf("on: %s, model %s, at %s", c.Provider, c.Model, c.base())
 }
 
+// Name is the provider and model, for summaries ("openai gpt-x").
+func (c Config) Name() string { return strings.TrimSpace(c.Provider + " " + c.Model) }
+
 func (c Config) base() string {
 	if c.BaseURL != "" {
 		return strings.TrimRight(c.BaseURL, "/")

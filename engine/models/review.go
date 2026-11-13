@@ -87,6 +87,8 @@ const (
 type Suggestion struct {
 	Category       string // an ID from the request's categories
 	Line           int    // 1-based, within the function
+	EndLine        int    // last line of the risky code, within the function (>= Line)
+	Quote          string // the code the risk is about, as the model saw it (redacted)
 	Title          string
 	Risk           string
 	Recommendation string
@@ -137,7 +139,8 @@ func ReviewBatchPrompt(in ReviewBatchInput) (system, user string) {
 		"Do not invent problems: every item must point at a line of the function it is about, and the lines of each function are numbered from 1. "+
 		"Judge each function on its own. If there is nothing to report, return []. "+
 		"Reply with only a JSON array. Each item: "+
-		`{"function": <the function number>, "category": "<id from the list>", "line": <the line number shown>, "title": "<short name>", `+
+		`{"function": <the function number>, "category": "<id from the list>", "line": <the line number shown>, "end_line": <last line>, `+
+		`"quote": "<code on those lines>", "title": "<short name>", `+
 		`"risk": "<why this fails in production>", "recommendation": "<what to change, concretely>"}. `+
 		"At most %d items per function.", MaxSuggestions)
 	system = s.String()
@@ -235,6 +238,8 @@ func ParseBatchSuggestions(reply string, in ReviewBatchInput) ([]BatchSuggestion
 		Function       int    `json:"function"`
 		Category       string `json:"category"`
 		Line           int    `json:"line"`
+		EndLine        int    `json:"end_line"`
+		Quote          string `json:"quote"`
 		Title          string `json:"title"`
 		Risk           string `json:"risk"`
 		Recommendation string `json:"recommendation"`
@@ -264,12 +269,19 @@ func ParseBatchSuggestions(reply string, in ReviewBatchInput) ([]BatchSuggestion
 		}
 		id, okCat := known[strings.ToLower(strings.TrimSpace(r.Category))]
 		s := Suggestion{
-			Category: id, Line: r.Line,
+			Category: id, Line: r.Line, EndLine: r.EndLine,
+			Quote:          strings.TrimSpace(r.Quote),
 			Title:          clean(r.Title, maxTitleRunes),
 			Risk:           clean(r.Risk, maxTextRunes),
 			Recommendation: clean(r.Recommendation, maxTextRunes),
 		}
-		if !okCat || s.Line < 1 || s.Line > n || s.Title == "" || s.Risk == "" || s.Recommendation == "" {
+		if s.EndLine == 0 {
+			s.EndLine = s.Line
+		}
+		if utf8.RuneCountInString(s.Quote) > maxTextRunes {
+			s.Quote = ""
+		}
+		if !okCat || s.Line < 1 || s.Line > n || s.EndLine < s.Line || s.EndLine > n || s.Title == "" || s.Risk == "" || s.Recommendation == "" {
 			continue
 		}
 		key := fmt.Sprintf("%d|%s|%d|%s", fn, s.Category, s.Line, strings.ToLower(s.Title))

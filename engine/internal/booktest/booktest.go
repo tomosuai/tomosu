@@ -29,6 +29,12 @@ func (f fixed) Current() ([]*rules.Check, string) { return f.checks, "test" }
 // relative to the calling test's package directory ("../..").
 func Setup(t *testing.T, root string, withSource bool) (*book.Book, *graph.Store, []*rules.Check) {
 	t.Helper()
+	return SetupWith(t, root, withSource, nil)
+}
+
+// SetupWith is Setup with a hook to change the book's config.
+func SetupWith(t *testing.T, root string, withSource bool, change func(*book.Config)) (*book.Book, *graph.Store, []*rules.Check) {
+	t.Helper()
 	dir := t.TempDir()
 	shop, _ := filepath.Abs(filepath.Join(root, "demo", "shop"))
 	idx, err := premerge.IndexRepo(context.Background(), shop, premerge.IndexOptions{Repo: "demo/shop", Commit: "c1"})
@@ -65,6 +71,9 @@ func Setup(t *testing.T, root string, withSource bool) (*book.Book, *graph.Store
 		}, Now: func() time.Time { return time.Date(2026, 11, 11, 12, 0, 0, 0, time.UTC) }}
 	if withSource {
 		cfg.Sources = map[string]string{"demo/shop": shop}
+	}
+	if change != nil {
+		change(&cfg)
 	}
 	return book.New(cfg), st, set.Sorted()
 }

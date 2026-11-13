@@ -570,8 +570,8 @@ func Sort(fs []finding.Finding) {
 		if a.Origin.Rank() != b.Origin.Rank() {
 			return a.Origin.Rank() < b.Origin.Rank()
 		}
-		if a.Weight != b.Weight {
-			return a.Weight > b.Weight
+		if wa, wb := a.RankWeight(), b.RankWeight(); wa != wb {
+			return wa > wb
 		}
 		if a.Location.File != b.Location.File {
 			return a.Location.File < b.Location.File

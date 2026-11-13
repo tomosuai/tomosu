@@ -10,6 +10,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"github.com/tomosuai/tomosu/engine/agentmem"
 	"io"
 	"net/http"
 	"net/url"
@@ -234,11 +235,33 @@ func runExplain(args []string, out, errw io.Writer) error {
 	if f == nil {
 		return notFound(id, root)
 	}
+	withMemory(f, ef)
 	if *asJSON {
 		return writeJSONOut(out, map[string]any{"finding": f, "reasoning": explain.Trail(*f, ls.checks()[f.CheckID])})
 	}
 	explain.Text(out, *f, ls.checks()[f.CheckID])
 	return nil
+}
+
+// withMemory adds what model assist last did with a finding (from local
+// memory) so explain shows every agent step. explain itself never calls a
+// model.
+func withMemory(f *finding.Finding, ef engineFlags) {
+	es, err := agentmem.Open(ef.dir(), 0).Load()
+	if err != nil || len(es) == 0 {
+		return
+	}
+	var last *agentmem.Entry
+	for i := range es {
+		if es[i].FindingID == f.ID && es[i].Kind != agentmem.KindRun {
+			last = &es[i]
+		}
+	}
+	if last == nil {
+		return
+	}
+	f.Model = &finding.ModelNote{Verdict: last.Verdict, Reason: last.Reason,
+		Steps: append(last.Steps, "recorded "+last.At.Format("2006-01-02 15:04")+" in local agent memory")}
 }
 
 func printTrail(out io.Writer, f finding.Finding, steps []explain.Step) {

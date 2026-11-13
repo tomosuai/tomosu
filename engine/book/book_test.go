@@ -3,8 +3,10 @@ package book_test
 import (
 	"context"
 	"testing"
+	"time"
 
 	. "github.com/tomosuai/tomosu/engine/book"
+	"github.com/tomosuai/tomosu/engine/codestore"
 	"github.com/tomosuai/tomosu/engine/finding"
 	"github.com/tomosuai/tomosu/engine/graph"
 	"github.com/tomosuai/tomosu/engine/internal/booktest"
@@ -88,4 +90,37 @@ func TestRejectHidesAndAcceptMarks(t *testing.T) {
 	if _, err := b.React(ctx, "f-nope", graph.ReactionAccepted, "", "", "test"); err == nil {
 		t.Fatal("reacting to an unknown finding must fail")
 	}
+}
+
+func TestModelAssistRunsInTheBackground(t *testing.T) {
+	release := make(chan struct{})
+	b, _, _ := booktest.SetupWith(t, "../..", true, func(c *Config) {
+		c.Assist = func(ctx context.Context, e *codestore.Entry, root string, fs []finding.Finding) []finding.Finding {
+			<-release
+			fs[0].Model = &finding.ModelNote{Verdict: finding.VerdictConfirmed}
+			return fs
+		}
+	})
+	ctx := context.Background()
+	items, err := b.List(ctx, Filter{})
+	if err != nil || len(items) == 0 {
+		t.Fatal(err)
+	}
+	for _, it := range items {
+		if it.Model != nil {
+			t.Fatal("the list must not wait for model assist")
+		}
+	}
+	close(release)
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		items, _ = b.List(ctx, Filter{})
+		for _, it := range items {
+			if it.Model != nil {
+				return
+			}
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatal("assisted findings never replaced the rules' findings")
 }

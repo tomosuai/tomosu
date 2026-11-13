@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/tomosuai/tomosu/engine/bundle"
+	"github.com/tomosuai/tomosu/engine/config"
 	"github.com/tomosuai/tomosu/engine/internal/brand"
 	"github.com/tomosuai/tomosu/engine/rules"
 	"github.com/tomosuai/tomosu/engine/ruletest"
@@ -68,7 +69,14 @@ Usage:
 
 Configuration (see docs/scan.md):
   %[1]s config init [--out file]         write an example config.yaml (scan, index and run read it)
-  %[1]s config check [--config file]     check that a config.yaml is usable
+  %[1]s config check [--config file]     check that a config.yaml is usable; lists every setting and its source
+  %[1]s config init --env                write .env.example with every environment variable
+
+Model assist (your own model, off by default; see docs/model-assist.md):
+  %[1]s memory show [--json] [-n N]      what model assist remembers locally (verdicts, drafts, suggestions)
+  %[1]s memory reset --yes               delete the local agent memory
+  %[1]s digest [--since 7d] [--json]     summary of the agent's work: verdicts, drafts, patterns, reactions
+  %[1]s rules propose [--min N]          turn often-accepted AI-suggested patterns into candidate rules (shadow)
 
 Pre-merge analysis (see docs/scan.md):
   %[1]s scan [flags] [path]              find reliability risks in code (text, json, sarif); with no path, scans the path in config.yaml
@@ -92,6 +100,7 @@ Rule delivery (online and air-gapped; see docs/air-gapped.md):
   %[1]s rules rollback                   make the previous bundle active again
   %[1]s ui [flags]                       local web UI (status, token-protected upload)
   %[1]s dev registry [flags]             serve a folder of bundles as a local registry
+  %[1]s dev practice-model [flags]       a stand-in model with recorded answers, to try model assist without a key
 
 Environment:
   %[3]s   rules directory (default ./rules)
@@ -113,6 +122,11 @@ func run(args []string, out, errw io.Writer) error {
 	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" || args[0] == "help" {
 		fmt.Fprint(out, usage())
 		return nil
+	}
+	// A .env file (./.env, or the file named by <PREFIX>ENV_FILE) fills in
+	// variables the environment does not already set.
+	if _, err := config.LoadDotEnv(""); err != nil {
+		return codeError{code: exitScanError, msg: err.Error()}
 	}
 	switch args[0] {
 	case "version":
@@ -137,7 +151,14 @@ func run(args []string, out, errw io.Writer) error {
 		return runFix(args[1:], out, errw)
 	case "ui":
 		return runUI(args[1:], out, errw)
+	case "memory":
+		return runMemory(args[1:], out, errw)
+	case "digest":
+		return runDigest(args[1:], out, errw)
 	case "dev":
+		if len(args) >= 2 && args[1] == "practice-model" {
+			return devPracticeModel(args[2:], out)
+		}
 		if len(args) < 2 || args[1] != "registry" {
 			return usageError{usage()}
 		}
@@ -220,6 +241,8 @@ func runRules(sub string, args []string, out, errw io.Writer) error {
 			return errors.New("rule tests failed")
 		}
 		return nil
+	case "propose":
+		return rulesPropose(args, out, errw)
 	case "new":
 		return rulesNew(args, out)
 	case "bundle":

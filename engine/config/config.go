@@ -66,6 +66,9 @@ type Config struct {
 	// Warnings are problems that do not stop a command, such as a key file
 	// other users can read.
 	Warnings []string `yaml:"-"`
+	// Sources records which keys an environment variable set, as
+	// "env VAR" or ".env VAR", for `config check`.
+	Sources map[string]string `yaml:"-"`
 }
 
 // LLM is the optional model fallback for scan.
@@ -82,7 +85,35 @@ type LLM struct {
 	// functions go to the model in one request; when the next one would not
 	// fit, a new request is started.
 	MaxBatchTokens int `yaml:"max_batch_tokens"`
+
+	// Switches for each kind of model work (§6.4d). Unset means on, so a
+	// file written before they existed behaves as before.
+	Validate *bool `yaml:"validate"` // case 1: validate rule findings that have a template fix
+	Draft    *bool `yaml:"draft"`    // case 2: draft fixes where a rule has none
+	Review   *bool `yaml:"review"`   // case 3: review code no rule matched
+	Runtime  *bool `yaml:"runtime"`  // model assist for runtime findings in `run`
+	Digest   *bool `yaml:"digest"`   // weekly digest of agent work
+	// RepairAttempts is how many times a draft that fails verification is
+	// sent back with the failure. Default 2.
+	RepairAttempts int `yaml:"repair_attempts"`
+	// HideDoubted hides rule findings the model doubts. Off by default: a
+	// doubt only lowers the ranking.
+	HideDoubted bool `yaml:"hide_doubted"`
+	// ShowSuggested shows AI-suggested findings found next to rule findings.
+	// Off by default: they are kept in shadow until the eval bar passes.
+	ShowSuggested bool `yaml:"show_suggested"`
+	// MemoryDays is how long agent memory is kept. Default 180.
+	MemoryDays int `yaml:"memory_days"`
+	// MaxRunTokens caps the estimated tokens sent in one run (default:
+	// max_calls × max_batch_tokens). MaxRunTime caps the time model work may
+	// take in one run (default 5m); when it runs out the findings are shown
+	// as the rules found them.
+	MaxRunTokens int           `yaml:"max_run_tokens"`
+	MaxRunTime   time.Duration `yaml:"max_run_time"`
 }
+
+// On reports a switch, treating unset as on.
+func On(b *bool) bool { return b == nil || *b }
 
 // Index holds the settings of `index`.
 type Index struct {
@@ -109,6 +140,10 @@ const (
 	// DefaultMaxBatchTokens leaves room for the reply in a small context
 	// window; raise it for a model with a large one.
 	DefaultMaxBatchTokens = 6000
+	// DefaultRepairAttempts and DefaultMemoryDays: §6.4d.
+	DefaultRepairAttempts = 2
+	DefaultMemoryDays     = 180
+	DefaultMaxRunTime     = 5 * time.Minute
 	// MinBatchTokens is the smallest max_batch_tokens accepted: below this a
 	// single ordinary function would not fit in a request.
 	MinBatchTokens = 1000
@@ -160,6 +195,12 @@ func Load(path string) (*Config, error) {
 		return nil, fmt.Errorf("config file %s: %w", path, err)
 	}
 	c.Dir = filepath.Dir(abs)
+	if err := c.applyEnv(); err != nil {
+		return nil, err
+	}
+	if err := c.validate(); err != nil {
+		return nil, fmt.Errorf("config file %s with environment overrides: %w", path, err)
+	}
 	if err := c.resolve(); err != nil {
 		return nil, fmt.Errorf("config file %s: %w", path, err)
 	}
@@ -205,8 +246,8 @@ func (c *Config) validate() error {
 	default:
 		return fmt.Errorf("format %q is not valid; use text, json or sarif", c.Format)
 	}
-	if c.LLM.Timeout < 0 || c.LLM.MaxFunctions < 0 || c.LLM.MaxCalls < 0 || c.LLM.MaxBatchTokens < 0 {
-		return errors.New("llm.timeout, llm.max_functions, llm.max_calls and llm.max_batch_tokens cannot be negative")
+	if c.LLM.Timeout < 0 || c.LLM.MaxFunctions < 0 || c.LLM.MaxCalls < 0 || c.LLM.MaxBatchTokens < 0 || c.LLM.RepairAttempts < 0 || c.LLM.MemoryDays < 0 || c.LLM.MaxRunTokens < 0 || c.LLM.MaxRunTime < 0 {
+		return errors.New("llm.timeout, llm.max_functions, llm.max_calls, llm.max_batch_tokens, llm.repair_attempts, llm.memory_days, llm.max_run_tokens and llm.max_run_time cannot be negative")
 	}
 	if c.LLM.MaxBatchTokens != 0 && c.LLM.MaxBatchTokens < MinBatchTokens {
 		return fmt.Errorf("llm.max_batch_tokens %d is too small to hold one function; use at least %d (the default is %d)", c.LLM.MaxBatchTokens, MinBatchTokens, DefaultMaxBatchTokens)
@@ -248,6 +289,18 @@ func (c *Config) resolve() error {
 	}
 	if c.LLM.MaxBatchTokens == 0 {
 		c.LLM.MaxBatchTokens = DefaultMaxBatchTokens
+	}
+	if c.LLM.RepairAttempts == 0 {
+		c.LLM.RepairAttempts = DefaultRepairAttempts
+	}
+	if c.LLM.MemoryDays == 0 {
+		c.LLM.MemoryDays = DefaultMemoryDays
+	}
+	if c.LLM.MaxRunTokens == 0 {
+		c.LLM.MaxRunTokens = c.LLM.MaxCalls * c.LLM.MaxBatchTokens
+	}
+	if c.LLM.MaxRunTime == 0 {
+		c.LLM.MaxRunTime = DefaultMaxRunTime
 	}
 	if c.LLM.Provider == "" {
 		c.LLM.Provider = models.OpenAI
@@ -300,6 +353,9 @@ func (c *Config) absIfSet(p string) string {
 // or names one that is not a folder.
 func (c *Config) ScanPath() (string, error) {
 	if c.Path == "" {
+		if c.File == "(environment)" {
+			return "", fmt.Errorf("no path given: pass one (`%s scan <path>`) or set %s", brand.BinaryName, KeyEnv("path"))
+		}
 		return "", fmt.Errorf("config file %s has no path; set `path:` to the folder to scan", c.File)
 	}
 	st, err := os.Stat(c.Path)

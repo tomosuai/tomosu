@@ -1,0 +1,537 @@
+package config
+
+// Environment configuration: a .env file and TOMOSU_* variables (the prefix
+// comes from branding.yaml) for every setting, in every mode.
+//
+// Precedence, highest first:
+//
+//	1. a command-line flag
+//	2. an environment variable set in the shell, CI or Kubernetes
+//	3. the same variable in a .env file
+//	4. config.yaml
+//	5. the built-in default
+//
+// A .env value never overrides a real environment variable, so a secret set
+// by CI cannot be replaced by a file in the checkout.
+
+import (
+	"bufio"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/tomosuai/tomosu/engine/internal/brand"
+)
+
+// DotEnvFile is the file looked for in the current folder.
+const DotEnvFile = ".env"
+
+var (
+	envMu      sync.Mutex
+	dotEnvKeys = map[string]string{} // variable -> the .env file it came from
+	dotEnvPath string
+)
+
+// LoadDotEnv reads a .env file into the process environment. Variables that
+// are already set are left alone. path "" means ./.env, or the file named by
+// <PREFIX>ENV_FILE; a missing default file is not an error, a missing named
+// file is. It returns the file it read ("" when none).
+func LoadDotEnv(path string) (string, error) {
+	named := path != ""
+	if path == "" {
+		if p := os.Getenv(brand.Env("ENV_FILE")); p != "" {
+			path, named = p, true
+		} else {
+			path = DotEnvFile
+		}
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) && !named {
+			return "", nil
+		}
+		return "", fmt.Errorf("env file %s: %w", path, err)
+	}
+	defer f.Close()
+	vals, err := ParseDotEnv(f)
+	if err != nil {
+		return "", fmt.Errorf("env file %s: %w", path, err)
+	}
+	abs, _ := filepath.Abs(path)
+	envMu.Lock()
+	defer envMu.Unlock()
+	dotEnvPath = abs
+	for k, v := range vals {
+		if _, set := os.LookupEnv(k); set {
+			continue
+		}
+		os.Setenv(k, v)
+		dotEnvKeys[k] = abs
+	}
+	return abs, nil
+}
+
+// ParseDotEnv reads KEY=VALUE lines. Blank lines and # comments are skipped,
+// an optional `export ` prefix is allowed, and a value may be wrapped in
+// single quotes (taken literally) or double quotes (\n, \" and \\ escapes).
+// A # starts a comment only after whitespace in an unquoted value.
+func ParseDotEnv(r io.Reader) (map[string]string, error) {
+	out := map[string]string{}
+	sc := bufio.NewScanner(r)
+	sc.Buffer(make([]byte, 64*1024), 1<<20)
+	n := 0
+	for sc.Scan() {
+		n++
+		line := strings.TrimSpace(sc.Text())
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		line = strings.TrimPrefix(line, "export ")
+		k, v, ok := strings.Cut(line, "=")
+		k = strings.TrimSpace(k)
+		if !ok || k == "" || strings.ContainsAny(k, " \t\"'") {
+			return nil, fmt.Errorf("line %d is not KEY=VALUE", n)
+		}
+		v = strings.TrimSpace(v)
+		switch {
+		case len(v) >= 2 && v[0] == '\'' && v[len(v)-1] == '\'':
+			v = v[1 : len(v)-1]
+		case len(v) >= 2 && v[0] == '"' && v[len(v)-1] == '"':
+			v = strings.NewReplacer(`\n`, "\n", `\"`, `"`, `\\`, `\`).Replace(v[1 : len(v)-1])
+		default:
+			if i := strings.Index(v, " #"); i >= 0 {
+				v = strings.TrimSpace(v[:i])
+			}
+		}
+		out[k] = v
+	}
+	return out, sc.Err()
+}
+
+// Source says where an environment variable's value came from: "env" (the
+// shell, CI or Kubernetes) or ".env" (a file), or "" when it is not set.
+func Source(name string) string {
+	if _, set := os.LookupEnv(name); !set {
+		return ""
+	}
+	envMu.Lock()
+	defer envMu.Unlock()
+	if _, ok := dotEnvKeys[name]; ok {
+		return DotEnvFile
+	}
+	return "env"
+}
+
+// DotEnvPath is the .env file that was read, or "".
+func DotEnvPath() string {
+	envMu.Lock()
+	defer envMu.Unlock()
+	return dotEnvPath
+}
+
+// sharedFlags may also be set without the command in the name
+// (<PREFIX>DATA_DIR as well as <PREFIX>SCAN_DATA_DIR).
+var sharedFlags = map[string]bool{"repo": true, "rules": true, "data-dir": true, "exclude": true, "include-tests": true, "workers": true}
+
+// FlagEnv returns the variables that can set a flag of a command, most
+// specific first: <PREFIX><COMMAND>_<FLAG>, then <PREFIX><FLAG> for flags
+// every command shares. "index push" and --data-dir give
+// TOMOSU_INDEX_PUSH_DATA_DIR and TOMOSU_DATA_DIR.
+func FlagEnv(command, flagName string) []string {
+	norm := func(s string) string {
+		return strings.ToUpper(strings.NewReplacer("-", "_", " ", "_", ".", "_").Replace(s))
+	}
+	names := []string{brand.Env(norm(command) + "_" + norm(flagName))}
+	if sharedFlags[flagName] {
+		names = append(names, brand.Env(norm(flagName)))
+	}
+	return names
+}
+
+// FlagSources records which flags were set from the environment, by flag set
+// name, for `config check`.
+var flagSources sync.Map // "command/flag" -> variable
+
+// ApplyEnvFlags gives every flag the user did not pass on the command line
+// the value of its environment variable, if one is set. Call it after
+// parsing and before applying config.yaml, so the config file only fills
+// what neither the command line nor the environment set. The --config flag
+// is left alone: <PREFIX>CONFIG already names the file.
+func ApplyEnvFlags(fs *flag.FlagSet) error {
+	given := map[string]bool{}
+	fs.Visit(func(f *flag.Flag) { given[f.Name] = true })
+	var err error
+	fs.VisitAll(func(f *flag.Flag) {
+		if err != nil || given[f.Name] || f.Name == "config" || f.Name == "env-file" {
+			return
+		}
+		for _, name := range FlagEnv(fs.Name(), f.Name) {
+			v, ok := os.LookupEnv(name)
+			if !ok || v == "" {
+				continue
+			}
+			if e := fs.Set(f.Name, v); e != nil {
+				err = fmt.Errorf("%s=%q is not a valid value for --%s: %v", name, v, f.Name, e)
+				return
+			}
+			flagSources.Store(fs.Name()+"/"+f.Name, name)
+			return
+		}
+	})
+	return err
+}
+
+// FlagSource returns the variable that set a flag, or "".
+func FlagSource(command, flagName string) string {
+	v, ok := flagSources.Load(command + "/" + flagName)
+	if !ok {
+		return ""
+	}
+	return v.(string)
+}
+
+// KeyEnv names the variable for a config key, after its path:
+// llm.max_calls is <PREFIX>LLM_MAX_CALLS.
+func KeyEnv(key string) string {
+	return brand.Env(strings.ToUpper(strings.NewReplacer(".", "_", "-", "_").Replace(key)))
+}
+
+// legacyEnv maps the earlier <PREFIX>MODELS_* names onto llm keys, so a setup
+// that uses them keeps working.
+var legacyEnv = map[string]string{
+	"llm.provider": "MODELS_PROVIDER",
+	"llm.model":    "MODELS_MODEL",
+	"llm.base_url": "MODELS_BASE_URL",
+	"llm.api_key":  "MODELS_API_KEY",
+}
+
+// lookupKey finds the variable for a config key, the legacy name second.
+func lookupKey(key string) (value, variable string, ok bool) {
+	if v, set := os.LookupEnv(KeyEnv(key)); set && v != "" {
+		return v, KeyEnv(key), true
+	}
+	if l, has := legacyEnv[key]; has {
+		if v, set := os.LookupEnv(brand.Env(l)); set && v != "" {
+			return v, brand.Env(l), true
+		}
+	}
+	return "", "", false
+}
+
+// envKeys are the config keys that environment variables can set, with how
+// to apply each. Keep it in step with Config.
+type envKey struct {
+	key   string
+	set   func(c *Config, v string) error
+	about string
+}
+
+func boolVal(v string) (bool, error) {
+	b, err := strconv.ParseBool(strings.TrimSpace(v))
+	if err != nil {
+		return false, fmt.Errorf("want true or false, got %q", v)
+	}
+	return b, nil
+}
+
+func intVal(v string) (int, error) {
+	n, err := strconv.Atoi(strings.TrimSpace(v))
+	if err != nil {
+		return 0, fmt.Errorf("want a whole number, got %q", v)
+	}
+	return n, nil
+}
+
+func listVal(v string) []string {
+	var out []string
+	for _, s := range strings.Split(v, ",") {
+		if s = strings.TrimSpace(s); s != "" {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+func strPtr(s string) *string { return &s }
+
+var envKeys = []envKey{
+	{"path", func(c *Config, v string) error { c.Path = v; return nil }, "folder to scan or index"},
+	{"repo", func(c *Config, v string) error { c.Repo = v; return nil }, "repository name in findings and indexes"},
+	{"exclude", func(c *Config, v string) error { c.Exclude = listVal(v); return nil }, "folders to skip, comma-separated"},
+	{"include_tests", func(c *Config, v string) (err error) { c.IncludeTests, err = boolVal(v); return }, "also scan test files"},
+	{"format", func(c *Config, v string) error { c.Format = v; return nil }, "scan report format: text, json or sarif"},
+	{"rules", func(c *Config, v string) error { c.Rules = v; return nil }, "rules directory or signed bundle"},
+	{"data_dir", func(c *Config, v string) error { c.DataDir = v; return nil }, "engine data directory"},
+	{"llm.enabled", func(c *Config, v string) (err error) { c.LLM.Enabled, err = boolVal(v); return }, "turn model assist on"},
+	{"llm.provider", func(c *Config, v string) error { c.LLM.Provider = strings.ToLower(v); return nil }, "openai, anthropic, gemini or openai-compatible"},
+	{"llm.model", func(c *Config, v string) error { c.LLM.Model = v; return nil }, "model name"},
+	{"llm.api_key", func(c *Config, v string) error { c.LLM.APIKey = v; return nil }, "API key (secret)"},
+	{"llm.base_url", func(c *Config, v string) error { c.LLM.BaseURL = v; return nil }, "gateway or self-hosted endpoint"},
+	{"llm.timeout", func(c *Config, v string) (err error) { c.LLM.Timeout, err = time.ParseDuration(v); return }, "per request, e.g. 60s"},
+	{"llm.max_functions", func(c *Config, v string) (err error) { c.LLM.MaxFunctions, err = intVal(v); return }, "most functions reviewed per run"},
+	{"llm.max_calls", func(c *Config, v string) (err error) { c.LLM.MaxCalls, err = intVal(v); return }, "most model requests per run"},
+	{"llm.max_batch_tokens", func(c *Config, v string) (err error) { c.LLM.MaxBatchTokens, err = intVal(v); return }, "most estimated tokens per request"},
+	{"llm.validate", func(c *Config, v string) error { b, err := boolVal(v); c.LLM.Validate = &b; return err }, "case 1: validate rule findings"},
+	{"llm.draft", func(c *Config, v string) error { b, err := boolVal(v); c.LLM.Draft = &b; return err }, "case 2: draft fixes where a rule has none"},
+	{"llm.review", func(c *Config, v string) error { b, err := boolVal(v); c.LLM.Review = &b; return err }, "case 3: review code no rule matched"},
+	{"llm.runtime", func(c *Config, v string) error { b, err := boolVal(v); c.LLM.Runtime = &b; return err }, "model assist for runtime findings in `run`"},
+	{"llm.digest", func(c *Config, v string) error { b, err := boolVal(v); c.LLM.Digest = &b; return err }, "weekly digest of agent work"},
+	{"llm.repair_attempts", func(c *Config, v string) (err error) { c.LLM.RepairAttempts, err = intVal(v); return }, "retries after a draft fails verification"},
+	{"llm.hide_doubted", func(c *Config, v string) (err error) { c.LLM.HideDoubted, err = boolVal(v); return }, "hide rule findings the model doubts (default: only rank them lower)"},
+	{"llm.show_suggested", func(c *Config, v string) (err error) { c.LLM.ShowSuggested, err = boolVal(v); return }, "show AI-suggested findings next to rule findings (default: shadow)"},
+	{"llm.max_run_tokens", func(c *Config, v string) (err error) { c.LLM.MaxRunTokens, err = intVal(v); return }, "most estimated tokens sent in one run"},
+	{"llm.max_run_time", func(c *Config, v string) (err error) { c.LLM.MaxRunTime, err = time.ParseDuration(v); return }, "most time model work may take in one run, e.g. 5m"},
+	{"llm.memory_days", func(c *Config, v string) (err error) { c.LLM.MemoryDays, err = intVal(v); return }, "days agent memory is kept"},
+	{"index.out", func(c *Config, v string) error { c.Index.Out = v; return nil }, "where `index` writes"},
+	{"index.services", func(c *Config, v string) error { c.Index.Services = listVal(v); return nil }, "service.name values built from this code"},
+	{"run.listen", func(c *Config, v string) error { c.Run.Listen = v; return nil }, "address the engine listens on"},
+	{"run.ui", func(c *Config, v string) error { c.Run.UI = strPtr(v); return nil }, "local UI address"},
+	{"run.otlp_grpc_port", func(c *Config, v string) error { c.Run.OTLPGRPCPort = strPtr(v); return nil }, "OTLP gRPC port"},
+	{"run.otlp_http_port", func(c *Config, v string) error { c.Run.OTLPHTTPPort = strPtr(v); return nil }, "OTLP HTTP port"},
+	{"run.index_dir", func(c *Config, v string) error { c.Run.IndexDir = v; return nil }, "folder of code indexes"},
+	{"run.sources", func(c *Config, v string) error { c.Run.Sources = listVal(v); return nil }, "repo=folder pairs, comma-separated"},
+}
+
+// pathKeys are folders or files. A relative path in a variable is taken
+// from the current folder (where the command runs), not the config file's.
+var pathKeys = map[string]bool{"path": true, "rules": true, "data_dir": true, "index.out": true, "run.index_dir": true}
+
+func absFromCwd(p string) string {
+	if p == "" || filepath.IsAbs(p) {
+		return p
+	}
+	if a, err := filepath.Abs(p); err == nil {
+		return a
+	}
+	return p
+}
+
+// secretKeys are never printed.
+var secretKeys = map[string]bool{"llm.api_key": true}
+
+// applyEnv overlays the environment on a decoded config and records where
+// each key came from. Environment variables win over the file.
+func (c *Config) applyEnv() error {
+	if c.Sources == nil {
+		c.Sources = map[string]string{}
+	}
+	for _, k := range envKeys {
+		v, variable, ok := lookupKey(k.key)
+		if !ok {
+			continue
+		}
+		if pathKeys[k.key] {
+			v = absFromCwd(v)
+		}
+		if err := k.set(c, v); err != nil {
+			return fmt.Errorf("%s: %v", variable, err)
+		}
+		if k.key == "run.sources" {
+			for i, s := range c.Run.Sources {
+				if r, dir, ok := strings.Cut(s, "="); ok {
+					c.Run.Sources[i] = r + "=" + absFromCwd(dir)
+				}
+			}
+		}
+		src := Source(variable)
+		if src == "" {
+			src = "env"
+		}
+		c.Sources[k.key] = src + " " + variable
+	}
+	return nil
+}
+
+// EnvConfigured reports whether any config key is set in the environment,
+// so a command can run from environment variables alone, with no file.
+func EnvConfigured() bool {
+	for _, k := range envKeys {
+		if _, _, ok := lookupKey(k.key); ok {
+			return true
+		}
+	}
+	return false
+}
+
+// FromEnvironment builds a config from environment variables alone, for a
+// setup that keeps everything in .env or the CI environment. dir is the
+// folder relative paths are resolved from.
+func FromEnvironment(dir string) (*Config, error) {
+	c := &Config{Version: Version, Dir: dir, File: "(environment)"}
+	if err := c.applyEnv(); err != nil {
+		return nil, err
+	}
+	if err := c.validate(); err != nil {
+		return nil, err
+	}
+	if err := c.resolve(); err != nil {
+		return nil, err
+	}
+	return c, nil
+}
+
+// Effective is one setting as a command will see it.
+type Effective struct {
+	Key, Value, Source, Variable, About string
+}
+
+// Settings lists every config key with its value (secrets masked) and where
+// the value came from: a variable, the config file, or the default.
+func (c *Config) Settings() []Effective {
+	var out []Effective
+	for _, k := range envKeys {
+		val := c.valueOf(k.key)
+		src := c.Sources[k.key]
+		switch {
+		case src != "":
+		case val != "" && c.File != "" && c.File != "(environment)":
+			src = "config " + filepath.Base(c.File)
+		default:
+			src = "default"
+		}
+		if secretKeys[k.key] && val != "" {
+			val = Mask(val)
+		}
+		out = append(out, Effective{Key: k.key, Value: val, Source: src, Variable: KeyEnv(k.key), About: k.about})
+	}
+	return out
+}
+
+// Mask hides a secret, keeping only its length class and last 2 characters.
+func Mask(s string) string {
+	if len(s) <= 6 {
+		return "••••"
+	}
+	return "••••••••" + s[len(s)-2:]
+}
+
+func (c *Config) valueOf(key string) string {
+	b := func(p *bool, def bool) string {
+		if p == nil {
+			return strconv.FormatBool(def)
+		}
+		return strconv.FormatBool(*p)
+	}
+	s := func(p *string) string {
+		if p == nil {
+			return ""
+		}
+		return *p
+	}
+	switch key {
+	case "path":
+		return c.Path
+	case "repo":
+		return c.Repo
+	case "exclude":
+		return strings.Join(c.Exclude, ",")
+	case "include_tests":
+		return strconv.FormatBool(c.IncludeTests)
+	case "format":
+		return c.Format
+	case "rules":
+		return c.Rules
+	case "data_dir":
+		return c.DataDir
+	case "llm.enabled":
+		return strconv.FormatBool(c.LLM.Enabled)
+	case "llm.provider":
+		return c.LLM.Provider
+	case "llm.model":
+		return c.LLM.Model
+	case "llm.api_key":
+		return c.LLM.APIKey
+	case "llm.base_url":
+		return c.LLM.BaseURL
+	case "llm.timeout":
+		return c.LLM.Timeout.String()
+	case "llm.max_functions":
+		return strconv.Itoa(c.LLM.MaxFunctions)
+	case "llm.max_calls":
+		return strconv.Itoa(c.LLM.MaxCalls)
+	case "llm.max_batch_tokens":
+		return strconv.Itoa(c.LLM.MaxBatchTokens)
+	case "llm.validate":
+		return b(c.LLM.Validate, true)
+	case "llm.draft":
+		return b(c.LLM.Draft, true)
+	case "llm.review":
+		return b(c.LLM.Review, true)
+	case "llm.runtime":
+		return b(c.LLM.Runtime, true)
+	case "llm.digest":
+		return b(c.LLM.Digest, true)
+	case "llm.repair_attempts":
+		return strconv.Itoa(c.LLM.RepairAttempts)
+	case "llm.hide_doubted":
+		return strconv.FormatBool(c.LLM.HideDoubted)
+	case "llm.show_suggested":
+		return strconv.FormatBool(c.LLM.ShowSuggested)
+	case "llm.max_run_tokens":
+		return strconv.Itoa(c.LLM.MaxRunTokens)
+	case "llm.max_run_time":
+		return c.LLM.MaxRunTime.String()
+	case "llm.memory_days":
+		return strconv.Itoa(c.LLM.MemoryDays)
+	case "index.out":
+		return c.Index.Out
+	case "index.services":
+		return strings.Join(c.Index.Services, ",")
+	case "run.listen":
+		return c.Run.Listen
+	case "run.ui":
+		return s(c.Run.UI)
+	case "run.otlp_grpc_port":
+		return s(c.Run.OTLPGRPCPort)
+	case "run.otlp_http_port":
+		return s(c.Run.OTLPHTTPPort)
+	case "run.index_dir":
+		return c.Run.IndexDir
+	case "run.sources":
+		return strings.Join(c.Run.Sources, ",")
+	}
+	return ""
+}
+
+// EnvExample is a commented .env with every variable, for `config init --env`.
+func EnvExample() string {
+	var b strings.Builder
+	b.WriteString("# Engine settings as environment variables. Copy to .env (kept out of git) or set\n")
+	b.WriteString("# them in CI or Kubernetes. Precedence: command-line flag > environment variable\n")
+	b.WriteString("# > .env > config.yaml > default. Leave a line commented to keep the default.\n\n")
+	section := ""
+	keys := append([]envKey(nil), envKeys...)
+	for _, k := range keys {
+		s := "general"
+		if i := strings.Index(k.key, "."); i > 0 {
+			s = k.key[:i]
+		}
+		if s != section {
+			section = s
+			title := map[string]string{"general": "General (scan, index, run)", "llm": "Model assist (off unless LLM_ENABLED=true)", "index": "Index", "run": "Runtime (`run`)"}[s]
+			fmt.Fprintf(&b, "# --- %s ---\n", title)
+		}
+		fmt.Fprintf(&b, "# %s\n# %s=\n", k.about, KeyEnv(k.key))
+	}
+	b.WriteString("\n# Any command flag can also be set as <PREFIX><COMMAND>_<FLAG>, for example\n")
+	fmt.Fprintf(&b, "# %s or %s.\n", brand.Env("SCAN_FORMAT"), brand.Env("RUN_INDEX_SOURCE"))
+	return b.String()
+}
+
+// EnvVariables lists every config variable name, sorted, for docs and tests.
+func EnvVariables() []string {
+	var out []string
+	for _, k := range envKeys {
+		out = append(out, KeyEnv(k.key))
+	}
+	sort.Strings(out)
+	return out
+}

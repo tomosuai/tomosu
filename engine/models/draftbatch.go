@@ -41,11 +41,18 @@ type DraftFunction struct {
 	Imports  string // the file's import lines
 	Function string // the function to fix, verbatim
 	Problems []Problem
+	// Previous and Feedback are set for a repair: the earlier draft and why
+	// it was rejected by verification.
+	Previous string
+	Feedback string
 }
 
 // DraftBatchInput is everything one draft request may carry.
 type DraftBatchInput struct {
 	Functions []DraftFunction
+	// Verdicts asks for a verdict line on every problem before the code
+	// (see DraftBatchVerdicts).
+	Verdicts bool
 }
 
 const (
@@ -70,6 +77,7 @@ func DraftFunctionCost(f DraftFunction) int {
 	for _, p := range f.Problems {
 		n += EstimateTokens(p.Category+p.CategoryNote+p.CheckName+p.Risk+p.Guidance+p.BehaviorNote) + draftProblemOverhead
 	}
+	n += EstimateTokens(f.Previous) + EstimateTokens(f.Feedback)
 	return n
 }
 
@@ -80,6 +88,10 @@ func DraftBatchPrompt(in DraftBatchInput, r *Redactor) (system, user string) {
 	system = "You fix reliability problems in several numbered functions. Each function is independent: fix only the problems listed for it, and judge it on its own. " +
 		"For each function, in the order given, reply with a line exactly like `=== FUNCTION 3 ===` (using that function's number) followed by the complete corrected function in one fenced code block. " +
 		"Reply with nothing else. " + draftRules
+	if in.Verdicts {
+		system += " Before the code block of each function, judge every listed problem on its own line, exactly like `VERDICT 1: confirmed` or `VERDICT 2: doubtful: <one-sentence reason>` " +
+			"(confirmed: the problem is real in this code; doubtful: it probably is not, for example it is handled elsewhere). Still return the function, unchanged if every problem is doubtful."
+	}
 	var b strings.Builder
 	for _, f := range in.Functions {
 		fmt.Fprintf(&b, "=== FUNCTION %d ===\n", f.ID)
@@ -107,7 +119,14 @@ func DraftBatchPrompt(in DraftBatchInput, r *Redactor) (system, user string) {
 		if strings.TrimSpace(f.Imports) != "" {
 			fmt.Fprintf(&b, "\nThe file's imports:\n```\n%s\n```\n", r.Redact(f.Imports))
 		}
-		fmt.Fprintf(&b, "\nThe function to fix:\n```\n%s\n```\n\n", r.Redact(f.Function))
+		fmt.Fprintf(&b, "\nThe function to fix:\n```\n%s\n```\n", r.Redact(f.Function))
+		if f.Feedback != "" {
+			if f.Previous != "" {
+				fmt.Fprintf(&b, "\nYour previous answer for this function:\n```\n%s\n```\n", r.Redact(f.Previous))
+			}
+			fmt.Fprintf(&b, "It was rejected by automatic verification: %s\nReturn a corrected version that passes.\n", f.Feedback)
+		}
+		b.WriteString("\n")
 	}
 	return system, strings.TrimRight(b.String(), "\n") + "\n"
 }
@@ -133,19 +152,10 @@ func DraftBatch(ctx context.Context, cfg Config, in DraftBatchInput, client *htt
 	if err != nil {
 		return nil, err
 	}
-	drafts := ParseDrafts(reply, ids)
 	// The model saw placeholders where the code held secrets. Put the real
 	// values back, and drop an answer that still has a placeholder: writing
 	// it would replace a real value in the customer's file.
-	for id, code := range drafts {
-		code = r.Restore(code)
-		if HasPlaceholder(code) {
-			delete(drafts, id)
-			continue
-		}
-		drafts[id] = code
-	}
-	return drafts, nil
+	return restoreDrafts(ParseDrafts(reply, ids), r), nil
 }
 
 var functionMarker = regexp.MustCompile(`(?m)^[ \t]*=== FUNCTION (\d+) ===[ \t]*$`)

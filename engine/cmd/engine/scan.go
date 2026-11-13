@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tomosuai/tomosu/engine/agentmem"
 	"github.com/tomosuai/tomosu/engine/bundle"
 	"github.com/tomosuai/tomosu/engine/config"
 	"github.com/tomosuai/tomosu/engine/correlate"
@@ -46,10 +47,10 @@ func parseAnywhere(fs *flag.FlagSet, args []string) ([]string, error) {
 		}
 		rest := fs.Args()
 		if len(rest) == 0 {
-			return pos, nil
+			return pos, config.ApplyEnvFlags(fs)
 		}
 		if rest[0] == "--" {
-			return append(pos, rest[1:]...), nil
+			return append(pos, rest[1:]...), config.ApplyEnvFlags(fs)
 		}
 		pos = append(pos, rest[0])
 		args = rest[1:]
@@ -307,7 +308,10 @@ func runScan(args []string, out, errw io.Writer) error {
 		}
 	}
 	// The optional model fallback; a no-op unless the config turns it on.
-	stage := &llmStage{cfg: cfg, src: src, ev: ev, checks: byID, idx: idx, errw: errw}
+	stage := &llmStage{cfg: cfg, src: src, ev: ev, checks: byID, idx: idx, errw: errw, mode: "scan"}
+	if cfg != nil && cfg.LLM.Enabled {
+		stage.mem = agentmem.Open(ef.dir(), cfg.LLM.MemoryDays)
+	}
 	if *indexFile == "" {
 		stage.root = root
 	}
@@ -316,7 +320,7 @@ func runScan(args []string, out, errw io.Writer) error {
 	}
 	rep := &report.Report{Findings: res.Findings, Checks: byID, RulesVersion: src.version, Repo: idx.Repo, Commit: idx.Commit,
 		Summary: report.Summary{Files: res.Stats.Files, ChecksRun: res.Stats.ChecksRun, SkippedFiles: res.Stats.SkippedFiles,
-			TestFiles: res.Stats.TestFiles, Diff: *diff}}
+			TestFiles: res.Stats.TestFiles, Diff: *diff}, Model: stage.Summary()}
 	rep.Fill()
 
 	w := out
@@ -341,6 +345,9 @@ func runScan(args []string, out, errw io.Writer) error {
 	}
 	if rejected > 0 && *format == "text" {
 		fmt.Fprintf(errw, "%d rejected finding(s) hidden\n", rejected)
+	}
+	if rep.Model != nil && *format != "text" {
+		fmt.Fprintln(errw, rep.Model.Line())
 	}
 	if *outFile != "" && *format != "text" {
 		fmt.Fprintf(out, "%d findings written to %s (%s)\n", len(rep.Findings), *outFile, *format)

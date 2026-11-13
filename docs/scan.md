@@ -107,9 +107,26 @@ tomosu scan                 # scans the configured path
 | `index.out`, `index.services` | index | `code-index.json`, none |
 | `run.listen`, `run.ui`, `run.otlp_grpc_port`, `run.otlp_http_port`, `run.index_dir`, `run.sources` | run | the flag defaults in [runtime.md](runtime.md#options) |
 
+### Environment variables and `.env`
+
+Every key can also be set as an environment variable, named after its path in upper case with `TOMOSU_` in front: `path` is `TOMOSU_PATH`, `llm.max_calls` is `TOMOSU_LLM_MAX_CALLS`, `run.listen` is `TOMOSU_RUN_LISTEN`. Every command flag can be set the same way as `TOMOSU_<COMMAND>_<FLAG>` (`TOMOSU_SCAN_FORMAT`, `TOMOSU_INDEX_PUSH_STORE`); `repo`, `rules`, `data-dir`, `exclude`, `include-tests` and `workers` also accept the short form without the command (`TOMOSU_DATA_DIR`). The engine also reads a `.env` file in the current folder (or the file named by `TOMOSU_ENV_FILE`) for any variable not already set, so you can keep everything, including the model key, in one file that git ignores. With no `config.yaml` at all, the variables alone are enough.
+
+Which value wins, highest first: a command-line flag, a variable set in the shell, CI or Kubernetes, the same variable in `.env`, `config.yaml`, the built-in default. A `.env` file never replaces a variable that is already set.
+
+```bash
+tomosu config init --env    # writes .env.example listing every variable, all commented out
+cp .env.example .env        # uncomment what you need
+tomosu config check         # shows each setting, its value and where it came from (keys masked)
+tomosu config check --all   # also lists the settings left at their default
+```
+
+The earlier names `TOMOSU_MODELS_PROVIDER`, `TOMOSU_MODELS_MODEL`, `TOMOSU_MODELS_BASE_URL` and `TOMOSU_MODELS_API_KEY` still work; `TOMOSU_LLM_*` wins when both are set. `config check` warns if your `.env` is tracked by git.
+
 If there is no path and no config, `scan` stops with a message saying how to create one. A config the engine cannot use (unknown key, missing or old `version`, a `path` that is not a folder, `llm.enabled` without a model or key) is reported with the file and the field, and exits with code 2. A config you did not name that is stale only produces a warning when you gave a path anyway, and never stops `index` or `run`.
 
 ### Model fallback (`llm:`)
+
+The full description of model assist (the three cases, budget, memory, digest, `rules propose` and every setting) is in [model-assist.md](model-assist.md). In short:
 
 Off by default. With `llm.enabled: false`, no model is ever called and nothing is sent anywhere, whatever else the file says. With `llm.enabled: true`, a model **you** configure (OpenAI, Anthropic, Gemini or any OpenAI-compatible endpoint) helps in two cases only:
 
@@ -118,7 +135,7 @@ Off by default. With `llm.enabled: false`, no model is ever called and nothing i
 | nothing at all | To review up to `llm.max_functions` of your functions (the longest first) and report reliability risks. Each risk must be filed under one of the categories of the rules you are running (the same ones your findings use), but it does not have to match any existing check. |
 | a finding with no drop-in fix | To draft a fix for the function around it, like `fix draft`. Findings in the same function are sent together, once, with all their problems listed, and the model returns one corrected function. Each finding is then verified on its own. |
 
-Findings that already have a drop-in fix are never sent.
+Findings that already have a drop-in fix are sent only to be checked (`llm.validate`): the model's verdict is a note and a ranking change, and the drop-in fix never changes. Next to rule findings, the model also reviews the riskiest functions no rule matched; what it finds there is kept in shadow unless `llm.show_suggested` is on.
 
 **Many functions go in one request.** Functions are packed, in order, into requests of at most `llm.max_batch_tokens` estimated tokens (default 6000; the engine estimates about one token per three characters of code, and counts a function twice when a fix is asked for, because the reply repeats it). When the next function would not fit, a new request is started, and so on until every selected function has been sent. The fixed instructions every request carries count against the budget too (about 2,000 tokens for a review with the full rule set, because they list the categories), so keep it well above that. A function too large to fit even alone is skipped, and the scan says so. `llm.max_calls` is the most requests made per scan, each with `llm.timeout`; if it is reached, the functions not yet sent are reported. Raise `llm.max_batch_tokens` for a model with a large context window; lower it for a small one. A line printed before the first request gives the number of requests and functions.
 

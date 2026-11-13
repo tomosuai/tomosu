@@ -1,0 +1,27 @@
+{
+  "_about": "Recorded model answers for the model-assist benchmark, keyed by kind and function name. The replay provider in engine/cmd/engine/eval_test.go builds each reply from these, so the benchmark is stable when prompt wording changes. `make eval-live` runs the same benchmark against your own model instead.",
+  "validate": {
+    "checkout": [{"problem": 1, "verdict": "confirmed"}, {"problem": 2, "verdict": "confirmed"}, {"problem": 3, "verdict": "confirmed"}],
+    "quote": [{"problem": 1, "verdict": "confirmed"}],
+    "notify": [{"problem": 1, "verdict": "confirmed"}],
+    "summarize": [{"problem": 1, "verdict": "doubtful", "reason": "the provider client may already back off between attempts"}]
+  },
+  "draft": {
+    "orders": "@app.get(\"/orders\")\ndef orders():\n    cur = db().cursor()\n    result = []\n    rows = cur.execute(\"SELECT id, customer FROM orders\").fetchall()\n    lines_by_order = {}\n    for (order_id, sku, qty) in cur.execute(\"SELECT order_id, sku, qty FROM order_lines\").fetchall():\n        lines_by_order.setdefault(order_id, []).append((sku, qty))\n    for (order_id, customer) in rows:\n        result.append({\"id\": order_id, \"customer\": customer, \"lines\": lines_by_order.get(order_id, [])})\n    return result",
+    "top_products": "@app.get(\"/products/top\")\ndef top_products():\n    value = cache.get(\"top\")\n    if value is None:\n        value = cache.get(\"top-stale\")\n        if value is None:\n            time.sleep(0.3)  # an expensive query\n            value = [\"sku-1\", \"sku-2\", \"sku-3\"]\n            cache.set(\"top-stale\", value, ttl=300)\n        cache.set(\"top\", value)\n    return value",
+    "summarize": "@app.post(\"/summarize\")\ndef summarize(doc: dict):\n    for attempt in range(4):\n        try:\n            r = ai.chat.completions.create(model=\"demo-model\", messages=[{\"role\": \"user\", \"content\": doc.get(\"text\", \"\")}])\n            return {\"summary\": r.choices[0].message.content}\n        except openai.RateLimitError as e:\n            log.warning(\"rate limited by the AI provider\")\n            retry_after = float(e.response.headers.get(\"retry-after\", 2 ** attempt))\n            time.sleep(retry_after)\n            continue\n    raise HTTPException(status_code=503, detail=\"AI provider busy\")",
+    "reserve": "def reserve(order_id, sku, qty):\n    # Planted: every reservation is kept forever; memory grows without bound.\n    key = f\"{order_id}:{sku}\"\n    if len(RESERVATIONS) >= 10000:\n        RESERVATIONS.pop(next(iter(RESERVATIONS)))\n    RESERVATIONS[key] = {\"sku\": sku, \"qty\": qty}\n    total = sum(r[\"qty\"] for r in RESERVATIONS.values())\n    return {\"reserved\": qty, \"outstanding\": total}",
+    "export_report": "def export_report(rows, path):\n    # Planted: the file handle is never closed if writing fails.\n    with open(path, \"w\") as out:\n        for row in rows:\n            out.write(json.dumps(row) + \"\\n\")\n    return len(rows)"
+  },
+  "review": {
+    "reserve": [{"category": "23", "line": 4, "end_line": 4, "quote": "RESERVATIONS[key] = {\"sku\": sku, \"qty\": qty}", "title": "Unbounded in-memory reservations", "risk": "Every reservation is kept forever, so the process grows until it is killed for memory.", "recommendation": "Bound the map or expire old entries."}],
+    "export_report": [{"category": "23", "line": 3, "end_line": 3, "quote": "out = open(path, \"w\")", "title": "File handle leaks on error", "risk": "If a write fails the file stays open; repeated failures exhaust file handles.", "recommendation": "Open the file with a with statement."}],
+    "line_total": [{"category": "01", "line": 2, "end_line": 2, "quote": "subtotal = price * quantity_ordered", "title": "Hallucinated overflow", "risk": "x", "recommendation": "y"}],
+    "normalise_sku": [],
+    "auth_header": []
+  },
+  "planted": [
+    {"file": "inventory.py", "function": "reserve", "category": "23"},
+    {"file": "inventory.py", "function": "export_report", "category": "23"}
+  ]
+}

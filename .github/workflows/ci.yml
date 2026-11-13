@@ -119,3 +119,55 @@ jobs:
       - name: Remove everything (reset)
         if: always()
         run: $COMPOSE down -v
+
+  # Follows docs/try-it/05-model-assist.md: the demo with the practice model,
+  # scans with model assist, explain, digest and the Agent page.
+  try-it-model:
+    runs-on: ubuntu-latest
+    env:
+      COMPOSE: docker compose -f demo/docker-compose.yml -f demo/docker-compose.model.yml
+    steps:
+      - uses: actions/checkout@v4
+      - name: Start the demo with model assist (guide step 2)
+        run: $COMPOSE up -d --build
+      - name: Scan the shop with model assist (step 3)
+        run: |
+          out=$($COMPOSE run --rm assist scan /src/shop 2>&1); echo "$out"
+          echo "$out" | grep -q "note: model assist is on"
+          echo "$out" | grep -q "9 findings"
+          echo "$out" | grep -q "Model: confirmed"
+          echo "$out" | grep -q "Model: doubtful, ranked lower"
+          echo "$out" | grep -q "AI-drafted fix from your own model"
+          echo "$out" | grep -q "2 fixes drafted"
+          echo "$out" | grep -q "Fix (drop-in, unverified until your tests run)"
+      - name: A problem no rule covers (step 4)
+        run: |
+          out=$($COMPOSE run --rm assist scan /src/practice 2>&1); echo "$out"
+          echo "$out" | grep -q "Unbounded in-memory reservations"
+          echo "$out" | grep -q "File handle leaks on error"
+          echo "$out" | grep -q "2 new patterns"
+      - name: explain shows the model's steps (step 5)
+        run: |
+          id=$($COMPOSE run --rm assist scan /src/shop --format json 2>/dev/null | python3 -c 'import json,sys; print(json.load(sys.stdin)["findings"][0]["id"])')
+          out=$($COMPOSE run --rm assist explain "$id" /src/shop); echo "$out"
+          echo "$out" | grep -q "Model assist"
+      - name: digest (step 6)
+        run: |
+          out=$($COMPOSE run --rm assist digest); echo "$out"
+          echo "$out" | grep -q "runs: 3"
+      - name: The running engine shows model work (step 7)
+        run: |
+          for i in $(seq 1 60); do
+            curl -fsS http://127.0.0.1:7600/api/agent > /tmp/a.json || true
+            if python3 -c 'import json,sys; d=json.load(open("/tmp/a.json")); sys.exit(0 if d.get("On") and d.get("Recent") else 1)'; then break; fi
+            sleep 3
+          done
+          cat /tmp/a.json | head -c 2000; echo
+          curl -fsS http://127.0.0.1:7600/agent | grep -q "Recent agent work"
+          python3 -c 'import json,sys; d=json.load(open("/tmp/a.json")); sys.exit(0 if d.get("Recent") else 1)'
+      - name: Show logs if anything failed
+        if: failure()
+        run: $COMPOSE logs --tail 100
+      - name: Remove everything (reset, step 9)
+        if: always()
+        run: $COMPOSE down -v

@@ -42,6 +42,12 @@ type Config struct {
 	// holding the same commit, so drop-in fixes can be written.
 	Sources map[string]string
 	Now     func() time.Time
+	// Assist, when set, runs model assist (CLAUDE.md §6.4d) on one
+	// repository's findings after the rules produced them. It runs in the
+	// background: the list shows the rules' findings until it finishes and
+	// never waits for it, and its result is dropped if the index or rules
+	// changed meanwhile.
+	Assist func(ctx context.Context, e *codestore.Entry, root string, fs []finding.Finding) []finding.Finding
 }
 
 // Book is safe for concurrent use.
@@ -49,6 +55,8 @@ type Book struct {
 	cfg   Config
 	mu    sync.Mutex
 	cache map[string]cached // by index path
+	// assisting marks index paths with model assist in flight.
+	assisting map[string]bool
 }
 
 type cached struct {
@@ -63,7 +71,7 @@ func New(cfg Config) *Book {
 	if cfg.Now == nil {
 		cfg.Now = time.Now
 	}
-	return &Book{cfg: cfg, cache: map[string]cached{}}
+	return &Book{cfg: cfg, cache: map[string]cached{}, assisting: map[string]bool{}}
 }
 
 // Item is a recommendation with its latest reaction.
@@ -115,10 +123,37 @@ func (b *Book) Code(ctx context.Context) ([]finding.Finding, error) {
 			b.mu.Lock()
 			b.cache[e.Path] = c
 			b.mu.Unlock()
+			b.assist(e, src, c)
 		}
 		out = append(out, c.findings...)
 	}
 	return out, firstErr
+}
+
+// assist starts model assist for one index's fresh findings, if configured
+// and the repository has a source folder (drafts need the code).
+func (b *Book) assist(e *codestore.Entry, root string, c cached) {
+	if b.cfg.Assist == nil || root == "" || len(c.findings) == 0 {
+		return
+	}
+	b.mu.Lock()
+	if b.assisting[e.Path] {
+		b.mu.Unlock()
+		return
+	}
+	b.assisting[e.Path] = true
+	b.mu.Unlock()
+	work := append([]finding.Finding(nil), c.findings...)
+	go func() {
+		out := b.cfg.Assist(context.Background(), e, root, work)
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		delete(b.assisting, e.Path)
+		if cur, ok := b.cache[e.Path]; ok && cur.mod.Equal(c.mod) && cur.rules == c.rules && out != nil {
+			cur.findings = out
+			b.cache[e.Path] = cur
+		}
+	}()
 }
 
 // Refresh evaluates changed indexes now (the engine calls it on a timer so
