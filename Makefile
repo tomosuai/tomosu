@@ -1,5 +1,5 @@
 # All names and URLs come from branding.yaml (CLAUDE.md §22). Do not hard-code them here.
-brand = $(shell awk '/^$(1):/{sub(/^[^:]*: */,""); sub(/ +#.*/,""); print}' branding.yaml)
+brand = $(shell awk '/^$(1):/{sub(/^[^:]*: */,""); sub(/ +\#.*/,""); print}' branding.yaml)
 
 PRODUCT      := $(call brand,product_name)
 DISPLAY      := $(call brand,display_name)
@@ -58,8 +58,8 @@ snapshot: bundle-dev  ## embed the signed dev bundle in the binary so `scan` wor
 	$(MAKE) build
 
 scan-smoke: snapshot  ## the built binary finds the planted issues in the check examples using its embedded rules
-	cd engine && ../bin/$(BINARY) scan ../rules/v1/checks --include-tests --exit-code > /dev/null; test $$? -eq 1
-	cd engine && ../bin/$(BINARY) scan ../rules/v1/checks --include-tests --format sarif --out ../dist/examples.sarif
+	cd engine && ../bin/$(BINARY) scan ../rules/v1/relpatterndetectors --include-tests --exit-code > /dev/null; test $$? -eq 1
+	cd engine && ../bin/$(BINARY) scan ../rules/v1/relpatterndetectors --include-tests --format sarif --out ../dist/examples.sarif
 
 rename-test:     ## prove a rename is a one-step change
 	scripts/test-rename.sh

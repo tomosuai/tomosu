@@ -1,0 +1,28 @@
+# Detection logic for one check. Go holds a mutex until it is explicitly
+# unlocked, and the idiom that survives every early return is
+# `defer mu.Unlock()` on the line after Lock. This finds a Lock whose function
+# never defers the matching Unlock. Examples written from scratch.
+checks:
+  - id: 18.lock-not-released.go
+    category: "18"
+    kind: pre-merge
+    name: 'Lock not released on every exit path (Go)'
+    prevents: 'One failed request leaves a mutex held, every later request blocks forever, and the service looks healthy while serving nothing.'
+    version: 1
+    status: active
+    weight: 0.9
+    scope: {languages: [go]}
+    pairs_with: [R02.p99-far-slower, R05.threads-exhausted]
+    detect:
+      analyzer: cel
+      target: call
+      condition: |-
+        site.name in params.lock_methods &&
+          !site.fn_defers.exists(d, d.matches(params.unlock_defer))
+      params:
+        lock_methods: ['Lock', 'RLock']
+        unlock_defer: '(?i)(Unlock|RUnlock)$'
+    risk: 'This acquires a mutex in a function that never defers the matching Unlock, so any early return, error path or panic leaves the lock held. Every goroutine that later wants it blocks forever, while health checks keep passing because the process is still alive.'
+    remediation:
+      summary: 'Put `defer mu.Unlock()` immediately after a successful Lock, so the lock is released on every path out of the function including a panic.'
+      behavior_note: 'None: the lock is released where it was already intended to be.'

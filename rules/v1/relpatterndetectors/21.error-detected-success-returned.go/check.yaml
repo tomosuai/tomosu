@@ -1,0 +1,26 @@
+# Detection logic for one check. The most frequent Go reliability defect: the
+# code checks err, then neither returns it, logs it, nor panics — so the caller
+# is told the operation succeeded. Examples written from scratch.
+checks:
+  - id: 21.error-detected-success-returned.go
+    category: "21"
+    kind: pre-merge
+    name: 'Error detected but success returned (Go)'
+    prevents: 'The caller is told the operation succeeded and moves on, but the write never happened, so data is silently lost.'
+    version: 1
+    status: active
+    weight: 0.9
+    scope: {languages: [go]}
+    pairs_with: [R16.retries-exhausted, R17.error-share-doubled]
+    detect:
+      analyzer: cel
+      target: except
+      condition: |-
+        !site.raises && !site.continues && !site.breaks &&
+          !site.calls.exists(c, c.matches(params.signal))
+      params:
+        signal: '(?i)(^|/|\.)(log|logger|slog|logrus|zap|zerolog|klog|sentry|statsd|metrics?)(\.|$)|\.(Print|Printf|Println|Error|Errorf|Warn|Warnf|Info|Infof|Fatal|Fatalf|Panic|Panicf|Inc|Add|Observe|Record|CaptureException)$'
+    risk: 'This block runs only when the call failed, yet it does not return the error, log it, count it or stop the loop. The failure is detected and then discarded, so the caller receives a success it can act on and the incident surfaces later through support rather than through a dashboard.'
+    remediation:
+      summary: 'Return the error to the caller (wrapping it with fmt.Errorf("...: %w", err) to keep the cause), or log it with context and count it before continuing deliberately.'
+      behavior_note: 'Callers now see the failure instead of a successful-looking result.'

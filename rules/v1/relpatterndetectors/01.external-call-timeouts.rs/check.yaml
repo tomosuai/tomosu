@@ -1,0 +1,28 @@
+# Detection logic for one check. The Rust counterpart of 01.external-call-timeouts:
+# the same risk, detected over the builder chain instead of a keyword argument,
+# because reqwest takes its timeout from Client::builder().timeout(..).
+# Examples in tests/ are written from scratch for this repository.
+checks:
+  - id: 01.external-call-timeouts.rs
+    category: "01"
+    kind: pre-merge
+    name: 'External call timeouts (Rust)'
+    prevents: 'Outbound calls without explicit timeouts hang until worker capacity is exhausted.'
+    version: 1
+    status: active
+    weight: 0.8
+    scope: {languages: [rust]}
+    pairs_with: [R11.calls-timing-out, R02.p99-far-slower]
+    detect:
+      analyzer: cel
+      target: call
+      condition: |-
+        site.callee.matches(params.convenience) ||
+        (site.callee.matches(params.client_ctor) && !site.chain.exists(c, c == "timeout"))
+      params:
+        convenience: '^reqwest(::blocking)?::(get|post)$'
+        client_ctor: '^reqwest(::blocking)?::Client(Builder)?::(new|builder)$'
+    risk: 'This outbound call can wait forever: reqwest''s get and post helpers and a Client built without .timeout(..) have no request deadline, so a hung dependency holds the task and its connection until the process restarts.'
+    remediation:
+      summary: 'Build the client once with Client::builder().timeout(Duration::from_secs(10)).build() and reuse it, or wrap the call in tokio::time::timeout.'
+      behavior_note: 'Calls slower than the timeout now fail with a timeout error instead of waiting indefinitely.'

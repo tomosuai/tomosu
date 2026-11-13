@@ -1,0 +1,31 @@
+# Detection logic for one check. Overlays the catalogue entry with the same id.
+# Examples in tests/ are written from scratch for this repository.
+checks:
+  - id: 14.timezone-utc-enforcement
+    category: "14"
+    kind: pre-merge
+    name: 'Timezone / UTC enforcement'
+    version: 1
+    status: active
+    weight: 0.5
+    scope: {languages: [python]}
+    detect:
+      analyzer: cel
+      target: call
+      condition: |-
+        !site.has_kwargs_splat && !site.is_decorator && (
+          site.callee == "datetime.datetime.utcnow" ||
+          (site.callee == "datetime.datetime.now" && site.nargs == 0 && !("tz" in site.kwargs))
+        )
+    risk: 'This reads the clock without a timezone, so the result is a naive timestamp interpreted as local time. Stored or compared against UTC values it is wrong by the server''s offset, and the bug appears only for customers or hosts in another timezone.'
+    remediation:
+      summary: 'Pass an explicit timezone, for example datetime.datetime.now(tz=datetime.timezone.utc); utcnow() returns a naive value and is deprecated, so replace it with now(tz=datetime.timezone.utc).'
+      behavior_note: 'Timestamps become timezone-aware, so comparisons with naive values raise instead of silently using the wrong offset.'
+      fix:
+        steps:
+          - action: add-kwarg
+            kwarg: tz
+            values:
+              - when: '^datetime\.datetime\.now$'
+                value: 'datetime.timezone.utc'
+        imports: ['import datetime']

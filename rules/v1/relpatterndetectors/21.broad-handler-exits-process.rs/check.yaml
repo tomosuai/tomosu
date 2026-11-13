@@ -1,0 +1,28 @@
+# Detection logic for one check. unwrap() and expect() on a fallible remote
+# call turn a transient dependency error into a panic. In a Tokio worker that
+# aborts the task; on the main path it aborts the process. clippy's
+# unwrap_used/expect_used cover the same ground. Examples written from scratch.
+checks:
+  - id: 21.broad-handler-exits-process.rs
+    category: "21"
+    kind: pre-merge
+    name: 'Transient failure panics the task or process (Rust)'
+    prevents: 'A brief upstream glitch seen by every instance at once makes every instance abort, turning a blip into an outage everywhere.'
+    version: 1
+    status: active
+    weight: 0.9
+    scope: {languages: [rust]}
+    pairs_with: [R16.unhandled-crash, R07.crash-restart-loop]
+    detect:
+      analyzer: cel
+      target: call
+      condition: |-
+        site.name in params.panicking && !code.is_test &&
+          site.chain.exists(c, c.matches(params.remote_call))
+      params:
+        panicking: ['unwrap', 'expect']
+        remote_call: '^(send|send_json|recv|query|query_one|query_as|fetch_all|fetch_one|execute|connect|get|post|put|patch|delete|publish|commit)$'
+    risk: 'This panics whenever the dependency returns an error, so a timeout or a 500 from one service aborts the task. Under a shared outage every instance panics at the same moment, and a supervisor that restarts them turns a brief glitch into a restart loop with no capacity left.'
+    remediation:
+      summary: 'Propagate the error with `?` and let the caller decide, or match on it and fall back deliberately with the failure logged.'
+      behavior_note: 'The caller now receives an error instead of the task aborting.'

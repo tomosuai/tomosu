@@ -1,0 +1,778 @@
+// Package rust indexes Rust source with tree-sitter.
+//
+// It records the same neutral facts as the other language indexers — calls,
+// error handlers, loops, functions, SQL strings and log statements — so a
+// check reads the same field names whatever the language. Names are resolved
+// through `use` declarations and simple local bindings, so `get(...)` after
+// `use reqwest::get` is reported as `reqwest::get`, and `c.send()` after
+// `let c = Client::new()` as `reqwest::Client::send`.
+//
+// Rust has no exceptions and no keyword arguments, so two facts are mapped
+// onto what the language does have:
+//
+//   - an `except` site is an `Err(..)` match arm or an `if let Err(..)` block,
+//     because Rust reports failure in the return value. It is `broad` unless
+//     the pattern names a concrete error type, and `raises` means the block
+//     hands the error onward with `?`, `return Err(..)` or a panic.
+//   - a call's `chain` lists the method names of the builder chain it belongs
+//     to, which is the closest Rust has to named settings:
+//     `Client::builder().timeout(d).build()` reports chain
+//     ["builder", "timeout", "build"], so a check can ask whether a setting
+//     was ever applied. `kwargs` stays empty.
+//
+// `.await` and `?` are recorded as `awaited` and `propagates` on the call they
+// apply to, so a check can tell a fire-and-forget call from one whose failure
+// reaches the caller.
+package rust
+
+import (
+	"errors"
+	"sort"
+	"strings"
+
+	sitter "github.com/tree-sitter/go-tree-sitter"
+	tsrust "github.com/tree-sitter/tree-sitter-rust/bindings/go"
+
+	"github.com/tomosuai/tomosu/engine/indexer"
+	"github.com/tomosuai/tomosu/engine/indexer/tsnode"
+)
+
+func init() {
+	indexer.Register(Lang, func() indexer.Language { return New() })
+}
+
+// Lang is the language name, as a check's scope.languages names it.
+const Lang = "rust"
+
+// maxFileLen skips generated and vendored blobs.
+const maxFileLen = 2 << 20
+
+// ErrTooLarge is returned for files past maxFileLen.
+var ErrTooLarge = errors.New("file too large to index")
+
+type (
+	node      = tsnode.Node
+	kindTable = tsnode.KindTable
+)
+
+// Indexer implements indexer.Language for Rust.
+type Indexer struct {
+	p     *sitter.Parser
+	kinds *kindTable
+}
+
+// New returns a fresh Rust indexer.
+func New() *Indexer { return &Indexer{} }
+
+// Name implements indexer.Language.
+func (ix *Indexer) Name() string { return Lang }
+
+// Extensions implements indexer.Language.
+func (ix *Indexer) Extensions() []string { return []string{".rs"} }
+
+// Close implements indexer.Language.
+func (ix *Indexer) Close() {
+	if ix.p != nil {
+		ix.p.Close()
+		ix.p = nil
+	}
+}
+
+func (ix *Indexer) ready() error {
+	if ix.p != nil {
+		return nil
+	}
+	l := sitter.NewLanguage(tsrust.Language())
+	p := sitter.NewParser()
+	if err := p.SetLanguage(l); err != nil {
+		p.Close()
+		return err
+	}
+	ix.p, ix.kinds = p, tsnode.NewKindTable(l)
+	return nil
+}
+
+// Index implements indexer.Language.
+func (ix *Indexer) Index(p string, src []byte) (indexer.File, error) {
+	f := indexer.File{Path: p, Language: Lang, SHA256: indexer.Sum(src),
+		Lines: strings.Count(string(src), "\n") + 1}
+	if len(src) > maxFileLen {
+		return f, ErrTooLarge
+	}
+	if err := ix.ready(); err != nil {
+		return f, err
+	}
+	tree := ix.p.Parse(src, nil)
+	if tree == nil {
+		return f, errors.New("parser returned no tree")
+	}
+	root := tsnode.CopyTree(tree, src, ix.kinds)
+	tree.Close()
+
+	w := &walker{src: src, imports: map[string]string{}, modules: map[string]bool{}}
+	w.fns = []*fnCtx{{vars: map[string]string{}}}
+	w.collectUses(root)
+	w.errors = tsnode.CountErrors(root)
+	w.visit(root)
+
+	f.Facts = map[string]any{
+		"path":         p,
+		"language":     Lang,
+		"imports":      sortedKeys(w.modules),
+		"is_test":      indexer.IsTestPath(p) || w.hasTestAttr,
+		"has_main":     w.hasMain,
+		"parse_errors": int64(w.errors),
+	}
+	f.ParseErrors = w.errors
+	f.Sites = w.sites
+	return f, nil
+}
+
+// --- walker ---
+
+type fnCtx struct {
+	name, qual string
+	vars       map[string]string
+	calls      []any
+	strings    []any
+	isAsync    bool
+	isMethod   bool
+}
+
+type walker struct {
+	src         []byte
+	imports     map[string]string // bound name -> full path
+	modules     map[string]bool
+	fns         []*fnCtx
+	sites       []indexer.Site
+	errors      int
+	hasMain     bool
+	hasTestAttr bool
+	loopN       int
+	errN        int
+	implType    string
+}
+
+func (w *walker) fn() *fnCtx { return w.fns[len(w.fns)-1] }
+
+func (w *walker) text(n *node) string {
+	if n == nil {
+		return ""
+	}
+	return n.Utf8Text(w.src)
+}
+
+func named(n *node) []*node { return n.NamedKids() }
+
+func sortedKeys(m map[string]bool) []any {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	as := make([]any, len(out))
+	for i, s := range out {
+		as[i] = s
+	}
+	return as
+}
+
+func orEmpty(v []any) []any {
+	if v == nil {
+		return []any{}
+	}
+	return v
+}
+
+// --- use declarations ---
+
+// collectUses binds each imported name to its full path. It handles the four
+// shapes Rust allows: a plain path, a grouped list, an alias, and a glob,
+// which binds nothing because the names it brings in are unknown here.
+func (w *walker) collectUses(n *node) {
+	if n.Kind() == "use_declaration" {
+		if arg := n.ChildByFieldName("argument"); arg != nil {
+			w.useTree(arg, "")
+		}
+		return
+	}
+	for _, c := range named(n) {
+		w.collectUses(c)
+	}
+}
+
+func (w *walker) useTree(n *node, prefix string) {
+	join := func(a, b string) string {
+		if a == "" {
+			return b
+		}
+		return a + "::" + b
+	}
+	switch n.Kind() {
+	case "identifier", "crate", "self", "super", "metavariable":
+		name := w.text(n)
+		full := join(prefix, name)
+		w.modules[full] = true
+		w.imports[name] = full
+	case "scoped_identifier":
+		p := w.pathText(n.ChildByFieldName("path"))
+		name := w.text(n.ChildByFieldName("name"))
+		full := join(join(prefix, p), name)
+		w.modules[full] = true
+		w.imports[name] = full
+	case "scoped_use_list":
+		p := w.pathText(n.ChildByFieldName("path"))
+		if list := n.ChildByFieldName("list"); list != nil {
+			for _, c := range named(list) {
+				w.useTree(c, join(prefix, p))
+			}
+		}
+	case "use_list":
+		for _, c := range named(n) {
+			w.useTree(c, prefix)
+		}
+	case "use_as_clause":
+		p := w.pathText(n.ChildByFieldName("path"))
+		alias := w.text(n.ChildByFieldName("alias"))
+		full := join(prefix, p)
+		w.modules[full] = true
+		if alias != "" && alias != "_" {
+			w.imports[alias] = full
+		}
+	case "use_wildcard":
+		// `use foo::*` binds names this indexer cannot know; record the module
+		// so scope pre-filtering still sees the dependency.
+		if len(named(n)) > 0 {
+			w.modules[w.pathText(named(n)[0])] = true
+		}
+	}
+}
+
+// pathText renders a path node as "a::b::c".
+func (w *walker) pathText(n *node) string {
+	if n == nil {
+		return ""
+	}
+	switch n.Kind() {
+	case "scoped_identifier", "scoped_type_identifier":
+		p := w.pathText(n.ChildByFieldName("path"))
+		name := w.text(n.ChildByFieldName("name"))
+		if p == "" {
+			return name
+		}
+		return p + "::" + name
+	default:
+		return w.text(n)
+	}
+}
+
+// resolve returns the full path an expression refers to, and whether its base
+// was resolved through a `use` or a tracked local binding.
+func (w *walker) resolve(n *node) (string, bool) {
+	if n == nil {
+		return "", false
+	}
+	switch n.Kind() {
+	case "identifier", "type_identifier", "field_identifier", "primitive_type":
+		name := w.text(n)
+		for i := len(w.fns) - 1; i >= 0; i-- {
+			if t, ok := w.fns[i].vars[name]; ok {
+				return t, true
+			}
+		}
+		if p, ok := w.imports[name]; ok {
+			return p, true
+		}
+		if name == "self" && w.implType != "" {
+			return w.implType, true
+		}
+		return name, false
+	case "scoped_identifier", "scoped_type_identifier":
+		base, ok := w.resolve(n.ChildByFieldName("path"))
+		return base + "::" + w.text(n.ChildByFieldName("name")), ok
+	case "field_expression":
+		base, ok := w.resolve(n.ChildByFieldName("value"))
+		return base + "::" + w.text(n.ChildByFieldName("field")), ok
+	case "call_expression":
+		return w.resolve(n.ChildByFieldName("function"))
+	case "generic_function":
+		return w.resolve(n.ChildByFieldName("function"))
+	case "generic_type":
+		return w.resolve(n.ChildByFieldName("type"))
+	case "await_expression", "try_expression", "parenthesized_expression",
+		"reference_expression", "unary_expression":
+		if c := n.NamedChild(0); c != nil {
+			return w.resolve(c)
+		}
+	case "reference_type":
+		return w.resolve(n.ChildByFieldName("type"))
+	case "struct_expression":
+		return w.resolve(n.ChildByFieldName("name"))
+	}
+	return "", false
+}
+
+// --- traversal ---
+
+func (w *walker) visit(n *node) {
+	switch n.Kind() {
+	case "function_item":
+		w.function(n)
+		return
+	case "impl_item":
+		prev := w.implType
+		if t, _ := w.resolve(n.ChildByFieldName("type")); t != "" {
+			w.implType = t
+		}
+		for _, c := range named(n) {
+			w.visit(c)
+		}
+		w.implType = prev
+		return
+	case "attribute_item":
+		if strings.Contains(w.text(n), "test") {
+			w.hasTestAttr = true
+		}
+		return
+	case "loop_expression", "while_expression", "for_expression":
+		w.loop(n)
+		return
+	case "match_expression":
+		w.match(n)
+		return
+	case "if_expression":
+		if w.ifLetErr(n) {
+			return
+		}
+	case "call_expression", "macro_invocation":
+		w.call(n)
+	case "let_declaration":
+		w.let(n)
+	case "string_literal", "raw_string_literal":
+		w.stringLit(n)
+	}
+	for _, c := range named(n) {
+		w.visit(c)
+	}
+}
+
+func (w *walker) function(n *node) {
+	name := w.text(n.ChildByFieldName("name"))
+	qual := name
+	isMethod := w.implType != ""
+	if isMethod {
+		qual = lastSeg(w.implType) + "::" + name
+	}
+	if name == "main" {
+		w.hasMain = true
+	}
+	// `async` arrives as an unnamed function_modifiers child, not a field.
+	isAsync := false
+	for _, c := range named(n) {
+		if c.Kind() == "function_modifiers" && strings.Contains(w.text(c), "async") {
+			isAsync = true
+		}
+	}
+
+	ctx := &fnCtx{name: name, qual: qual, isAsync: isAsync, isMethod: isMethod,
+		vars: map[string]string{}}
+	var params []any
+	if ps := n.ChildByFieldName("parameters"); ps != nil {
+		for _, p := range named(ps) {
+			switch p.Kind() {
+			case "self_parameter":
+				params = append(params, "self")
+				continue
+			case "parameter":
+			default:
+				continue
+			}
+			pn := w.text(p.ChildByFieldName("pattern"))
+			params = append(params, pn)
+			if t, ok := w.resolve(p.ChildByFieldName("type")); ok && t != "" {
+				ctx.vars[pn] = t
+			}
+		}
+	}
+	w.fns = append(w.fns, ctx)
+	if body := n.ChildByFieldName("body"); body != nil {
+		for _, c := range named(body) {
+			w.visit(c)
+		}
+	}
+	w.fns = w.fns[:len(w.fns)-1]
+
+	w.sites = append(w.sites, indexer.Site{
+		Kind: indexer.SiteFunction, Line: int(n.Row()) + 1, EndLine: int(n.EndRow()) + 1,
+		Col: int(n.Col()) + 1, Symbol: qual,
+		Facts: map[string]any{
+			"name": name, "qualname": qual, "async": isAsync, "is_method": isMethod,
+			"decorators": []any{}, "params": orEmpty(params),
+			"calls": orEmpty(ctx.calls), "defers": []any{},
+		},
+	})
+}
+
+func lastSeg(s string) string {
+	if i := strings.LastIndex(s, "::"); i >= 0 {
+		return s[i+2:]
+	}
+	return s
+}
+
+// let tracks `let c = Client::new()` so a later `c.send()` resolves, and
+// records `let _ = fallible()` as a discarded result.
+func (w *walker) let(n *node) {
+	pat, val := n.ChildByFieldName("pattern"), n.ChildByFieldName("value")
+	if pat == nil || val == nil {
+		return
+	}
+	name := w.text(pat)
+	if name == "_" || pat.Kind() != "identifier" {
+		return
+	}
+	if t, ok := w.resolve(val); ok && t != "" {
+		// A constructor call yields the type it is called on, so strip the
+		// trailing associated-function name: Client::new -> Client.
+		w.fn().vars[name] = ctorType(t)
+	} else {
+		delete(w.fn().vars, name)
+	}
+}
+
+// ctorType maps an associated-function path to the type it builds, for the
+// conventional constructor names.
+func ctorType(path string) string {
+	for _, ctor := range []string{"::new", "::default", "::build", "::create", "::connect", "::open"} {
+		if strings.HasSuffix(path, ctor) {
+			return strings.TrimSuffix(path, ctor)
+		}
+	}
+	return path
+}
+
+// --- calls ---
+
+func (w *walker) call(n *node) {
+	isMacro := n.Kind() == "macro_invocation"
+	var fnNode *node
+	if isMacro {
+		fnNode = n.ChildByFieldName("macro")
+	} else {
+		fnNode = n.ChildByFieldName("function")
+	}
+	callee, resolved := w.resolve(fnNode)
+	if isMacro {
+		callee += "!"
+	}
+	if callee == "" {
+		return
+	}
+	name := lastSeg(strings.TrimSuffix(callee, "!"))
+	if fnNode != nil && fnNode.Kind() == "field_expression" {
+		name = w.text(fnNode.ChildByFieldName("field"))
+	}
+	recv := ""
+	if fnNode != nil && fnNode.Kind() == "field_expression" {
+		recv = w.text(fnNode.ChildByFieldName("value"))
+	}
+	nargs := int64(0)
+	if args := n.ChildByFieldName("arguments"); args != nil {
+		for _, a := range named(args) {
+			if a.Kind() != "comment" {
+				nargs++
+			}
+		}
+	}
+	chain, awaited, propagates := w.chainOf(n)
+	// A chained call's call_expression starts at the head of the chain, so the
+	// site is anchored on the method name instead: in
+	// `c.get(..).send().await.unwrap_or_default()` the finding belongs on the
+	// unwrap_or_default line, not on the line `c` appears.
+	row, col := int(n.Row())+1, int(n.Col())+1
+	if fnNode != nil && fnNode.Kind() == "field_expression" {
+		if f := fnNode.ChildByFieldName("field"); f != nil {
+			row, col = int(f.Row())+1, int(f.Col())+1
+		}
+	}
+
+	w.fn().calls = append(w.fn().calls, map[string]any{"callee": callee, "name": name, "receiver": recv})
+	w.sites = append(w.sites, indexer.Site{
+		Kind: indexer.SiteCall, Line: row, EndLine: int(n.EndRow()) + 1,
+		Col: col, Symbol: w.fn().qual,
+		Facts: map[string]any{
+			"callee": callee, "resolved": resolved, "name": name,
+			"receiver": recv, "receiver_type": w.receiverType(fnNode),
+			"kwargs": []any{}, "kwarg": map[string]any{}, "nargs": nargs,
+			"has_kwargs_splat": false, "has_args_splat": false,
+			"is_decorator": false, "is_new": name == "new",
+			"is_macro": isMacro,
+			"in_try":   w.errN > 0, "awaited": awaited, "propagates": propagates,
+			"in_async":   w.fn().isAsync,
+			"chain":      orEmpty(chain),
+			"loop_depth": int64(w.loopN),
+			"fn_defers":  []any{},
+			"line":       int64(row),
+		},
+	})
+}
+
+func (w *walker) receiverType(fnNode *node) string {
+	if fnNode == nil || fnNode.Kind() != "field_expression" {
+		return ""
+	}
+	t, _ := w.resolve(fnNode.ChildByFieldName("value"))
+	return t
+}
+
+// chainOf returns the method names of the builder chain a call belongs to,
+// and whether that chain is awaited or propagated with `?`. The chain is read
+// from the outermost expression still part of it, so every call in
+// `Client::builder().timeout(d).build()` sees the whole chain.
+func (w *walker) chainOf(call *node) (chain []any, awaited, propagates bool) {
+	top := call
+	for p := top.Parent(); p != nil; p = p.Parent() {
+		switch p.Kind() {
+		case "field_expression", "call_expression", "generic_function":
+			top = p
+		case "await_expression":
+			awaited, top = true, p
+		case "try_expression":
+			propagates, top = true, p
+		default:
+			p = nil
+		}
+		if p == nil {
+			break
+		}
+	}
+	var walk func(n *node)
+	walk = func(n *node) {
+		if n.Kind() == "field_expression" {
+			if f := n.ChildByFieldName("field"); f != nil {
+				chain = append(chain, w.text(f))
+			}
+		}
+		if n.Kind() == "scoped_identifier" {
+			chain = append(chain, w.text(n.ChildByFieldName("name")))
+		}
+		for _, c := range named(n) {
+			walk(c)
+		}
+	}
+	walk(top)
+	return chain, awaited, propagates
+}
+
+// --- error handling ---
+
+// match records each `Err(..)` arm of a match as an except site.
+func (w *walker) match(n *node) {
+	val := n.ChildByFieldName("value")
+	if val != nil {
+		w.visit(val)
+	}
+	body := n.ChildByFieldName("body")
+	if body == nil {
+		return
+	}
+	for _, arm := range named(body) {
+		if arm.Kind() != "match_arm" {
+			continue
+		}
+		pat := arm.ChildByFieldName("pattern")
+		armVal := arm.ChildByFieldName("value")
+		if pat == nil || armVal == nil {
+			continue
+		}
+		if !strings.HasPrefix(strings.TrimSpace(w.text(pat)), "Err") {
+			w.visit(armVal)
+			continue
+		}
+		w.errSite(arm, pat, armVal)
+	}
+}
+
+// ifLetErr records `if let Err(e) = x { ... }` as an except site. It returns
+// true when it handled the node.
+func (w *walker) ifLetErr(n *node) bool {
+	cond := n.ChildByFieldName("condition")
+	if cond == nil || cond.Kind() != "let_condition" {
+		return false
+	}
+	pat := cond.ChildByFieldName("pattern")
+	if pat == nil || !strings.HasPrefix(strings.TrimSpace(w.text(pat)), "Err") {
+		return false
+	}
+	body := n.ChildByFieldName("consequence")
+	if body == nil {
+		return false
+	}
+	if v := cond.ChildByFieldName("value"); v != nil {
+		w.visit(v)
+	}
+	w.errSite(n, pat, body)
+	for _, c := range n.Kids() {
+		if c.Field() == "alternative" {
+			w.visit(c)
+		}
+	}
+	return true
+}
+
+// errSite emits the except site for an Err pattern and its block.
+func (w *walker) errSite(site, pat, body *node) {
+	w.errN++
+	start := len(w.sites)
+	var stmts int
+	var comments []any
+	var hasReturn, returnsErr, hasContinue, hasBreak, hasPanic bool
+	// A match arm's body is often a single expression rather than a block
+	// ("Err(e) => return Err(e)"), so the arm itself is the only statement.
+	parts := named(body)
+	if body.Kind() != "block" {
+		parts = []*node{body}
+	}
+	for _, c := range parts {
+		switch c.Kind() {
+		case "comment", "line_comment", "block_comment":
+			comments = append(comments, strings.TrimSpace(w.text(c)))
+			continue
+		}
+		txt := w.text(c)
+		if strings.Contains(txt, "return") {
+			hasReturn = true
+			if strings.Contains(txt, "Err") {
+				returnsErr = true
+			}
+		}
+		if strings.Contains(txt, "continue") {
+			hasContinue = true
+		}
+		if strings.Contains(txt, "break") {
+			hasBreak = true
+		}
+		if strings.Contains(txt, "panic!") || strings.Contains(txt, ".unwrap()") ||
+			strings.Contains(txt, "unreachable!") {
+			hasPanic = true
+		}
+		stmts++
+		w.visit(c)
+	}
+	w.errN--
+
+	var calls []any
+	for _, s := range w.sites[start:] {
+		if s.Kind == indexer.SiteCall {
+			calls = append(calls, s.Facts["callee"])
+		}
+	}
+	alias, types := errBinding(w.text(pat))
+	// `?` inside the block also hands the error onward.
+	if strings.Contains(w.text(body), "?") {
+		returnsErr = true
+	}
+	w.sites = append(w.sites, indexer.Site{
+		Kind: indexer.SiteExcept, Line: int(site.Row()) + 1, EndLine: int(site.EndRow()) + 1,
+		Col: int(site.Col()) + 1, Symbol: w.fn().qual,
+		Facts: map[string]any{
+			"types": orEmpty(types), "bare": alias == "_" || alias == "",
+			"broad": len(types) == 0,
+			"alias": alias, "uses_alias": alias != "" && alias != "_" &&
+				strings.Contains(w.text(body), alias),
+			"only_pass": stmts == 0, "statements": int64(stmts),
+			"raises": returnsErr || hasPanic, "returns": hasReturn,
+			"return_kinds": []any{}, "continues": hasContinue, "breaks": hasBreak,
+			"calls": orEmpty(calls), "comments": orEmpty(comments),
+		},
+	})
+}
+
+// errBinding reads the binding and any named type out of an Err pattern:
+// "Err(e)" binds e with no type, "Err(reqwest::Error::Timeout)" names a type.
+func errBinding(pat string) (string, []any) {
+	inner := strings.TrimSpace(pat)
+	inner = strings.TrimPrefix(inner, "Err")
+	inner = strings.TrimSpace(inner)
+	inner = strings.TrimPrefix(inner, "(")
+	inner = strings.TrimSuffix(inner, ")")
+	inner = strings.TrimSpace(inner)
+	if inner == "" {
+		return "", nil
+	}
+	if strings.Contains(inner, "::") || strings.Contains(inner, "(") {
+		return "", []any{inner}
+	}
+	return inner, nil
+}
+
+// --- loops ---
+
+func (w *walker) loop(n *node) {
+	infinite := n.Kind() == "loop_expression"
+	iterCall, v := "", ""
+	switch n.Kind() {
+	case "for_expression":
+		v = w.text(n.ChildByFieldName("pattern"))
+		if val := n.ChildByFieldName("value"); val != nil {
+			if c, _ := w.resolve(val); c != "" {
+				iterCall = c
+			}
+		}
+	case "while_expression":
+		if c := n.ChildByFieldName("condition"); c != nil && strings.TrimSpace(w.text(c)) == "true" {
+			infinite = true
+		}
+	}
+	w.loopN++
+	start := len(w.sites)
+	if body := n.ChildByFieldName("body"); body != nil {
+		for _, c := range named(body) {
+			w.visit(c)
+		}
+	}
+	w.loopN--
+
+	var bodyCalls []any
+	for _, s := range w.sites[start:] {
+		if s.Kind == indexer.SiteCall {
+			bodyCalls = append(bodyCalls, map[string]any{
+				"callee": s.Facts["callee"], "name": s.Facts["name"], "receiver": s.Facts["receiver"],
+			})
+		}
+	}
+	w.sites = append(w.sites, indexer.Site{
+		Kind: indexer.SiteLoop, Line: int(n.Row()) + 1, EndLine: int(n.EndRow()) + 1,
+		Col: int(n.Col()) + 1, Symbol: w.fn().qual,
+		Facts: map[string]any{
+			"var": v, "source": iterCall, "infinite": infinite, "iter_call": iterCall,
+			"body_calls": orEmpty(bodyCalls), "function_calls": orEmpty(w.fn().calls),
+			"in_async": w.fn().isAsync, "loop_depth": int64(w.loopN),
+			"try_exits": false, "handlers": []any{},
+			"fn_names": []any{}, "fn_strings": orEmpty(w.fn().strings),
+		},
+	})
+}
+
+// --- strings ---
+
+func (w *walker) stringLit(n *node) {
+	txt := strings.Trim(w.text(n), "\"r#")
+	w.fn().strings = append(w.fn().strings, txt)
+	up := strings.ToUpper(strings.TrimSpace(txt))
+	for _, v := range []string{"SELECT ", "INSERT ", "UPDATE ", "DELETE ", "CREATE ", "ALTER "} {
+		if strings.HasPrefix(up, v) {
+			w.sites = append(w.sites, indexer.Site{
+				Kind: indexer.SiteSQL, Line: int(n.Row()) + 1, EndLine: int(n.EndRow()) + 1,
+				Col: int(n.Col()) + 1, Symbol: w.fn().qual,
+				Facts: map[string]any{
+					"text": collapse(txt), "verb": strings.TrimSpace(v),
+					"loop_depth": int64(w.loopN), "in_call": "",
+				},
+			})
+			return
+		}
+	}
+}
+
+func collapse(s string) string { return strings.Join(strings.Fields(s), " ") }

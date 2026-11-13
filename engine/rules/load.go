@@ -93,7 +93,7 @@ const (
 // options object, and cannot catch by type — the variant ships as
 // "<catalogue id><suffix>" and keeps the category, risk and pairings of the
 // row it varies.
-var LanguageVariantSuffixes = []string{".js"}
+var LanguageVariantSuffixes = []string{".js", ".go", ".rs"}
 
 // VariantBase returns the catalogue id a language variant varies, and whether
 // the id is such a variant.
@@ -109,7 +109,7 @@ func VariantBase(id string) (string, bool) {
 // LoadPaths loads every *.yaml / *.yml file under the given files or directories.
 // Shallower files are applied first, then deeper ones, each level in lexical
 // order. An entry whose ID already exists is merged over the earlier one, so
-// implementation files (rules/v1/checks/<id>/check.yaml) add detection logic
+// implementation files (rules/v1/relpatterndetectors/<id>/check.yaml) add detection
 // to catalogue entries (rules/v1/*.yaml) without editing the catalogue.
 func LoadPaths(paths ...string) (*Set, error) {
 	var files []string

@@ -1,0 +1,207 @@
+package golang
+
+import "testing"
+
+func index(t *testing.T, src string) (facts map[string]any, sites []map[string]any) {
+	t.Helper()
+	ix := New()
+	defer ix.Close()
+	f, err := ix.Index("shop/http.go", []byte(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f.ParseErrors != 0 {
+		t.Fatalf("parse errors: %d", f.ParseErrors)
+	}
+	for _, s := range f.Sites {
+		m := map[string]any{}
+		for k, v := range s.Facts {
+			m[k] = v
+		}
+		// Set last: a call site carries its own int64 "line" fact, which must
+		// not shadow the site's line for the lookups below.
+		m["kind"], m["line"], m["symbol"] = s.Kind, s.Line, s.Symbol
+		sites = append(sites, m)
+	}
+	return f.Facts, sites
+}
+
+func find(sites []map[string]any, kind string, line int) map[string]any {
+	for _, s := range sites {
+		if s["kind"] == kind && s["line"] == line {
+			return s
+		}
+	}
+	return nil
+}
+
+func TestResolvesImportedCall(t *testing.T) {
+	_, sites := index(t, `package shop
+
+import "net/http"
+
+func fetch(url string) { http.Get(url) }
+`)
+	s := find(sites, "call", 5)
+	if s == nil {
+		t.Fatal("no call site on line 5")
+	}
+	if got := s["callee"]; got != "net/http.Get" {
+		t.Errorf("callee = %v, want net/http.Get", got)
+	}
+	if s["resolved"] != true {
+		t.Error("want resolved")
+	}
+}
+
+func TestResolvesAliasedImport(t *testing.T) {
+	_, sites := index(t, `package shop
+
+import nh "net/http"
+
+func fetch(url string) { nh.Get(url) }
+`)
+	if got := find(sites, "call", 5)["callee"]; got != "net/http.Get" {
+		t.Errorf("callee = %v, want net/http.Get", got)
+	}
+}
+
+func TestResolvesMethodOnConstructedValue(t *testing.T) {
+	_, sites := index(t, `package shop
+
+import (
+	"net/http"
+	"time"
+)
+
+func fetch(url string) {
+	c := &http.Client{Timeout: time.Second}
+	c.Get(url)
+}
+`)
+	if got := find(sites, "call", 10)["callee"]; got != "net/http.Client.Get" {
+		t.Errorf("callee = %v, want net/http.Client.Get", got)
+	}
+}
+
+func TestCompositeLiteralReportsFields(t *testing.T) {
+	_, sites := index(t, `package shop
+
+import (
+	"net/http"
+	"time"
+)
+
+func mk() *http.Client { return &http.Client{Timeout: 5 * time.Second} }
+`)
+	s := find(sites, "call", 8)
+	if s == nil || s["is_new"] != true {
+		t.Fatalf("want a construction site, got %v", s)
+	}
+	kw, _ := s["kwargs"].([]any)
+	if len(kw) != 1 || kw[0] != "Timeout" {
+		t.Errorf("kwargs = %v, want [Timeout]", kw)
+	}
+}
+
+func TestErrCheckIsAnExceptSite(t *testing.T) {
+	_, sites := index(t, `package shop
+
+import "net/http"
+
+func fetch(url string) error {
+	_, err := http.Get(url)
+	if err != nil {
+		return err
+	}
+	return nil
+}
+`)
+	s := find(sites, "except", 7)
+	if s == nil {
+		t.Fatal("no except site for if err != nil")
+	}
+	if s["broad"] != true {
+		t.Error("a Go error check cannot select a type; want broad")
+	}
+	if s["raises"] != true {
+		t.Error("returning err hands the error onward; want raises")
+	}
+}
+
+func TestSwallowedErrorWithTodo(t *testing.T) {
+	_, sites := index(t, `package shop
+
+import "net/http"
+
+func fetch(url string) {
+	_, err := http.Get(url)
+	if err != nil {
+		// TODO: handle later
+	}
+}
+`)
+	s := find(sites, "except", 7)
+	if s["raises"] != false || s["returns"] != false {
+		t.Error("want a swallowed error")
+	}
+	if s["only_pass"] != true {
+		t.Error("want only_pass for a comment-only block")
+	}
+	cs, _ := s["comments"].([]any)
+	if len(cs) != 1 {
+		t.Fatalf("comments = %v", cs)
+	}
+}
+
+func TestDefersRecorded(t *testing.T) {
+	_, sites := index(t, `package shop
+
+import "os"
+
+func read(p string) {
+	f, _ := os.Open(p)
+	defer f.Close()
+}
+`)
+	fn := find(sites, "function", 5)
+	d, _ := fn["defers"].([]any)
+	if len(d) != 1 {
+		t.Fatalf("defers = %v, want one entry", d)
+	}
+}
+
+func TestInfiniteLoopAndSQL(t *testing.T) {
+	facts, sites := index(t, `package shop
+
+import "database/sql"
+
+func poll(db *sql.DB) {
+	for {
+		db.Query("SELECT id, name FROM orders WHERE id = $1")
+	}
+}
+`)
+	l := find(sites, "loop", 6)
+	if l == nil || l["infinite"] != true {
+		t.Fatalf("want an infinite loop site, got %v", l)
+	}
+	if find(sites, "sql", 7) == nil {
+		t.Error("want a SQL site")
+	}
+	if facts["language"] != "go" {
+		t.Errorf("language = %v", facts["language"])
+	}
+}
+
+func TestTestPathDetected(t *testing.T) {
+	ix := New()
+	defer ix.Close()
+	f, err := ix.Index("shop/http_test.go", []byte("package shop\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f.Facts["is_test"] != true {
+		t.Error("_test.go must be a test path")
+	}
+}

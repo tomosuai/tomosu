@@ -27,11 +27,18 @@ func TestCatalogueLoadsAndValidates(t *testing.T) {
 		}
 	}
 	st := Summarize(set)
-	// 102 runtime signals + 151 pre-merge checks + 87 error-code rows x 2,
+	// 250 runtime signals + 360 pre-merge checks + 151 error-code rows x 2,
 	// plus one check per language variant an implementation file adds. Every
 	// variant must vary a row that exists, so a typo cannot smuggle in a
 	// check the catalogue never approved.
-	const catalogue = 102 + 151 + 87*2
+	//
+	// These are the full matrix totals from the owner's catalogue: 19 runtime
+	// categories (147 signals) + 24 agentic runtime (103); 30 pre-merge
+	// categories (257 checks) + 24 agentic pre-merge (103); 25 error-code
+	// families (151 codes, each yielding a pre-merge check and a runtime
+	// signal). Only the v1 subset (CLAUDE.md §4.2) carries detection logic;
+	// the rest are catalogued as candidate or deferred and are not scored.
+	const catalogue = 250 + 360 + 151*2
 	variants := 0
 	for id := range set.Checks {
 		base, ok := VariantBase(id)
@@ -50,12 +57,12 @@ func TestCatalogueLoadsAndValidates(t *testing.T) {
 		t.Errorf("every catalogue check must be tier unassigned; got %v", st.ByTier)
 	}
 	// Every scored check is implemented and ships its own examples
-	// (rules/v1/checks/<id>/tests), and the catalogue itself adds no logic.
+	// (rules/v1/relpatterndetectors/<id>/tests), and the catalogue itself adds no logic.
 	for _, c := range set.Checks {
 		if !c.Scored() {
 			continue
 		}
-		dir := filepath.Join(repoRoot(t), "rules", "v1", "checks", c.ID)
+		dir := filepath.Join(repoRoot(t), "rules", "v1", "relpatterndetectors", c.ID)
 		if _, err := os.Stat(filepath.Join(dir, "tests", "positive")); err != nil {
 			t.Errorf("%s is scored but has no examples in %s", c.ID, dir)
 		}
