@@ -75,6 +75,7 @@ type runtimeView struct {
 	writer  *graph.Writer
 	started time.Time
 	window  time.Duration
+	puller  *indexsync.Puller // nil unless --index-source is set
 }
 
 func (v *runtimeView) annotate(s *graph.ServiceSummary) {
@@ -119,7 +120,7 @@ func (v *runtimeView) Status() ui.RuntimeStatus {
 	st := ui.RuntimeStatus{Mode: is.Mode, WarmingUp: time.Since(v.started) < warmUp, Uptime: time.Since(v.started).Round(time.Second).String(),
 		Received: is.Spans + is.Logs + is.Points, Accepted: is.Accepted, Dropped: dropped, QueueFill: is.QueueFill,
 		Indexes: len(cs.Indexes), IndexErrors: len(cs.Errors),
-		Detail: map[string]any{"ingest": is, "writer": v.writer.Stats(), "code_indexes": cs, "evaluation": v.eval.Stats()}}
+		Detail: v.detail(is, cs)}
 	_, st.RulesVersion = v.rules.Current()
 	es := v.eval.Stats()
 	st.ActiveFindings, st.Signals = es.Active, es.Checks
@@ -127,6 +128,14 @@ func (v *runtimeView) Status() ui.RuntimeStatus {
 		st.LastReceived = time.Since(is.LastReceived).Round(time.Second).String() + " ago"
 	}
 	return st
+}
+
+func (v *runtimeView) detail(is ingest.Stats, cs codestore.Summary) map[string]any {
+	d := map[string]any{"ingest": is, "writer": v.writer.Stats(), "code_indexes": cs, "evaluation": v.eval.Stats()}
+	if v.puller != nil {
+		d["code_index_pull"] = v.puller.Last()
+	}
+	return d
 }
 
 type mapFlag map[string]string
@@ -213,12 +222,13 @@ func runEngineCtx(ctx context.Context, args []string, out, errw io.Writer) error
 	code.SetVerify(verify)
 	// Indexes in the customer's bucket are pulled into the index folder;
 	// the folder stays the one place the engine reads from.
+	var puller *indexsync.Puller
 	if src := firstNonEmpty(*indexSource, os.Getenv(indexStoreEnv())); src != "" {
 		ist, err := objstore.Open(src, os.Getenv)
 		if err != nil {
 			return fmt.Errorf("--index-source: %w", err)
 		}
-		puller := indexsync.NewPuller(ist, indexsync.PullOptions{Dir: *indexDir, Verify: verify, Keep: *indexKeep})
+		puller = indexsync.NewPuller(ist, indexsync.PullOptions{Dir: *indexDir, Verify: verify, Keep: *indexKeep})
 		report := func(r indexsync.PullResult) {
 			if r.Error != "" {
 				fmt.Fprintf(errw, "warning: code indexes from %s: %s\n", r.Store, r.Error)
@@ -320,7 +330,7 @@ func runEngineCtx(ctx context.Context, args []string, out, errw io.Writer) error
 	evaluator := rt.New(store, ev, live, rt.Config{Interval: *evalEvery, Recent: *evalWindow, Baseline: *evalBaseline})
 	go evaluator.Run(ctx)
 
-	view := &runtimeView{store: store, code: code, rcv: rcv, writer: writer, started: time.Now(), window: *window, eval: evaluator, rules: live}
+	view := &runtimeView{store: store, code: code, rcv: rcv, writer: writer, started: time.Now(), window: *window, eval: evaluator, rules: live, puller: puller}
 	recs := book.New(book.Config{Code: code, Rules: live, Eval: ev, Store: store, Sources: sources,
 		Runtime: func(status string) ([]finding.Finding, error) { return evaluator.Findings(rt.Filter{Status: status}) }})
 	go func() {

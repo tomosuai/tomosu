@@ -7,5 +7,6 @@ Step-by-step guides to see each part of the product working on your own computer
 | [Production data linked to code](01-live-linking.md) | A demo shop's live OpenTelemetry data in the engine, with every endpoint and log line linked to the function behind it | Milestone 3 |
 | [Problems spotted in production](02-runtime-findings.md) | The rules matrix's runtime signals firing on the demo's live data, each traced to the function that causes it | Milestone 4 |
 | [Code and production together, with ready fixes](03-fixes-and-labels.md) | The three labels, ready-made code changes with their safety checks, the step-by-step reasoning, and Accept / Reject | Milestone 5 |
+| [Code indexes delivered through your own storage](04-code-indexes.md) | A CI step building a code index and uploading it to a private bucket, and the engine picking it up by itself, verified, with no restart | Indexer coverage and batch delivery |
 
 Later milestones add guides here: the full demo, including applying a fix and watching the problem go away (6), and a real open-source project.

@@ -152,6 +152,8 @@ This writes two files named after the repository and short commit, for example `
 | `--pack` | off | Write a compressed package with a manifest. |
 | `--sign-key <file>` | — | Sign the package with this private key file. Implies `--pack`. |
 
+To publish packages from CI to your bucket and have the engine pull them, see [code-indexes.md](code-indexes.md) (`index push`, `index pull`) and the [GitHub Action](../action/README.md).
+
 ## Precision
 
 Each check ships with examples written from scratch: code it must flag, with the exact lines marked, and similar code it must not flag. The examples run in CI.

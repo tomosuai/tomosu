@@ -1,0 +1,112 @@
+# GitHub Action: pre-merge scan on pull requests (SARIF + one PR comment) and
+# code index publishing on pushes to the main branch (CLAUDE.md §11).
+# The binary is built from this repository's engine source, so the action
+# needs no released artifact and no account.
+name: tomosu
+description: Reliability scan on pull requests, and code index publishing to your own storage.
+branding:
+  icon: shield
+  color: blue
+
+inputs:
+  mode:
+    description: "scan (pull requests), index (publish a code index), or both"
+    default: scan
+  path:
+    description: Folder to scan or index, relative to the repository root.
+    default: "."
+  base:
+    description: "scan: only report findings on lines changed since this ref (default: the pull request's base branch)"
+    default: ""
+  comment:
+    description: "scan: post or update one summary comment on the pull request (needs pull-requests: write)"
+    default: "true"
+  sarif:
+    description: "scan: upload SARIF to code scanning (needs security-events: write)"
+    default: "true"
+  fail-on-findings:
+    description: "scan: fail the job when there are findings"
+    default: "false"
+  store:
+    description: "index: where to push: s3://bucket/prefix, gs://bucket/prefix, azblob://account/container/prefix, or a folder"
+    default: ""
+  service:
+    description: "index: service.name values built from this code, comma-separated"
+    default: ""
+  version:
+    description: "index: release label this commit is deployed as, if service.version is not the commit"
+    default: ""
+  sign-key:
+    description: "index: private key JSON (from `keys generate`) to sign the index with; pass a secret"
+    default: ""
+  go-version:
+    description: Go version used to build the engine (default the engine's go.mod).
+    default: ""
+
+outputs:
+  findings:
+    description: "scan: number of findings"
+    value: ${{ steps.scan.outputs.findings }}
+  sarif-file:
+    description: "scan: path of the SARIF report"
+    value: ${{ steps.scan.outputs.sarif }}
+  index-manifest:
+    description: "index: path of the index manifest that was pushed"
+    value: ${{ steps.index.outputs.manifest }}
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-go@v5
+      with:
+        go-version: ${{ inputs.go-version }}
+        go-version-file: ${{ github.action_path }}/../engine/go.mod
+        cache-dependency-path: ${{ github.action_path }}/../engine/go.mod
+
+    - name: Build the engine
+      id: build
+      shell: bash
+      run: "${{ github.action_path }}/build.sh"
+
+    - name: Scan
+      id: scan
+      if: inputs.mode == 'scan' || inputs.mode == 'both'
+      shell: bash
+      env:
+        INPUT_PATH: ${{ inputs.path }}
+        INPUT_BASE: ${{ inputs.base }}
+        BASE_REF: ${{ github.base_ref }}
+        FAIL_ON_FINDINGS: ${{ inputs.fail-on-findings }}
+        BIN: ${{ steps.build.outputs.bin }}
+      run: "${{ github.action_path }}/scan.sh"
+
+    - name: Upload SARIF
+      if: (inputs.mode == 'scan' || inputs.mode == 'both') && inputs.sarif == 'true' && steps.scan.outputs.sarif != ''
+      uses: github/codeql-action/upload-sarif@v3
+      with:
+        sarif_file: ${{ steps.scan.outputs.sarif }}
+        category: ${{ steps.build.outputs.name }}
+
+    - name: Comment on the pull request
+      if: (inputs.mode == 'scan' || inputs.mode == 'both') && inputs.comment == 'true' && github.event_name == 'pull_request'
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        REPORT: ${{ steps.scan.outputs.json }}
+        PR: ${{ github.event.pull_request.number }}
+        REPO: ${{ github.repository }}
+        NAME: ${{ steps.build.outputs.display }}
+      run: "${{ github.action_path }}/comment.sh"
+
+    - name: Publish the code index
+      id: index
+      if: inputs.mode == 'index' || inputs.mode == 'both'
+      shell: bash
+      env:
+        INPUT_PATH: ${{ inputs.path }}
+        INPUT_STORE: ${{ inputs.store }}
+        INPUT_SERVICE: ${{ inputs.service }}
+        INPUT_VERSION: ${{ inputs.version }}
+        INPUT_SIGN_KEY: ${{ inputs.sign-key }}
+        BIN: ${{ steps.build.outputs.bin }}
+      run: "${{ github.action_path }}/index.sh"
