@@ -51,7 +51,7 @@ On the real GitHub, step 3 shows GitHub's own page with a green **Create GitHub 
 
 In this demo, octo can change `demo/shop` but can only read `demo/partners`.
 
-1. Open a finding of the `partners` service and click **Reject**.
+1. Open a finding of the `partners` service and click **Reject**. These are problems seen in production, so they appear a few minutes after the demo starts.
 2. The page says **octo has no write access to demo/partners**, and nothing changes.
 
 Open **Settings** too. octo can save settings, because no admin list is set and octo has write access to a repository. Add `run.admins` with another name, such as `ana`, and save. From then on, only ana can change settings.

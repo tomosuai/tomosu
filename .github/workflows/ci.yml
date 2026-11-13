@@ -273,9 +273,9 @@ jobs:
           curl -fsS -L -c $JAR -b $JAR "$UI/auth/github/login?next=/dashboard" > /dev/null
           curl -fsS -b $JAR $UI/api/auth/me | grep -q '"user": *"octo"'
           csrf=$(awk '$6=="eng_csrf"{print $7}' $JAR)
-          for i in $(seq 1 60); do
-            curl -fsS "$UI/api/findings?view=pre-merge" > /tmp/f.json
-            python3 -c 'import json; f=json.load(open("/tmp/f.json"))["findings"]; assert any(x["location"]["repo"]=="demo/shop" for x in f) and any(x["location"]["repo"]=="demo/partners" for x in f)' && break; sleep 3
+          for i in $(seq 1 120); do
+            curl -fsS "$UI/api/findings" > /tmp/f.json
+            python3 -c 'import json; f=json.load(open("/tmp/f.json"))["findings"]; assert any(x["location"]["repo"]=="demo/shop" for x in f) and any(x["location"]["repo"]=="demo/partners" for x in f)' 2>/dev/null && break; sleep 3
           done
           shop=$(python3 -c 'import json; print(next(x["id"] for x in json.load(open("/tmp/f.json"))["findings"] if x["location"]["repo"]=="demo/shop"))')
           python3 -c 'import json; print(next(x["id"] for x in json.load(open("/tmp/f.json"))["findings"] if x["location"]["repo"]=="demo/partners"))' > /tmp/partners
