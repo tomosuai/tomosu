@@ -1,0 +1,144 @@
+# Architecture and design
+
+The long version of what the README summarises: how the engine is put together, how production
+gets linked to code, what the rules matrix is, what leaves your environment, and what the free
+and paid editions are meant to be. Every decision behind this, and the acceptance criteria, are
+in [`CLAUDE.md`](../CLAUDE.md).
+
+## Two principles
+
+- **Rules detect, models explain and fix.** Detection is deterministic and auditable — YAML plus
+  sandboxed CEL, or a Go analyzer for harder analyses. Generic best-practice advice is a
+  commodity that models already have; continuous production context linked to your code is not.
+  A model, if you configure one, only writes a friendlier summary on top of facts that stand on
+  their own.
+- **The engine is never in your way.** It gets a copy of your telemetry and may drop some of it
+  under load, but it must never slow down or break your Collector or your existing backends. The
+  same applies internally: scoring (PRI) is optional and off the critical path, so findings are
+  identical whether it is enabled, disabled, missing, crashing or slow.
+
+## The rules matrix
+
+The matrix is the product's core: evidence-backed reliability patterns and anti-patterns, each
+with the production failure it prevents, a weight, positive and negative test cases, and a fix
+template that must satisfy four guarantees — **no logic changes**, **compilable**, **atomic and
+drop-in**, **no breaking changes** to signatures or public contracts. Fixes are always proposals,
+applied through your own review.
+
+`tomosu rules stats` prints the current size of `rules/v1/`. V1 covers a deliberately narrow
+slice so correlation works end to end: runtime categories R02, R03, R05, R06, R08–R11, R16, R17
+plus agentic basics, their matching pre-merge categories, and error families E01–E03, E05, E06,
+E08, E13, E18.
+
+Every check carries a `pairs_with` link wherever a runtime signal exists for the failure a
+pre-merge check prevents. That pairing is what produces the origin label on every
+recommendation:
+
+| Label | Meaning |
+|---|---|
+| **Pre-merge review** | A check matched your code; no matching runtime signal was observed |
+| **Runtime** | A runtime signal fired and was traced to this code; no pre-merge check matched |
+| **Pre-merge + Runtime** | A check matched code where its paired runtime signal fired — **seen in production**, ranked highest |
+
+Every finding stores a deterministic reasoning trail — what matched, which runtime signal fired
+and how strongly, how code and production were linked and with what confidence, why it matters,
+why that fix, the check's track record, and how it was ranked. `tomosu explain <finding-id>`
+prints it in full.
+
+## How production gets linked to code
+
+The graph joins runtime events to the code of the deployed version, trying the strongest
+strategy first and labelling how sure it is:
+
+| Strategy | Confidence |
+|---|---|
+| Trace spans, `code.*` attributes, `http.route` → function | highest |
+| Stack-trace frames → function at the deployed commit | high |
+| Log template matching → the log statement in code | medium |
+| Service + version + time window | lowest, always labelled |
+
+Versions are tracked **per instance**, never per service, so canary and rolling deploys stay
+honest. The engine never needs repository credentials: CI builds a code index per commit and
+publishes it, and the engine reads indexes from a folder or bucket. When no index matches, the
+engine says so rather than guessing.
+
+## The shape of it
+
+```
+your environment                                           tomosu cloud (not built yet)
+┌──────────────────────────────────────────────┐           ┌───────────────────────────────┐
+│ apps (OpenTelemetry SDKs)                    │           │ Rule registry                 │
+│   │                                          │  signed   │  community channel (monthly)  │
+│   ▼                                          │  bundles  │  pro channel (live, licensed) │
+│ OTel Collector ─┬─► your existing backends   │◄──────────┤                               │
+│                 └─► tomosu engine (run)      │           │ Signal intake (anonymized)    │
+│                      ingest → context graph  │──signals─►│                               │
+│                      runtime evaluator       │           │ PRI service (closed, optional)│
+│                      pre-merge evaluator     │           │                               │
+│                      correlator              │           │ Org workspace + dashboard     │
+│                      feedback, fingerprints  │──org data►│  (isolated per organization)  │
+│ CI (scan + index) ──────────────────────────►│           └───────────────────────────────┘
+│ IDE / coding agents → serve --lsp / mcp      │
+└──────────────────────────────────────────────┘
+```
+
+Everything on the left is this repository: open source, self-hosted, and able to run fully
+offline with the rules snapshot embedded in the binary. The engine is also meant to be a
+production-context layer that coding agents call over MCP and an IDE backend over LSP — both
+arrive in milestone 10. Everything on the right is the minimal proprietary part, which
+distributes rule bundles and collects anonymized learning signals; **none of it exists yet**,
+and v1 is built and run entirely locally.
+
+Inside the engine:
+
+| Component | What it does | Package |
+|---|---|---|
+| Ingest | OTLP gRPC/HTTP receivers, bounded queues, load modes, per-source limits | `engine/ingest` |
+| Indexer | tree-sitter parsing into services, routes, functions, calls, clients, log statements, agent constructs | `engine/indexer` |
+| Context graph | SQLite (WAL) store of services, instances, versions, aggregates, kept spans, logs, links | `engine/graph`, `engine/link` |
+| Pre-merge evaluator | Runs applicable checks over indexed code, and over diffs in CI | `engine/premerge` |
+| Runtime evaluator | Runs runtime signals over rolling windows, traced back to code | `engine/runtime` |
+| Correlator | Joins both sides by shared category ID, dedupes, assigns the origin label | `engine/correlate` |
+| Rules | Check model, loader, validator, sandboxed CEL, Go analyzers, shadow mode | `engine/rules`, `engine/bundle` |
+| Findings | Recommendation model: origin labels, evidence, reasoning, fix templates | `engine/finding` |
+| Fixes | Verified drop-in fixes from check templates, accept/reject | `engine/fixes` |
+| Rule delivery | Signed bundles, the single install path, inbox watcher, air-gap transfers, registry client | `engine/install`, `engine/transfer`, `engine/registry` |
+| Reporting | Text, JSON, SARIF 2.1.0, the local UI | `engine/report`, `engine/ui` |
+| Privacy | Attribute allowlists, value-free templates for text, SQL and URLs | `engine/telemetry`, `engine/redact` |
+
+Storage is embedded SQLite plus in-memory ring buffers behind an interface — no external
+database, queue or cache is required, ever. Scaling is vertical first, then sharding by service
+with the Collector's load-balancing exporter.
+
+## Your data
+
+| | Your organization's data | Learning signals |
+|---|---|---|
+| Contains | Findings with file, function and service names, redacted evidence, code index, score history | Check id and version, coarse context (language, framework, service type), reaction, author type, time to fix, impact bucket, structural fingerprints, hashed org id |
+| Never contains | Source code | Code, names, paths, raw telemetry, payloads, secrets, personal data |
+| Who sees it | You only | Aggregated across organizations |
+| Default | **Isolated, always** | **Shared by default**, printable in full with `tomosu signals show` (milestone 7), one-line opt-out |
+
+Source code never leaves your environment. Evidence is redacted by default — log templates, not
+raw log lines — GenAI prompt and response content is dropped or hashed, and runtime evidence is
+never posted to a public repository. These are hard constraints with tests that fail if a
+forbidden field ever appears in a payload.
+
+## Free and Pro
+
+The engine is free and open source in every mode, with no limit on repositories or services, and
+cross-service linking included. Pro adds more checks, immediate rule updates, historical org-wide
+context and organization-calibrated scoring. Community rules are permanently open under a
+permissive license and never relicensed; Pro rules ship only as encrypted, license-bound,
+expiring bundles that are decrypted in memory and never appear in any output. A lapsed license
+falls back to community rules without breaking. Air-gapped installs get the same updates through
+a fully scriptable outbox → transfer → inbox pipeline ([`air-gapped.md`](air-gapped.md)).
+
+## Models
+
+**No model is used today.** Nothing in the engine reads a provider key; the only place `api_key`
+appears in the Go code is the redactor that strips such values *out* of telemetry. When model
+support lands it is **bring your own provider** and strictly optional: your key, your account or
+a local model, by environment variable or secret. A model only writes a friendlier summary on top
+of a finding that already stands on its own deterministic facts, so findings never change and
+never wait because of one. Prompt and response content is dropped or hashed before storage.
