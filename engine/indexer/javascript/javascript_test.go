@@ -647,3 +647,44 @@ export async function go() {
 		t.Errorf("generateText call = %v", models[1])
 	}
 }
+
+func TestVariableValues(t *testing.T) {
+	f := index(t, "a.ts", `import axios from "axios";
+const TIMEOUT_MS = 5000;
+let retries = 3;
+retries = 4;
+export async function f(u: string, limit = 10) {
+  const n = 7;
+  let i = 0;
+  i++;
+  await fetch(u, { signal: AbortSignal.timeout(TIMEOUT_MS) });
+  await axios.get(u, { timeout: TIMEOUT_MS, maxRedirects: n });
+  g(i, retries, limit, n);
+}
+function h(TIMEOUT_MS: number) { setTimeout(cb, TIMEOUT_MS); }
+const k = (x) => setTimeout(x, TIMEOUT_MS);
+`)
+	var axios, g, h map[string]any
+	for _, s := range f.Sites {
+		if s.Kind != indexer.SiteCall {
+			continue
+		}
+		switch {
+		case s.Facts["callee"] == "axios.get":
+			axios = s.Facts
+		case s.Facts["callee"] == "g":
+			g = s.Facts
+		case s.Facts["callee"] == "setTimeout" && s.Line == 13:
+			h = s.Facts
+		}
+	}
+	if kv := axios["kwarg_values"].(map[string]any); kv["timeout"] != int64(5000) || kv["maxRedirects"] != int64(7) {
+		t.Errorf("axios = %v", kv)
+	}
+	if av := g["arg_values"].(map[string]any); len(av) != 1 || av["3"] != int64(7) {
+		t.Errorf("g = %v (let, reassigned and parameter names stay unknown)", av)
+	}
+	if av := h["arg_values"].(map[string]any); len(av) != 0 {
+		t.Errorf("shadowing parameter resolved: %v", av)
+	}
+}

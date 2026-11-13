@@ -182,6 +182,7 @@ func (ix *Indexer) Index(p string, src []byte) (indexer.File, error) {
 	w := &walker{src: src, lang: ix.lang, imports: map[string]string{}, modules: map[string]bool{},
 		routeFns: map[uint]bool{}}
 	w.fns = []*fnCtx{{vars: map[string]string{}}}
+	w.fns[0].scope = w.scanScope(root, nil)
 	w.collectImports(root)
 	w.collectRoutes(root)
 	// Before the walk: this marks the exported route handlers, which call
@@ -219,6 +220,7 @@ type fnCtx struct {
 	vars       map[string]string // local name -> resolved callee or type it came from
 	strings    []any             // lowercased string literals in the function
 	names      []any             // identifiers used in the function
+	scope      *indexer.Scope    // single-assignment literal names
 }
 
 type walker struct {
@@ -529,8 +531,13 @@ func (w *walker) function(n *node) {
 		"calls": orEmpty(s.calls), "names": orEmpty(s.names), "strings": orEmpty(s.strings),
 		"raises": s.hasThrow, "returns": s.hasReturn,
 	})
+	pnode := params
+	if pnode == nil {
+		pnode = n.ChildByFieldName("parameter") // x => ...
+	}
 	w.fns = append(w.fns, &fnCtx{name: name, qual: qual, async: async, route: w.routeFns[n.StartByte()],
-		vars: map[string]string{}, strings: orEmpty(s.strings), names: orEmpty(s.names)})
+		vars: map[string]string{}, strings: orEmpty(s.strings), names: orEmpty(s.names),
+		scope: w.scanScope(body, pnode)})
 	for _, c := range children(n) {
 		w.visit(c)
 	}
@@ -577,13 +584,15 @@ type argFacts struct {
 	args                []any          // positional argument texts
 	argValues           map[string]any // position -> literal value
 	kwargValues         map[string]any // option -> literal value
+	argVars, kwargVars  map[string]any // position or option -> variable whose literal value was used
 }
 
 // args reads a call's arguments. The keys of the options object — the last
 // object literal argument — stand in for Python's keyword arguments, because
 // that is how JavaScript APIs take named settings.
 func (w *walker) args(al *node) argFacts {
-	a := argFacts{kwargs: []any{}, kwarg: map[string]any{}, args: []any{}, argValues: map[string]any{}, kwargValues: map[string]any{}}
+	a := argFacts{kwargs: []any{}, kwarg: map[string]any{}, args: []any{}, argValues: map[string]any{}, kwargValues: map[string]any{},
+		argVars: map[string]any{}, kwargVars: map[string]any{}}
 	if al == nil {
 		return a
 	}
@@ -594,6 +603,9 @@ func (w *walker) args(al *node) argFacts {
 		}
 		if lit, ok := w.literal(c); ok {
 			a.argValues[strconv.FormatInt(a.nargs, 10)] = lit
+		} else if lit, ok := w.constValue(c); ok {
+			a.argValues[strconv.FormatInt(a.nargs, 10)] = lit
+			a.argVars[strconv.FormatInt(a.nargs, 10)] = w.text(c)
 		}
 		a.args = append(a.args, w.frag(c))
 		a.nargs++
@@ -633,6 +645,9 @@ func (w *walker) args(al *node) argFacts {
 				a.kwarg[key] = w.frag(p.ChildByFieldName("value"))
 				if lit, ok := w.literal(p.ChildByFieldName("value")); ok {
 					a.kwargValues[key] = lit
+				} else if lit, ok := w.constValue(p.ChildByFieldName("value")); ok {
+					a.kwargValues[key] = lit
+					a.kwargVars[key] = w.text(p.ChildByFieldName("value"))
 				}
 			}
 		case "shorthand_property_identifier":
@@ -685,6 +700,108 @@ func (w *walker) literal(n *node) (any, bool) {
 		return w.stringValue(n)
 	}
 	return nil, false
+}
+
+// constValue resolves a variable to the literal it was assigned, when it is
+// assigned exactly once in the innermost function that binds it.
+func (w *walker) constValue(n *node) (any, bool) {
+	if n == nil || n.Kind() != "identifier" {
+		return nil, false
+	}
+	scopes := make([]*indexer.Scope, 0, len(w.fns))
+	for _, f := range w.fns {
+		scopes = append(scopes, f.scope)
+	}
+	return indexer.Lookup(scopes, w.text(n))
+}
+
+var jsFunctionKinds = map[string]bool{"function_declaration": true, "function_expression": true, "function": true,
+	"arrow_function": true, "method_definition": true, "generator_function_declaration": true, "generator_function": true}
+
+// scanScope records the names a function (or module) binds, and the literal
+// value of those bound once. Block scopes are folded into the function, which
+// only makes the tracking more conservative.
+func (w *walker) scanScope(body, params *node) *indexer.Scope {
+	s := indexer.NewScope()
+	var bindAll func(t *node)
+	bindAll = func(t *node) {
+		if t == nil {
+			return
+		}
+		switch t.Kind() {
+		case "identifier", "shorthand_property_identifier_pattern":
+			s.Bind(w.text(t))
+			return
+		case "pair_pattern":
+			bindAll(t.ChildByFieldName("value"))
+			return
+		case "assignment_pattern":
+			bindAll(t.ChildByFieldName("left"))
+			return
+		}
+		for _, c := range named(t) {
+			if c.Kind() == "type_annotation" {
+				continue
+			}
+			bindAll(c)
+		}
+	}
+	if params != nil {
+		bindAll(params)
+	}
+	if body == nil {
+		return s
+	}
+	var walk func(n *node)
+	walk = func(n *node) {
+		if jsFunctionKinds[n.Kind()] {
+			if nm := n.ChildByFieldName("name"); nm != nil && n.Kind() != "method_definition" && n.Kind() != "function_expression" {
+				s.Bind(w.text(nm))
+			}
+			return
+		}
+		switch n.Kind() {
+		case "class_declaration":
+			if nm := n.ChildByFieldName("name"); nm != nil {
+				s.Bind(w.text(nm))
+			}
+			return
+		case "variable_declarator":
+			nm, v := n.ChildByFieldName("name"), n.ChildByFieldName("value")
+			// Only const: a let or var can be reassigned from a closure,
+			// which this function's scan does not enter.
+			isConst := n.Parent() != nil && n.Parent().Kind() == "lexical_declaration" && strings.HasPrefix(w.text(n.Parent()), "const")
+			if nm != nil && nm.Kind() == "identifier" {
+				if lit, ok := w.literal(v); ok && isConst {
+					s.BindLiteral(w.text(nm), lit)
+				} else {
+					s.Bind(w.text(nm))
+				}
+			} else {
+				bindAll(nm)
+			}
+		case "assignment_expression", "augmented_assignment_expression":
+			if l := n.ChildByFieldName("left"); l != nil && (l.Kind() == "identifier" || strings.HasSuffix(l.Kind(), "_pattern")) {
+				bindAll(l)
+			}
+		case "update_expression":
+			if a := n.ChildByFieldName("argument"); a != nil && a.Kind() == "identifier" {
+				s.Bind(w.text(a))
+			}
+		case "for_in_statement":
+			bindAll(n.ChildByFieldName("left"))
+		case "catch_clause":
+			bindAll(n.ChildByFieldName("parameter"))
+		case "import_clause", "import_specifier", "namespace_import":
+			bindAll(n)
+			return
+		}
+		for _, c := range named(n) {
+			walk(c)
+		}
+	}
+	walk(body)
+	return s
 }
 
 // regexLiteral records a /pattern/flags literal.
@@ -763,6 +880,7 @@ func (w *walker) call(n *node) {
 	fc := w.fn()
 	f["kwargs"], f["kwarg"], f["nargs"] = a.kwargs, a.kwarg, a.nargs
 	f["args"], f["arg_values"], f["kwarg_values"] = a.args, a.argValues, a.kwargValues
+	f["arg_vars"], f["kwarg_vars"] = a.argVars, a.kwargVars
 	f["has_kwargs_splat"], f["has_args_splat"] = a.kwSplat, a.argSplat
 	f["first_string"] = a.firstString
 	f["sql_verb"] = ""

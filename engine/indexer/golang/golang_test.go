@@ -316,3 +316,48 @@ func orders(a, b int) { lookup() }
 		t.Errorf("nil check = %v", nilCheck)
 	}
 }
+
+func TestVariableValues(t *testing.T) {
+	_, sites := index(t, `package a
+
+import (
+	"net/http"
+	"time"
+)
+
+const maxRetries = 3
+const (
+	a = iota
+	b
+)
+
+var timeoutSecs = 30
+
+func f(limit int) {
+	n := 7
+	i := 0
+	i++
+	c := &http.Client{Timeout: timeoutSecs}
+	_ = c
+	g(n, i, maxRetries, limit, timeoutSecs)
+	for k := range m {
+		g(k)
+	}
+	time.Sleep(time.Duration(n))
+}
+
+func h(maxRetries int) { g(maxRetries) }
+`)
+	c := find(sites, "call", 20)
+	if c["kwarg_values"].(map[string]any)["Timeout"] != nil {
+		t.Errorf("package var resolved: %v", c["kwarg_values"])
+	}
+	g := find(sites, "call", 22)
+	av := g["arg_values"].(map[string]any)
+	if av["0"] != int64(7) || av["2"] != int64(3) || len(av) != 2 {
+		t.Errorf("g = %v", av)
+	}
+	if h := find(sites, "call", 29); len(h["arg_values"].(map[string]any)) != 0 {
+		t.Errorf("shadowing parameter resolved: %v", h["arg_values"])
+	}
+}

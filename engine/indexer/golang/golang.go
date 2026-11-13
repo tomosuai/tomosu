@@ -110,6 +110,7 @@ func (ix *Indexer) Index(p string, src []byte) (indexer.File, error) {
 
 	w := &walker{src: src, imports: map[string]string{}, modules: map[string]bool{}, handlers: map[string]map[string]any{}}
 	w.fns = []*fnCtx{{vars: map[string]string{}, sources: map[string]map[string]any{}}}
+	w.fns[0].scope = w.scanScope(root, nil, true)
 	w.collectImports(root)
 	w.errors = tsnode.CountErrors(root)
 	w.visit(root)
@@ -141,6 +142,7 @@ type fnCtx struct {
 	names      []any
 	isMethod   bool
 	sources    map[string]map[string]any // local name -> the call that produced it
+	scope      *indexer.Scope            // single-assignment literal names
 }
 
 type walker struct {
@@ -348,6 +350,7 @@ func (w *walker) function(n *node) {
 	if body != nil {
 		ctx.defers = w.collectDefers(body)
 	}
+	ctx.scope = w.scanScope(body, params, false)
 	w.fns = append(w.fns, ctx)
 	if body != nil {
 		for _, c := range named(body) {
@@ -461,6 +464,7 @@ func (w *walker) call(n *node) {
 	argTexts := []any{}
 	argValues := map[string]any{}
 	kwargValues := map[string]any{}
+	argVars, kwargVars := map[string]any{}, map[string]any{}
 	nargs := int64(0)
 	if args != nil {
 		for _, a := range named(args) {
@@ -469,6 +473,9 @@ func (w *walker) call(n *node) {
 			}
 			if v, ok := goLiteral(w.text(a)); ok {
 				argValues[strconv.FormatInt(nargs, 10)] = v
+			} else if v, ok := w.constValue(w.text(a)); ok {
+				argValues[strconv.FormatInt(nargs, 10)] = v
+				argVars[strconv.FormatInt(nargs, 10)] = w.text(a)
 			}
 			argTexts = append(argTexts, w.text(a))
 			nargs++
@@ -483,6 +490,9 @@ func (w *walker) call(n *node) {
 					kwarg[k] = v
 					if lv, ok := goLiteral(v); ok {
 						kwargValues[k] = lv
+					} else if lv, ok := w.constValue(v); ok {
+						kwargValues[k] = lv
+						kwargVars[k] = v
 					}
 				}
 			}
@@ -503,6 +513,7 @@ func (w *walker) call(n *node) {
 			"receiver": recv, "receiver_type": w.receiverType(n),
 			"kwargs": orEmpty(kwargs), "kwarg": kwarg, "nargs": nargs,
 			"args": argTexts, "arg_values": argValues, "kwarg_values": kwargValues,
+			"arg_vars": argVars, "kwarg_vars": kwargVars,
 			"has_kwargs_splat": false, "has_args_splat": false,
 			"is_decorator": false, "is_new": false,
 			"in_try": w.errN > 0, "awaited": false,
@@ -687,6 +698,137 @@ var goRegexCall = map[string]bool{
 	"regexp.MustCompilePOSIX": true, "regexp.MatchString": true, "regexp.Match": true,
 }
 
+// constValue resolves an identifier to the literal it was assigned, when it
+// is assigned exactly once in the innermost scope that binds it. A
+// time.Duration constant such as `5 * time.Second` is not a literal and is
+// not resolved.
+func (w *walker) constValue(name string) (any, bool) {
+	if !goPlainIdent.MatchString(name) {
+		return nil, false
+	}
+	scopes := make([]*indexer.Scope, 0, len(w.fns))
+	for _, f := range w.fns {
+		scopes = append(scopes, f.scope)
+	}
+	return indexer.Lookup(scopes, name)
+}
+
+var goPlainIdent = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+
+// scanScope records the names a function body (or the package) binds, and
+// the literal value of those bound once.
+//
+// Package variables can be changed from any function or file, so at package
+// level only constants count. Closures are walked as part of the function
+// that contains them, because they can assign its variables.
+func (w *walker) scanScope(body *node, params []any, pkg bool) *indexer.Scope {
+	s := indexer.NewScope()
+	for _, p := range params {
+		if ps, ok := p.(string); ok {
+			s.Bind(ps)
+		}
+	}
+	if body == nil {
+		return s
+	}
+	bindList := func(left, right *node) {
+		var ls, rs []*node
+		if left != nil {
+			ls = named(left)
+			if left.Kind() == "identifier" {
+				ls = []*node{left}
+			}
+		}
+		if right != nil {
+			rs = named(right)
+			if right.Kind() != "expression_list" {
+				rs = []*node{right}
+			}
+		}
+		for i, l := range ls {
+			if l.Kind() != "identifier" {
+				continue
+			}
+			if len(ls) == len(rs) {
+				if v, ok := goLiteral(w.text(rs[i])); ok {
+					s.BindLiteral(w.text(l), v)
+					continue
+				}
+			}
+			s.Bind(w.text(l))
+		}
+	}
+	var walk func(n *node)
+	walk = func(n *node) {
+		switch n.Kind() {
+		case "function_declaration", "method_declaration":
+			if n != body {
+				if nm := n.ChildByFieldName("name"); nm != nil && n.Kind() == "function_declaration" {
+					s.Bind(w.text(nm))
+				}
+				return
+			}
+		case "short_var_declaration":
+			bindList(n.ChildByFieldName("left"), n.ChildByFieldName("right"))
+		case "assignment_statement":
+			for _, l := range named(n.ChildByFieldName("left")) {
+				if l.Kind() == "identifier" {
+					s.Bind(w.text(l))
+				}
+			}
+			if l := n.ChildByFieldName("left"); l != nil && l.Kind() == "identifier" {
+				s.Bind(w.text(l))
+			}
+		case "var_spec", "const_spec":
+			var names []*node
+			for _, c := range named(n) {
+				if c.Kind() == "identifier" {
+					names = append(names, c)
+				}
+			}
+			val := n.ChildByFieldName("value")
+			var vals []*node
+			if val != nil {
+				vals = named(val)
+				if val.Kind() != "expression_list" {
+					vals = []*node{val}
+				}
+			}
+			for i, nm := range names {
+				if i < len(vals) && len(vals) == len(names) && !(pkg && n.Kind() == "var_spec") {
+					if v, ok := goLiteral(w.text(vals[i])); ok {
+						s.BindLiteral(w.text(nm), v)
+						continue
+					}
+				}
+				s.Bind(w.text(nm))
+			}
+		case "inc_statement", "dec_statement":
+			if c := n.NamedChild(0); c != nil && c.Kind() == "identifier" {
+				s.Bind(w.text(c))
+			}
+		case "range_clause":
+			if l := n.ChildByFieldName("left"); l != nil {
+				for _, c := range named(l) {
+					s.Bind(w.text(c))
+				}
+				if l.Kind() == "identifier" {
+					s.Bind(w.text(l))
+				}
+			}
+		case "type_switch_statement":
+			if a := n.ChildByFieldName("alias"); a != nil {
+				s.Bind(w.text(a))
+			}
+		}
+		for _, c := range named(n) {
+			walk(c)
+		}
+	}
+	walk(body)
+	return s
+}
+
 // goLiteral returns the value of a Go literal written as text: a number, an
 // interpreted or raw string, or true/false.
 func goLiteral(t string) (any, bool) {
@@ -720,11 +862,15 @@ func (w *walker) composite(n *node) {
 	kwargs := make([]any, 0, len(fields))
 	kwarg := map[string]any{}
 	kwargValues := map[string]any{}
+	kwargVars := map[string]any{}
 	for k, v := range fields {
 		kwargs = append(kwargs, k)
 		kwarg[k] = v
 		if lv, ok := goLiteral(v); ok {
 			kwargValues[k] = lv
+		} else if lv, ok := w.constValue(v); ok {
+			kwargValues[k] = lv
+			kwargVars[k] = v
 		}
 	}
 	sort.Slice(kwargs, func(i, j int) bool { return kwargs[i].(string) < kwargs[j].(string) })
@@ -736,6 +882,7 @@ func (w *walker) composite(n *node) {
 			"receiver": "", "receiver_type": "",
 			"kwargs": kwargs, "kwarg": kwarg, "nargs": int64(0),
 			"args": []any{}, "arg_values": map[string]any{}, "kwarg_values": kwargValues,
+			"arg_vars": map[string]any{}, "kwarg_vars": kwargVars,
 			"has_kwargs_splat": false, "has_args_splat": false,
 			"is_decorator": false, "is_new": true,
 			"in_try": w.errN > 0, "awaited": false,

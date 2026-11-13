@@ -340,3 +340,40 @@ uvicorn.run(app)
 		t.Errorf("plain facts = %v", plain.Facts)
 	}
 }
+
+func TestVariableValues(t *testing.T) {
+	f := index(t, `import requests
+TIMEOUT = 30
+RETRIES = 3
+RETRIES = 4
+
+def f(u, timeout=5):
+    limit = 100
+    n = 1
+    n += 1
+    requests.get(u, timeout=TIMEOUT)
+    requests.get(u, timeout=timeout)
+    g(limit, n, RETRIES)
+
+def h(TIMEOUT):
+    requests.get("x", timeout=TIMEOUT)
+`)
+	got := map[int64]map[string]any{}
+	for _, s := range f.Sites {
+		if s.Kind == indexer.SiteCall {
+			got[int64(s.Line)] = map[string]any{"av": s.Facts["arg_values"], "kv": s.Facts["kwarg_values"], "kvars": s.Facts["kwarg_vars"]}
+		}
+	}
+	if kv := got[10]["kv"].(map[string]any); kv["timeout"] != int64(30) || got[10]["kvars"].(map[string]any)["timeout"] != "TIMEOUT" {
+		t.Errorf("module constant: %v", got[10])
+	}
+	if kv := got[11]["kv"].(map[string]any); len(kv) != 0 {
+		t.Errorf("parameter resolved: %v", kv)
+	}
+	if av := got[12]["av"].(map[string]any); av["0"] != int64(100) || len(av) != 1 {
+		t.Errorf("locals: %v (n is reassigned, RETRIES assigned twice)", av)
+	}
+	if kv := got[15]["kv"].(map[string]any); len(kv) != 0 {
+		t.Errorf("shadowing parameter resolved: %v", kv)
+	}
+}

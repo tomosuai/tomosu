@@ -113,6 +113,7 @@ func (ix *Indexer) Index(p string, src []byte) (indexer.File, error) {
 
 	w := &walker{src: src, imports: map[string]string{}, modules: map[string]bool{}, handlers: map[string]map[string]any{}}
 	w.fns = []*fnCtx{{vars: map[string]string{}, sources: map[string]map[string]any{}}}
+	w.fns[0].scope = w.scanScope(root, nil)
 	w.collectUses(root)
 	w.errors = tsnode.CountErrors(root)
 	w.visit(root)
@@ -143,6 +144,7 @@ type fnCtx struct {
 	isAsync    bool
 	isMethod   bool
 	sources    map[string]map[string]any // local name -> the call that produced it
+	scope      *indexer.Scope            // single-assignment literal names
 }
 
 type walker struct {
@@ -402,6 +404,7 @@ func (w *walker) function(n *node) {
 			}
 		}
 	}
+	ctx.scope = w.scanScope(n.ChildByFieldName("body"), params)
 	w.fns = append(w.fns, ctx)
 	if body := n.ChildByFieldName("body"); body != nil {
 		for _, c := range named(body) {
@@ -495,6 +498,7 @@ func (w *walker) call(n *node) {
 	nargs := int64(0)
 	argTexts := []any{}
 	argValues := map[string]any{}
+	argVars := map[string]any{}
 	if args := n.ChildByFieldName("arguments"); args != nil && !isMacro {
 		for _, a := range named(args) {
 			if a.Kind() == "comment" {
@@ -502,6 +506,9 @@ func (w *walker) call(n *node) {
 			}
 			if v, ok := w.literal(a); ok {
 				argValues[strconv.FormatInt(nargs, 10)] = v
+			} else if v, ok := w.constValue(a); ok {
+				argValues[strconv.FormatInt(nargs, 10)] = v
+				argVars[strconv.FormatInt(nargs, 10)] = w.text(a)
 			}
 			argTexts = append(argTexts, w.text(a))
 			nargs++
@@ -534,6 +541,7 @@ func (w *walker) call(n *node) {
 			"receiver": recv, "receiver_type": w.receiverType(fnNode),
 			"kwargs": []any{}, "kwarg": map[string]any{}, "nargs": nargs,
 			"args": argTexts, "arg_values": argValues, "kwarg_values": map[string]any{},
+			"arg_vars": argVars, "kwarg_vars": map[string]any{},
 			"has_kwargs_splat": false, "has_args_splat": false,
 			"is_decorator": false, "is_new": name == "new",
 			"is_macro": isMacro,
@@ -793,6 +801,101 @@ func rustRegexCall(callee string) bool {
 		}
 	}
 	return false
+}
+
+// constValue resolves an identifier to the literal it was bound to, when the
+// innermost scope binds it once, immutably (let without mut, const, or a
+// static that is not mut).
+func (w *walker) constValue(n *node) (any, bool) {
+	if n == nil || n.Kind() != "identifier" {
+		return nil, false
+	}
+	scopes := make([]*indexer.Scope, 0, len(w.fns))
+	for _, f := range w.fns {
+		scopes = append(scopes, f.scope)
+	}
+	return indexer.Lookup(scopes, w.text(n))
+}
+
+// scanScope records the names a function body (or the crate file) binds.
+// Shadowing (`let x = 1; let x = 2;`) counts as two bindings, so the name is
+// not resolved.
+func (w *walker) scanScope(body *node, params []any) *indexer.Scope {
+	s := indexer.NewScope()
+	for _, p := range params {
+		if ps, ok := p.(string); ok {
+			s.Bind(ps)
+		}
+	}
+	if body == nil {
+		return s
+	}
+	var bindAll func(t *node)
+	bindAll = func(t *node) {
+		if t == nil {
+			return
+		}
+		if t.Kind() == "identifier" {
+			s.Bind(w.text(t))
+			return
+		}
+		for _, c := range named(t) {
+			bindAll(c)
+		}
+	}
+	isMut := func(n *node) bool {
+		for _, c := range named(n) {
+			if c.Kind() == "mutable_specifier" {
+				return true
+			}
+		}
+		return false
+	}
+	var walk func(n *node)
+	walk = func(n *node) {
+		switch n.Kind() {
+		case "function_item":
+			if n != body {
+				if nm := n.ChildByFieldName("name"); nm != nil {
+					s.Bind(w.text(nm))
+				}
+				return
+			}
+		case "let_declaration":
+			pat, val := n.ChildByFieldName("pattern"), n.ChildByFieldName("value")
+			if pat != nil && pat.Kind() == "identifier" && !isMut(n) {
+				if v, ok := w.literal(val); ok {
+					s.BindLiteral(w.text(pat), v)
+				} else {
+					s.Bind(w.text(pat))
+				}
+			} else {
+				bindAll(pat)
+			}
+		case "const_item", "static_item":
+			nm, val := n.ChildByFieldName("name"), n.ChildByFieldName("value")
+			if nm != nil {
+				if v, ok := w.literal(val); ok && !isMut(n) {
+					s.BindLiteral(w.text(nm), v)
+				} else {
+					s.Bind(w.text(nm))
+				}
+			}
+		case "for_expression":
+			bindAll(n.ChildByFieldName("pattern"))
+		case "closure_parameters", "match_pattern", "let_condition":
+			bindAll(n)
+		case "assignment_expression", "compound_assignment_expr":
+			if l := n.ChildByFieldName("left"); l != nil && l.Kind() == "identifier" {
+				s.Bind(w.text(l))
+			}
+		}
+		for _, c := range named(n) {
+			walk(c)
+		}
+	}
+	walk(body)
+	return s
 }
 
 // literal returns the value of a Rust literal: an integer or float (suffixes

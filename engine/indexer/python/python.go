@@ -75,6 +75,7 @@ func (ix *Indexer) Index(p string, src []byte) (indexer.File, error) {
 	tree.Close()
 	w := &walker{src: src, imports: map[string]string{}}
 	w.fns = []*fnCtx{{vars: map[string]string{}, assigned: map[string]map[string]any{}}}
+	w.fns[0].scope = w.scanScope(root, nil)
 	w.collectImports(root)
 	w.errors = countErrors(root)
 	w.visit(root)
@@ -111,6 +112,7 @@ type fnCtx struct {
 	calls      []any                     // every resolved call in the function (excluding nested defs)
 	strings    []any                     // lowercased string literals in the function
 	names      []any                     // identifiers used in the function
+	scope      *indexer.Scope            // single-assignment literal names
 }
 
 type walker struct {
@@ -452,6 +454,7 @@ func (w *walker) function(n *node, decs []*node) {
 	ctx := &fnCtx{name: name, qual: qual, async: async, route: route != nil,
 		vars: map[string]string{}, assigned: map[string]map[string]any{}}
 	body := n.ChildByFieldName("body")
+	ctx.scope = w.scanScope(body, params)
 	w.fns = append(w.fns, ctx)
 	if body != nil {
 		sum := w.summarize(body)
@@ -495,10 +498,12 @@ type argFacts struct {
 	args                []any          // positional argument texts
 	argValues           map[string]any // position -> literal value
 	kwargValues         map[string]any // keyword -> literal value
+	argVars, kwargVars  map[string]any // position or keyword -> variable whose literal value was used
 }
 
 func (w *walker) args(al *node) argFacts {
-	a := argFacts{kwargs: []any{}, kwarg: map[string]any{}, args: []any{}, argValues: map[string]any{}, kwargValues: map[string]any{}}
+	a := argFacts{kwargs: []any{}, kwarg: map[string]any{}, args: []any{}, argValues: map[string]any{}, kwargValues: map[string]any{},
+		argVars: map[string]any{}, kwargVars: map[string]any{}}
 	if al == nil {
 		return a
 	}
@@ -512,6 +517,9 @@ func (w *walker) args(al *node) argFacts {
 				a.kwarg[k] = w.frag(v)
 				if lit, ok := w.literal(v); ok {
 					a.kwargValues[k] = lit
+				} else if lit, ok := w.constValue(v); ok {
+					a.kwargValues[k] = lit
+					a.kwargVars[k] = w.text(v)
 				}
 			}
 		case "dictionary_splat":
@@ -522,6 +530,9 @@ func (w *walker) args(al *node) argFacts {
 		default:
 			if lit, ok := w.literal(c); ok {
 				a.argValues[strconv.FormatInt(a.nargs, 10)] = lit
+			} else if lit, ok := w.constValue(c); ok {
+				a.argValues[strconv.FormatInt(a.nargs, 10)] = lit
+				a.argVars[strconv.FormatInt(a.nargs, 10)] = w.text(c)
 			}
 			a.args = append(a.args, w.frag(c))
 			a.nargs++
@@ -567,6 +578,130 @@ func (w *walker) stringValue(n *node) (string, bool) {
 
 // literal returns the value of a literal expression: a number, a string
 // without interpolation, or a boolean.
+// constValue resolves a variable to the literal it was assigned, when it is
+// assigned exactly once in the innermost scope that binds it.
+func (w *walker) constValue(n *node) (any, bool) {
+	if n == nil || n.Kind() != "identifier" {
+		return nil, false
+	}
+	scopes := make([]*indexer.Scope, 0, len(w.fns))
+	for _, f := range w.fns {
+		scopes = append(scopes, f.scope)
+	}
+	return indexer.Lookup(scopes, w.text(n))
+}
+
+// scanScope records the names a function body or module binds, and the
+// literal value of those assigned once. Nested functions and classes have
+// their own scopes.
+func (w *walker) scanScope(body *node, params []any) *indexer.Scope {
+	s := indexer.NewScope()
+	for _, p := range params {
+		if ps, ok := p.(string); ok {
+			s.Bind(strings.TrimLeft(ps, "*"))
+		}
+	}
+	if body == nil {
+		return s
+	}
+	var targets func(t *node)
+	targets = func(t *node) {
+		switch t.Kind() {
+		case "identifier":
+			s.Bind(w.text(t))
+		case "pattern_list", "tuple_pattern", "list_pattern", "expression_list", "tuple", "list", "list_splat_pattern", "as_pattern_target", "parenthesized_expression":
+			for _, c := range named(t) {
+				targets(c)
+			}
+		}
+	}
+	var walk func(n *node)
+	walk = func(n *node) {
+		switch n.Kind() {
+		case "function_definition", "class_definition", "lambda":
+			if nm := n.ChildByFieldName("name"); nm != nil {
+				s.Bind(w.text(nm))
+			}
+			// A nested function can rebind this scope's names through
+			// global or nonlocal: those names are never constant.
+			var rebinds func(m *node)
+			rebinds = func(m *node) {
+				if m.Kind() == "global_statement" || m.Kind() == "nonlocal_statement" {
+					for _, c := range named(m) {
+						s.Bind(w.text(c))
+						s.Bind(w.text(c))
+					}
+				}
+				for _, c := range named(m) {
+					rebinds(c)
+				}
+			}
+			rebinds(n)
+			return
+		case "assignment":
+			l, r := n.ChildByFieldName("left"), n.ChildByFieldName("right")
+			if l != nil && l.Kind() == "identifier" {
+				if v, ok := w.literalOrNil(r); ok {
+					s.BindLiteral(w.text(l), v)
+				} else {
+					s.Bind(w.text(l))
+				}
+			} else if l != nil {
+				targets(l)
+			}
+		case "augmented_assignment", "named_expression":
+			if l := n.ChildByFieldName("left"); l != nil {
+				targets(l)
+			} else if nm := n.ChildByFieldName("name"); nm != nil {
+				s.Bind(w.text(nm))
+			}
+		case "for_statement", "for_in_clause":
+			if l := n.ChildByFieldName("left"); l != nil {
+				targets(l)
+			}
+		case "as_pattern", "with_item":
+			if a := n.ChildByFieldName("alias"); a != nil {
+				targets(a)
+			}
+		case "global_statement", "nonlocal_statement":
+			for _, c := range named(n) {
+				s.Bind(w.text(c))
+				s.Bind(w.text(c)) // shared with another scope: never a constant here
+			}
+		case "import_statement", "import_from_statement":
+			for _, c := range named(n) {
+				if c.Kind() == "aliased_import" {
+					if a := c.ChildByFieldName("alias"); a != nil {
+						s.Bind(w.text(a))
+					}
+				} else if c.Kind() == "dotted_name" {
+					s.Bind(strings.SplitN(w.text(c), ".", 2)[0])
+				}
+			}
+		case "except_clause":
+			for _, c := range named(n) {
+				if c.Kind() == "as_pattern" {
+					if a := c.ChildByFieldName("alias"); a != nil {
+						targets(a)
+					}
+				}
+			}
+		}
+		for _, c := range named(n) {
+			walk(c)
+		}
+	}
+	walk(body)
+	return s
+}
+
+func (w *walker) literalOrNil(n *node) (any, bool) {
+	if n == nil {
+		return nil, false
+	}
+	return w.literal(n)
+}
+
 func (w *walker) literal(n *node) (any, bool) {
 	switch n.Kind() {
 	case "integer", "float":
@@ -639,6 +774,7 @@ func (w *walker) call(n *node) {
 	fc := w.fn()
 	f["kwargs"], f["kwarg"], f["nargs"] = a.kwargs, a.kwarg, a.nargs
 	f["args"], f["arg_values"], f["kwarg_values"] = a.args, a.argValues, a.kwargValues
+	f["arg_vars"], f["kwarg_vars"] = a.argVars, a.kwargVars
 	f["has_kwargs_splat"], f["has_args_splat"] = a.kwSplat, a.argSplat
 	f["first_string"] = a.firstString
 	f["sql_verb"] = ""

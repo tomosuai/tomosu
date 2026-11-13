@@ -370,3 +370,34 @@ async fn shutdown() { tokio::signal::ctrl_c().await.unwrap(); }
 		t.Errorf("source = %v", src)
 	}
 }
+
+func TestVariableValues(t *testing.T) {
+	_, sites := index(t, `const TIMEOUT_SECS: u64 = 30;
+static mut COUNT: u32 = 0;
+fn f(limit: u32) {
+    let n = 7;
+    let mut i = 0;
+    i += 1;
+    let x = 1;
+    let x = 2;
+    let d = std::time::Duration::from_secs(TIMEOUT_SECS);
+    g(n, i, x, limit, COUNT);
+}
+fn h(TIMEOUT_SECS: u64) { g(TIMEOUT_SECS); }
+`)
+	byLine := map[int]map[string]any{}
+	for _, s := range sites {
+		if s["kind"] == "call" {
+			byLine[s["line"].(int)] = s
+		}
+	}
+	if av := byLine[9]["arg_values"].(map[string]any); av["0"] != int64(30) {
+		t.Errorf("const = %v", av)
+	}
+	if av := byLine[10]["arg_values"].(map[string]any); len(av) != 1 || av["0"] != int64(7) {
+		t.Errorf("g = %v (mut, shadowed, parameter and static mut stay unknown)", av)
+	}
+	if av := byLine[12]["arg_values"].(map[string]any); len(av) != 0 {
+		t.Errorf("shadowing parameter resolved: %v", av)
+	}
+}
