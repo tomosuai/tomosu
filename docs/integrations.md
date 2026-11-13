@@ -14,6 +14,8 @@ The console's **Integrations** page shows the CI file to add for each host, whet
 
 ## GitHub
 
+PR comments from CI use the workflow's own `GITHUB_TOKEN` (below). Signing in to the console with GitHub, and opening fix pull requests when someone clicks Accept, use your own GitHub App instead: see [github.md](github.md).
+
 Use the GitHub Action ([`action/README.md`](../action/README.md)). It scans pull requests, posts the comment and uploads SARIF. The console shows a ready workflow file.
 
 ## GitLab

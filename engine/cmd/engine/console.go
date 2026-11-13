@@ -22,6 +22,7 @@ import (
 	"github.com/tomosuai/tomosu/engine/codestore"
 	"github.com/tomosuai/tomosu/engine/config"
 	"github.com/tomosuai/tomosu/engine/events"
+	"github.com/tomosuai/tomosu/engine/ghapp"
 	"github.com/tomosuai/tomosu/engine/graph"
 	"github.com/tomosuai/tomosu/engine/indexsync"
 	"github.com/tomosuai/tomosu/engine/internal/brand"
@@ -656,4 +657,19 @@ func hostToken(cfg *config.Config, host string) string {
 		return firstNonEmpty(cfg.Integrations.Bitbucket.Token, os.Getenv("BITBUCKET_TOKEN"))
 	}
 	return ""
+}
+
+// github wires sign-in with the customer's own GitHub App into the console.
+// Hosts and admins are read fresh so a settings change applies at once.
+func (c *console) github() *ui.GitHub {
+	return &ui.GitHub{
+		Store:  ghapp.OpenStore(c.dataDir),
+		Hosts:  func() ghapp.Hosts { return githubHosts(c.current()) },
+		Admins: func() []string { return c.current().Run.Admins },
+		OnEvent: func(kind, actor, detail string) {
+			if c.evlog != nil {
+				_ = c.evlog.Add(events.Event{Kind: events.KindAccess, Label: kind, Source: "ui", Actor: actor, Detail: detail})
+			}
+		},
+	}
 }

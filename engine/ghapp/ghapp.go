@@ -1,0 +1,634 @@
+// Package ghapp connects the engine to GitHub through a GitHub App that the
+// customer owns. The app is created in the customer's own account or
+// organisation with GitHub's manifest flow ("Connect GitHub" in the console,
+// or `connect github`), and its keys come back only to the engine: they are
+// stored in the data folder, readable by the engine only, and never sent to
+// Tomosu. The app asks only for what Accept needs (repository contents and
+// pull requests, read and write; metadata, read) and has its webhook off,
+// so GitHub sends nothing anywhere.
+//
+// People then sign in with GitHub. A signed-in user's token is limited to
+// what both the app and the user may do, and expires (8 hours, refreshable).
+package ghapp
+
+import (
+	"bytes"
+	"context"
+	"crypto"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/sha256"
+	"crypto/x509"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"encoding/pem"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+)
+
+// Hosts says where GitHub is: github.com, or a GitHub Enterprise Server.
+type Hosts struct {
+	Web string // https://github.com
+	API string // https://api.github.com
+}
+
+// DefaultHosts is github.com.
+var DefaultHosts = Hosts{Web: "https://github.com", API: "https://api.github.com"}
+
+// HostsFor derives the web address from an API address (GitHub Enterprise
+// Server serves the API under /api/v3). Empty values mean github.com.
+func HostsFor(api, web string) Hosts {
+	h := DefaultHosts
+	if api != "" {
+		h.API = strings.TrimRight(api, "/")
+		if web == "" && h.API != DefaultHosts.API {
+			h.Web = strings.TrimSuffix(h.API, "/api/v3")
+		}
+	}
+	if web != "" {
+		h.Web = strings.TrimRight(web, "/")
+	}
+	return h
+}
+
+// Permissions the app asks for: exactly what opening a fix pull request needs.
+var Permissions = map[string]string{"contents": "write", "pull_requests": "write", "metadata": "read"}
+
+// CLIPort is the fixed local port `login github` listens on for the sign-in
+// redirect; it is registered as one of the app's callback addresses.
+const CLIPort = "7699"
+
+// Manifest is the app description sent to GitHub.
+type Manifest struct {
+	Name               string            `json:"name"`
+	URL                string            `json:"url"`
+	Description        string            `json:"description"`
+	HookAttributes     map[string]any    `json:"hook_attributes"`
+	RedirectURL        string            `json:"redirect_url"`
+	CallbackURLs       []string          `json:"callback_urls"`
+	SetupURL           string            `json:"setup_url"`
+	Public             bool              `json:"public"`
+	DefaultPermissions map[string]string `json:"default_permissions"`
+	DefaultEvents      []string          `json:"default_events"`
+	RequestOAuth       bool              `json:"request_oauth_on_install"`
+	SetupOnUpdate      bool              `json:"setup_on_update"`
+}
+
+// NewManifest describes the customer's app. base is where the engine's
+// console is reached (for example http://127.0.0.1:7600).
+func NewManifest(name, base, homepage string) Manifest {
+	base = strings.TrimRight(base, "/")
+	return Manifest{
+		Name: name, URL: homepage,
+		Description: "Opens reliability fix pull requests when someone accepts a finding in your own engine. Created by your engine; its keys stay with it.",
+		// The webhook is off: GitHub sends no events anywhere.
+		HookAttributes: map[string]any{"url": base + "/connect/github/no-webhook", "active": false},
+		RedirectURL:    base + "/connect/github/created",
+		CallbackURLs:   []string{base + "/auth/github/callback", "http://127.0.0.1:" + CLIPort + "/auth/github/callback"},
+		SetupURL:       base + "/connect/github/installed",
+		Public:         false, DefaultPermissions: Permissions, DefaultEvents: []string{},
+	}
+}
+
+// NewURL is where the manifest form is posted: an organisation's app
+// settings, or the signed-in user's when org is empty.
+func (h Hosts) NewURL(org, state string) string {
+	p := "/settings/apps/new"
+	if org != "" {
+		p = "/organizations/" + url.PathEscape(org) + "/settings/apps/new"
+	}
+	return h.Web + p + "?state=" + url.QueryEscape(state)
+}
+
+// App is the customer's app as GitHub returned it. Secret fields are kept in
+// the data folder only.
+type App struct {
+	ID           int64     `json:"id"`
+	Slug         string    `json:"slug"`
+	Name         string    `json:"name"`
+	Owner        string    `json:"owner"`
+	HTMLURL      string    `json:"html_url"`
+	ClientID     string    `json:"client_id"`
+	ClientSecret string    `json:"client_secret"`
+	PEM          string    `json:"pem"`
+	Base         string    `json:"base"` // the console address the app calls back to
+	Web          string    `json:"web"`
+	API          string    `json:"api"`
+	CreatedAt    time.Time `json:"created_at"`
+}
+
+// Hosts returns where the app lives.
+func (a *App) Hosts() Hosts { return HostsFor(a.API, a.Web) }
+
+// InstallURL is where the customer chooses the repositories for the app.
+func (a *App) InstallURL() string {
+	return a.Hosts().Web + "/apps/" + url.PathEscape(a.Slug) + "/installations/new"
+}
+
+// SettingsURL is the app's own settings page on GitHub.
+func (a *App) SettingsURL() string {
+	if a.HTMLURL != "" {
+		return a.HTMLURL
+	}
+	return a.Hosts().Web + "/apps/" + url.PathEscape(a.Slug)
+}
+
+// Client talks to GitHub.
+type Client struct {
+	Hosts Hosts
+	HTTP  *http.Client
+}
+
+// NewClient returns a client for hosts.
+func NewClient(h Hosts) *Client {
+	return &Client{Hosts: h, HTTP: &http.Client{Timeout: 30 * time.Second}}
+}
+
+// Error is a GitHub answer that was not a success.
+type Error struct {
+	Status int
+	Body   string
+}
+
+func (e *Error) Error() string {
+	b := strings.TrimSpace(e.Body)
+	if len(b) > 300 {
+		b = b[:300] + "…"
+	}
+	return fmt.Sprintf("GitHub answered %d: %s", e.Status, b)
+}
+
+func (c *Client) send(ctx context.Context, method, url, auth string, form url.Values, in, out any) error {
+	var body io.Reader
+	ctype := ""
+	switch {
+	case form != nil:
+		body, ctype = strings.NewReader(form.Encode()), "application/x-www-form-urlencoded"
+	case in != nil:
+		b, err := json.Marshal(in)
+		if err != nil {
+			return err
+		}
+		body, ctype = bytes.NewReader(b), "application/json"
+	}
+	req, err := http.NewRequestWithContext(ctx, method, url, body)
+	if err != nil {
+		return err
+	}
+	if ctype != "" {
+		req.Header.Set("Content-Type", ctype)
+	}
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
+	if auth != "" {
+		req.Header.Set("Authorization", auth)
+	}
+	res, err := c.HTTP.Do(req)
+	if err != nil {
+		return err
+	}
+	defer res.Body.Close()
+	b, _ := io.ReadAll(io.LimitReader(res.Body, 8<<20))
+	if res.StatusCode/100 != 2 {
+		return &Error{Status: res.StatusCode, Body: string(b)}
+	}
+	if out != nil && len(b) > 0 {
+		return json.Unmarshal(b, out)
+	}
+	return nil
+}
+
+// Convert exchanges the code GitHub sends back after the app is created for
+// the app's details and keys.
+func (c *Client) Convert(ctx context.Context, code, base string) (*App, error) {
+	var r struct {
+		ID           int64  `json:"id"`
+		Slug         string `json:"slug"`
+		Name         string `json:"name"`
+		HTMLURL      string `json:"html_url"`
+		ClientID     string `json:"client_id"`
+		ClientSecret string `json:"client_secret"`
+		PEM          string `json:"pem"`
+		Owner        struct {
+			Login string `json:"login"`
+		} `json:"owner"`
+	}
+	if err := c.send(ctx, "POST", c.Hosts.API+"/app-manifests/"+url.PathEscape(code)+"/conversions", "", nil, nil, &r); err != nil {
+		return nil, err
+	}
+	if r.ClientID == "" || r.PEM == "" {
+		return nil, errors.New("GitHub did not return the app's keys")
+	}
+	return &App{ID: r.ID, Slug: r.Slug, Name: r.Name, Owner: r.Owner.Login, HTMLURL: r.HTMLURL, ClientID: r.ClientID,
+		ClientSecret: r.ClientSecret, PEM: r.PEM, Base: strings.TrimRight(base, "/"), Web: c.Hosts.Web, API: c.Hosts.API, CreatedAt: time.Now().UTC()}, nil
+}
+
+// Token is a user access token.
+type Token struct {
+	Access         string    `json:"access_token"`
+	Refresh        string    `json:"refresh_token,omitempty"`
+	Expires        time.Time `json:"expires,omitempty"`
+	RefreshExpires time.Time `json:"refresh_expires,omitempty"`
+}
+
+// Expired reports whether the token needs refreshing (a minute early).
+func (t *Token) Expired() bool {
+	return !t.Expires.IsZero() && time.Now().Add(time.Minute).After(t.Expires)
+}
+
+type tokenReply struct {
+	AccessToken           string `json:"access_token"`
+	RefreshToken          string `json:"refresh_token"`
+	ExpiresIn             int    `json:"expires_in"`
+	RefreshTokenExpiresIn int    `json:"refresh_token_expires_in"`
+	Error                 string `json:"error"`
+	ErrorDescription      string `json:"error_description"`
+	Interval              int    `json:"interval"`
+}
+
+func (r tokenReply) token() *Token {
+	t := &Token{Access: r.AccessToken, Refresh: r.RefreshToken}
+	if r.ExpiresIn > 0 {
+		t.Expires = time.Now().Add(time.Duration(r.ExpiresIn) * time.Second)
+	}
+	if r.RefreshTokenExpiresIn > 0 {
+		t.RefreshExpires = time.Now().Add(time.Duration(r.RefreshTokenExpiresIn) * time.Second)
+	}
+	return t
+}
+
+// AuthorizeURL starts the browser sign-in.
+func (a *App) AuthorizeURL(redirect, state string) string {
+	q := url.Values{"client_id": {a.ClientID}, "redirect_uri": {redirect}, "state": {state}}
+	return a.Hosts().Web + "/login/oauth/authorize?" + q.Encode()
+}
+
+// Exchange turns the sign-in code into a user token.
+func (c *Client) Exchange(ctx context.Context, a *App, code, redirect string) (*Token, error) {
+	var r tokenReply
+	err := c.send(ctx, "POST", c.Hosts.Web+"/login/oauth/access_token", "", url.Values{
+		"client_id": {a.ClientID}, "client_secret": {a.ClientSecret}, "code": {code}, "redirect_uri": {redirect}}, nil, &r)
+	if err != nil {
+		return nil, err
+	}
+	if r.Error != "" || r.AccessToken == "" {
+		return nil, fmt.Errorf("GitHub refused the sign-in: %s %s", r.Error, r.ErrorDescription)
+	}
+	return r.token(), nil
+}
+
+// Refresh renews an expired user token.
+func (c *Client) Refresh(ctx context.Context, a *App, t *Token) (*Token, error) {
+	if t.Refresh == "" {
+		return nil, errors.New("the sign-in has expired; sign in again")
+	}
+	var r tokenReply
+	err := c.send(ctx, "POST", c.Hosts.Web+"/login/oauth/access_token", "", url.Values{
+		"client_id": {a.ClientID}, "client_secret": {a.ClientSecret}, "grant_type": {"refresh_token"}, "refresh_token": {t.Refresh}}, nil, &r)
+	if err != nil {
+		return nil, err
+	}
+	if r.Error != "" || r.AccessToken == "" {
+		return nil, fmt.Errorf("the sign-in has expired (%s); sign in again", r.Error)
+	}
+	return r.token(), nil
+}
+
+// DeviceCode is the start of a device sign-in.
+type DeviceCode struct {
+	DeviceCode      string `json:"device_code"`
+	UserCode        string `json:"user_code"`
+	VerificationURI string `json:"verification_uri"`
+	ExpiresIn       int    `json:"expires_in"`
+	Interval        int    `json:"interval"`
+}
+
+// StartDevice begins a device sign-in (for a terminal without a browser).
+// It needs "Enable Device Flow" ticked in the app's settings.
+func (c *Client) StartDevice(ctx context.Context, a *App) (*DeviceCode, error) {
+	var d DeviceCode
+	if err := c.send(ctx, "POST", c.Hosts.Web+"/login/device/code", "", url.Values{"client_id": {a.ClientID}}, nil, &d); err != nil {
+		var ge *Error
+		if errors.As(err, &ge) && (ge.Status == 400 || ge.Status == 404) {
+			return nil, fmt.Errorf("device sign-in is off for this app: tick \"Enable Device Flow\" in %s, or sign in with a browser", a.SettingsURL())
+		}
+		return nil, err
+	}
+	if d.Interval <= 0 {
+		d.Interval = 5
+	}
+	return &d, nil
+}
+
+// PollDevice waits until the user has entered the code, or it expires.
+func (c *Client) PollDevice(ctx context.Context, a *App, d *DeviceCode) (*Token, error) {
+	interval := time.Duration(d.Interval) * time.Second
+	deadline := time.Now().Add(time.Duration(max(d.ExpiresIn, 60)) * time.Second)
+	for time.Now().Before(deadline) {
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(interval):
+		}
+		var r tokenReply
+		err := c.send(ctx, "POST", c.Hosts.Web+"/login/oauth/access_token", "", url.Values{
+			"client_id": {a.ClientID}, "device_code": {d.DeviceCode}, "grant_type": {"urn:ietf:params:oauth:grant-type:device_code"}}, nil, &r)
+		if err != nil {
+			return nil, err
+		}
+		switch r.Error {
+		case "":
+			if r.AccessToken != "" {
+				return r.token(), nil
+			}
+		case "authorization_pending":
+		case "slow_down":
+			interval += 5 * time.Second
+		case "expired_token":
+			return nil, errors.New("the code expired; run the command again")
+		case "access_denied":
+			return nil, errors.New("sign-in was cancelled")
+		default:
+			return nil, fmt.Errorf("sign-in failed: %s %s", r.Error, r.ErrorDescription)
+		}
+	}
+	return nil, errors.New("the code expired; run the command again")
+}
+
+// User is the signed-in person.
+type User struct {
+	Login string `json:"login"`
+	ID    int64  `json:"id"`
+	Name  string `json:"name"`
+}
+
+// Me returns the user a token belongs to.
+func (c *Client) Me(ctx context.Context, token string) (*User, error) {
+	var u User
+	if err := c.send(ctx, "GET", c.Hosts.API+"/user", "Bearer "+token, nil, nil, &u); err != nil {
+		return nil, err
+	}
+	return &u, nil
+}
+
+// Repo is a repository the user can reach through the app.
+type Repo struct {
+	FullName string `json:"full_name"`
+	Private  bool   `json:"private"`
+	Push     bool   `json:"push"`
+	Admin    bool   `json:"admin"`
+}
+
+// Repos lists the repositories the app is installed on that the user can
+// reach, with the user's own permissions on each.
+func (c *Client) Repos(ctx context.Context, token string) ([]Repo, error) {
+	var inst struct {
+		Installations []struct {
+			ID int64 `json:"id"`
+		} `json:"installations"`
+	}
+	if err := c.send(ctx, "GET", c.Hosts.API+"/user/installations?per_page=100", "Bearer "+token, nil, nil, &inst); err != nil {
+		return nil, err
+	}
+	var out []Repo
+	for _, in := range inst.Installations {
+		for page := 1; page <= 10; page++ {
+			var rs struct {
+				Repositories []struct {
+					FullName    string `json:"full_name"`
+					Private     bool   `json:"private"`
+					Permissions struct {
+						Admin bool `json:"admin"`
+						Push  bool `json:"push"`
+					} `json:"permissions"`
+				} `json:"repositories"`
+			}
+			u := fmt.Sprintf("%s/user/installations/%d/repositories?per_page=100&page=%d", c.Hosts.API, in.ID, page)
+			if err := c.send(ctx, "GET", u, "Bearer "+token, nil, nil, &rs); err != nil {
+				return nil, err
+			}
+			for _, r := range rs.Repositories {
+				out = append(out, Repo{FullName: r.FullName, Private: r.Private, Push: r.Permissions.Push || r.Permissions.Admin, Admin: r.Permissions.Admin})
+			}
+			if len(rs.Repositories) < 100 {
+				break
+			}
+		}
+	}
+	return out, nil
+}
+
+// --- the app's own tokens (for background work such as pull request status) ---
+
+// JWT signs a short-lived token proving the engine holds the app's key.
+func (a *App) JWT(now time.Time) (string, error) {
+	block, _ := pem.Decode([]byte(a.PEM))
+	if block == nil {
+		return "", errors.New("the app's private key is unreadable")
+	}
+	var key *rsa.PrivateKey
+	if k, err := x509.ParsePKCS1PrivateKey(block.Bytes); err == nil {
+		key = k
+	} else if k8, err := x509.ParsePKCS8PrivateKey(block.Bytes); err == nil {
+		rk, ok := k8.(*rsa.PrivateKey)
+		if !ok {
+			return "", errors.New("the app's private key is not RSA")
+		}
+		key = rk
+	} else {
+		return "", errors.New("the app's private key is unreadable")
+	}
+	enc := base64.RawURLEncoding
+	head := enc.EncodeToString([]byte(`{"alg":"RS256","typ":"JWT"}`))
+	claims, _ := json.Marshal(map[string]any{"iat": now.Add(-time.Minute).Unix(), "exp": now.Add(9 * time.Minute).Unix(), "iss": a.ClientID})
+	signing := head + "." + enc.EncodeToString(claims)
+	h := sha256.Sum256([]byte(signing))
+	sig, err := rsa.SignPKCS1v15(rand.Reader, key, crypto.SHA256, h[:])
+	if err != nil {
+		return "", err
+	}
+	return signing + "." + enc.EncodeToString(sig), nil
+}
+
+// InstallationToken returns a token for the installation that covers repo.
+func (c *Client) InstallationToken(ctx context.Context, a *App, repo string) (string, error) {
+	jwt, err := a.JWT(time.Now())
+	if err != nil {
+		return "", err
+	}
+	var inst struct {
+		ID int64 `json:"id"`
+	}
+	if err := c.send(ctx, "GET", c.Hosts.API+"/repos/"+repo+"/installation", "Bearer "+jwt, nil, nil, &inst); err != nil {
+		return "", err
+	}
+	var tok struct {
+		Token string `json:"token"`
+	}
+	if err := c.send(ctx, "POST", fmt.Sprintf("%s/app/installations/%d/access_tokens", c.Hosts.API, inst.ID), "Bearer "+jwt, nil, map[string]any{}, &tok); err != nil {
+		return "", err
+	}
+	return tok.Token, nil
+}
+
+// --- storage ---
+
+// Store keeps the app and the CLI's sign-in in the data folder, readable by
+// the engine's user only.
+type Store struct {
+	dir string
+	mu  sync.Mutex
+}
+
+// OpenStore returns the store under dataDir.
+func OpenStore(dataDir string) *Store { return &Store{dir: filepath.Join(dataDir, "github")} }
+
+// Dir is where the files are.
+func (s *Store) Dir() string { return s.dir }
+
+func (s *Store) write(name string, v any) error {
+	if err := os.MkdirAll(s.dir, 0o700); err != nil {
+		return err
+	}
+	b, err := json.MarshalIndent(v, "", "  ")
+	if err != nil {
+		return err
+	}
+	tmp := filepath.Join(s.dir, name+".tmp")
+	if err := os.WriteFile(tmp, b, 0o600); err != nil {
+		return err
+	}
+	return os.Rename(tmp, filepath.Join(s.dir, name))
+}
+
+func (s *Store) read(name string, v any) error {
+	b, err := os.ReadFile(filepath.Join(s.dir, name))
+	if err != nil {
+		return err
+	}
+	return json.Unmarshal(b, v)
+}
+
+// App returns the connected app, or nil when GitHub is not connected.
+func (s *Store) App() *App {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var a App
+	if s.read("app.json", &a) != nil || a.ClientID == "" {
+		return nil
+	}
+	return &a
+}
+
+// SaveApp records the connected app.
+func (s *Store) SaveApp(a *App) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.write("app.json", a)
+}
+
+// Disconnect forgets the app (it stays on GitHub until deleted there).
+func (s *Store) Disconnect() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, f := range []string{"app.json", "user.json"} {
+		if err := os.Remove(filepath.Join(s.dir, f)); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+	}
+	return nil
+}
+
+// Login is the CLI's sign-in.
+type Login struct {
+	User  User  `json:"user"`
+	Token Token `json:"token"`
+}
+
+// Login returns the CLI's sign-in, or nil.
+func (s *Store) Login() *Login {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var l Login
+	if s.read("user.json", &l) != nil || l.Token.Access == "" {
+		return nil
+	}
+	return &l
+}
+
+// SaveLogin records the CLI's sign-in.
+func (s *Store) SaveLogin(l *Login) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.write("user.json", l)
+}
+
+// Logout forgets the CLI's sign-in.
+func (s *Store) Logout() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := os.Remove(filepath.Join(s.dir, "user.json")); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return nil
+}
+
+// UserToken returns a usable token for the CLI's sign-in, refreshing it if
+// needed.
+func (s *Store) UserToken(ctx context.Context) (string, *User, error) {
+	a, l := s.App(), s.Login()
+	if a == nil {
+		return "", nil, errors.New("GitHub is not connected: run `connect github` (or use Connect GitHub in the console)")
+	}
+	if l == nil {
+		return "", nil, errors.New("not signed in to GitHub: run `login github`")
+	}
+	if l.Token.Expired() {
+		t, err := NewClient(a.Hosts()).Refresh(ctx, a, &l.Token)
+		if err != nil {
+			return "", nil, err
+		}
+		l.Token = *t
+		if err := s.SaveLogin(l); err != nil {
+			return "", nil, err
+		}
+	}
+	return l.Token.Access, &l.User, nil
+}
+
+// NewState returns a random value for the state of a sign-in or connect.
+func NewState() string {
+	var b [16]byte
+	_, _ = rand.Read(b[:])
+	return hex.EncodeToString(b[:])
+}
+
+// NormalizeRepo turns a repository name as recorded in an index (a git URL
+// or owner/name) into owner/name for GitHub, or "" when it is not on host.
+func NormalizeRepo(repo, webHost string) string {
+	r := strings.TrimSuffix(strings.TrimSpace(repo), ".git")
+	host := strings.TrimPrefix(strings.TrimPrefix(webHost, "https://"), "http://")
+	for _, p := range []string{"https://" + host + "/", "http://" + host + "/", "git@" + host + ":", "ssh://git@" + host + "/"} {
+		if strings.HasPrefix(r, p) {
+			r = strings.TrimPrefix(r, p)
+			break
+		}
+	}
+	if strings.Contains(r, "://") || strings.Contains(r, "@") {
+		return ""
+	}
+	parts := strings.Split(strings.Trim(r, "/"), "/")
+	if len(parts) < 2 || parts[0] == "" || parts[1] == "" {
+		return ""
+	}
+	return parts[0] + "/" + strings.TrimSuffix(parts[1], ".git")
+}

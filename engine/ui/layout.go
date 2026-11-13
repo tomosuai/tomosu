@@ -88,10 +88,16 @@ body:has(.side){padding-left:56px}html.pinned body:has(.side){padding-left:232px
 .side .pin svg{width:20px;height:20px;flex:none;fill:none;stroke:currentColor;stroke-width:1.7}
 .side .label{opacity:0;transition:opacity .1s}.side:hover .label,.side:focus-within .label,html.pinned .side .label{opacity:1}
 main.wide{max-width:1200px}
+.side .who{margin-top:auto;padding:10px 16px;font-size:13px;color:var(--muted);white-space:nowrap;display:flex;align-items:center;gap:14px}
+.side .who a,.side .who button{color:var(--accent);background:none;border:0;padding:0;font:inherit;cursor:pointer;text-decoration:none}
+.side .who .dot{width:20px;height:20px;flex:none;border-radius:50%;background:var(--accent);color:var(--on-accent);display:grid;place-items:center;font-size:11px;font-weight:700}
+.side .who[hidden]{display:none}.side .who:not([hidden]) + .pin{margin-top:0}
+.signin-note{font-size:13px;color:var(--muted)}
 `
 
 const navHTML = `{{define "nav"}}<script src="/static/console.js"></script>
 <aside class="side" aria-label="Main menu"><a class="brand" href="/dashboard" title="{{product}}">{{logo}}<span class="label">{{product}}</span></a>
 {{$on := .}}{{range navitems}}<a class="item{{if eq .Key $on}} on{{end}}" href="{{.Href}}" title="{{.Label}}"{{if eq .Key $on}} aria-current="page"{{end}}><svg viewBox="0 0 24 24" aria-hidden="true">{{icon .Icon}}</svg><span class="label">{{.Label}}</span></a>{{end}}
+<div class="who" hidden></div>
 <button class="pin" type="button" title="Keep the menu open"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4h6l-1 6 3 3H7l3-3zM12 13v7"/></svg><span class="label">Keep open</span></button>
 </aside>{{end}}`

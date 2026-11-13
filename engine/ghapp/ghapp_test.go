@@ -1,0 +1,123 @@
+package ghapp_test
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/tomosuai/tomosu/engine/ghapp"
+	"github.com/tomosuai/tomosu/engine/ghapp/ghtest"
+)
+
+func TestManifest(t *testing.T) {
+	m := ghapp.NewManifest("tomosu engine", "http://127.0.0.1:7600", "http://127.0.0.1:7600")
+	if m.Public || m.HookAttributes["active"] != false {
+		t.Fatalf("private app without webhook: %+v", m)
+	}
+	if m.DefaultPermissions["contents"] != "write" || m.DefaultPermissions["pull_requests"] != "write" || m.DefaultPermissions["metadata"] != "read" {
+		t.Fatalf("permissions: %v", m.DefaultPermissions)
+	}
+	if len(m.DefaultPermissions) != 3 {
+		t.Fatalf("ask for nothing more than needed: %v", m.DefaultPermissions)
+	}
+	joined := strings.Join(m.CallbackURLs, " ")
+	if !strings.Contains(joined, "http://127.0.0.1:7600/auth/github/callback") || !strings.Contains(joined, "http://127.0.0.1:"+ghapp.CLIPort+"/auth/github/callback") {
+		t.Fatalf("callbacks: %v", m.CallbackURLs)
+	}
+	h := ghapp.DefaultHosts
+	if u := h.NewURL("acme", "s1"); u != "https://github.com/organizations/acme/settings/apps/new?state=s1" {
+		t.Fatal(u)
+	}
+	if u := h.NewURL("", "s1"); u != "https://github.com/settings/apps/new?state=s1" {
+		t.Fatal(u)
+	}
+}
+
+func TestFlowAgainstFakeGitHub(t *testing.T) {
+	gh := ghtest.New()
+	defer gh.Close()
+	gh.Repos = []ghtest.Repo{{FullName: "acme/shop", Push: true}, {FullName: "acme/docs", Admin: true}}
+	ctx := context.Background()
+	cl := ghapp.NewClient(gh.Hosts())
+	a, err := cl.Convert(ctx, "manifest-code", "http://127.0.0.1:7600/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a.Base != "http://127.0.0.1:7600" || a.Owner != "acme" || a.Web != gh.URL {
+		t.Fatalf("app: %+v", a)
+	}
+	if _, err := a.JWT(time.Now()); err != nil {
+		t.Fatalf("jwt: %v", err)
+	}
+	tok, err := cl.Exchange(ctx, a, gh.Code(), "http://x/cb")
+	if err != nil || tok.Access == "" || tok.Expires.IsZero() {
+		t.Fatalf("exchange: %v %+v", err, tok)
+	}
+	if _, err := cl.Exchange(ctx, a, "bogus", "http://x/cb"); err == nil {
+		t.Fatal("a wrong code must fail")
+	}
+	u, err := cl.Me(ctx, tok.Access)
+	if err != nil || u.Login != "octo" {
+		t.Fatalf("me: %v %+v", err, u)
+	}
+	repos, err := cl.Repos(ctx, tok.Access)
+	if err != nil || len(repos) != 2 || !repos[1].Push || !repos[1].Admin {
+		t.Fatalf("repos (admin implies push): %v %+v", err, repos)
+	}
+	if _, err := cl.StartDevice(ctx, a); err == nil || !strings.Contains(err.Error(), "Device Flow") {
+		t.Fatalf("device flow off must explain how to turn it on: %v", err)
+	}
+	gh.DeviceFlow = true
+	d, err := cl.StartDevice(ctx, a)
+	if err != nil || d.UserCode == "" {
+		t.Fatal(err)
+	}
+	if tok, err = cl.PollDevice(ctx, a, d); err != nil || tok.Access == "" {
+		t.Fatalf("device: %v", err)
+	}
+	if nt, err := cl.Refresh(ctx, a, tok); err != nil || nt.Access == tok.Access {
+		t.Fatalf("refresh: %v", err)
+	}
+}
+
+func TestStoreKeepsKeysPrivate(t *testing.T) {
+	dir := t.TempDir()
+	st := ghapp.OpenStore(dir)
+	if st.App() != nil || st.Login() != nil {
+		t.Fatal("empty store")
+	}
+	if err := st.SaveApp(&ghapp.App{Slug: "s", ClientID: "c", PEM: "p"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SaveLogin(&ghapp.Login{User: ghapp.User{Login: "octo"}, Token: ghapp.Token{Access: "t"}}); err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range []string{"app.json", "user.json"} {
+		fi, err := os.Stat(filepath.Join(dir, "github", f))
+		if err != nil || fi.Mode().Perm() != 0o600 {
+			t.Fatalf("%s must be readable by the engine's user only: %v %v", f, err, fi.Mode())
+		}
+	}
+	if err := st.Logout(); err != nil || st.Login() != nil {
+		t.Fatal("logout")
+	}
+	if err := st.Disconnect(); err != nil || st.App() != nil {
+		t.Fatal("disconnect")
+	}
+}
+
+func TestNormalizeRepo(t *testing.T) {
+	for in, want := range map[string]string{
+		"acme/shop":                          "acme/shop",
+		"https://github.com/acme/shop.git":   "acme/shop",
+		"git@github.com:acme/shop.git":       "acme/shop",
+		"https://github.com/acme/shop/tree/": "acme/shop",
+	} {
+		if got := ghapp.NormalizeRepo(in, "https://github.com"); got != want {
+			t.Errorf("%s: got %s, want %s", in, got, want)
+		}
+	}
+}

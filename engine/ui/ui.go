@@ -8,7 +8,6 @@ package ui
 
 import (
 	"crypto/rand"
-	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -46,6 +45,9 @@ type Config struct {
 	// Console, when set (by `run`), adds the dashboard, settings, rules
 	// editor, integrations, contributions, indexes and setup health pages.
 	Console Console
+	// GitHub, when set, offers Connect GitHub (the customer's own app) and
+	// sign-in with GitHub instead of the start-up key.
+	GitHub *GitHub
 }
 
 // Agent supplies model assist's recent work and digest.
@@ -72,7 +74,7 @@ func Handler(cfg Config) (http.Handler, error) {
 	if len(cfg.Token) < MinTokenLen {
 		return nil, errors.New("ui: token must be at least 16 characters")
 	}
-	s := &server{cfg: cfg}
+	s := &server{cfg: cfg, sess: &sessions{m: map[string]*session{}}, conn: &connecting{m: map[string]time.Time{}}}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", s.home)
 	mux.HandleFunc("GET /rules", s.page)
@@ -97,6 +99,7 @@ func Handler(cfg Config) (http.Handler, error) {
 	mux.HandleFunc("GET /static/logo-dark.svg", serveLogo("dark"))
 	mux.HandleFunc("GET /static/", serveStatic)
 	s.consoleRoutes(mux)
+	s.authRoutes(mux)
 	mux.HandleFunc("GET /agent", s.agentPage)
 	mux.HandleFunc("GET /api/agent", s.apiAgent)
 	mux.HandleFunc("GET /api/rules/status", s.status)
@@ -105,24 +108,20 @@ func Handler(cfg Config) (http.Handler, error) {
 	return secure(mux), nil
 }
 
-type server struct{ cfg Config }
+type server struct {
+	cfg  Config
+	sess *sessions
+	conn *connecting
+}
 
 func secure(h http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; script-src 'self'; img-src 'self'; form-action 'self'; frame-ancestors 'none'")
+		w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; script-src 'self'; img-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Referrer-Policy", "no-referrer")
 		w.Header().Set("Cache-Control", "no-store")
 		h.ServeHTTP(w, r)
 	})
-}
-
-func (s *server) authorized(r *http.Request) bool {
-	tok := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
-	if tok == "" {
-		tok = r.FormValue("token")
-	}
-	return subtle.ConstantTimeCompare([]byte(tok), []byte(s.cfg.Token)) == 1
 }
 
 func wantsHTML(r *http.Request) bool { return r.FormValue("format") == "html" }
@@ -300,6 +299,10 @@ var pageTmpl = template.Must(template.New("page").Funcs(template.FuncMap{
 	"logo":        func() template.HTML { return template.HTML(logoSVG()) },
 	"product":     func() string { return brand.DisplayName },
 	"list":        func(v ...string) []string { return v },
+	"json": func(v any) string {
+		b, _ := json.Marshal(v)
+		return string(b)
+	},
 }).Parse(navHTML + pageHTML + styleHTML + servicesHTML + serviceHTML + findingsHTML + recsHTML))
 
 const pageHTML = `{{define "rules"}}<!doctype html>

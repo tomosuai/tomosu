@@ -97,6 +97,8 @@ Viewing needs nothing; every change needs the UI token. The dashboard's data is 
 log in the data folder that never leaves the machine. Details: [`docs/console.md`](docs/console.md).
 Walkthrough: [`docs/try-it/06-console.md`](docs/try-it/06-console.md).
 
+**Sign in with GitHub.** Under *Integrations → Connect GitHub*, the engine creates **your own private GitHub App** in one click (contents and pull requests write, no webhook, only the repositories you pick). Its keys stay in the engine's data folder. People then sign in with GitHub instead of typing the key, and GitHub's own permissions decide who may accept or reject findings in each repository. From a terminal: `tomosu connect github`, `tomosu login github`, `tomosu auth status`. Details: [`docs/github.md`](docs/github.md). Walkthrough with a stand-in GitHub: [`docs/try-it/07-connect-github.md`](docs/try-it/07-connect-github.md).
+
 ### Build from source
 
 Needs **Go 1.24+**, a **C compiler** (tree-sitter is C) and **GNU Make 4.3+** (macOS ships 3.81 —
@@ -211,12 +213,15 @@ tomosu run                       OTLP receiver, context graph, runtime signals, 
 tomosu memory show|reset         what model assist remembers locally
 tomosu digest [--since 7d]       summary of the model's work: verdicts, drafts, patterns, reactions
 tomosu ui                        the local UI on its own
+tomosu connect github            create your own GitHub App in one click (sign-in, fix pull requests)
+tomosu login github | logout     sign in with GitHub on this machine (--device for a code)
+tomosu auth status               the GitHub connection and who is signed in
 tomosu rules ...                 validate, test, new, propose, contribute, bundle, pull, import, watch, status, rollback
 ```
 
 Details: [`docs/scan.md`](docs/scan.md), [`docs/runtime.md`](docs/runtime.md),
 [`docs/console.md`](docs/console.md), [`docs/integrations.md`](docs/integrations.md),
-[`docs/air-gapped.md`](docs/air-gapped.md).
+[`docs/github.md`](docs/github.md), [`docs/air-gapped.md`](docs/air-gapped.md).
 
 ### Pull and merge requests on GitHub, GitLab and Bitbucket
 
@@ -495,6 +500,7 @@ step, and CI fails if any occurrence survives. Never write the name in code — 
 | [`docs/try-it/`](docs/try-it/README.md) | Try it yourself, no programming needed |
 | [`docs/scan.md`](docs/scan.md) | Scanning code, the config file and environment variables, drop-in fixes, `explain`, `fix accept\|reject\|draft` |
 | [`docs/console.md`](docs/console.md) | The web console: dashboard, settings, rules editor, contributions, setup health |
+| [`docs/github.md`](docs/github.md) | Connect GitHub: your own GitHub App, sign-in, who may do what |
 | [`docs/integrations.md`](docs/integrations.md) | GitHub, GitLab and Bitbucket: comments, native reports, `publish`, CI files |
 | [`docs/model-assist.md`](docs/model-assist.md) | Model assist with your own model: the three cases, budget, memory, digest, rule proposals, settings |
 | [`docs/runtime.md`](docs/runtime.md) | Running on live OpenTelemetry data, runtime signals, flags |

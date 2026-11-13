@@ -292,6 +292,7 @@ var envKeys = []envKey{
 	{"llm.max_run_time", func(c *Config, v string) (err error) { c.LLM.MaxRunTime, err = time.ParseDuration(v); return }, "most time model work may take in one run, e.g. 5m"},
 	{"llm.memory_days", func(c *Config, v string) (err error) { c.LLM.MemoryDays, err = intVal(v); return }, "days agent memory is kept"},
 	{"integrations.github.api", func(c *Config, v string) error { c.Integrations.GitHub.API = v; return nil }, "GitHub API URL (empty: the public service)"},
+	{"integrations.github.web", func(c *Config, v string) error { c.Integrations.GitHub.Web = v; return nil }, "GitHub web address (GitHub Enterprise Server only)"},
 	{"integrations.github.repo", func(c *Config, v string) error { c.Integrations.GitHub.Repo = v; return nil }, "GitHub repository (owner/name)"},
 	{"integrations.github.token", func(c *Config, v string) error { c.Integrations.GitHub.Token = v; return nil }, "GitHub token (secret)"},
 	{"integrations.gitlab.api", func(c *Config, v string) error { c.Integrations.GitLab.API = v; return nil }, "GitLab API URL (empty: the public service)"},
@@ -310,6 +311,7 @@ var envKeys = []envKey{
 	{"run.otlp_grpc_port", func(c *Config, v string) error { c.Run.OTLPGRPCPort = strPtr(v); return nil }, "OTLP gRPC port"},
 	{"run.otlp_http_port", func(c *Config, v string) error { c.Run.OTLPHTTPPort = strPtr(v); return nil }, "OTLP HTTP port"},
 	{"run.index_dir", func(c *Config, v string) error { c.Run.IndexDir = v; return nil }, "folder of code indexes"},
+	{"run.admins", func(c *Config, v string) error { c.Run.Admins = listVal(v); return nil }, "GitHub logins allowed to change settings in the console, comma-separated (empty: admins of connected repositories, or anyone with write access)"},
 	{"run.sources", func(c *Config, v string) error { c.Run.Sources = listVal(v); return nil }, "repo=folder pairs, comma-separated"},
 }
 
@@ -505,6 +507,8 @@ func (c *Config) valueOf(key string) string {
 		return strconv.Itoa(c.LLM.MemoryDays)
 	case "integrations.github.api":
 		return c.Integrations.GitHub.API
+	case "integrations.github.web":
+		return c.Integrations.GitHub.Web
 	case "integrations.github.repo":
 		return c.Integrations.GitHub.Repo
 	case "integrations.github.token":
@@ -543,6 +547,8 @@ func (c *Config) valueOf(key string) string {
 		return c.Run.IndexDir
 	case "run.sources":
 		return strings.Join(c.Run.Sources, ",")
+	case "run.admins":
+		return strings.Join(c.Run.Admins, ",")
 	}
 	return ""
 }

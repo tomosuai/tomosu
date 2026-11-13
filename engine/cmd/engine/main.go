@@ -101,8 +101,14 @@ Rule delivery (online and air-gapped; see docs/air-gapped.md):
   %[1]s rules status [--json]            show the installed bundle and last attempts
   %[1]s rules rollback                   make the previous bundle active again
   %[1]s ui [flags]                       local web UI (status, token-protected upload)
+  %[1]s connect github [--org ORG]       create your own GitHub App in one click (sign-in and fix pull requests)
+  %[1]s disconnect github                forget the GitHub App's keys on this engine
+  %[1]s login github [--device]          sign in with GitHub for actions taken as you
+  %[1]s logout                           sign out of GitHub on this machine
+  %[1]s auth status [--json]             show the GitHub connection and who is signed in
   %[1]s dev registry [flags]             serve a folder of bundles as a local registry
   %[1]s dev practice-model [flags]       a stand-in model with recorded answers, to try model assist without a key
+  %[1]s dev fake-github [flags]          a stand-in GitHub, to try Connect GitHub and sign-in without an organisation
 
 Environment:
   %[3]s   rules directory (default ./rules)
@@ -159,7 +165,20 @@ func run(args []string, out, errw io.Writer) error {
 		return runPublish(args[1:], out, errw)
 	case "digest":
 		return runDigest(args[1:], out, errw)
+	case "connect":
+		return runConnect(args[1:], out, errw)
+	case "disconnect":
+		return runDisconnect(args[1:], out, errw)
+	case "login":
+		return runLogin(args[1:], out, errw)
+	case "logout":
+		return runLogout(args[1:], out, errw)
+	case "auth":
+		return runAuth(args[1:], out, errw)
 	case "dev":
+		if len(args) >= 2 && args[1] == "fake-github" {
+			return devFakeGitHub(args[2:], out)
+		}
 		if len(args) >= 2 && args[1] == "practice-model" {
 			return devPracticeModel(args[2:], out)
 		}
