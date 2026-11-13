@@ -29,7 +29,9 @@ Tomosu closes that loop with **one engine** that:
 5. **tells you which risks are real**, because it can see the production evidence, with a fix for
    each.
 
-Detection is deterministic and auditable — no model is required or used. Full design:
+Detection is deterministic and auditable — no model is required. If you want one, you can bring
+your own (OpenAI, Anthropic, Gemini or any OpenAI-compatible endpoint) to draft fixes for findings
+the rules cannot fix with a template; it is off by default. Full design:
 [`docs/architecture.md`](docs/architecture.md).
 
 ## Supported languages
@@ -80,11 +82,15 @@ Needs **Go 1.24+**, a **C compiler** (tree-sitter is C) and **GNU Make 4.3+** (m
 
 ```bash
 make deps snapshot          # resolve modules, build bin/tomosu with its rules embedded
-./bin/tomosu scan demo/shop # 9 findings
+export PATH="$PWD/bin:$PATH"   # so `tomosu` is found; or run ./bin/tomosu
+tomosu scan demo/shop       # 9 findings
 ```
 
 `make snapshot` is not optional on a fresh checkout: it generates a throwaway dev signing key,
 signs a rule bundle and embeds it. Without it, `scan` exits with `no rules found`.
+
+Build once. Rebuild only when the code changes (`make build`) or the rules change (`make snapshot`);
+running the binary, changing `config.yaml` or scanning another project needs no rebuild.
 
 ### Scan your own code
 
@@ -95,12 +101,59 @@ signs a rule bundle and embeds it. Without it, `scan` exits with `no rules found
 ./bin/tomosu scan . --exit-code                           # exit 1 when there are findings
 ```
 
-Or keep the settings in a file: `tomosu config init` writes a `config.yaml`, then a bare `tomosu scan`
-scans the path in it. The same file can switch on an optional model fallback (off by default); see
-[`docs/scan.md`](docs/scan.md#running-from-a-config-file).
-
 Nothing else required — no telemetry, no engine running, no network. Every finding names the file,
 line and function, the production failure it prevents, the fix, and the rules version it came from.
+
+### Keep your settings in a config file
+
+```bash
+tomosu config init      # writes config.yaml (private to you): version, path and an llm: block
+# edit it: set `path:` to the folder to scan
+tomosu config check     # says "OK", or what is missing or out of date
+tomosu scan             # scans the configured path
+```
+
+`scan`, `index`, `run`, `explain` and `fix` read `./config.yaml` (or `--config <file>`, or
+`TOMOSU_CONFIG`). A flag or a path on the command line always wins. With no path and no config,
+`scan` stops and tells you how to create one. Only `version` and `path` are required; every other
+key is optional and listed in [`docs/scan.md`](docs/scan.md#running-from-a-config-file).
+
+### Apply fixes
+
+```bash
+tomosu scan                              # every finding has an id like f-3cc5af783824
+tomosu fix accept <id> --dry-run         # show the change, write nothing
+tomosu fix accept <id>                   # write it, then review with `git diff` and run your tests
+```
+
+A finding has a **drop-in fix** when its rule has a fix template that fits your code. The engine
+writes it and checks it (adds code only, still parses, signatures unchanged, rule no longer
+matches). Findings without one show guidance only — N+1 queries, `SELECT *` and similar fixes change
+logic, so no template can promise to be safe.
+
+### Optional: your own model
+
+Off by default. In `config.yaml`:
+
+```yaml
+llm:
+  enabled: true
+  provider: openai          # openai, anthropic, gemini or openai-compatible
+  model: <a model your key can use>
+  api_key: ${OPENAI_API_KEY}   # reads the environment variable; never printed or stored in reports
+```
+
+| When | What the model does |
+|---|---|
+| The rules find nothing | Reviews up to `max_functions` of your functions and reports risks, filed under the rules' own categories. Shown as `ai.<category>`, labeled AI-suggested. |
+| A finding has no drop-in fix | `scan` shows an AI-drafted patch; `tomosu fix accept <id>` drafts one, shows it, and writes it **only after you confirm** (`--yes` to skip the prompt, `--dry-run` to only look, `--no-model` to skip the model). |
+| `llm.enabled: false` | Never called. Nothing is sent anywhere. |
+
+Only the function around a finding, the file's imports and the rule's name and guidance are sent,
+with credential-looking values replaced by placeholders that are restored locally. Requests are
+capped by `max_calls`; a failing provider never changes the rules' findings or the exit code.
+Drafts are always labeled unverified until your tests pass, are verified like template fixes, and
+are never written without your confirmation. Details: [`docs/scan.md`](docs/scan.md#model-fallback-llm).
 
 ## Commands
 
@@ -109,7 +162,9 @@ tomosu config init|check         write an example config.yaml, or check one
 tomosu scan .                    pre-merge analysis (text, JSON, SARIF); bare `scan` uses config.yaml
 tomosu index . --out index.json  build a code index (CI publishes these)
 tomosu explain <finding-id>      the full reasoning trail behind a finding
-tomosu fix accept|reject <id>    write a drop-in fix into your checkout, or dismiss it
+tomosu fix accept|reject <id>    write a fix into your checkout (a drop-in, or with a model configured a
+                                 confirmed AI-drafted one), or dismiss the finding
+tomosu fix draft <id>            ask your own model for a fix as a patch file (never applied for you)
 tomosu run                       OTLP receiver, context graph, runtime signals, local UI
 tomosu ui                        the local UI on its own
 tomosu rules ...                 validate, test, new, bundle, pull, import, watch, status, rollback
@@ -169,7 +224,9 @@ list are in [`docs/runtime.md`](docs/runtime.md).
 
 ## Privacy
 
-Source code never leaves your environment. Evidence is redacted by default — log templates, not
+Source code never leaves your environment — unless you turn on the optional model (`llm.enabled`),
+in which case only the function around a finding, the file's imports and the rule's public text go to
+the provider **you** configure, with credential-looking values hidden first. Evidence is redacted by default — log templates, not
 raw log lines. GenAI prompt and response content is dropped or hashed. Runtime evidence is never
 posted to a public repository. These are hard constraints with tests that fail if a forbidden field
 appears in a payload. Details: [`docs/architecture.md#your-data`](docs/architecture.md#your-data).
@@ -179,7 +236,9 @@ appears in a payload. Details: [`docs/architecture.md#your-data`](docs/architect
 **Milestone 5 of 11.** Working today: `scan` and `index` across all five languages (text, JSON,
 SARIF), `run` (OTLP ingest, context graph, linking, runtime signals), pre-merge ↔ runtime
 correlation with origin labels, verified drop-in fixes with `explain` and accept/reject, the local
-UI, and the whole rule-delivery path including air-gapped transfers.
+UI, and the whole rule-delivery path including air-gapped transfers. Also working: a `config.yaml`
+for `scan`, `index`, `run`, `explain` and `fix`, and the optional bring-your-own-model fallback
+(review when nothing matches, confirmed AI-drafted fixes for findings without a template).
 
 | Still to come | Milestone |
 |---|---|
@@ -217,6 +276,11 @@ step, and CI fails if any occurrence survives. Never write the name in code — 
 | What you see | What to do |
 |---|---|
 | `no rules found: pass --rules ...` | Run `make snapshot` — a fresh checkout has no embedded bundle |
+| `No path given and no config.yaml found` | Run `tomosu config init` and set `path:`, or give a path: `tomosu scan <path>` |
+| `config file ...: ... out of date` | The file's `version` is missing or old, or it has a key this engine does not know. Compare it with the output of `tomosu config init` |
+| `no finding f-... in ...` | Ids depend on the code, the repository name and the rules. Run `scan` again for current ids, from the folder whose `config.yaml` you use (or pass `--repo`) |
+| `model provider answered 401 Unauthorized` | The API key is wrong, expired or not set in this terminal: `echo ${#OPENAI_API_KEY}`, then export it again |
+| `no drop-in change for this one` | The rule has no template, or it does not fit this file. Use the model (`llm.enabled: true`) or apply the guidance by hand |
 | Build fails in a tree-sitter package | No C compiler. macOS: `xcode-select --install`. Debian: `apt install build-essential` |
 | ``make: *** unterminated call to function `shell'`` | `make` older than 4.3. `brew install make`, use `gmake` |
 | `port is already allocated` | Something else holds 7600, 8000, 4317 or 4318 |
@@ -228,7 +292,7 @@ step, and CI fails if any occurrence survives. Never write the name in code — 
 | | |
 |---|---|
 | [`docs/try-it/`](docs/try-it/README.md) | Try it yourself, no programming needed |
-| [`docs/scan.md`](docs/scan.md) | Scanning code, drop-in fixes, `explain`, `fix accept\|reject` |
+| [`docs/scan.md`](docs/scan.md) | Scanning code, the config file, the optional model, drop-in fixes, `explain`, `fix accept\|reject\|draft` |
 | [`docs/runtime.md`](docs/runtime.md) | Running on live OpenTelemetry data, runtime signals, flags |
 | [`docs/rules-format.md`](docs/rules-format.md) | Check format, code facts, fix templates |
 | [`docs/architecture.md`](docs/architecture.md) | How it all fits together, privacy, free vs Pro |
