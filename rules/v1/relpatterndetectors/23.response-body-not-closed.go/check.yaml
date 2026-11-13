@@ -26,3 +26,8 @@ checks:
     remediation:
       summary: 'Add `defer resp.Body.Close()` immediately after checking the error, so the body is released on every path out of the function.'
       behavior_note: 'None: the connection is returned to the pool instead of being held.'
+      fix:
+        steps:
+          - action: insert-after
+            statement: 'defer {result}.Body.Close()'
+            calls: '^(io\.(ReadAll|Copy|CopyN)|ioutil\.ReadAll|json\.NewDecoder)$'

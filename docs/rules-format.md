@@ -130,13 +130,27 @@ A pre-merge check may carry `remediation.fix`: a short list of steps that only e
 | `add-kwarg` | call, or loop (calls in its `try` blocks whose callee matches `calls`) | A keyword argument. `values` picks the value by callee (first `when` regex that matches). Refused when the argument is already passed or the call uses `**kwargs`. |
 | `insert-in-handler` | except, or loop (its handlers that keep looping) | A statement in the error handler, before a final `pass`/`continue`/`return`/`raise`/`break`, otherwise at the end. Refused for one-line handlers. |
 | `insert-before` | any statement site | A statement on its own line just before the site. |
+| `add-option` | call (JavaScript, TypeScript) | A property in the call's options object: the object literal at argument position `arg` (set per value), created when the call does not pass one yet (skipped positions are filled with `undefined`). `values` picks the value by callee; a step whose values match no callee is skipped, so one template can carry a step per client library. Refused when the options are not written inline, spread another object, use computed keys, or already set the property. |
+| `insert-after` | call (Go) | A statement on its own line after the statement holding the call and its `if err != nil` check, which must leave the function. Refused in loops and function literals, when the error is discarded, or when the result escapes: it is returned, stored or passed on whole, or the field the statement releases (`Body` in `{result}.Body.Close()`) is passed to a call that `calls` does not allow. |
+
+Which actions each language supports:
+
+| Language | Actions |
+|---|---|
+| Python | `add-kwarg`, `insert-in-handler`, `insert-before` |
+| JavaScript, TypeScript | `insert-in-handler`, `add-option` |
+| Go | `insert-after` |
+
+A language without a fixer, or an action its fixer does not support, leaves the finding with its written guidance.
 
 Other fields:
 
 - `statement`, and `async_statement` for code inside `async def` (without it, a `sleep(` template refuses async code).
 - `imports` / `async_imports`: lines such as `import time`, added after the file's imports when missing. Refused when the name is already bound to something else.
 - `requires_unused`: names the fix introduces, which must not already appear in the function.
-- Placeholders: `{loop_var}` (the loop's variable; refused for `while` loops or `_`), `{logger}` (the module's `getLogger` variable, else `logging.getLogger(__name__)` plus the import) and `{function}` (the enclosing function's name).
+- Placeholders: `{loop_var}` (the loop's variable; refused for `while` loops or `_`), `{logger}` (the module's `getLogger` variable, else `logging.getLogger(__name__)` plus the import; `console` in JavaScript) and `{function}` (the enclosing function's name). JavaScript and TypeScript add `{error}`: the catch clause's binding; a `catch {}` with no binding gets `(err)` added, unless the handler already uses that name. Go adds `{result}`: the variable the call's result is assigned to.
+- `calls` (for `insert-after`): the only calls the released field may be passed to, as a regex over the call as written, e.g. `^(io\.ReadAll|json\.NewDecoder)$`. A wrapper such as `json.NewDecoder(...)` must be used in the same expression (`.Decode(...)`), not kept.
+- Every added line ends with a marker comment naming the check (`# tomosu: <id>` in Python, `// tomosu: <id>` in JavaScript, TypeScript and Go), except where a comment would change the program (inside a string, template or JSX).
 
 Every result is verified before it is shown: it only adds code, parses, keeps every function signature, and the check no longer matches. A template that cannot be applied safely to a particular piece of code is refused for that code, and the finding keeps its written guidance.
 
@@ -175,7 +189,7 @@ In a positive example, mark **every** line that must be flagged with a trailing 
 A check with a fix template also needs fix examples:
 
 ```
-rules/v1/relpatterndetectors/<id>/tests/fixes/<name>.py         # code the check flags
+rules/v1/relpatterndetectors/<id>/tests/fixes/<name>.py         # code the check flags (any source extension)
 rules/v1/relpatterndetectors/<id>/tests/fixes/<name>.py.fixed   # exactly what the fix must produce
 ```
 

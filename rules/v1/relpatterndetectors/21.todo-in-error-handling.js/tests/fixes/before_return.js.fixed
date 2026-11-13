@@ -1,0 +1,12 @@
+const db = require("./db");
+
+function save(order) {
+  try {
+    db.insert(order);
+  } catch (error) {
+    // TODO: retry with backoff
+    console.error("save failed; error handler still marked unfinished", error); // tomosu: 21.todo-in-error-handling.js
+    return false;
+  }
+  return true;
+}

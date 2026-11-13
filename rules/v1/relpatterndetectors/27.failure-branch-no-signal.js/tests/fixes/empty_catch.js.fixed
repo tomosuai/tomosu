@@ -1,0 +1,11 @@
+const axios = require("axios");
+
+async function notify(user) {
+  try {
+    await axios.post("https://hooks.example.invalid/notify", { user }, { timeout: 3000 });
+  } catch (e) {
+    console.error("notify failed; continuing without it", e); // tomosu: 27.failure-branch-no-signal.js
+  }
+}
+
+module.exports = { notify };

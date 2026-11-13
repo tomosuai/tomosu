@@ -1,0 +1,15 @@
+package shop
+
+import (
+	"io"
+	"net/http"
+)
+
+func quote(sku string) ([]byte, error) {
+	resp, err := http.Get("https://pricing.internal/quote/" + sku)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close() // tomosu: 23.response-body-not-closed.go
+	return io.ReadAll(resp.Body)
+}

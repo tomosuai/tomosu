@@ -41,8 +41,19 @@ var Safety = []string{
 const Unverified = "unverified: your build and tests have not run with this change yet"
 
 // Marker is appended to every line a fix adds or changes, so applied fixes
-// can be traced later (§6.4, §10).
+// can be traced later (§6.4, §10). It is the Python form; MarkerFor gives the
+// form for any language.
 func Marker(checkID string) string { return "  # " + brand.ProductName + ": " + checkID }
+
+// MarkerFor returns the marker in the comment syntax of language: "#" for
+// Python, "//" for the C-family languages (JavaScript, TypeScript, Go, Rust).
+func MarkerFor(language, checkID string) string {
+	switch language {
+	case "javascript", "typescript", "go", "rust":
+		return " // " + brand.ProductName + ": " + checkID
+	}
+	return Marker(checkID)
+}
 
 // Applied is a verified change.
 type Applied struct {
@@ -69,7 +80,7 @@ func Generate(ctx context.Context, ev *rules.Evaluator, c *rules.Check, f *index
 	if !ok {
 		return nil, fixspec.NotApplicable{Reason: f.Language + " has no fixer yet"}
 	}
-	edits, err := fixer.FixEdits(f, src, site, c.Remediation.Fix, Marker(c.ID))
+	edits, err := fixer.FixEdits(f, src, site, c.Remediation.Fix, MarkerFor(f.Language, c.ID))
 	if err != nil {
 		return nil, err
 	}

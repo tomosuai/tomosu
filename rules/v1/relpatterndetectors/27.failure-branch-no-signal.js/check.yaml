@@ -24,3 +24,7 @@ checks:
     remediation:
       summary: 'Log the error with context (logger.error({ err }, "...")) or count it, and rethrow when the caller cannot continue without the result.'
       behavior_note: 'Failures now leave a log line or metric; control flow is unchanged.'
+      fix:
+        steps:
+          - action: insert-in-handler
+            statement: 'console.error("{function} failed; continuing without it", {error})'

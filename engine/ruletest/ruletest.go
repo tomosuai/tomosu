@@ -6,8 +6,9 @@
 //	<dir>/tests/positive/*         source the check MUST flag
 //	<dir>/tests/negative/*         source the check must NOT flag
 //	<dir>/tests/{positive,negative}/*.json   raw facts, for runtime signals
-//	<dir>/tests/fixes/*.py         source the fix template applies to; the result
-//	                               must equal <name>.py.fixed (no .fixed file: the
+//	<dir>/tests/fixes/*.<ext>      source the fix template applies to (any source
+//	                               extension); the result must equal
+//	                               <name>.<ext>.fixed (no .fixed file: the
 //	                               template must refuse to change the code)
 //
 // An example is indexed by the language registered for its extension, so a
@@ -152,9 +153,10 @@ func runSource(ctx context.Context, ev *rules.Evaluator, set *rules.Set, def *ru
 	return r
 }
 
-// runFix checks a fix example: tests/fixes/x.py must be flagged by the check,
-// and its drop-in fix must produce exactly tests/fixes/x.py.fixed. Without a
-// .fixed file the template must refuse to change the code.
+// runFix checks a fix example: tests/fixes/x.py (or any source extension)
+// must be flagged by the check, and its drop-in fix must produce exactly
+// tests/fixes/x.py.fixed. Without a .fixed file the template must refuse to
+// change the code.
 func runFix(ctx context.Context, ev *rules.Evaluator, set *rules.Set, def *rules.Check, dir, file string) Result {
 	r := Result{Dir: dir, File: filepath.Join("tests", "fixes", filepath.Base(file)), Want: true}
 	src, err := os.ReadFile(file)
@@ -163,9 +165,9 @@ func runFix(ctx context.Context, ev *rules.Evaluator, set *rules.Set, def *rules
 		return r
 	}
 	c := def
-	if id, ok := strings.CutPrefix(strings.TrimSpace(strings.SplitN(string(src), "\n", 2)[0]), "# check:"); ok {
-		if c = set.Checks[strings.TrimSpace(id)]; c == nil {
-			r.Err = fmt.Errorf("unknown check %q", strings.TrimSpace(id))
+	if id, ok := checkDirective(strings.SplitN(string(src), "\n", 2)[0]); ok {
+		if c = set.Checks[id]; c == nil {
+			r.Err = fmt.Errorf("unknown check %q", id)
 			return r
 		}
 	}
@@ -351,8 +353,10 @@ func Run(ctx context.Context, ev *rules.Evaluator, dirs ...string) ([]Result, er
 				counts[c.ID] = n
 			}
 		}
-		fixSrcs, _ := filepath.Glob(filepath.Join(dir, "tests", "fixes", "*.py"))
-		sort.Strings(fixSrcs)
+		fixSrcs, err := fixExamples(filepath.Join(dir, "tests", "fixes"))
+		if err != nil {
+			return nil, err
+		}
 		fixCount := map[string]int{}
 		for _, f := range fixSrcs {
 			r := runFix(ctx, ev, set, checks[0], dir, f)
@@ -384,6 +388,32 @@ func Run(ctx context.Context, ev *rules.Evaluator, dirs ...string) ([]Result, er
 // SourceExtensions are the example file extensions Run looks for, in addition
 // to the JSON fact files. Each must have a registered language indexer.
 var SourceExtensions = []string{".py", ".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts", ".go", ".rs"}
+
+// fixExamples returns the fix examples directly in root: every file with a
+// source extension (the .fixed files that hold expected results are not).
+func fixExamples(root string) ([]string, error) {
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	var out []string
+	for _, e := range entries {
+		if e.IsDir() {
+			continue
+		}
+		for _, ext := range SourceExtensions {
+			if strings.EqualFold(filepath.Ext(e.Name()), ext) {
+				out = append(out, filepath.Join(root, e.Name()))
+				break
+			}
+		}
+	}
+	sort.Strings(out)
+	return out, nil
+}
 
 // sourceExamples returns every source example under root, including ones in
 // subdirectories: an example may place itself at the path its framework

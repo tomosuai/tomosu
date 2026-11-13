@@ -1,0 +1,9 @@
+export class Cache {
+  refresh(key: string) {
+    try {
+      this.store.reload(key);
+    } catch (e) { /* FIXME: surface this */ 
+      console.error("Cache.refresh failed; error handler still marked unfinished", e); // tomosu: 21.todo-in-error-handling.js
+    }
+  }
+}
