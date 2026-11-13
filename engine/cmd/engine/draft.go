@@ -165,11 +165,22 @@ type draftResult struct {
 	NewSource []byte
 }
 
-// draftForFinding asks the configured model to fix the function around one
-// finding and verifies the answer the way template fixes are verified. It
-// never writes to the checkout. ask, when set, runs just before the request
-// leaves the engine. Errors are ready to show to the user.
-func draftForFinding(ctx context.Context, a draftArgs, ask func()) (*draftResult, error) {
+// draftPlan is a finding located in its file: everything needed to send its
+// function to the model and to verify what comes back.
+type draftPlan struct {
+	args   draftArgs
+	file   *indexer.File
+	site   *indexer.Site
+	path   string
+	src    []byte
+	region fixes.Region
+	input  models.DraftInput
+}
+
+// prepareDraft locates the function around a finding, reading the file and
+// checking that it is still the one that was indexed. Errors are ready to
+// show to the user.
+func prepareDraft(ctx context.Context, a draftArgs) (*draftPlan, error) {
 	file, site := findingSite(ctx, a.ev, a.check, a.idx, a.fd.Location.File, a.fd.Location.StartLine)
 	if file == nil || site == nil {
 		return nil, errors.New("the finding's code could not be located in the index; run the command again")
@@ -194,22 +205,54 @@ func draftForFinding(ctx context.Context, a draftArgs, ask func()) (*draftResult
 	if a.category != nil {
 		in.Category, in.CategoryNote = a.category.ID+" "+a.category.Name, a.category.Prevents
 	}
-	if ask != nil {
-		ask()
+	return &draftPlan{args: a, file: file, site: site, path: path, src: src, region: region, input: in}, nil
+}
+
+// problem describes the finding for a batch request.
+func (p *draftPlan) problem() models.Problem {
+	return models.Problem{
+		Category: p.input.Category, CategoryNote: p.input.CategoryNote, CheckName: p.input.CheckName,
+		Risk: p.input.Risk, Guidance: p.input.Guidance, BehaviorNote: p.input.BehaviorNote,
 	}
-	code, err := models.Draft(ctx, a.cfg, in, nil)
-	if err != nil {
-		return nil, modelError{codeError{code: exitScanError, msg: "no draft: " + err.Error() + " (the finding and its guidance are unchanged)"}}
-	}
-	newSrc := fixes.Splice(src, region, code)
-	dc, err := fixes.CheckDraft(ctx, a.ev, a.check, file, src, newSrc, site)
+}
+
+// verify checks the model's corrected function for this finding the way a
+// template fix is checked, and builds the patch.
+func (p *draftPlan) verify(ctx context.Context, code string) (*draftResult, error) {
+	return p.verifySpliced(ctx, fixes.Splice(p.src, p.region, code))
+}
+
+// verifySpliced is verify for a file that already has the corrected function
+// in place. Several findings in one function share one such file and are each
+// verified against it, because each rule must stop matching on its own.
+func (p *draftPlan) verifySpliced(ctx context.Context, newSrc []byte) (*draftResult, error) {
+	dc, err := fixes.CheckDraft(ctx, p.args.ev, p.args.check, p.file, p.src, newSrc, p.site)
 	if err != nil {
 		return nil, codeError{code: exitScanError, msg: "the draft was rejected: " + err.Error() + " (nothing was changed)"}
 	}
 	return &draftResult{
-		Patch: fixes.LineDiff(a.fd.Location.File, src, newSrc), Safety: dc.Safety, AddsOnly: dc.AddsOnly,
-		Path: path, Source: src, NewSource: newSrc,
+		Patch: fixes.LineDiff(p.args.fd.Location.File, p.src, newSrc), Safety: dc.Safety, AddsOnly: dc.AddsOnly,
+		Path: p.path, Source: p.src, NewSource: newSrc,
 	}, nil
+}
+
+// draftForFinding asks the configured model to fix the function around one
+// finding and verifies the answer the way template fixes are verified. It
+// never writes to the checkout. ask, when set, runs just before the request
+// leaves the engine. Errors are ready to show to the user.
+func draftForFinding(ctx context.Context, a draftArgs, ask func()) (*draftResult, error) {
+	p, err := prepareDraft(ctx, a)
+	if err != nil {
+		return nil, err
+	}
+	if ask != nil {
+		ask()
+	}
+	code, err := models.Draft(ctx, a.cfg, p.input, nil)
+	if err != nil {
+		return nil, modelError{codeError{code: exitScanError, msg: "no draft: " + err.Error() + " (the finding and its guidance are unchanged)"}}
+	}
+	return p.verify(ctx, code)
 }
 
 // findingSite returns the indexed file and the site a pre-merge finding was

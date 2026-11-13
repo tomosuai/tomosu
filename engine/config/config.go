@@ -78,6 +78,10 @@ type LLM struct {
 	Timeout      time.Duration `yaml:"timeout"`
 	MaxFunctions int           `yaml:"max_functions"`
 	MaxCalls     int           `yaml:"max_calls"`
+	// MaxBatchTokens is the most estimated tokens one request may carry. Many
+	// functions go to the model in one request; when the next one would not
+	// fit, a new request is started.
+	MaxBatchTokens int `yaml:"max_batch_tokens"`
 }
 
 // Index holds the settings of `index`.
@@ -102,6 +106,12 @@ const (
 	DefaultTimeout      = 60 * time.Second
 	DefaultMaxFunctions = 20
 	DefaultMaxCalls     = 30
+	// DefaultMaxBatchTokens leaves room for the reply in a small context
+	// window; raise it for a model with a large one.
+	DefaultMaxBatchTokens = 6000
+	// MinBatchTokens is the smallest max_batch_tokens accepted: below this a
+	// single ordinary function would not fit in a request.
+	MinBatchTokens = 1000
 )
 
 // Find returns the config file to use. An explicit path (the --config flag,
@@ -195,8 +205,11 @@ func (c *Config) validate() error {
 	default:
 		return fmt.Errorf("format %q is not valid; use text, json or sarif", c.Format)
 	}
-	if c.LLM.Timeout < 0 || c.LLM.MaxFunctions < 0 || c.LLM.MaxCalls < 0 {
-		return errors.New("llm.timeout, llm.max_functions and llm.max_calls cannot be negative")
+	if c.LLM.Timeout < 0 || c.LLM.MaxFunctions < 0 || c.LLM.MaxCalls < 0 || c.LLM.MaxBatchTokens < 0 {
+		return errors.New("llm.timeout, llm.max_functions, llm.max_calls and llm.max_batch_tokens cannot be negative")
+	}
+	if c.LLM.MaxBatchTokens != 0 && c.LLM.MaxBatchTokens < MinBatchTokens {
+		return fmt.Errorf("llm.max_batch_tokens %d is too small to hold one function; use at least %d (the default is %d)", c.LLM.MaxBatchTokens, MinBatchTokens, DefaultMaxBatchTokens)
 	}
 	for _, s := range c.Run.Sources {
 		if k, v, ok := strings.Cut(s, "="); !ok || k == "" || v == "" {
@@ -232,6 +245,9 @@ func (c *Config) resolve() error {
 	}
 	if c.LLM.MaxCalls == 0 {
 		c.LLM.MaxCalls = DefaultMaxCalls
+	}
+	if c.LLM.MaxBatchTokens == 0 {
+		c.LLM.MaxBatchTokens = DefaultMaxBatchTokens
 	}
 	if c.LLM.Provider == "" {
 		c.LLM.Provider = models.OpenAI

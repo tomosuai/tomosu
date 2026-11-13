@@ -26,3 +26,10 @@ llm:
   timeout: 60s              # per request
   max_functions: 20         # most functions reviewed when the rules find nothing
   max_calls: 30             # most model requests in one scan
+  # Many functions go to the model in one request. This is the most estimated
+  # tokens one request may carry (about 1 token per 3 characters of code, with
+  # the reply counted for fixes). When the next function would not fit, a new
+  # request is started. The fixed instructions count against it (about 2000
+  # for a review with the full rule set), so keep it well above that.
+  # Raise it for a model with a large context window.
+  max_batch_tokens: 6000

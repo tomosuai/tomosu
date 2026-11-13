@@ -50,6 +50,8 @@ func TestInvalidConfigsSayWhatIsWrong(t *testing.T) {
 		{"future version", "version: 2\n", "not supported"},
 		{"bad format", "version: 1\nformat: xml\n", "format"},
 		{"negative cap", "version: 1\nllm:\n  max_calls: -1\n", "negative"},
+		{"negative batch size", "version: 1\nllm:\n  max_batch_tokens: -5\n", "negative"},
+		{"batch size too small", "version: 1\nllm:\n  max_batch_tokens: 200\n", "too small"},
 		{"bad source", "version: 1\nrun:\n  sources: [nodir]\n", "repo=folder"},
 		{"enabled without key", "version: 1\nllm:\n  enabled: true\n  model: m\n  api_key: ${TEST_UNSET_KEY_VAR}\n", "no API key"},
 		{"enabled without model", "version: 1\nllm:\n  enabled: true\n  api_key: abc\n", "model"},
@@ -91,7 +93,7 @@ func TestADisabledModelNeedsNoKey(t *testing.T) {
 	if err != nil {
 		t.Fatalf("a config with the model off must not need a key: %v", err)
 	}
-	if c.LLM.Timeout != DefaultTimeout || c.LLM.MaxFunctions != DefaultMaxFunctions || c.LLM.MaxCalls != DefaultMaxCalls {
+	if c.LLM.Timeout != DefaultTimeout || c.LLM.MaxFunctions != DefaultMaxFunctions || c.LLM.MaxCalls != DefaultMaxCalls || c.LLM.MaxBatchTokens != DefaultMaxBatchTokens {
 		t.Fatalf("defaults not applied: %+v", c.LLM)
 	}
 }

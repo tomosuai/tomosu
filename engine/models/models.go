@@ -65,6 +65,10 @@ type Config struct {
 	BaseURL  string
 	APIKey   string
 	Timeout  time.Duration
+	// MaxOutputTokens is how much room to ask a provider that wants an
+	// explicit limit (Anthropic) to leave for the reply. Zero means a default.
+	// A batch sets it from the size of what it sends.
+	MaxOutputTokens int
 }
 
 // FromEnv reads the configuration from <PREFIX>MODELS_PROVIDER,
@@ -146,15 +150,18 @@ type DraftInput struct {
 // secrets from the code first.
 func Prompt(in DraftInput) (system, user string) { return promptWith(in, &Redactor{}) }
 
+// draftRules are the constraints on a drafted fix, shared by the one-function
+// and the batch prompt.
+const draftRules = "Keep the name, parameters, return type and decorators of the function exactly as they are. Change as little as possible, add no new dependencies, " +
+	"and do not change behavior beyond what the fix needs. Return every line you do not need to change exactly as it was given, including blank lines, comments and spacing. " +
+	"Use only names that are already imported or defined; do not use tricks such as __import__ or eval to reach a name that is not available. " +
+	"If a clean fix is not possible with the names available, or would change behavior, return the function unchanged. " +
+	"Values written like <redacted:1> stand for hidden secrets: copy them exactly as they are."
+
 // promptWith builds the draft prompt, hiding credential-looking literals
 // with r so the caller can restore them in the answer.
 func promptWith(in DraftInput, r *Redactor) (system, user string) {
-	system = "You fix one reliability problem in one function. Reply with the complete corrected function in a single fenced code block and nothing else. " +
-		"Keep the function's name, parameters, return type and decorators exactly as they are. Change as little as possible, add no new dependencies, " +
-		"and do not change behavior beyond what the fix needs. Return every line you do not need to change exactly as it was given, including blank lines, comments and spacing. " +
-		"Use only names that are already imported or defined; do not use tricks such as __import__ or eval to reach a name that is not available. " +
-		"If a clean fix is not possible with the names available, or would change behavior, return the function unchanged. " +
-		"Values written like <redacted:1> stand for hidden secrets: copy them exactly as they are."
+	system = "You fix one reliability problem in one function. Reply with the complete corrected function in a single fenced code block and nothing else. " + draftRules
 	var b strings.Builder
 	fmt.Fprintf(&b, "Language: %s\n", in.Language)
 	if in.Category != "" {
@@ -372,7 +379,11 @@ func callAnthropic(ctx context.Context, client *http.Client, cfg Config, system,
 		} `json:"content"`
 	}
 	headers := map[string]string{"x-api-key": cfg.APIKey, "anthropic-version": "2023-06-01"}
-	body := map[string]any{"model": cfg.Model, "max_tokens": 4096, "system": system,
+	maxTokens := cfg.MaxOutputTokens
+	if maxTokens <= 0 {
+		maxTokens = minOutputTokens
+	}
+	body := map[string]any{"model": cfg.Model, "max_tokens": maxTokens, "system": system,
 		"messages": []map[string]string{{"role": "user", "content": user}}}
 	if err := post(ctx, client, cfg.base()+"/messages", headers, body, &out); err != nil {
 		return "", err

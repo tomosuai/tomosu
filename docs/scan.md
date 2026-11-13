@@ -116,13 +116,17 @@ Off by default. With `llm.enabled: false`, no model is ever called and nothing i
 | The rules found | What the model is asked |
 |---|---|
 | nothing at all | To review up to `llm.max_functions` of your functions (the longest first) and report reliability risks. Each risk must be filed under one of the categories of the rules you are running (the same ones your findings use), but it does not have to match any existing check. |
-| a finding with no drop-in fix | To draft a fix for that function, like `fix draft`. |
+| a finding with no drop-in fix | To draft a fix for the function around it, like `fix draft`. Findings in the same function are sent together, once, with all their problems listed, and the model returns one corrected function. Each finding is then verified on its own. |
 
-Findings that already have a drop-in fix are never sent. At most `llm.max_calls` requests are made per scan, each with `llm.timeout`.
+Findings that already have a drop-in fix are never sent.
+
+**Many functions go in one request.** Functions are packed, in order, into requests of at most `llm.max_batch_tokens` estimated tokens (default 6000; the engine estimates about one token per three characters of code, and counts a function twice when a fix is asked for, because the reply repeats it). When the next function would not fit, a new request is started, and so on until every selected function has been sent. The fixed instructions every request carries count against the budget too (about 2,000 tokens for a review with the full rule set, because they list the categories), so keep it well above that. A function too large to fit even alone is skipped, and the scan says so. `llm.max_calls` is the most requests made per scan, each with `llm.timeout`; if it is reached, the functions not yet sent are reported. Raise `llm.max_batch_tokens` for a model with a large context window; lower it for a small one. A line printed before the first request gives the number of requests and functions.
+
+If the model leaves out a function in its answer, or its answer for one function is unusable, only that function keeps its written guidance; the other functions in the request are unaffected.
 
 What you see: risks the model suggests have the id `ai.<category>` (for example `ai.13`), a short title, and the label *AI-suggested, unverified*. A drafted fix is shown as a patch labeled *AI-drafted*. Nothing a model returns is ever written to your files; apply a patch yourself, after review, with `git apply`.
 
-What is sent: for each function, its text (every line numbered, likely secrets replaced by `<redacted:N>` placeholders), the file's import lines, the file name, and the names and descriptions of the categories. Never other files, and never any check's detection logic. A line is printed before the first request saying how many functions go to which provider. The key is read from `llm.api_key` (write `${OPENAI_API_KEY}` to use an environment variable) and is never printed or written to a report.
+What is sent: for each function, its text (every line numbered, likely secrets replaced by `<redacted:N>` placeholders), the file's import lines, the file name, and the names and descriptions of the categories. Never other files, and never any check's detection logic. The functions of one request are sent together, each in its own numbered block. The key is read from `llm.api_key` (write `${OPENAI_API_KEY}` to use an environment variable) and is never printed or written to a report.
 
 If the provider fails, times out or answers badly, the scan warns once, stops asking, and prints the rules' findings exactly as if the model were off. The exit code depends only on the findings. Scanning an index file (`--index`) has no source to send, so the fallback is skipped.
 

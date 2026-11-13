@@ -150,8 +150,10 @@ llm:
 | `llm.enabled: false` | Never called. Nothing is sent anywhere. |
 
 Only the function around a finding, the file's imports and the rule's name and guidance are sent,
-with credential-looking values replaced by placeholders that are restored locally. Requests are
-capped by `max_calls`; a failing provider never changes the rules' findings or the exit code.
+with credential-looking values replaced by placeholders that are restored locally. Many functions
+go in one request, up to `max_batch_tokens` estimated tokens; a new request starts only when the
+next function would not fit. Requests are capped by `max_calls`, and a failing provider never changes
+the rules' findings or the exit code.
 Drafts are always labeled unverified until your tests pass, are verified like template fixes, and
 are never written without your confirmation. Details: [`docs/scan.md`](docs/scan.md#model-fallback-llm).
 

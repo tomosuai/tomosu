@@ -11,6 +11,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/tomosuai/tomosu/engine/config"
 )
 
 // provider is a fake OpenAI-compatible endpoint that records every request.
@@ -206,36 +208,40 @@ func TestTheFallbackOffNeverCallsAModel(t *testing.T) {
 
 func TestZeroMatchesAskTheModelToReviewTheCode(t *testing.T) {
 	rulesDir, _ := scanFixture(t)
-	src := cleanSource(t)
+	src := cleanSource(t) // two functions: total (5 lines) and label (3 lines)
 	p := fakeProvider(t, 200, "```json\n"+`[
-	  {"category":"01","line":2,"title":"Unbounded accumulation","risk":"A very large input keeps a worker busy.","recommendation":"Cap the input size."},
-	  {"category":"99","line":2,"title":"Not a category","risk":"x","recommendation":"y"},
-	  {"category":"01","line":900,"title":"Outside the function","risk":"x","recommendation":"y"}
+	  {"function":1,"category":"01","line":2,"title":"Unbounded accumulation","risk":"A very large input keeps a worker busy.","recommendation":"Cap the input size."},
+	  {"function":2,"category":"01","line":2,"title":"Unbounded accumulation","risk":"Same words, other function.","recommendation":"Cap the input size."},
+	  {"function":1,"category":"99","line":2,"title":"Not a category","risk":"x","recommendation":"y"},
+	  {"function":1,"category":"01","line":900,"title":"Outside the function","risk":"x","recommendation":"y"},
+	  {"function":2,"category":"01","line":4,"title":"Past the end of function 2","risk":"x","recommendation":"y"},
+	  {"function":7,"category":"01","line":1,"title":"No such function","risk":"x","recommendation":"y"}
 	]`+"\n```")
 	cfg := configFor(t, src, rulesDir, "", llmOn(p.URL))
 	out, err := cli(t, "scan", "--config", cfg)
 	if err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
-	if p.hits() != 2 {
-		t.Fatalf("want one request per function up to max_functions (2), got %d", p.hits())
+	if p.hits() != 1 {
+		t.Fatalf("both functions fit one request, got %d requests", p.hits())
 	}
 	rep := parseReport(t, out)
 	if len(rep.Findings) != 2 {
-		t.Fatalf("want the one valid suggestion per reviewed function (same text twice, on different lines):\n%s", out)
+		t.Fatalf("want exactly the two valid suggestions, one per function:\n%s", out)
 	}
 	for _, f := range rep.Findings {
 		if f.CheckID != "ai.01" || f.Category != "01" || f.Title != "Unbounded accumulation" || f.Fix.Kind != "guidance" || !strings.Contains(f.Fix.Guidance, "Cap the input") {
 			t.Errorf("unexpected finding: %+v", f)
 		}
 	}
-	if !strings.Contains(out, "note: model fallback is on") {
+	if !strings.Contains(out, "Making 1 request(s) with 2 function(s)") {
 		t.Errorf("the user must be told what is sent:\n%s", out)
 	}
-	// What was sent: the taxonomy from the loaded rules and the function, never logic.
+	// What was sent: the taxonomy from the loaded rules and both functions,
+	// never logic.
 	body := p.body(0)
-	for _, want := range []string{"01 Stability", "def total(items)", "1: def"} {
-		if !strings.Contains(body, want) && !strings.Contains(p.body(1), want) {
+	for _, want := range []string{"01 Stability", "### FUNCTION 1", "### FUNCTION 2", "def total(items)", "def label(name)"} {
+		if !strings.Contains(body, want) {
 			t.Errorf("the request lacks %q:\n%s", want, body)
 		}
 	}
@@ -338,18 +344,6 @@ func TestACleanRepoStaysCleanWhenTheModelFindsNothing(t *testing.T) {
 	out, err := cli(t, "scan", "--config", cfg, "--exit-code")
 	if err != nil || len(parseReport(t, out).Findings) != 0 {
 		t.Fatalf("%v\n%s", err, out)
-	}
-}
-
-func TestMaxCallsBoundsTheRequests(t *testing.T) {
-	rulesDir, _ := scanFixture(t)
-	p := fakeProvider(t, 200, "[]")
-	cfg := configFor(t, cleanSource(t), rulesDir, "", "  enabled: true\n  provider: openai-compatible\n  model: m\n  base_url: "+p.URL+"\n  max_functions: 10\n  max_calls: 1\n")
-	if _, err := cli(t, "scan", "--config", cfg); err != nil {
-		t.Fatal(err)
-	}
-	if p.hits() != 1 {
-		t.Fatalf("max_calls: 1 allows one request, got %d", p.hits())
 	}
 }
 
@@ -613,5 +607,256 @@ func TestAcceptKeepsTheRealSecretWhenTheModelEchoesThePlaceholder(t *testing.T) 
 	}
 	if strings.Contains(out, "<redacted") {
 		t.Errorf("the shown patch must carry the real value, not a placeholder:\n%s", out)
+	}
+}
+
+// --- batching ---
+
+// bigFunctions writes n functions of about 300 estimated tokens each, so that
+// a small max_batch_tokens forces them into separate requests.
+func bigFunctions(t *testing.T, n int) string {
+	t.Helper()
+	src := t.TempDir()
+	var b strings.Builder
+	for i := 1; i <= n; i++ {
+		fmt.Fprintf(&b, "def work%d(items):\n", i)
+		for j := 0; j < 16; j++ {
+			fmt.Fprintf(&b, "    value_%d = len(items) + %d  # step %d of function %d\n", j, j, j, i)
+		}
+		b.WriteString("    return value_0\n\n\n")
+	}
+	if err := os.WriteFile(filepath.Join(src, "mod.py"), []byte(b.String()), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return src
+}
+
+func llmBatch(url, extra string) string {
+	return fmt.Sprintf("  enabled: true\n  provider: openai-compatible\n  model: m\n  base_url: %s\n%s", url, extra)
+}
+
+// functionsIn lists which "### FUNCTION n" blocks a review request carried.
+func functionsIn(body string) []string {
+	var out []string
+	for _, l := range strings.Split(strings.ReplaceAll(body, `\n`, "\n"), "\n") {
+		if i := strings.Index(l, "### FUNCTION "); i >= 0 {
+			out = append(out, strings.TrimSpace(l[i+len("### FUNCTION "):]))
+		}
+	}
+	return out
+}
+
+func TestManyFunctionsShareOneRequestUntilTheBudgetIsReached(t *testing.T) {
+	rulesDir, _ := scanFixture(t)
+	src := bigFunctions(t, 4)
+
+	// A large budget: all four functions in one request.
+	p := fakeProvider(t, 200, "[]")
+	cfg := configFor(t, src, rulesDir, "", llmBatch(p.URL, "  max_functions: 10\n  max_batch_tokens: 50000\n"))
+	out, err := cli(t, "scan", "--config", cfg)
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if p.hits() != 1 || len(functionsIn(p.body(0))) != 4 {
+		t.Fatalf("a big budget must send all four in one request: hits=%d functions=%v", p.hits(), functionsIn(p.body(0)))
+	}
+	if !strings.Contains(out, "Making 1 request(s) with 4 function(s)") {
+		t.Errorf("notice:\n%s", out)
+	}
+
+	// A small budget: new requests are started, and every function is sent
+	// exactly once, in order.
+	p = fakeProvider(t, 200, "[]")
+	cfg = configFor(t, src, rulesDir, "", llmBatch(p.URL, "  max_functions: 10\n  max_batch_tokens: 1000\n"))
+	out, err = cli(t, "scan", "--config", cfg)
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if p.hits() < 2 {
+		t.Fatalf("a small budget must split the functions over several requests, got %d", p.hits())
+	}
+	var sent []string
+	for i := 0; i < p.hits(); i++ {
+		sent = append(sent, functionsIn(p.body(i))...)
+	}
+	if len(sent) != 4 {
+		t.Fatalf("every function must be sent exactly once, got %v", sent)
+	}
+	for i, n := range sent {
+		if n != fmt.Sprint(i+1) {
+			t.Errorf("functions must keep their order, got %v", sent)
+			break
+		}
+	}
+	if !strings.Contains(out, fmt.Sprintf("Making %d request(s) with 4 function(s)", p.hits())) {
+		t.Errorf("notice must count the requests:\n%s", out)
+	}
+}
+
+func TestMaxCallsCountsRequestsNotFunctions(t *testing.T) {
+	rulesDir, _ := scanFixture(t)
+	src := bigFunctions(t, 4)
+	p := fakeProvider(t, 200, "[]")
+	cfg := configFor(t, src, rulesDir, "", llmBatch(p.URL, "  max_functions: 10\n  max_batch_tokens: 1000\n  max_calls: 1\n"))
+	out, err := cli(t, "scan", "--config", cfg)
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if p.hits() != 1 {
+		t.Fatalf("max_calls: 1 allows one request, got %d", p.hits())
+	}
+	if !strings.Contains(out, "llm.max_calls (1) was reached") {
+		t.Errorf("the functions that were left out must be reported:\n%s", out)
+	}
+}
+
+func TestAFunctionTooLargeForTheBudgetIsSkippedAndSaid(t *testing.T) {
+	rulesDir, _ := scanFixture(t)
+	src := t.TempDir()
+	var b strings.Builder
+	b.WriteString("def huge(items):\n")
+	for j := 0; j < 150; j++ {
+		fmt.Fprintf(&b, "    value_%d = len(items) + %d  # a long line that adds tokens to the function\n", j, j)
+	}
+	b.WriteString("    return value_0\n")
+	os.WriteFile(filepath.Join(src, "mod.py"), []byte(b.String()), 0o644)
+	p := fakeProvider(t, 200, "[]")
+	cfg := configFor(t, src, rulesDir, "", llmBatch(p.URL, "  max_batch_tokens: 1000\n"))
+	out, err := cli(t, "scan", "--config", cfg)
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if p.hits() != 0 || !strings.Contains(out, "too large for llm.max_batch_tokens") {
+		t.Fatalf("a function that cannot fit must not be sent and must be reported; hits=%d\n%s", p.hits(), out)
+	}
+}
+
+func TestAProviderFailureStopsTheRemainingBatches(t *testing.T) {
+	rulesDir, _ := scanFixture(t)
+	p := fakeProvider(t, 500, "")
+	cfg := configFor(t, bigFunctions(t, 4), rulesDir, "", llmBatch(p.URL, "  max_functions: 10\n  max_batch_tokens: 1000\n"))
+	out, err := cli(t, "scan", "--config", cfg)
+	if err != nil || !strings.Contains(out, "model fallback stopped") {
+		t.Fatalf("want one warning and a normal exit: %v\n%s", err, out)
+	}
+	if p.hits() != 1 {
+		t.Fatalf("after a failure no further request may be sent, got %d", p.hits())
+	}
+}
+
+// sameFunction has one function with two flagged calls and two functions
+// with one each, so there are four findings in three functions.
+func sameFunctionFixture(t *testing.T) (rulesDir, src string) {
+	t.Helper()
+	rulesDir, src = scanFixture(t)
+	code := "import requests\n\n\ndef one(u):\n    return requests.get(u)\n\n\ndef two(u):\n    a = requests.get(u)\n    b = requests.get(u + '/x')\n    return a, b\n\n\ndef three(u):\n    return requests.get(u)\n"
+	os.WriteFile(filepath.Join(src, "svc", "client.py"), []byte(code), 0o644)
+	return rulesDir, src
+}
+
+const threeDrafts = "=== FUNCTION 1 ===\n```python\ndef one(u):\n    return requests.get(u, timeout=10)\n```\n" +
+	"=== FUNCTION 2 ===\n```python\ndef two(u):\n    a = requests.get(u, timeout=10)\n    b = requests.get(u + '/x', timeout=10)\n    return a, b\n```\n" +
+	"=== FUNCTION 3 ===\n```python\ndef three(u):\n    return requests.get(u, timeout=10)\n```\n"
+
+func TestFindingsInOneFunctionAreSentOnceAndDraftsAreVerifiedPerFinding(t *testing.T) {
+	rulesDir, src := sameFunctionFixture(t)
+	p := fakeProvider(t, 200, threeDrafts)
+	cfg := configFor(t, src, rulesDir, "", llmOn(p.URL))
+	out, err := cli(t, "scan", "--config", cfg)
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if p.hits() != 1 {
+		t.Fatalf("three functions fit one request, got %d", p.hits())
+	}
+	body := p.body(0)
+	if strings.Count(body, "def two(u)") != 1 || strings.Count(body, "=== FUNCTION") < 3 {
+		t.Errorf("the function with two findings must appear once:\n%s", body)
+	}
+	if !strings.Contains(body, `\n2. `) {
+		t.Errorf("its two problems must be listed under it:\n%s", body)
+	}
+	rep := parseReport(t, out)
+	if len(rep.Findings) != 4 {
+		t.Fatalf("want 4 findings:\n%s", out)
+	}
+	for _, f := range rep.Findings {
+		if f.Fix.Kind != "ai-draft" || !strings.Contains(f.Fix.Patch, "timeout=10") {
+			t.Errorf("every finding must carry its function's verified draft: %+v", f)
+		}
+	}
+}
+
+func TestAFunctionTheModelSkippedKeepsItsGuidance(t *testing.T) {
+	rulesDir, src := sameFunctionFixture(t)
+	// The answer has no block for function 2.
+	reply := strings.Replace(threeDrafts, threeDrafts[strings.Index(threeDrafts, "=== FUNCTION 2"):strings.Index(threeDrafts, "=== FUNCTION 3")], "", 1)
+	p := fakeProvider(t, 200, reply)
+	out, err := cli(t, "scan", "--config", configFor(t, src, rulesDir, "", llmOn(p.URL)))
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	kinds := map[int]string{}
+	for _, f := range parseReport(t, out).Findings {
+		kinds[f.Location.StartLine] = f.Fix.Kind
+	}
+	if kinds[5] != "ai-draft" || kinds[15] != "ai-draft" {
+		t.Errorf("functions one and three were answered: %v", kinds)
+	}
+	if kinds[9] != "guidance" || kinds[10] != "guidance" {
+		t.Errorf("the unanswered function keeps its guidance: %v", kinds)
+	}
+	if !strings.Contains(out, "returned no usable fix") {
+		t.Errorf("the gap must be reported:\n%s", out)
+	}
+}
+
+func TestDraftsAreBatchedByTokenBudgetToo(t *testing.T) {
+	rulesDir, _ := scanFixture(t)
+	src := t.TempDir()
+	var b strings.Builder
+	b.WriteString("import requests\n\n\n")
+	for i := 1; i <= 3; i++ {
+		fmt.Fprintf(&b, "def work%d(u):\n", i)
+		for j := 0; j < 8; j++ {
+			fmt.Fprintf(&b, "    note_%d = len(u) + %d  # padding line %d of function %d\n", j, j, j, i)
+		}
+		b.WriteString("    return requests.get(u)\n\n\n")
+	}
+	os.WriteFile(filepath.Join(src, "mod.py"), []byte(b.String()), 0o644)
+	p := fakeProvider(t, 200, "no usable blocks")
+	out, err := cli(t, "scan", "--config", configFor(t, src, rulesDir, "", llmBatch(p.URL, "  max_batch_tokens: 1000\n")))
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if p.hits() < 2 {
+		t.Fatalf("drafts count twice (the reply repeats the code), so three functions need several requests; got %d\n%s", p.hits(), out)
+	}
+	if n := len(parseReport(t, out).Findings); n != 3 {
+		t.Fatalf("an unusable answer must leave the three findings as they were, got %d", n)
+	}
+}
+
+func TestTheSkippedNoteSaysWhenTheInstructionsAloneDoNotFit(t *testing.T) {
+	var out strings.Builder
+	s := &llmStage{cfg: &config.Config{LLM: config.LLM{MaxBatchTokens: 1000, MaxCalls: 5}}, errw: &out}
+	s.reportSkipped(3, 0, 1889)
+	if !strings.Contains(out.String(), "smaller than the fixed instructions") || !strings.Contains(out.String(), "1889") {
+		t.Errorf("want the budget-below-instructions note:\n%s", out.String())
+	}
+	out.Reset()
+	s.reportSkipped(2, 0, 400)
+	if !strings.Contains(out.String(), "2 function(s) are too large") {
+		t.Errorf("want the too-large note:\n%s", out.String())
+	}
+	out.Reset()
+	s.reportSkipped(0, 4, 400)
+	if !strings.Contains(out.String(), "llm.max_calls (5) was reached, so 4 function(s)") {
+		t.Errorf("want the max_calls note:\n%s", out.String())
+	}
+	out.Reset()
+	s.reportSkipped(0, 0, 400)
+	if out.Len() != 0 {
+		t.Errorf("nothing skipped, nothing said:\n%s", out.String())
 	}
 }
