@@ -73,6 +73,7 @@ Pre-merge analysis (see docs/scan.md):
   %[1]s explain <finding-id> [path]      the full reasoning behind a finding (--engine URL to ask an engine)
   %[1]s fix accept <finding-id> [path]   write a finding's drop-in fix into your checkout
   %[1]s fix reject <finding-id> --reason <r>   dismiss a finding for this code
+  %[1]s fix draft <finding-id> [path]    ask your own model for a fix where no template exists (off by default)
 
 Runtime (see docs/runtime.md):
   %[1]s run [flags]                      receive OpenTelemetry, link it to code, serve the local UI
@@ -94,8 +95,11 @@ Environment:
   %[8]s license token for rules pull (or --license-file)
   %[9]s  rules registry URL
   %[10]s       local UI token (or --token-file)
+  %[11]s  model provider for fix draft: openai, anthropic, gemini, openai-compatible (off when unset)
+  %[12]s, %[13]s, %[14]s  model name, endpoint, API key
 `, b, brand.DisplayName, brand.Env("RULES_DIR"), brand.Env("DATA_DIR"), brand.ConfigDir,
-		brand.Env("TRUST"), brand.Env("LICENSE_ID"), brand.Env("LICENSE_TOKEN"), brand.Env("REGISTRY_URL"), brand.Env("UI_TOKEN"))
+		brand.Env("TRUST"), brand.Env("LICENSE_ID"), brand.Env("LICENSE_TOKEN"), brand.Env("REGISTRY_URL"), brand.Env("UI_TOKEN"),
+		brand.Env("MODELS_PROVIDER"), brand.Env("MODELS_MODEL"), brand.Env("MODELS_BASE_URL"), brand.Env("MODELS_API_KEY"))
 }
 
 func run(args []string, out, errw io.Writer) error {

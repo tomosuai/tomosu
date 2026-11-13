@@ -39,7 +39,7 @@ Some checks carry a fix template (see [rules-format.md](rules-format.md#fix-temp
 - function names, parameters and decorators are unchanged;
 - the check no longer matches the changed code.
 
-Every fix is labeled **unverified** until your own build and tests have run with it. Every changed line carries a marker comment (`# tomosu: <check-id>`) so applied fixes can be traced later. When a template does not fit the code safely (for example the argument is already passed, or `**kwargs` might already carry it), the finding keeps its written guidance and says why there is no drop-in change. Checks whose safe fix would change logic (such as N+1 queries or cache stampedes) have guidance only.
+Every fix is labeled **unverified** until your own build and tests have run with it. Every changed line carries a marker comment (`# tomosu: <check-id>` in Python, `// tomosu: <check-id>` in JavaScript, TypeScript, Go and Rust) so applied fixes can be traced later. When a template does not fit the code safely (for example the argument is already passed, or `**kwargs` might already carry it), the finding keeps its written guidance and says why there is no drop-in change. Checks whose safe fix would change logic (such as N+1 queries or cache stampedes) have guidance only; for those, your own model can draft a fix (below). Drop-in templates exist for Python, JavaScript/TypeScript, Go and Rust; see [rules-format.md](rules-format.md#fix-templates) for which actions each language supports.
 
 In SARIF output, drop-in fixes are included as standard `fixes` (insertions), which editors can apply.
 
@@ -50,6 +50,7 @@ tomosu explain f-f69dd0cd993d           # the full reasoning behind a finding
 tomosu fix accept f-f69dd0cd993d        # write its drop-in fix into your checkout
 tomosu fix accept f-f69dd0cd993d --dry-run   # show the change, write nothing
 tomosu fix reject f-8d5091fb78a8 --reason handled-elsewhere
+tomosu fix draft f-3c1a90be7d21 --out draft.patch   # ask your own model, where no template exists
 ```
 
 - `explain <id> [path]` prints the reasoning trail: what matched, the production evidence (if any), how code and production were linked and how confidently, why it matters, why this fix and which safety checks passed, the check's track record, and how it was ranked. `--json` prints it as JSON. `--engine <url>` asks a running engine instead of scanning.
@@ -57,7 +58,30 @@ tomosu fix reject f-8d5091fb78a8 --reason handled-elsewhere
 - `fix reject <id> [path] --reason <reason>` dismisses a finding. Reasons: `not-applicable`, `handled-elsewhere`, `fix-wrong`, `false-positive`, `other`. `--note` adds a note that stays with you. Later scans hide it until the code it points at changes (its id then changes).
 - Decisions are recorded in `<data-dir>/reactions.jsonl`. With `--engine <url> --token <ui token>` they are also recorded in the running engine, so its Findings page reflects them. Nothing is applied without your explicit accept.
 
+- `fix draft <id> [path]` asks **your own** model provider for a fix to a finding that has only guidance. It is **off by default**: with no provider configured, nothing is sent anywhere. See [AI-drafted fixes](#ai-drafted-fixes-with-your-own-model).
+
 Finding ids depend on the repository name. To use ids from a running engine in a local checkout, `fix` takes the engine's repository name automatically; `scan` and `explain` take `--repo <name>` (for example `--repo demo/shop`).
+
+## AI-drafted fixes with your own model
+
+For findings a template cannot fix safely, `fix draft` asks a model **you** configure. Your code goes only to that provider, straight from where the command runs; nothing passes through tomosu.
+
+| Setting | Environment variable | Flag |
+|---|---|---|
+| Provider: `openai`, `anthropic`, `gemini`, or `openai-compatible` (self-hosted models and gateways in your network) | `TOMOSU_MODELS_PROVIDER` | `--provider` |
+| Model name | `TOMOSU_MODELS_MODEL` | `--model` |
+| Endpoint (required for `openai-compatible`; optional otherwise, e.g. a regional or private endpoint) | `TOMOSU_MODELS_BASE_URL` | `--base-url` |
+| API key (or the provider's usual `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`) | `TOMOSU_MODELS_API_KEY` | — |
+
+```bash
+export TOMOSU_MODELS_PROVIDER=openai-compatible TOMOSU_MODELS_BASE_URL=http://llm.internal:8000/v1 TOMOSU_MODELS_MODEL=qwen2.5-coder
+tomosu fix draft f-3c1a90be7d21 --out draft.patch
+git apply draft.patch     # only after you have reviewed it
+```
+
+What is sent: the function that contains the finding, the file's import lines, and the check's name, risk and written guidance. Literals that look like credentials (keys, tokens, passwords, connection strings with passwords) are replaced with `<redacted>` first. Never sent: other functions or files, runtime evidence, and a check's detection logic (conditions, parameters, weights); the request type has no place for them.
+
+Every draft is verified like a template fix: the file must still parse, every function keeps its name and parameters, and the check must no longer match. A draft that fails any of these is rejected and nothing changes. A draft that rewrites existing lines (not only adds code) is shown as a **proposal** that says so. Drafts are always labeled AI-drafted and unverified, and are never applied: `fix draft` prints the change and, with `--out`, writes a patch file for you to apply. The model call is time-boxed (`--timeout`, default 60s). Scans never call a model, so a missing, slow or failing provider cannot change findings or template fixes. A finding that already has a drop-in template is pointed to `fix accept` instead (`--force` drafts anyway).
 
 ## Options
 
