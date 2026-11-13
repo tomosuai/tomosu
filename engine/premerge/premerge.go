@@ -145,6 +145,7 @@ func IndexRepo(ctx context.Context, root string, o IndexOptions) (*indexer.Index
 		}
 	}
 	idx.Projects = manifest.Discover(root, indexed)
+	indexer.LinkCalls(idx)
 	return idx, nil
 }
 

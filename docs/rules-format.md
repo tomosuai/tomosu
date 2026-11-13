@@ -164,6 +164,30 @@ Example, a connection not released when an early return happens:
 has(site.resource) && site.resource.released && !site.resource.released_on_all_paths
 ```
 
+**Across functions and files.** After indexing, calls are linked to the functions they reach within the repository:
+
+- in the same file, including `self.`/`this.` methods;
+- in the same Go package;
+- through imports of the repository's own modules (Python absolute and relative imports, JavaScript relative imports, Go packages under the module in `go.mod`, Rust `mod`/`crate::` paths).
+
+What each function does is then propagated along those calls, up to 6 hops.
+
+| Where | Facts |
+|---|---|
+| `call` | `target` (`file`, `function`, `line`) when it calls a function in the repository; `target_effects` (what the target does, directly or through its own calls); `target_reaches` (external callees reached that way, up to 100). |
+| `function` | `effects` (its own), `reaches_effects` (own plus through calls), `calls_local`, `callers`, `reachable_from_route` (a request handler reaches it). |
+| every other site | `in_route_path`: inside a request handler, or inside a function a handler reaches. |
+
+Effects: `http`, `db`, `cache`, `queue`, `model`, `sleep`, `lock`, `file`, `subprocess`.
+
+Example: a retry loop around a helper that makes an HTTP call elsewhere:
+
+```
+site.loop_depth > 0 && has(site.target_effects) && "http" in site.target_effects
+```
+
+Resolution is by name and import path. Dynamic dispatch, callbacks and dependency injection are not followed, so a missing `target` means "not known", not "calls nothing". When a single file is re-indexed (for example to verify a fix), only links within that file are present.
+
 **Agent constructs** are found in every language from the provider SDKs a file imports (OpenAI, Anthropic, Gemini/Vertex AI, LiteLLM, LangChain, the Vercel AI SDK, and OpenAI-compatible SDKs such as Groq, Mistral and Ollama). Without one of those imports no agent site is produced.
 
 | Target | Facts |

@@ -14,8 +14,11 @@ import (
 type Project struct {
 	// Path is the project's directory, slash-separated, relative to the
 	// repository root ("" for the root).
-	Path      string   `json:"path"`
-	Ecosystem string   `json:"ecosystem"` // python, node, go, rust
+	Path      string `json:"path"`
+	Ecosystem string `json:"ecosystem"` // python, node, go, rust
+	// Module is the Go module path from go.mod, so imports of the
+	// repository's own packages can be mapped to folders.
+	Module    string   `json:"module,omitempty"`
 	Manifests []string `json:"manifests"`
 	// Runtime is the declared runtime requirement as written, e.g. ">=3.10",
 	// "1.22", ">=18".

@@ -325,6 +325,8 @@ func parseGoMod(b []byte, p *indexer.Project) bool {
 			p.Dependencies[f[0]] = f[1]
 		case f[0] == "go" && len(f) == 2:
 			p.Runtime = f[1]
+		case f[0] == "module" && len(f) == 2:
+			p.Module = strings.Trim(f[1], `"`)
 		case f[0] == "require" && len(f) == 2 && f[1] == "(":
 			inReq = true
 		case f[0] == "require" && len(f) >= 3:
