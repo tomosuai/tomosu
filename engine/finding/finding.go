@@ -158,4 +158,7 @@ type Finding struct {
 	// Dependencies are the kinds of dependency the flagged code calls (http,
 	// db, cache, genai), used to match it with production signals.
 	Dependencies []string `json:"dependencies,omitempty"`
+	// ThirdParty marks findings in code the repository does not own:
+	// "vendored" or "generated" (CLAUDE.md §14). Empty for its own code.
+	ThirdParty string `json:"third_party,omitempty"`
 }

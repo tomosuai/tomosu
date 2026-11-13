@@ -108,6 +108,12 @@ func IndexRepo(ctx context.Context, root string, o IndexOptions) (*indexer.Index
 					skips[i] = &indexer.Skip{Path: j.rel, Reason: err.Error()}
 					continue
 				}
+				if tp := indexer.Classify(j.rel, src); tp != "" {
+					if f.Facts == nil {
+						f.Facts = map[string]any{}
+					}
+					f.Facts["third_party"] = tp
+				}
 				results[i] = &f
 			}
 		}()
@@ -194,6 +200,9 @@ func listFiles(root string, excludes []string) ([]string, error) {
 type Options struct {
 	// IncludeTests also reports findings in test files.
 	IncludeTests bool
+	// ExcludeThirdParty leaves vendored and generated files out (§14). By
+	// default their findings are reported, labeled third-party.
+	ExcludeThirdParty bool
 	// Changed, if set, keeps only findings on changed lines (diff mode).
 	Changed Changes
 	// RulesVersion is recorded on every finding.
@@ -221,6 +230,7 @@ type Stats struct {
 	CheckErrors   map[string]int `json:"check_errors,omitempty"`
 	SkippedFiles  int            `json:"skipped_files"`
 	TestFiles     int            `json:"test_files_skipped,omitempty"`
+	ThirdParty    int            `json:"third_party_files_skipped,omitempty"`
 }
 
 // Applicable returns the pre-merge checks that are implemented and either
@@ -254,6 +264,10 @@ func Evaluate(ctx context.Context, ev *rules.Evaluator, checks []*rules.Check, i
 		f := &idx.Files[fi]
 		if is, _ := f.Facts["is_test"].(bool); is && !o.IncludeTests {
 			res.Stats.TestFiles++
+			continue
+		}
+		if tp, _ := f.Facts["third_party"].(string); tp != "" && o.ExcludeThirdParty {
+			res.Stats.ThirdParty++
 			continue
 		}
 		if o.Changed != nil && !o.Changed.HasFile(f.Path) {
@@ -389,8 +403,9 @@ func build(c *rules.Check, f *indexer.File, s *indexer.Site, m rules.Match, idx 
 	fd := finding.Finding{
 		ID: "f-" + hex.EncodeToString(h[:6]), CheckID: c.ID, CheckVersion: c.Version, Category: c.Category,
 		Origin: finding.OriginPreMerge, Risk: firstNonEmpty(c.Risk, c.Prevents),
-		Location: finding.Location{Repo: idx.Repo, Commit: idx.Commit, File: f.Path, StartLine: s.Line, EndLine: s.EndLine, Symbol: s.Symbol},
-		Weight:   weight,
+		Location:   finding.Location{Repo: idx.Repo, Commit: idx.Commit, File: f.Path, StartLine: s.Line, EndLine: s.EndLine, Symbol: s.Symbol},
+		Weight:     weight,
+		ThirdParty: func() string { tp, _ := f.Facts["third_party"].(string); return tp }(),
 		Reasoning: finding.Reasoning{
 			WhatMatched:  what,
 			WhyItMatters: c.Prevents,
@@ -442,6 +457,14 @@ func dependencies(s *indexer.Site) []string {
 // check has a template that fits this code.
 func attachFix(ctx context.Context, ev *rules.Evaluator, c *rules.Check, f *indexer.File, src []byte, s *indexer.Site, fd *finding.Finding) {
 	if c.Remediation.Fix == nil || fd.Fix == nil {
+		return
+	}
+	switch fd.ThirdParty {
+	case indexer.ThirdPartyGenerated:
+		fd.Fix.NoDropIn = "this file is generated: change the generator or its input instead, or the next generation run will undo the edit"
+		return
+	case indexer.ThirdPartyVendored:
+		fd.Fix.NoDropIn = "this is vendored third-party code: fix it upstream or update the dependency instead of editing the copy"
 		return
 	}
 	if src == nil {

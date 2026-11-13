@@ -171,6 +171,7 @@ func runScan(args []string, out, errw io.Writer) error {
 	rulesFlag := fs.String("rules", "", "rules directory or signed bundle file (env "+brand.Env("RULES_DIR")+")")
 	indexFile := fs.String("index", "", "evaluate a prebuilt code index (from `index`) instead of reading source")
 	includeTests := fs.Bool("include-tests", false, "also report findings in test files")
+	excludeThirdParty := fs.Bool("exclude-third-party", false, "leave vendored and generated files out (by default their findings are reported, labeled third-party)")
 	exitCode := fs.Bool("exit-code", false, fmt.Sprintf("exit %d when there are findings", exitFindings))
 	workers := fs.Int("workers", 0, "parallel indexing workers (default: CPU count)")
 	engine := fs.String("engine", "", "running engine (e.g. http://localhost:7600): findings it sees in production are labeled Pre-merge + Runtime")
@@ -232,7 +233,7 @@ func runScan(args []string, out, errw io.Writer) error {
 			return fail(err)
 		}
 	}
-	po := premerge.Options{IncludeTests: *includeTests, Changed: changes, RulesVersion: src.version}
+	po := premerge.Options{IncludeTests: *includeTests, ExcludeThirdParty: *excludeThirdParty, Changed: changes, RulesVersion: src.version}
 	if *indexFile == "" {
 		po.SourceRoot = root
 	}

@@ -91,6 +91,7 @@ Every draft is verified like a template fix: the file must still parse, every fu
 | `--out <file>` | stdout | Write the report to a file. |
 | `--diff <ref>` | off | Report only findings on lines added or changed since the merge base with `<ref>`. Includes uncommitted and untracked files. |
 | `--include-tests` | off | Also scan test files: `test_*.py`, `*_test.py`, `conftest.py`, and anything under `tests/`, `test/` or `testing/`. Test files are not even parsed by default. |
+| `--exclude-third-party` | off | Leave vendored and generated files out. By default they are scanned and their findings are labeled **third-party** (`vendored` or `generated`) so they can be told apart from your own code; they never get a drop-in edit (fix the generator or upstream instead). Vendored: files under `vendor/`, `third_party/`, `Godeps/` and similar. Generated: names such as `*.pb.go`, `*_pb2.py`, `zz_generated.*`, or a generator marker such as `Code generated ... DO NOT EDIT` or `@generated` near the top. |
 | `--exclude <dir>` | — | Directory names to skip. Repeatable or comma-separated. `.git`, virtualenvs, `node_modules`, `build`, `dist`, caches and hidden folders are always skipped. |
 | `--exit-code` | off | Exit with `1` when there are findings, for CI gates you choose to add. |
 | `--rules <dir\|bundle>` | see below | Use these rules instead of the default source. |
