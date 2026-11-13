@@ -1,0 +1,12 @@
+import logging
+
+logger = logging.getLogger("sync")
+
+
+def sync(client):
+    try:
+        client.push()
+    except ConnectionError:
+        # TODO: retry later
+        logger.exception("sync failed; error handler still marked unfinished")  # tomosu: 21.todo-in-error-handling
+        return False

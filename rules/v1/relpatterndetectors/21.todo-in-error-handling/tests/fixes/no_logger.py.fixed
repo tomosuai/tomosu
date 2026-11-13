@@ -1,0 +1,12 @@
+import json
+import logging  # tomosu: 21.todo-in-error-handling
+
+
+class Config:
+    def load(self, path):
+        try:
+            with open(path) as fh:
+                return json.load(fh)
+        except OSError:  # FIXME: handle a missing file
+            logging.getLogger(__name__).exception("Config.load failed; error handler still marked unfinished")  # tomosu: 21.todo-in-error-handling
+            pass

@@ -21,3 +21,8 @@ checks:
     risk: 'An error handler is marked as unfinished and does not re-raise, so the failure it was meant to handle is currently ignored.'
     remediation:
       summary: 'Finish the handler: log the error with context and re-raise, return an explicit error, or narrow the exception type.'
+      behavior_note: 'The ignored failure now leaves a log line with its traceback; control flow is unchanged. Finishing the handler is still up to you.'
+      fix:
+        steps:
+          - action: insert-in-handler
+            statement: '{logger}.exception("{function} failed; error handler still marked unfinished")'
