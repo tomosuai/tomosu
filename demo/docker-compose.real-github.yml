@@ -1,0 +1,15 @@
+# Try Accept → pull request on the real GitHub (docs/try-it/08, section 8):
+#
+#   SHOP_REPO=your-org/tomosu-demo-shop \
+#   docker compose -f demo/docker-compose.yml -f demo/docker-compose.real-github.yml up -d --build
+#
+# The demo shop's code is indexed under SHOP_REPO, the GitHub repository
+# you copied it to, so its findings name that repository and Accept opens
+# pull requests there. Connect GitHub from the console as usual.
+services:
+  engine:
+    command:
+      - >-
+        tomosu index /src/shop --repo ${SHOP_REPO:?set SHOP_REPO to owner/name} --commit demo-1 --service shop --version demo-1 --out /data/indexes/shop.json &&
+        tomosu index /src/partners --repo demo/partners --commit demo-1 --service partners --version demo-1 --out /data/indexes/partners.json &&
+        exec tomosu run --listen 0.0.0.0 --ui 0.0.0.0:7600 --data-dir /data --eval-interval 30s --source ${SHOP_REPO}=/src/shop --source demo/partners=/src/partners

@@ -61,9 +61,48 @@ docker compose -f demo/docker-compose.yml -f demo/docker-compose.github.yml down
 
 ## 8. With the real GitHub
 
-1. Connect GitHub in your own engine (guide 7, section 7) and install the app on the repository you want fixed.
-2. In that repository on GitHub, turn on **Settings → General → Allow auto-merge**. Then protect the main branch with **required status checks** (Settings → Branches), so auto-merge has checks to wait for. Without them, the pull request simply stays open for someone to review and merge.
-3. Make sure the engine's code index uses the repository's GitHub name (`owner/name`), for example `tomosu index . --repo your-org/shop`. The GitHub Action does this by itself.
-4. Sign in with GitHub and click **Accept** on a finding with a drop-in fix.
+This tries the same thing on a real GitHub organisation, for example **your-org**. You'll copy the demo shop into a new private repository there and let the engine open real pull requests on it.
+
+**On GitHub (once):**
+
+1. Create a **private** repository in the organisation, for example `tomosu-demo-shop`. Tick *Add a README* so it has a main branch.
+2. Click **Add file → Upload files** and upload `demo/shop/app.py` from the downloaded code. Commit it to `main`.
+3. In the repository, go to **Settings → General**, scroll to *Pull Requests* and tick **Allow auto-merge**.
+4. Give `main` a check to wait for. Click **Add file → Create new file**, name it `.github/workflows/check.yml`, paste the lines below and commit:
+
+   ```yaml
+   name: check
+   on: [pull_request]
+   jobs:
+     compile:
+       runs-on: ubuntu-latest
+       steps:
+         - uses: actions/checkout@v4
+         - run: python3 -m py_compile app.py
+   ```
+
+5. Go to **Settings → Branches → Add branch protection rule** (or *Rulesets*) for `main`. Tick **Require status checks to pass**, choose `compile`, and save. (The check appears in the list after it has run once; open any pull request, or come back to this step after step 4 of the next part.)
+
+**On your computer:**
+
+1. Start the demo with the shop's code named as that repository:
+
+   ```
+   SHOP_REPO=your-org/tomosu-demo-shop docker compose -f demo/docker-compose.yml -f demo/docker-compose.real-github.yml up -d --build
+   ```
+
+   On Windows PowerShell: `$env:SHOP_REPO="your-org/tomosu-demo-shop"; docker compose -f demo/docker-compose.yml -f demo/docker-compose.real-github.yml up -d --build`
+
+2. Open <http://127.0.0.1:7600/connect/github>, type the organisation `your-org`, enter the key `demo-token-change-me` and click **Continue**, then **Create the app on GitHub**. On GitHub, click **Create GitHub App**, then install it **only on `tomosu-demo-shop`**. You need to be an owner of the organisation, or ask one to approve the installation.
+3. Click **Sign in with GitHub** and approve.
+4. Open **Findings**, pick a `your-org/tomosu-demo-shop` finding marked **drop-in fix ready**, and click **Accept**.
+
+**What "working" looks like:**
+
+- A real pull request opens in your name on `tomosu-demo-shop`.
+- GitHub runs the `compile` check, and once it passes, the pull request **merges by itself**.
+- Within 5 minutes, or right away with **Check status on GitHub now**, the dashboard shows it as merged.
+
+**Reset:** run `docker compose -f demo/docker-compose.yml -f demo/docker-compose.real-github.yml down -v`. On GitHub, you can delete the app (organisation *Settings → GitHub Apps*) and the test repository.
 
 From a terminal, the same is `tomosu fix accept --pr <finding-id>` (after `tomosu login github`), and `tomosu fix prs` lists the pull requests and their status.
