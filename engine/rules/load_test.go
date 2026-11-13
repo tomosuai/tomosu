@@ -27,7 +27,7 @@ func TestCatalogueLoadsAndValidates(t *testing.T) {
 		}
 	}
 	st := Summarize(set)
-	// 250 runtime signals + 360 pre-merge checks + 151 error-code rows x 2,
+	// 261 runtime signals + 377 pre-merge checks + 151 error-code rows x 2,
 	// plus one check per language variant an implementation file adds. Every
 	// variant must vary a row that exists, so a typo cannot smuggle in a
 	// check the catalogue never approved.
@@ -36,9 +36,11 @@ func TestCatalogueLoadsAndValidates(t *testing.T) {
 	// categories (147 signals) + 24 agentic runtime (103); 30 pre-merge
 	// categories (257 checks) + 24 agentic pre-merge (103); 25 error-code
 	// families (151 codes, each yielding a pre-merge check and a runtime
-	// signal). Only the v1 subset (CLAUDE.md §4.2) carries detection logic;
-	// the rest are catalogued as candidate or deferred and are not scored.
-	const catalogue = 250 + 360 + 151*2
+	// signal); plus the SRE failure-pattern additions (11 runtime signals,
+	// 17 pre-merge checks). Only the v1 subset (CLAUDE.md §4.2) carries
+	// detection logic; the rest are catalogued as candidate or deferred and
+	// are not scored.
+	const catalogue = 261 + 377 + 151*2
 	variants := 0
 	for id := range set.Checks {
 		base, ok := VariantBase(id)
