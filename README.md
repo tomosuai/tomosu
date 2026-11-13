@@ -75,6 +75,28 @@ docker compose -f demo/docker-compose.yml down -v         # stop and delete its 
 
 Plain-language walkthroughs of the same stack: [`docs/try-it/`](docs/try-it/README.md).
 
+### The console
+
+`http://localhost:7600/dashboard` is the engine's web console. A menu on the left (icons only; it
+opens on hover and **Keep open** pins it) leads to every page:
+
+| Page | What you do there |
+|---|---|
+| Dashboard | Charts of everything the engine and your scans did: findings over time by label, open and fixed by category and service, accepted and rejected with reasons, time to fix, fixes by source, runtime signals, model requests, agent outcomes, index pulls, recent operations. Filter by period, repository, service and environment |
+| Findings | Every recommendation with its label, reasoning, fix and Accept / Reject |
+| Runtime | Services and endpoints, linked to code |
+| Rules | The catalogue with each rule's track record. Customize a rule, then edit, test, save and roll it back (Pro rules never show their logic) |
+| Agent | Model assist's recent work and the week's digest |
+| Contributions | Turn a rejected finding or your own rule into a contribution: review, edit, sign off, send |
+| Integrations | GitHub, GitLab and Bitbucket: the CI file to add, the token status, **Test connection** |
+| Indexes & storage | Loaded code indexes and where they come from |
+| Settings | Every setting with its value and source. Secrets go to `.env` and every change is audited |
+| Setup health | What is missing, with the fix |
+
+Viewing needs nothing; every change needs the UI token. The dashboard's data is a local operations
+log in the data folder that never leaves the machine. Details: [`docs/console.md`](docs/console.md).
+Walkthrough: [`docs/try-it/06-console.md`](docs/try-it/06-console.md).
+
 ### Build from source
 
 Needs **Go 1.24+**, a **C compiler** (tree-sitter is C) and **GNU Make 4.3+** (macOS ships 3.81 —
@@ -176,7 +198,9 @@ your own model). Details: [`docs/model-assist.md`](docs/model-assist.md). Try it
 
 ```
 tomosu config init|check         write an example config.yaml (or .env.example with --env), or check one
-tomosu scan .                    pre-merge analysis (text, JSON, SARIF); bare `scan` uses config.yaml
+tomosu scan .                    pre-merge analysis (text, JSON, SARIF, GitLab Code Quality); bare `scan` uses config.yaml
+tomosu publish --to github|gitlab|bitbucket --report results.json
+                                 post or update the PR/MR comment (and Bitbucket Code Insights) from CI
 tomosu index . --out index.json  build a code index (CI publishes these)
 tomosu index push|pull           send index packages to your storage, or fetch them
 tomosu explain <finding-id>      the full reasoning trail behind a finding
@@ -187,11 +211,20 @@ tomosu run                       OTLP receiver, context graph, runtime signals, 
 tomosu memory show|reset         what model assist remembers locally
 tomosu digest [--since 7d]       summary of the model's work: verdicts, drafts, patterns, reactions
 tomosu ui                        the local UI on its own
-tomosu rules ...                 validate, test, new, propose, bundle, pull, import, watch, status, rollback
+tomosu rules ...                 validate, test, new, propose, contribute, bundle, pull, import, watch, status, rollback
 ```
 
 Details: [`docs/scan.md`](docs/scan.md), [`docs/runtime.md`](docs/runtime.md),
+[`docs/console.md`](docs/console.md), [`docs/integrations.md`](docs/integrations.md),
 [`docs/air-gapped.md`](docs/air-gapped.md).
+
+### Pull and merge requests on GitHub, GitLab and Bitbucket
+
+Every run updates one comment on the pull or merge request; it never adds a second one. Each host
+also gets its native report: SARIF in GitHub code scanning, the Code Quality report in GitLab
+(`scan --format gitlab`), and a Code Insights report with annotations in Bitbucket. A public
+repository never receives runtime evidence. The console's Integrations page shows the CI file for
+each host. Details: [`docs/integrations.md`](docs/integrations.md).
 
 ## Connect your own telemetry
 
@@ -396,7 +429,9 @@ correlation with origin labels, verified drop-in fixes with `explain` and accept
 UI, and the whole rule-delivery path including air-gapped transfers. Also working: a `config.yaml`
 for `scan`, `index`, `run`, `explain` and `fix` (also as `.env` and environment variables), and
 optional model assist with your own model: verdicts on rule findings, verified AI-drafted fixes with
-repair, grounded AI-suggested findings, local memory, a digest, rule proposals and a benchmark.
+repair, grounded AI-suggested findings, local memory, a digest, rule proposals and a benchmark. The
+web console has a dashboard, settings, a rules editor, GitHub/GitLab/Bitbucket integrations and
+contributions from the product.
 
 | Still to come | Milestone |
 |---|---|
@@ -417,6 +452,10 @@ The rules matrix is the point of the project, and rules are the easiest place to
   runs the whole matrix. Format and the code facts a check can see:
   [`docs/rules-format.md`](docs/rules-format.md).
 - **A rule idea, no code needed** — the failure you hit, a code example, and the fix.
+- **From the product** — reject a false positive, or write a custom rule in the console, then
+  choose **Contribute**. You review and edit exactly what is sent, and sign off. It goes as a pull
+  request to the rules repository or into a bundle. Terminal equivalent:
+  `tomosu rules contribute <id> --signoff "Name <email>" --yes`.
 - **Engine work** — `make ci` is what CI runs. Layout and conventions:
   [`docs/development.md`](docs/development.md).
 
@@ -440,6 +479,8 @@ step, and CI fails if any occurrence survives. Never write the name in code — 
 | `model provider answered 401 Unauthorized` | The API key is wrong, expired or not set in this terminal: `echo ${#OPENAI_API_KEY}`, then export it again |
 | `no drop-in change for this one` | The rule has no template, or it does not fit this file. Use the model (`llm.enabled: true`) or apply the guidance by hand |
 | `model assist took longer than llm.max_run_time` | The provider is slow; the rules' findings are shown unchanged. Raise `TOMOSU_LLM_MAX_RUN_TIME` or lower `TOMOSU_LLM_MAX_FUNCTIONS` |
+| Settings page: `... is set by the environment variable ...` | That value comes from where the engine is started (shell, Docker, Kubernetes); change it there |
+| `... is public: while rule tiers are unassigned ...` | Contributions go only to the private rules repository, or choose `bundle` |
 | `.env ... is tracked by git` | Your `.env` may hold a key: `git rm --cached .env` (it is already in `.gitignore`) |
 | Build fails in a tree-sitter package | No C compiler. macOS: `xcode-select --install`. Debian: `apt install build-essential` |
 | ``make: *** unterminated call to function `shell'`` | `make` older than 4.3. `brew install make`, use `gmake` |
@@ -453,6 +494,8 @@ step, and CI fails if any occurrence survives. Never write the name in code — 
 |---|---|
 | [`docs/try-it/`](docs/try-it/README.md) | Try it yourself, no programming needed |
 | [`docs/scan.md`](docs/scan.md) | Scanning code, the config file and environment variables, drop-in fixes, `explain`, `fix accept\|reject\|draft` |
+| [`docs/console.md`](docs/console.md) | The web console: dashboard, settings, rules editor, contributions, setup health |
+| [`docs/integrations.md`](docs/integrations.md) | GitHub, GitLab and Bitbucket: comments, native reports, `publish`, CI files |
 | [`docs/model-assist.md`](docs/model-assist.md) | Model assist with your own model: the three cases, budget, memory, digest, rule proposals, settings |
 | [`docs/runtime.md`](docs/runtime.md) | Running on live OpenTelemetry data, runtime signals, flags |
 | [`docs/code-indexes.md`](docs/code-indexes.md) | Building code indexes in CI, where they are stored, how the engine pulls them |
