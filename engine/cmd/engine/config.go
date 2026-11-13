@@ -9,6 +9,9 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
+	"path/filepath"
+	"text/tabwriter"
 
 	"github.com/tomosuai/tomosu/engine/config"
 	"github.com/tomosuai/tomosu/engine/internal/brand"
@@ -34,6 +37,18 @@ func loadConfig(flagPath string, required bool, errw io.Writer) (*config.Config,
 	path, explicit, err := config.Find(flagPath)
 	if err != nil {
 		switch {
+		case errors.Is(err, config.ErrNotFound) && config.EnvConfigured():
+			// No file, but settings in .env or the environment: use those.
+			wd, _ := os.Getwd()
+			cfg, eerr := config.FromEnvironment(wd)
+			if eerr != nil {
+				if required {
+					return nil, codeError{code: exitScanError, msg: "environment settings: " + eerr.Error()}
+				}
+				fmt.Fprintf(errw, "warning: ignoring environment settings: %v\n", eerr)
+				return nil, nil
+			}
+			return cfg, nil
 		case errors.Is(err, config.ErrNotFound):
 			if required {
 				return nil, codeError{code: exitScanError, msg: fmt.Sprintf(
@@ -95,7 +110,7 @@ func findingConfig(fs *flag.FlagSet, configPath string, havePath, skipRepo bool,
 // runConfig handles `config init` and `config check`.
 func runConfig(args []string, out, errw io.Writer) error {
 	if len(args) == 0 {
-		return usageError{fmt.Sprintf("usage: %s config init [--out file] [--force] | %s config check [--config file]", brand.BinaryName, brand.BinaryName)}
+		return usageError{fmt.Sprintf("usage: %s config init [--env] [--out file] [--force] | %s config check [--config file] [--all]", brand.BinaryName, brand.BinaryName)}
 	}
 	switch args[0] {
 	case "init":
@@ -111,13 +126,23 @@ func runConfig(args []string, out, errw io.Writer) error {
 // is never overwritten unless --force is given.
 func configInit(args []string, out io.Writer) error {
 	fs := flag.NewFlagSet("config init", flag.ContinueOnError)
-	dest := fs.String("out", config.DefaultFile, "where to write the config")
+	dest := fs.String("out", "", "where to write the file (default ./"+config.DefaultFile+", or ./.env.example with --env)")
 	force := fs.Bool("force", false, "overwrite an existing file")
+	asEnv := fs.Bool("env", false, "write a commented .env.example listing every environment variable instead")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 	if fs.NArg() != 0 {
-		return usageError{"usage: config init [--out file] [--force]"}
+		return usageError{"usage: config init [--env] [--out file] [--force]"}
+	}
+	content := config.Template()
+	if *asEnv {
+		content = config.EnvExample()
+		if *dest == "" {
+			*dest = ".env.example"
+		}
+	} else if *dest == "" {
+		*dest = config.DefaultFile
 	}
 	flags := os.O_WRONLY | os.O_CREATE | os.O_EXCL
 	if *force {
@@ -130,12 +155,16 @@ func configInit(args []string, out io.Writer) error {
 		}
 		return err
 	}
-	if _, err := io.WriteString(f, config.Template()); err != nil {
+	if _, err := io.WriteString(f, content); err != nil {
 		f.Close()
 		return err
 	}
 	if err := f.Close(); err != nil {
 		return err
+	}
+	if *asEnv {
+		fmt.Fprintf(out, "wrote %s\nNext: copy it to .env (kept out of git), uncomment the settings you need, then run `%s config check`.\n", *dest, brand.BinaryName)
+		return nil
 	}
 	fmt.Fprintf(out, "wrote %s\nNext: set `path:` to the folder to scan, then run `%s scan`.\nThe model fallback is off; see `llm:` in the file to turn it on.\n", *dest, brand.BinaryName)
 	return nil
@@ -145,6 +174,7 @@ func configInit(args []string, out io.Writer) error {
 func configCheck(args []string, out, errw io.Writer) error {
 	fs := flag.NewFlagSet("config check", flag.ContinueOnError)
 	cf := configFlag(fs)
+	all := fs.Bool("all", false, "list every setting, not only those that differ from the default")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -168,5 +198,41 @@ func configCheck(args []string, out, errw io.Writer) error {
 	} else {
 		fmt.Fprintln(out, "model fallback: off")
 	}
+	printSettings(out, cfg, *all)
+	if p := config.DotEnvPath(); p != "" && gitTracked(p) {
+		fmt.Fprintf(errw, "warning: %s is tracked by git and may hold secrets; run `git rm --cached %s` and add it to .gitignore\n", p, filepath.Base(p))
+	}
 	return nil
+}
+
+// printSettings lists the effective settings and where each came from
+// (command-line flags are per command, so they are not shown here).
+// Secrets are masked.
+func printSettings(out io.Writer, cfg *config.Config, all bool) {
+	if p := config.DotEnvPath(); p != "" {
+		fmt.Fprintf(out, "env file: %s\n", p)
+	}
+	fmt.Fprintln(out, "settings (precedence: flag > environment > .env > config file > default):")
+	tw := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
+	for _, s := range cfg.Settings() {
+		if !all && s.Source == "default" {
+			continue
+		}
+		val := s.Value
+		if val == "" {
+			val = "(empty)"
+		}
+		fmt.Fprintf(tw, "  %s\t%s\t%s\n", s.Key, val, s.Source)
+	}
+	tw.Flush()
+	if !all {
+		fmt.Fprintf(out, "(`%s config check --all` lists every setting and its variable)\n", brand.BinaryName)
+	}
+}
+
+// gitTracked reports whether git tracks the file. Any failure (no git, not a
+// repository) counts as not tracked.
+func gitTracked(path string) bool {
+	cmd := exec.Command("git", "-C", filepath.Dir(path), "ls-files", "--error-unmatch", filepath.Base(path))
+	return cmd.Run() == nil
 }

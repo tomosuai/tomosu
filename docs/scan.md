@@ -107,6 +107,21 @@ tomosu scan                 # scans the configured path
 | `index.out`, `index.services` | index | `code-index.json`, none |
 | `run.listen`, `run.ui`, `run.otlp_grpc_port`, `run.otlp_http_port`, `run.index_dir`, `run.sources` | run | the flag defaults in [runtime.md](runtime.md#options) |
 
+### Environment variables and `.env`
+
+Every key can also be set as an environment variable, named after its path in upper case with `TOMOSU_` in front: `path` is `TOMOSU_PATH`, `llm.max_calls` is `TOMOSU_LLM_MAX_CALLS`, `run.listen` is `TOMOSU_RUN_LISTEN`. Every command flag can be set the same way as `TOMOSU_<COMMAND>_<FLAG>` (`TOMOSU_SCAN_FORMAT`, `TOMOSU_INDEX_PUSH_STORE`); `repo`, `rules`, `data-dir`, `exclude`, `include-tests` and `workers` also accept the short form without the command (`TOMOSU_DATA_DIR`). The engine also reads a `.env` file in the current folder (or the file named by `TOMOSU_ENV_FILE`) for any variable not already set, so you can keep everything, including the model key, in one file that git ignores. With no `config.yaml` at all, the variables alone are enough.
+
+Which value wins, highest first: a command-line flag, a variable set in the shell, CI or Kubernetes, the same variable in `.env`, `config.yaml`, the built-in default. A `.env` file never replaces a variable that is already set.
+
+```bash
+tomosu config init --env    # writes .env.example listing every variable, all commented out
+cp .env.example .env        # uncomment what you need
+tomosu config check         # shows each setting, its value and where it came from (keys masked)
+tomosu config check --all   # also lists the settings left at their default
+```
+
+The earlier names `TOMOSU_MODELS_PROVIDER`, `TOMOSU_MODELS_MODEL`, `TOMOSU_MODELS_BASE_URL` and `TOMOSU_MODELS_API_KEY` still work; `TOMOSU_LLM_*` wins when both are set. `config check` warns if your `.env` is tracked by git.
+
 If there is no path and no config, `scan` stops with a message saying how to create one. A config the engine cannot use (unknown key, missing or old `version`, a `path` that is not a folder, `llm.enabled` without a model or key) is reported with the file and the field, and exits with code 2. A config you did not name that is stale only produces a warning when you gave a path anyway, and never stops `index` or `run`.
 
 ### Model fallback (`llm:`)

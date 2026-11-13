@@ -1,5 +1,9 @@
 # Engine configuration. Create it with `config init`, check it with `config check`.
 # Command-line flags and an explicit path always override what is written here.
+# Every key can also be set as an environment variable or in a .env file, named
+# after its path: llm.max_calls is TOMOSU_LLM_MAX_CALLS. Precedence: flag >
+# environment variable > .env > this file > default. `config init --env` writes
+# a .env.example listing them all.
 
 # Config format version. Must be 1.
 version: 1
@@ -33,3 +37,14 @@ llm:
   # for a review with the full rule set), so keep it well above that.
   # Raise it for a model with a large context window.
   max_batch_tokens: 6000
+  # Each kind of model work can be switched off on its own (all on by default
+  # when enabled is true):
+  validate: true            # check rule findings and whether their template fix suits the code
+  draft: true               # draft a fix where a rule has none (verified before it is shown)
+  review: true              # look for problems no rule matched (labeled AI-suggested)
+  runtime: true             # the same for runtime findings in `run`
+  digest: true              # weekly summary of the agent's work
+  repair_attempts: 2        # retries after a draft fails verification
+  hide_doubted: false       # true: hide rule findings the model doubts (default: only rank them lower)
+  show_suggested: false     # true: show AI-suggested findings next to rule findings (default: kept in shadow)
+  memory_days: 180          # how long reactions and verdicts are kept locally

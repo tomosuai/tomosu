@@ -46,10 +46,10 @@ func parseAnywhere(fs *flag.FlagSet, args []string) ([]string, error) {
 		}
 		rest := fs.Args()
 		if len(rest) == 0 {
-			return pos, nil
+			return pos, config.ApplyEnvFlags(fs)
 		}
 		if rest[0] == "--" {
-			return append(pos, rest[1:]...), nil
+			return append(pos, rest[1:]...), config.ApplyEnvFlags(fs)
 		}
 		pos = append(pos, rest[0])
 		args = rest[1:]

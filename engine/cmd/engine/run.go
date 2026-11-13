@@ -192,6 +192,9 @@ func runEngineCtx(ctx context.Context, args []string, out, errw io.Writer) error
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
+	if err := config.ApplyEnvFlags(fs); err != nil {
+		return codeError{code: exitScanError, msg: err.Error()}
+	}
 	// A config file is optional here, and a stale one found by default only
 	// warns, so it can never stop a running engine from starting.
 	cfg, err := loadConfig(*cf, false, errw)

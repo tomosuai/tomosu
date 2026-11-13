@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/tomosuai/tomosu/engine/bundle"
+	"github.com/tomosuai/tomosu/engine/config"
 	"github.com/tomosuai/tomosu/engine/internal/brand"
 	"github.com/tomosuai/tomosu/engine/rules"
 	"github.com/tomosuai/tomosu/engine/ruletest"
@@ -113,6 +114,11 @@ func run(args []string, out, errw io.Writer) error {
 	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" || args[0] == "help" {
 		fmt.Fprint(out, usage())
 		return nil
+	}
+	// A .env file (./.env, or the file named by <PREFIX>ENV_FILE) fills in
+	// variables the environment does not already set.
+	if _, err := config.LoadDotEnv(""); err != nil {
+		return codeError{code: exitScanError, msg: err.Error()}
 	}
 	switch args[0] {
 	case "version":
