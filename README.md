@@ -95,13 +95,18 @@ signs a rule bundle and embeds it. Without it, `scan` exits with `no rules found
 ./bin/tomosu scan . --exit-code                           # exit 1 when there are findings
 ```
 
+Or keep the settings in a file: `tomosu config init` writes a `config.yaml`, then a bare `tomosu scan`
+scans the path in it. The same file can switch on an optional model fallback (off by default); see
+[`docs/scan.md`](docs/scan.md#running-from-a-config-file).
+
 Nothing else required — no telemetry, no engine running, no network. Every finding names the file,
 line and function, the production failure it prevents, the fix, and the rules version it came from.
 
 ## Commands
 
 ```
-tomosu scan .                    pre-merge analysis (text, JSON, SARIF)
+tomosu config init|check         write an example config.yaml, or check one
+tomosu scan .                    pre-merge analysis (text, JSON, SARIF); bare `scan` uses config.yaml
 tomosu index . --out index.json  build a code index (CI publishes these)
 tomosu explain <finding-id>      the full reasoning trail behind a finding
 tomosu fix accept|reject <id>    write a drop-in fix into your checkout, or dismiss it

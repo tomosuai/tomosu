@@ -165,3 +165,60 @@ func TestExtractCode(t *testing.T) {
 		t.Fatalf("got %q, %v", c, err)
 	}
 }
+
+func TestRedactorRestoresTheOriginalsAndCatchesLeftovers(t *testing.T) {
+	r := &Redactor{}
+	in := "params = {\n    \"api_key\": \"my-real-serp-key-123\",\n    \"engine\": \"maps\",\n}\ntoken = 'ghp_abcdefghijklmnopqrstuvwxyz0123'\n"
+	hidden := r.Redact(in)
+	if strings.Contains(hidden, "my-real-serp-key-123") || strings.Contains(hidden, "ghp_abc") {
+		t.Fatalf("a secret reached the prompt text:\n%s", hidden)
+	}
+	if !strings.Contains(hidden, "<redacted:1>") || !strings.Contains(hidden, "<redacted:2>") {
+		t.Fatalf("want numbered placeholders:\n%s", hidden)
+	}
+	// A model that copies the code back gives the originals back.
+	if got := r.Restore(hidden); got != in {
+		t.Fatalf("restore changed the code:\n%s\nwant\n%s", got, in)
+	}
+	// A placeholder that is not ours is left alone and reported.
+	if got := r.Restore("x = '<redacted:9>'"); !HasPlaceholder(got) {
+		t.Fatalf("an unknown placeholder must be reported, got %q", got)
+	}
+	if HasPlaceholder(in) {
+		t.Fatal("ordinary code has no placeholder")
+	}
+}
+
+func TestDraftNeverLetsAPlaceholderReachTheFile(t *testing.T) {
+	in := DraftInput{Language: "python", CheckName: "n", Function: "def f():\n    api_key = \"my-real-serp-key-123\"\n    return api_key\n"}
+	for name, c := range map[string]struct {
+		reply, want string
+		fail        bool
+	}{
+		"echoes the placeholder":  {"```python\ndef f():\n    api_key = \"<redacted:1>\"\n    return api_key\n```", "my-real-serp-key-123", false},
+		"drops the placeholder":   {"```python\ndef f():\n    api_key = \"<redacted>\"\n    return api_key\n```", "", true},
+		"invents a placeholder":   {"```python\ndef f():\n    api_key = \"<redacted:7>\"\n    return api_key\n```", "", true},
+		"leaves the secret alone": {"```python\ndef f():\n    return 1\n```", "return 1", false},
+	} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			b, _ := io.ReadAll(r.Body)
+			if strings.Contains(string(b), "my-real-serp-key-123") {
+				t.Errorf("%s: the secret was sent to the model", name)
+			}
+			reply, _ := json.Marshal(map[string]any{"choices": []map[string]any{{"message": map[string]string{"content": c.reply}}}})
+			w.Write(reply)
+		}))
+		code, err := Draft(context.Background(), Config{Provider: OpenAICompatible, Model: "m", BaseURL: srv.URL}, in, nil)
+		srv.Close()
+		if c.fail != (err != nil) {
+			t.Errorf("%s: err=%v, want failure=%v", name, err, c.fail)
+			continue
+		}
+		if !c.fail && !strings.Contains(code, c.want) {
+			t.Errorf("%s: got %q, want it to contain %q", name, code, c.want)
+		}
+		if !c.fail && HasPlaceholder(code) {
+			t.Errorf("%s: a placeholder survived: %q", name, code)
+		}
+	}
+}

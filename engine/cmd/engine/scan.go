@@ -11,10 +11,12 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
 	"github.com/tomosuai/tomosu/engine/bundle"
+	"github.com/tomosuai/tomosu/engine/config"
 	"github.com/tomosuai/tomosu/engine/correlate"
 	"github.com/tomosuai/tomosu/engine/finding"
 	"github.com/tomosuai/tomosu/engine/graph"
@@ -67,9 +69,20 @@ func (l *listFlag) Set(v string) error {
 
 // ruleSource is where a scan's checks came from.
 type ruleSource struct {
-	checks  []*rules.Check
-	version string
-	from    string
+	checks     []*rules.Check
+	categories []rules.Category
+	version    string
+	from       string
+}
+
+// category returns the loaded category with this id, or nil.
+func (s *ruleSource) category(id string) *rules.Category {
+	for i := range s.categories {
+		if s.categories[i].ID == id {
+			return &s.categories[i]
+		}
+	}
+	return nil
 }
 
 // loadRules picks rules in this order: --rules, $<PREFIX>RULES_DIR, the bundle
@@ -145,7 +158,12 @@ func rulesFromPath(p string, ef engineFlags, licenseID string) (*ruleSource, err
 	if len(errs) > 0 {
 		return nil, fmt.Errorf("rules in %s are invalid:\n  %s", p, strings.Join(errs, "\n  "))
 	}
-	return &ruleSource{checks: set.Sorted(), version: "local:" + filepath.Base(filepath.Clean(p)), from: p}, nil
+	cats := make([]rules.Category, 0, len(set.Categories))
+	for _, c := range set.Categories {
+		cats = append(cats, c)
+	}
+	sort.Slice(cats, func(i, j int) bool { return cats[i].ID < cats[j].ID })
+	return &ruleSource{checks: set.Sorted(), categories: cats, version: "local:" + filepath.Base(filepath.Clean(p)), from: p}, nil
 }
 
 func fromBundle(b *bundle.Bundle, from string) *ruleSource {
@@ -153,7 +171,7 @@ func fromBundle(b *bundle.Bundle, from string) *ruleSource {
 	for _, id := range b.Manifest.Disabled {
 		disabled[id] = true
 	}
-	src := &ruleSource{version: string(b.Manifest.Channel) + "/" + b.Manifest.Version, from: from}
+	src := &ruleSource{version: string(b.Manifest.Channel) + "/" + b.Manifest.Version, from: from, categories: b.Categories}
 	for i := range b.Checks {
 		if !disabled[b.Checks[i].ID] {
 			src.checks = append(src.checks, &b.Checks[i])
@@ -175,6 +193,7 @@ func runScan(args []string, out, errw io.Writer) error {
 	workers := fs.Int("workers", 0, "parallel indexing workers (default: CPU count)")
 	engine := fs.String("engine", "", "running engine (e.g. http://localhost:7600): findings it sees in production are labeled Pre-merge + Runtime")
 	repoFlag := fs.String("repo", "", "repository name to record (default: git origin); use the engine's name so ids and code links match")
+	cf := configFlag(fs)
 	var excludes listFlag
 	fs.Var(&excludes, "exclude", "directory names to skip (repeatable or comma-separated)")
 	pos, err := parseAnywhere(fs, args)
@@ -184,16 +203,33 @@ func runScan(args []string, out, errw io.Writer) error {
 	if len(pos) > 1 {
 		return usageError{"usage: scan [flags] [path]"}
 	}
+	fail := func(err error) error { return codeError{code: exitScanError, msg: "scan failed: " + err.Error()} }
+
+	// The config file supplies what the command line leaves out. Without a
+	// path (or an index file to read) it is the only way to know what to scan.
+	cfg, err := loadConfig(*cf, len(pos) == 0 && *indexFile == "", errw)
+	if err != nil {
+		return err
+	}
+	if cfg != nil {
+		if err := config.Overlay(fs, cfg.File, cfg.ScanSettings()); err != nil {
+			return fail(err)
+		}
+	}
 	switch *format {
 	case "text", "json", "sarif":
 	default:
 		return usageError{"--format must be text, json or sarif"}
 	}
 	root := "."
-	if len(pos) == 1 {
+	switch {
+	case len(pos) == 1:
 		root = pos[0]
+	case cfg != nil && *indexFile == "":
+		if root, err = cfg.ScanPath(); err != nil {
+			return codeError{code: exitScanError, msg: err.Error()}
+		}
 	}
-	fail := func(err error) error { return codeError{code: exitScanError, msg: "scan failed: " + err.Error()} }
 
 	src, err := loadRules(*rulesFlag, ef, errw)
 	if err != nil {
@@ -247,6 +283,7 @@ func runScan(args []string, out, errw io.Writer) error {
 	for _, c := range src.checks {
 		byID[c.ID] = c
 	}
+	matched := len(res.Findings)
 	// Findings rejected from this machine stay hidden until the code changes.
 	rejected := 0
 	reacts := localReactions(ef)
@@ -266,6 +303,14 @@ func runScan(args []string, out, errw io.Writer) error {
 		} else {
 			res.Findings = joinPreMerge(res.Findings, rt, byID)
 		}
+	}
+	// The optional model fallback; a no-op unless the config turns it on.
+	stage := &llmStage{cfg: cfg, src: src, ev: ev, checks: byID, idx: idx, errw: errw}
+	if *indexFile == "" {
+		stage.root = root
+	}
+	if res.Findings = stage.apply(ctx, matched, res.Findings); stage.cfg != nil && stage.cfg.LLM.Enabled {
+		premerge.Sort(res.Findings)
 	}
 	rep := &report.Report{Findings: res.Findings, Checks: byID, RulesVersion: src.version, Repo: idx.Repo, Commit: idx.Commit,
 		Summary: report.Summary{Files: res.Stats.Files, ChecksRun: res.Stats.ChecksRun, SkippedFiles: res.Stats.SkippedFiles,
@@ -346,12 +391,13 @@ func readIndex(p string) (*indexer.Index, error) {
 	return &idx, nil
 }
 
-func runIndex(args []string, out io.Writer) error {
+func runIndex(args []string, out, errw io.Writer) error {
 	fs := flag.NewFlagSet("index", flag.ContinueOnError)
 	outFile := fs.String("out", "code-index.json", "where to write the index")
 	repoFlag := fs.String("repo", "", "repository name to record (default: git origin URL)")
 	commitFlag := fs.String("commit", "", "commit to record (default: git HEAD)")
 	versionFlag := fs.String("version", "", "release label this commit is deployed as, if service.version is not the commit")
+	cf := configFlag(fs)
 	var services listFlag
 	fs.Var(&services, "service", "service.name of a service built from this code (repeatable)")
 	var excludes listFlag
@@ -363,9 +409,24 @@ func runIndex(args []string, out io.Writer) error {
 	if len(pos) > 1 {
 		return usageError{"usage: index [flags] [path]"}
 	}
+	// A config file is optional here: without one, index uses its defaults.
+	cfg, err := loadConfig(*cf, false, errw)
+	if err != nil {
+		return err
+	}
+	if cfg != nil {
+		if err := config.Overlay(fs, cfg.File, cfg.IndexSettings()); err != nil {
+			return codeError{code: exitScanError, msg: err.Error()}
+		}
+	}
 	root := "."
-	if len(pos) == 1 {
+	switch {
+	case len(pos) == 1:
 		root = pos[0]
+	case cfg != nil && cfg.Path != "":
+		if root, err = cfg.ScanPath(); err != nil {
+			return codeError{code: exitScanError, msg: err.Error()}
+		}
 	}
 	repo, commit := premerge.GitInfo(root)
 	idx, err := premerge.IndexRepo(context.Background(), root, premerge.IndexOptions{

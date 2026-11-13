@@ -148,6 +148,7 @@ service:
 
 | Flag | Default | What it does |
 |---|---|---|
+| `--config` | `./config.yaml` | Read settings from a config file (env `TOMOSU_CONFIG`); a flag always wins. A stale file found by default only warns. See [scan.md](scan.md#running-from-a-config-file) |
 | `--data-dir` | `~/.tomosu/data` | Where the graph, installed rules and indexes live |
 | `--index-dir` | `<data-dir>/indexes` | Folder of code indexes |
 | `--map service=repo` | — | Assign a service to a repository (repeatable) |

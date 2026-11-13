@@ -1,0 +1,429 @@
+// Package config reads the engine's config file (config.yaml).
+//
+// The file holds the settings a command would otherwise need as flags: what
+// to scan, where the engine keeps its data, and whether a model of the
+// customer's choosing may be asked for help. Commands read it when no flag
+// says otherwise; a flag given on the command line always wins.
+//
+// A missing, unreadable or out-of-date file is reported as an error that
+// names the file and the fix, so a user is never left guessing why a command
+// did nothing. The file may hold an API key, so it is never printed, and
+// Warnings reports a file other users can read.
+package config
+
+import (
+	"bytes"
+	_ "embed"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"time"
+
+	"gopkg.in/yaml.v3"
+
+	"github.com/tomosuai/tomosu/engine/internal/brand"
+	"github.com/tomosuai/tomosu/engine/models"
+)
+
+// Version is the config format this engine reads.
+const Version = 1
+
+// DefaultFile is the file name looked for in the current folder.
+const DefaultFile = "config.yaml"
+
+//go:embed config.example.yaml
+var template string
+
+// Template returns the commented example config that `config init` writes.
+func Template() string { return template }
+
+// ErrNotFound means no config file exists where one was looked for.
+var ErrNotFound = errors.New("no config file found")
+
+// Config is a loaded and validated config file.
+type Config struct {
+	Version      int      `yaml:"version"`
+	Path         string   `yaml:"path"`
+	Repo         string   `yaml:"repo"`
+	Exclude      []string `yaml:"exclude"`
+	IncludeTests bool     `yaml:"include_tests"`
+	Format       string   `yaml:"format"`
+	Rules        string   `yaml:"rules"`
+	DataDir      string   `yaml:"data_dir"`
+	LLM          LLM      `yaml:"llm"`
+	Index        Index    `yaml:"index"`
+	Run          Run      `yaml:"run"`
+
+	// File is the path the config was read from; Dir is its folder.
+	File string `yaml:"-"`
+	Dir  string `yaml:"-"`
+	// Warnings are problems that do not stop a command, such as a key file
+	// other users can read.
+	Warnings []string `yaml:"-"`
+}
+
+// LLM is the optional model fallback for scan.
+type LLM struct {
+	Enabled      bool          `yaml:"enabled"`
+	Provider     string        `yaml:"provider"`
+	Model        string        `yaml:"model"`
+	APIKey       string        `yaml:"api_key"`
+	BaseURL      string        `yaml:"base_url"`
+	Timeout      time.Duration `yaml:"timeout"`
+	MaxFunctions int           `yaml:"max_functions"`
+	MaxCalls     int           `yaml:"max_calls"`
+}
+
+// Index holds the settings of `index`.
+type Index struct {
+	Out      string   `yaml:"out"`
+	Services []string `yaml:"services"`
+}
+
+// Run holds the settings of `run`. Ports are pointers so that an empty
+// string (disable the port) differs from a missing key (use the default).
+type Run struct {
+	Listen       string   `yaml:"listen"`
+	UI           *string  `yaml:"ui"`
+	OTLPGRPCPort *string  `yaml:"otlp_grpc_port"`
+	OTLPHTTPPort *string  `yaml:"otlp_http_port"`
+	IndexDir     string   `yaml:"index_dir"`
+	Sources      []string `yaml:"sources"`
+}
+
+// Defaults for the model limits when the file leaves them out.
+const (
+	DefaultTimeout      = 60 * time.Second
+	DefaultMaxFunctions = 20
+	DefaultMaxCalls     = 30
+)
+
+// Find returns the config file to use. An explicit path (the --config flag,
+// then the CONFIG environment variable) wins; otherwise ./config.yaml is
+// used. explicit reports whether the user named the file, which decides how
+// strict callers should be about a bad file. ErrNotFound is returned when
+// the default file does not exist; a named file that does not exist is an
+// error that says so.
+func Find(flagPath string) (path string, explicit bool, err error) {
+	if p := firstNonEmpty(flagPath, os.Getenv(brand.Env("CONFIG"))); p != "" {
+		if _, err := os.Stat(p); err != nil {
+			if errors.Is(err, fs.ErrNotExist) {
+				return p, true, fmt.Errorf("config file %s does not exist; %s", p, setupHint())
+			}
+			return p, true, fmt.Errorf("config file %s: %w", p, err)
+		}
+		return p, true, nil
+	}
+	if _, err := os.Stat(DefaultFile); err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return "", false, ErrNotFound
+		}
+		return DefaultFile, false, fmt.Errorf("config file %s: %w", DefaultFile, err)
+	}
+	return DefaultFile, false, nil
+}
+
+// SetupHint tells a user how to get a working config.
+func setupHint() string {
+	return fmt.Sprintf("run `%s config init` to create one", brand.BinaryName)
+}
+
+// Load reads, decodes and validates the file at path.
+func Load(path string) (*Config, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("config file %s: %w", path, err)
+	}
+	c, err := Parse(data)
+	if err != nil {
+		return nil, fmt.Errorf("config file %s: %w", path, err)
+	}
+	c.File = path
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return nil, fmt.Errorf("config file %s: %w", path, err)
+	}
+	c.Dir = filepath.Dir(abs)
+	if err := c.resolve(); err != nil {
+		return nil, fmt.Errorf("config file %s: %w", path, err)
+	}
+	if st, err := os.Stat(path); err == nil && st.Mode().Perm()&0o077 != 0 && c.LLM.APIKey != "" && !isEnvRef(c.LLM.APIKey) {
+		c.Warnings = append(c.Warnings, fmt.Sprintf("%s holds an API key but can be read by other users; run `chmod 600 %s`", path, path))
+	}
+	return c, nil
+}
+
+// Parse decodes and validates config text. Unknown keys are an error, so a
+// config written for another version of the engine is noticed.
+func Parse(data []byte) (*Config, error) {
+	if len(bytes.TrimSpace(data)) == 0 {
+		return nil, fmt.Errorf("the file is empty; %s", setupHint())
+	}
+	var c Config
+	dec := yaml.NewDecoder(bytes.NewReader(data))
+	dec.KnownFields(true)
+	if err := dec.Decode(&c); err != nil {
+		if errors.Is(err, io.EOF) {
+			return nil, fmt.Errorf("the file is empty; %s", setupHint())
+		}
+		if strings.Contains(err.Error(), "not found in type") {
+			return nil, fmt.Errorf("%v (the file may be out of date; compare it with the output of `%s config init`)", err, brand.BinaryName)
+		}
+		return nil, fmt.Errorf("it is not valid: %v", err)
+	}
+	if err := c.validate(); err != nil {
+		return nil, err
+	}
+	return &c, nil
+}
+
+func (c *Config) validate() error {
+	switch {
+	case c.Version == 0:
+		return fmt.Errorf("version is missing or 0; the file is out of date, set `version: %d` and compare it with the output of `%s config init`", Version, brand.BinaryName)
+	case c.Version != Version:
+		return fmt.Errorf("version %d is not supported (this engine reads version %d); the file is out of date, run `%s config init` to see the current format", c.Version, Version, brand.BinaryName)
+	}
+	switch c.Format {
+	case "", "text", "json", "sarif":
+	default:
+		return fmt.Errorf("format %q is not valid; use text, json or sarif", c.Format)
+	}
+	if c.LLM.Timeout < 0 || c.LLM.MaxFunctions < 0 || c.LLM.MaxCalls < 0 {
+		return errors.New("llm.timeout, llm.max_functions and llm.max_calls cannot be negative")
+	}
+	for _, s := range c.Run.Sources {
+		if k, v, ok := strings.Cut(s, "="); !ok || k == "" || v == "" {
+			return fmt.Errorf("run.sources entry %q must look like repo=folder", s)
+		}
+	}
+	return nil
+}
+
+var envRef = regexp.MustCompile(`\$\{([A-Za-z_][A-Za-z0-9_]*)\}`)
+
+func isEnvRef(s string) bool { return envRef.MatchString(s) }
+
+// expand replaces ${VAR} with the variable's value. A variable that is not
+// set expands to the empty string.
+func expand(s string) string {
+	return envRef.ReplaceAllStringFunc(s, func(m string) string {
+		return os.Getenv(envRef.FindStringSubmatch(m)[1])
+	})
+}
+
+// resolve fills defaults, expands ${VAR}, makes paths absolute and checks the
+// settings that depend on the environment.
+func (c *Config) resolve() error {
+	if c.Format == "" {
+		c.Format = "text"
+	}
+	if c.LLM.Timeout == 0 {
+		c.LLM.Timeout = DefaultTimeout
+	}
+	if c.LLM.MaxFunctions == 0 {
+		c.LLM.MaxFunctions = DefaultMaxFunctions
+	}
+	if c.LLM.MaxCalls == 0 {
+		c.LLM.MaxCalls = DefaultMaxCalls
+	}
+	if c.LLM.Provider == "" {
+		c.LLM.Provider = models.OpenAI
+	}
+	c.LLM.Model = strings.TrimSpace(expand(c.LLM.Model))
+	c.LLM.BaseURL = strings.TrimSpace(expand(c.LLM.BaseURL))
+	c.LLM.APIKey = strings.TrimSpace(expand(c.LLM.APIKey))
+	if c.LLM.APIKey == "" {
+		if name := models.KeyEnv(c.LLM.Provider); name != "" {
+			c.LLM.APIKey = strings.TrimSpace(os.Getenv(name))
+		}
+	}
+	if c.Path != "" {
+		c.Path = c.abs(c.Path)
+	}
+	c.Rules = c.absIfSet(c.Rules)
+	c.DataDir = c.absIfSet(c.DataDir)
+	c.Run.IndexDir = c.absIfSet(c.Run.IndexDir)
+	c.Index.Out = c.absIfSet(c.Index.Out)
+	for i, s := range c.Run.Sources {
+		k, v, _ := strings.Cut(s, "=")
+		c.Run.Sources[i] = k + "=" + c.abs(v)
+	}
+	if c.LLM.Enabled {
+		if c.LLM.APIKey == "" && c.LLM.Provider != models.OpenAICompatible {
+			return fmt.Errorf("llm.enabled is true but there is no API key: set llm.api_key (for example ${%s}) and export that variable, or set llm.enabled to false", firstNonEmpty(models.KeyEnv(c.LLM.Provider), "API_KEY"))
+		}
+		if err := c.ModelsConfig().Validate(); err != nil {
+			return fmt.Errorf("llm.enabled is true but the model settings are incomplete: %v (set them in llm:, or set llm.enabled to false)", err)
+		}
+	}
+	return nil
+}
+
+func (c *Config) abs(p string) string {
+	if filepath.IsAbs(p) {
+		return filepath.Clean(p)
+	}
+	return filepath.Join(c.Dir, p)
+}
+
+func (c *Config) absIfSet(p string) string {
+	if p == "" {
+		return ""
+	}
+	return c.abs(p)
+}
+
+// ScanPath returns the folder to scan, or an error when the file names none
+// or names one that is not a folder.
+func (c *Config) ScanPath() (string, error) {
+	if c.Path == "" {
+		return "", fmt.Errorf("config file %s has no path; set `path:` to the folder to scan", c.File)
+	}
+	st, err := os.Stat(c.Path)
+	if err != nil {
+		return "", fmt.Errorf("config file %s: path %s does not exist; set `path:` to the folder to scan", c.File, c.Path)
+	}
+	if !st.IsDir() {
+		return "", fmt.Errorf("config file %s: path %s is a file; set `path:` to a folder", c.File, c.Path)
+	}
+	return c.Path, nil
+}
+
+// ModelsConfig returns the model settings in the form the models package
+// uses. The key lives only in memory; nothing here prints it.
+func (c *Config) ModelsConfig() models.Config {
+	return models.Config{
+		Provider: strings.ToLower(strings.TrimSpace(c.LLM.Provider)),
+		Model:    c.LLM.Model,
+		BaseURL:  c.LLM.BaseURL,
+		APIKey:   c.LLM.APIKey,
+		Timeout:  c.LLM.Timeout,
+	}
+}
+
+// A Setting names a command-line flag and the value the config gives it.
+type Setting struct {
+	Flag  string
+	Value string
+}
+
+// Overlay gives each flag in settings the config's value, unless the user
+// set that flag on the command line. A flag counts as set only when it was
+// really passed (flag.Visit), never because its value looks empty, so
+// `--format text` beats `format: json`. Values go through flag.Set, so they
+// are parsed and validated exactly like a typed flag. Call it after parsing.
+func Overlay(set *flag.FlagSet, source string, settings []Setting) error {
+	given := map[string]bool{}
+	set.Visit(func(f *flag.Flag) { given[f.Name] = true })
+	for _, s := range settings {
+		if given[s.Flag] {
+			continue
+		}
+		if set.Lookup(s.Flag) == nil {
+			return fmt.Errorf("internal error: no flag --%s to set from %s", s.Flag, source)
+		}
+		if err := set.Set(s.Flag, s.Value); err != nil {
+			return fmt.Errorf("config file %s: the value %q for --%s is not valid: %v", source, s.Value, s.Flag, err)
+		}
+	}
+	return nil
+}
+
+// ScanSettings are the flags `scan` takes from the config.
+func (c *Config) ScanSettings() []Setting {
+	var s []Setting
+	add := func(flag, v string) {
+		if v != "" {
+			s = append(s, Setting{flag, v})
+		}
+	}
+	add("repo", c.Repo)
+	add("format", c.Format)
+	add("rules", c.Rules)
+	add("data-dir", c.DataDir)
+	for _, e := range c.Exclude {
+		add("exclude", e)
+	}
+	if c.IncludeTests {
+		add("include-tests", "true")
+	}
+	return s
+}
+
+// FindingSettings are the flags that `explain` and `fix` take from the config.
+// They must agree with ScanSettings, or a finding id printed by `scan` would
+// not be found by the command that acts on it: ids depend on the repository
+// name and on the rules.
+func (c *Config) FindingSettings() []Setting {
+	var s []Setting
+	add := func(flag, v string) {
+		if v != "" {
+			s = append(s, Setting{flag, v})
+		}
+	}
+	add("repo", c.Repo)
+	add("rules", c.Rules)
+	add("data-dir", c.DataDir)
+	return s
+}
+
+// IndexSettings are the flags `index` takes from the config.
+func (c *Config) IndexSettings() []Setting {
+	var s []Setting
+	add := func(flag, v string) {
+		if v != "" {
+			s = append(s, Setting{flag, v})
+		}
+	}
+	add("repo", c.Repo)
+	add("out", c.Index.Out)
+	for _, e := range c.Exclude {
+		add("exclude", e)
+	}
+	for _, svc := range c.Index.Services {
+		add("service", svc)
+	}
+	return s
+}
+
+// RunSettings are the flags `run` takes from the config.
+func (c *Config) RunSettings() []Setting {
+	var s []Setting
+	add := func(flag, v string) {
+		if v != "" {
+			s = append(s, Setting{flag, v})
+		}
+	}
+	addPtr := func(flag string, v *string) {
+		if v != nil {
+			s = append(s, Setting{flag, *v})
+		}
+	}
+	add("data-dir", c.DataDir)
+	add("rules", c.Rules)
+	add("listen", c.Run.Listen)
+	addPtr("ui", c.Run.UI)
+	addPtr("otlp-grpc-port", c.Run.OTLPGRPCPort)
+	addPtr("otlp-http-port", c.Run.OTLPHTTPPort)
+	add("index-dir", c.Run.IndexDir)
+	for _, src := range c.Run.Sources {
+		add("source", src)
+	}
+	return s
+}
+
+func firstNonEmpty(v ...string) string {
+	for _, s := range v {
+		if s != "" {
+			return s
+		}
+	}
+	return ""
+}

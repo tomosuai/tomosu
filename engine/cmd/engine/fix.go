@@ -198,12 +198,17 @@ func runExplain(args []string, out, errw io.Writer) error {
 	rulesFlag := fs.String("rules", "", "rules directory or signed bundle")
 	repo := fs.String("repo", "", "repository name to record, so ids match the engine's (default: git origin)")
 	asJSON := fs.Bool("json", false, "print the reasoning as JSON")
+	cf := configFlag(fs)
 	pos, err := parseAnywhere(fs, args)
 	if err != nil {
 		return err
 	}
 	if len(pos) < 1 || len(pos) > 2 {
 		return usageError{"usage: explain [flags] <finding-id> [path]"}
+	}
+	_, cfgRoot, err := findingConfig(fs, *cf, len(pos) == 2, *engine != "", errw)
+	if err != nil {
+		return err
 	}
 	id := pos[0]
 	if *engine != "" {
@@ -217,7 +222,7 @@ func runExplain(args []string, out, errw io.Writer) error {
 		printTrail(out, it.Finding, it.Reasoning)
 		return nil
 	}
-	root := "."
+	root := firstNonEmpty(cfgRoot, ".")
 	if len(pos) == 2 {
 		root = pos[1]
 	}
@@ -278,6 +283,9 @@ func runFix(args []string, out, errw io.Writer) error {
 	reason := fs.String("reason", "", "reject reason: "+strings.Join(graph.RejectReasons, ", "))
 	note := fs.String("note", "", "a note kept with the decision (never sent anywhere)")
 	dryRun := fs.Bool("dry-run", false, "show the change without writing it")
+	yes := fs.Bool("yes", false, "write an AI-drafted change without asking (only after you have reviewed it)")
+	noModel := fs.Bool("no-model", false, "do not ask your model for a fix when the rules have none")
+	cf := configFlag(fs)
 	pos, err := parseAnywhere(fs, args[1:])
 	if err != nil {
 		return err
@@ -285,8 +293,12 @@ func runFix(args []string, out, errw io.Writer) error {
 	if len(pos) < 1 || len(pos) > 2 {
 		return usageError{"usage: fix " + action + " [flags] <finding-id> [path]"}
 	}
+	fileCfg, cfgRoot, err := findingConfig(fs, *cf, len(pos) == 2, *engine != "", errw)
+	if err != nil {
+		return err
+	}
 	id := pos[0]
-	root := "."
+	root := firstNonEmpty(cfgRoot, ".")
 	if len(pos) == 2 {
 		root = pos[1]
 	}
@@ -342,6 +354,16 @@ func runFix(args []string, out, errw io.Writer) error {
 	}
 	reaction.CheckID = f.CheckID
 	if !f.Fix.DropIn() {
+		// With the user's own model configured, ask it for a fix, show it,
+		// and write it only after the person confirms.
+		if mc := modelSettings(fileCfg); mc.Enabled() && !*noModel {
+			applied, err := acceptDraft(context.Background(), out, errw, ls, f, mc, acceptOptions{dryRun: *dryRun, yes: *yes})
+			if err != nil || !applied {
+				return err
+			}
+			reaction.Note = firstNonEmpty(reaction.Note, "ai-drafted")
+			return record(out, ef, client, reaction, "accepted")
+		}
 		fmt.Fprintln(out, "There is no drop-in change for this one. What to do:")
 		if f.Fix != nil {
 			fmt.Fprintf(out, "  %s\n", f.Fix.Guidance)
@@ -415,13 +437,5 @@ func applyEdits(path string, edits []finding.TextEdit) error {
 	if err != nil {
 		return err
 	}
-	st, err := os.Stat(path)
-	if err != nil {
-		return err
-	}
-	tmp := path + ".tmp-fix"
-	if err := os.WriteFile(tmp, newSrc, st.Mode().Perm()); err != nil {
-		return err
-	}
-	return os.Rename(tmp, path)
+	return writeAtomic(path, newSrc)
 }
