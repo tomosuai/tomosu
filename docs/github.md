@@ -1,6 +1,6 @@
 # Connect GitHub (your own GitHub App)
 
-Connecting GitHub lets people **sign in to the console with their GitHub account** instead of typing the start-up key. In the next release it also lets **Accept open a fix pull request** as the person who clicked it.
+Connecting GitHub lets people **sign in to the console with their GitHub account** instead of typing the start-up key, and makes **Accept open a fix pull request** as the person who clicked it.
 
 ## Why your own app
 
@@ -54,6 +54,29 @@ integrations:
     api: https://github.acme.example/api/v3   # GitHub Enterprise Server only
     web: https://github.acme.example          # only when it does not follow from api
 ```
+
+## Accept opens a fix pull request
+
+Signed in with GitHub, **Accept** on a finding with a drop-in fix (on its page or in the findings list):
+
+1. reads the file **as it is now on the repository's default branch** and runs the check and its fix template on it again. If the problem is no longer there, it says so and opens nothing. If the fix no longer applies cleanly, it says so instead of forcing it;
+2. creates the branch `tomosu/fix-<finding>` from the default branch and commits the fix there, **as you** (the fix is marked in the code);
+3. opens a pull request as you, with the risk, the change, the checks the fix passed and a link back to the full reasoning. **No runtime evidence is included when the repository is public**;
+4. turns on **GitHub auto-merge**, so it merges once the repository's **required checks and reviews** pass. It never pushes to the default branch and never bypasses branch protection. If auto-merge is off in the repository's settings, or there are no required checks to wait for, the pull request stays open for review and the page says why.
+
+Accepting the same finding again shows the pull request that is already open. With the machine key (no sign-in), Accept works as before: you get the change to apply yourself.
+
+The engine checks open fix pull requests on GitHub every 5 minutes with the app's own access, so merges and closes show up without anyone signed in. The **Dashboard → Fix pull requests** section shows how many were opened, merged, still open (and with auto-merge), closed without merging, the median time to merge, the counts by fix source (template or AI-drafted) and the latest ones. They are kept in the data folder (`github/fix-prs.json`).
+
+From the terminal:
+
+```bash
+tomosu fix accept --pr <finding-id> [path]                       # from your checkout
+tomosu fix accept --pr <finding-id> --engine http://engine:7600  # a finding of a running engine
+tomosu fix prs [--refresh] [--json] [--engine URL]               # the pull requests and their status
+```
+
+To let pull requests merge by themselves, turn on **Settings → General → Allow auto-merge** in the repository and protect the default branch with required status checks. The code index must name the repository as on GitHub (`owner/name`).
 
 ## Security notes
 

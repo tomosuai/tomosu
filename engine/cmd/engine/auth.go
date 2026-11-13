@@ -13,9 +13,12 @@ import (
 	"fmt"
 	"html/template"
 	"io"
+	iofs "io/fs"
 	"net"
 	"net/http"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"time"
@@ -351,8 +354,11 @@ func runAuth(args []string, out, errw io.Writer) error {
 func devFakeGitHub(args []string, out io.Writer) error {
 	fs := flag.NewFlagSet("dev fake-github", flag.ContinueOnError)
 	listen := fs.String("listen", "127.0.0.1:7701", "address to listen on")
+	public := fs.String("url", "", "address browsers reach it at (default: the listen address)")
 	repos := fs.String("repos", "acme/shop", "comma-separated repositories octo can push to")
 	readOnly := fs.String("read-only", "", "comma-separated repositories octo can only read")
+	var files []string
+	fs.Func("files", "repo=folder: put a folder's files on a repository's default branch (repeatable)", func(v string) error { files = append(files, v); return nil })
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -361,6 +367,8 @@ func devFakeGitHub(args []string, out io.Writer) error {
 		return err
 	}
 	defer f.Close()
+	f.PublicURL = strings.TrimRight(*public, "/")
+	base := firstNonEmpty(f.PublicURL, f.URL)
 	f.DeviceFlow = true
 	f.Repos = nil
 	for _, r := range strings.Split(*repos, ",") {
@@ -373,7 +381,28 @@ func devFakeGitHub(args []string, out io.Writer) error {
 			f.Repos = append(f.Repos, ghtest.Repo{FullName: r})
 		}
 	}
+	for _, spec := range files {
+		repo, dir, ok := strings.Cut(spec, "=")
+		if !ok {
+			return fmt.Errorf("--files wants repo=folder, got %q", spec)
+		}
+		err := filepath.WalkDir(dir, func(p string, d iofs.DirEntry, err error) error {
+			if err != nil || d.IsDir() {
+				return err
+			}
+			b, err := os.ReadFile(p)
+			if err != nil {
+				return err
+			}
+			rel, _ := filepath.Rel(dir, p)
+			f.AddFile(repo, filepath.ToSlash(rel), string(b))
+			return nil
+		})
+		if err != nil {
+			return err
+		}
+	}
 	fmt.Fprintf(out, "fake GitHub (not the real one) on %s\nPoint the engine at it with:\n  %s=%s/api/v3\n  %s=%s\nEveryone who signs in here is \"octo\".\n",
-		f.URL, brand.Env("INTEGRATIONS_GITHUB_API"), f.URL, brand.Env("INTEGRATIONS_GITHUB_WEB"), f.URL)
+		base, brand.Env("INTEGRATIONS_GITHUB_API"), base, brand.Env("INTEGRATIONS_GITHUB_WEB"), base)
 	select {}
 }

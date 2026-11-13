@@ -40,15 +40,27 @@ type Fake struct {
 	Repos []Repo
 	// Owner owns the created app.
 	Owner string
+	// PublicURL is the address browsers use, when it differs from URL.
+	PublicURL string
 	// DeviceFlow enables sign-in with a code.
 	DeviceFlow bool
 	// Calls counts requests by path, for assertions.
-	Calls   map[string]int
-	PEM     string
-	setup   string
-	issued  map[string]bool
-	codes   map[string]bool
-	devices map[string]bool
+	Calls map[string]int
+	PEM   string
+	setup string
+	// Files are each repository's files on its default branch ("main"),
+	// set with AddFile.
+	files map[string]map[string]map[string]string // repo → branch → path → content
+	// AutoMergeOff turns off auto-merge in every repository's settings.
+	AutoMergeOff bool
+	// AutoMergeError makes enabling auto-merge fail, as GitHub does when
+	// a branch has no required checks.
+	AutoMergeError string
+	pulls          map[string][]*Pull
+	commits        int
+	issued         map[string]bool
+	codes          map[string]bool
+	devices        map[string]bool
 }
 
 // New starts a fake GitHub on a free local port; close it with Close.
@@ -76,7 +88,8 @@ func newFake() *Fake {
 	p := pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(key)})
 	f := &Fake{User: ghapp.User{Login: "octo", ID: 1, Name: "Octo Cat"}, Owner: "acme", PEM: string(p),
 		Repos: []Repo{{FullName: "acme/shop", Push: true}},
-		Calls: map[string]int{}, issued: map[string]bool{}, codes: map[string]bool{}, devices: map[string]bool{}}
+		Calls: map[string]int{}, issued: map[string]bool{}, codes: map[string]bool{}, devices: map[string]bool{},
+		files: map[string]map[string]map[string]string{}, pulls: map[string][]*Pull{}}
 	return f
 }
 
@@ -161,6 +174,14 @@ func (f *Fake) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		fmt.Fprintf(w, `<!doctype html><body style="font:16px system-ui;margin:40px"><h1>Fake GitHub</h1><p>Install the app on: %s</p><p><a href="%s?installation_id=7&setup_action=install">Install</a></p></body>`,
 			html.EscapeString(strings.Join(names, ", ")), html.EscapeString(f.setup))
+	case r.Method == "POST" && p == "/api/graphql":
+		f.graphql(w, r)
+	case r.Method == "GET" && strings.HasPrefix(p, "/api/v3/repos/") && strings.HasSuffix(p, "/installation"):
+		writeJSON(w, map[string]any{"id": 7})
+	case r.Method == "POST" && p == "/api/v3/app/installations/7/access_tokens":
+		writeJSON(w, map[string]any{"token": f.token()})
+	case !strings.HasPrefix(p, "/api/v3/") && strings.Contains(p, "/pull/"):
+		f.pullPage(w, r)
 	case !strings.HasPrefix(p, "/api/v3/"):
 		http.NotFound(w, r)
 	case !f.authed(r):
@@ -175,6 +196,8 @@ func (f *Fake) serve(w http.ResponseWriter, r *http.Request) {
 			rs = append(rs, map[string]any{"full_name": r.FullName, "private": r.Private, "permissions": map[string]bool{"push": r.Push, "admin": r.Admin}})
 		}
 		writeJSON(w, map[string]any{"repositories": rs})
+	case strings.HasPrefix(p, "/api/v3/repos/"):
+		f.repoAPI(w, r, strings.TrimPrefix(p, "/api/v3/repos/"))
 	default:
 		http.NotFound(w, r)
 	}

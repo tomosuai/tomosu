@@ -46,6 +46,7 @@ type Dashboard struct {
 	ModelTokens     int            `json:"model_tokens_estimate"`
 	AgentOutcomes   map[string]int `json:"agent_outcomes"`
 	IndexPulls      []Series       `json:"index_pulls"`
+	PullRequests    []Series       `json:"pull_requests"` // fix pull requests opened, merged, closed per day
 	LastIndexPull   *time.Time     `json:"last_index_pull,omitempty"`
 	Recent          []Event        `json:"recent"`
 }
@@ -159,6 +160,8 @@ func Build(es []Event, since, until time.Time) Dashboard {
 			for _, k := range []string{"confirmed", "doubted", "fixes_drafted", "drafts_failed", "new_patterns", "shadow", "ungrounded"} {
 				d.AgentOutcomes[k] += num(e.Data, k)
 			}
+		case KindFixPR:
+			put("pr", e.Label, e.At, 1, false)
 		case KindIndexPull:
 			put("index", "downloaded", e.At, float64(e.Count), false)
 			at := e.At
@@ -193,6 +196,7 @@ func Build(es []Event, since, until time.Time) Dashboard {
 	d.Signals = collect("signals")
 	d.ModelRequests = collect("model", "requests")
 	d.IndexPulls = collect("index")
+	d.PullRequests = collect("pr", "opened", "merged", "closed")
 	// Open findings now: the latest snapshot per repository (the running
 	// engine's when present, else the latest scan).
 	openCat, openSvc := map[string]int{}, map[string]int{}

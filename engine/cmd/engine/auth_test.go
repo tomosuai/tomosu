@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -113,5 +114,47 @@ func TestConnectLoginStatusFromTheCLI(t *testing.T) {
 	run(append([]string{"auth", "status"}, common...), &out, &errw)
 	if !strings.Contains(out.String(), "not connected") {
 		t.Fatalf("after disconnect: %s", out.String())
+	}
+}
+
+func TestFixAcceptOpensAPullRequestFromTheCLI(t *testing.T) {
+	gh := ghtest.New()
+	defer gh.Close()
+	gh.Repos = []ghtest.Repo{{FullName: "demo/shop", Push: true, Private: true}}
+	src, _ := os.ReadFile("../../../demo/shop/app.py")
+	gh.AddFile("demo/shop", "app.py", string(src))
+	dir := t.TempDir()
+	data := filepath.Join(dir, "data")
+	st := ghapp.OpenStore(data)
+	cl := ghapp.NewClient(gh.Hosts())
+	a, _ := cl.Convert(context.Background(), "manifest-code", "http://127.0.0.1:7600")
+	st.SaveApp(a)
+	tok, _ := cl.Exchange(context.Background(), a, gh.Code(), "x")
+	st.SaveLogin(&ghapp.Login{User: ghapp.User{Login: "octo"}, Token: *tok})
+
+	var errw bytes.Buffer
+	ls, err := scanLocal("../../../demo/shop", "demo/shop", "../../../rules", engineFlags{dataDir: &data, trust: new(string), licenseID: new(string)}, &errw, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := ""
+	for _, f := range ls.findings {
+		if f.CheckID == "01.retry-backoff" && f.Location.Symbol == "checkout" {
+			id = f.ID
+		}
+	}
+	var out bytes.Buffer
+	if err := run([]string{"fix", "accept", "--pr", "--repo", "demo/shop", "--rules", "../../../rules", "--data-dir", data, id, "../../../demo/shop"}, &out, &errw); err != nil {
+		t.Fatalf("%v\n%s%s", err, out.String(), errw.String())
+	}
+	if !strings.Contains(out.String(), "pull request opened: "+gh.URL+"/demo/shop/pull/1") {
+		t.Fatalf("out: %s", out.String())
+	}
+	if c, _ := os.ReadFile("../../../demo/shop/app.py"); string(c) != string(src) {
+		t.Fatal("--pr must not change the checkout")
+	}
+	out.Reset()
+	if err := run([]string{"fix", "prs", "--data-dir", data}, &out, &errw); err != nil || !strings.Contains(out.String(), "1 opened") {
+		t.Fatalf("fix prs: %v %s", err, out.String())
 	}
 }

@@ -48,6 +48,8 @@ type Config struct {
 	// GitHub, when set, offers Connect GitHub (the customer's own app) and
 	// sign-in with GitHub instead of the start-up key.
 	GitHub *GitHub
+	// FixPRs, when set, opens fix pull requests on Accept (needs GitHub).
+	FixPRs FixPRs
 }
 
 // Agent supplies model assist's recent work and digest.
@@ -100,6 +102,7 @@ func Handler(cfg Config) (http.Handler, error) {
 	mux.HandleFunc("GET /static/", serveStatic)
 	s.consoleRoutes(mux)
 	s.authRoutes(mux)
+	s.fixPRRoutes(mux)
 	mux.HandleFunc("GET /agent", s.agentPage)
 	mux.HandleFunc("GET /api/agent", s.apiAgent)
 	mux.HandleFunc("GET /api/rules/status", s.status)
@@ -285,20 +288,21 @@ var pageTmpl = template.Must(template.New("page").Funcs(template.FuncMap{
 		}
 		return fmt.Sprintf("%.0f ms", f)
 	},
-	"base":        func(p string) string { return p[strings.LastIndex(p, "/")+1:] },
-	"sev":         severity,
-	"stats":       explain.StatRows,
-	"ev0":         ev0,
-	"diffrows":    diffRows,
-	"originclass": originClass,
-	"reasonlabel": reasonLabel,
-	"count":       countFor,
-	"sub":         func(a, b int) int { return a - b },
-	"navitems":    func() []navItem { return navItems },
-	"icon":        func(s string) template.HTML { return template.HTML(s) },
-	"logo":        func() template.HTML { return template.HTML(logoSVG()) },
-	"product":     func() string { return brand.DisplayName },
-	"list":        func(v ...string) []string { return v },
+	"base":          func(p string) string { return p[strings.LastIndex(p, "/")+1:] },
+	"sev":           severity,
+	"stats":         explain.StatRows,
+	"ev0":           ev0,
+	"diffrows":      diffRows,
+	"originclass":   originClass,
+	"reasonlabel":   reasonLabel,
+	"rejectreasons": func() []string { return graph.RejectReasons },
+	"count":         countFor,
+	"sub":           func(a, b int) int { return a - b },
+	"navitems":      func() []navItem { return navItems },
+	"icon":          func(s string) template.HTML { return template.HTML(s) },
+	"logo":          func() template.HTML { return template.HTML(logoSVG()) },
+	"product":       func() string { return brand.DisplayName },
+	"list":          func(v ...string) []string { return v },
 	"json": func(v any) string {
 		b, _ := json.Marshal(v)
 		return string(b)
@@ -366,6 +370,8 @@ button{font:inherit;padding:8px 14px;border-radius:6px;border:1px solid var(--ac
 button.secondary{background:transparent;color:var(--accent)}code{font-size:13px}
 nav{display:flex;gap:16px;margin:0 0 20px;font-size:14px;flex-wrap:wrap}nav a{color:var(--accent);text-decoration:none}nav a.on{color:var(--fg);font-weight:600}
 .num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}.code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px}
+.actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:10px;padding-top:10px;border-top:1px solid var(--line)}
+form.inline{display:flex;gap:6px;align-items:center;margin:0}form.inline input[type=password]{width:130px}form.inline select{max-width:220px}
 .chips{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0}.chip{border:1px solid var(--line);border-radius:999px;padding:2px 10px;font-size:13px;background:var(--card)}
 .warn{color:var(--bad)}.conf{font-size:12px;color:var(--muted)}a{color:var(--accent)}
 .rec{margin-bottom:12px}.rec h3{margin:6px 0 2px;font-size:15px}.rec h3 a{color:var(--fg);text-decoration:none}

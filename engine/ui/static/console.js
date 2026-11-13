@@ -38,13 +38,28 @@
         if (inp.closest('form[action^="/connect/github"]')) return;
         var label = inp.closest("label") || inp;
         inp.required = false;
-        if (me.signed_in) { label.hidden = true; return; }
+        if (me.signed_in || inp.closest("form.inline")) { label.hidden = true; return; }
         var note = document.createElement("div");
         note.className = "signin-note";
         note.innerHTML = '<a href="/auth/github/login?next=' + encodeURIComponent(location.pathname + location.search) + '">Sign in with GitHub</a> to make changes.';
         label.replaceWith(note);
       });
     }).catch(function () {});
+    // List actions come back to the same list (tab and filters kept).
+    document.querySelectorAll('input[name="back"]').forEach(function (b) {
+      if (b.value === location.pathname) b.value = location.pathname + location.search.replace(/[?&](done|id|pr|prnote|problem)=[^&]*/g, "").replace(/^&/, "?");
+    });
+    // Pages that refresh themselves do so only while nobody is typing.
+    var every = parseInt(document.body.getAttribute("data-autorefresh") || "0", 10);
+    if (every > 0) {
+      var touched = false;
+      document.addEventListener("input", function () { touched = true; });
+      setInterval(function () {
+        var a = document.activeElement;
+        if (touched || (a && /^(INPUT|SELECT|TEXTAREA)$/.test(a.tagName))) return;
+        location.reload();
+      }, every * 1000);
+    }
     document.querySelectorAll("select[data-autosubmit]").forEach(function (s) {
       s.addEventListener("change", function () { s.form.submit(); });
     });
@@ -55,6 +70,7 @@
     function note(box, text) { var p = document.createElement("p"); p.className = "muted"; p.textContent = text; box.appendChild(p); }
     var bar = function (x) { return { name: x.name, open: x.open, fixed: x.fixed }; };
     draw("c-findings", function (b) { C.line(b, d.days, d.findings_by_label || [], { title: "findings by label", empty: "No scans or findings in this period." }); });
+    draw("c-prs", function (b) { C.line(b, d.days, d.pull_requests || [], { title: "fix pull requests", empty: "No fix pull requests in this period." }); });
     draw("c-reactions", function (b) { C.line(b, d.days, d.reactions || [], { title: "accepted and rejected", empty: "No accepts or rejects in this period." }); });
     draw("c-category", function (b) { C.stacked(b, (d.by_category || []).map(bar), ["open", "fixed"], { title: "by category" }); });
     draw("c-service", function (b) { C.stacked(b, (d.by_service || []).map(bar), ["open", "fixed"], { title: "by service", empty: "No service linked to findings yet (needs live telemetry)." }); });

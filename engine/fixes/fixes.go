@@ -398,3 +398,25 @@ func Diff(path string, src []byte, edits []fixspec.Edit) string {
 	}
 	return b.String()
 }
+
+// ErrStale says a fix's edits no longer fit the file they were made for.
+var ErrStale = errors.New("the file changed since the fix was computed")
+
+// ApplyText inserts a finding's text edits (1-based line and byte column)
+// into src.
+func ApplyText(src []byte, edits []finding.TextEdit) ([]byte, error) {
+	starts := lineStarts(src)
+	es := make([]fixspec.Edit, 0, len(edits))
+	for _, e := range edits {
+		if e.Line < 1 || e.Line > len(starts) {
+			return nil, ErrStale
+		}
+		off := starts[e.Line-1] + e.Col - 1
+		if off > len(src) || e.Col < 1 {
+			return nil, ErrStale
+		}
+		es = append(es, fixspec.Edit{Offset: off, Text: e.Text})
+	}
+	sort.SliceStable(es, func(i, j int) bool { return es[i].Offset < es[j].Offset })
+	return Apply(src, es)
+}

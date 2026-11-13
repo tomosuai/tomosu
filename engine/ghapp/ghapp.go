@@ -632,3 +632,55 @@ func NormalizeRepo(repo, webHost string) string {
 	}
 	return parts[0] + "/" + strings.TrimSuffix(parts[1], ".git")
 }
+
+// --- REST and GraphQL calls on someone's behalf ---
+
+// API calls the REST API at path (starting with /) with token. in is sent
+// as JSON; out receives the JSON reply. A GitHub error is an *Error.
+func (c *Client) API(ctx context.Context, method, path, token string, in, out any) error {
+	auth := ""
+	if token != "" {
+		auth = "Bearer " + token
+	}
+	return c.send(ctx, method, c.Hosts.API+path, auth, nil, in, out)
+}
+
+// GraphQLURL is where the GraphQL API is: api.github.com/graphql, or
+// /api/graphql on GitHub Enterprise Server.
+func (h Hosts) GraphQLURL() string {
+	if strings.HasSuffix(h.API, "/api/v3") {
+		return strings.TrimSuffix(h.API, "/v3") + "/graphql"
+	}
+	return h.API + "/graphql"
+}
+
+// GraphQL runs one query or mutation. GitHub reports most GraphQL failures
+// in the reply's errors list with status 200; those come back as an error.
+func (c *Client) GraphQL(ctx context.Context, token, query string, vars map[string]any, out any) error {
+	var r struct {
+		Data   json.RawMessage `json:"data"`
+		Errors []struct {
+			Message string `json:"message"`
+		} `json:"errors"`
+	}
+	if err := c.send(ctx, "POST", c.Hosts.GraphQLURL(), "Bearer "+token, nil, map[string]any{"query": query, "variables": vars}, &r); err != nil {
+		return err
+	}
+	if len(r.Errors) > 0 {
+		var msgs []string
+		for _, e := range r.Errors {
+			msgs = append(msgs, e.Message)
+		}
+		return errors.New(strings.Join(msgs, "; "))
+	}
+	if out != nil && len(r.Data) > 0 {
+		return json.Unmarshal(r.Data, out)
+	}
+	return nil
+}
+
+// IsStatus reports whether err is a GitHub reply with that status.
+func IsStatus(err error, status int) bool {
+	var e *Error
+	return errors.As(err, &e) && e.Status == status
+}

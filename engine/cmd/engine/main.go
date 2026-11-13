@@ -89,6 +89,8 @@ Pre-merge analysis (see docs/scan.md):
   %[1]s fix accept <finding-id> [path]   write a finding's drop-in fix into your checkout (with a model configured, also a confirmed AI-drafted fix)
   %[1]s fix reject <finding-id> --reason <r>   dismiss a finding for this code
   %[1]s fix draft <finding-id> [path]    ask your own model for a fix where no template exists (off by default)
+  %[1]s fix accept --pr <finding-id>      open the fix as a pull request on GitHub as you, with auto-merge (needs login github)
+  %[1]s fix prs [--refresh] [--json]      fix pull requests opened from Accept, and their status
   %[1]s publish --to github|gitlab|bitbucket --report results.json   post or update the PR/MR comment (and Bitbucket Code Insights) from CI
 
 Runtime (see docs/runtime.md):

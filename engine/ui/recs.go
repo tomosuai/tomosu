@@ -12,6 +12,7 @@ import (
 
 	"github.com/tomosuai/tomosu/engine/book"
 	"github.com/tomosuai/tomosu/engine/explain"
+	"github.com/tomosuai/tomosu/engine/fixpr"
 	"github.com/tomosuai/tomosu/engine/graph"
 	"github.com/tomosuai/tomosu/engine/internal/brand"
 	"github.com/tomosuai/tomosu/engine/rules"
@@ -36,8 +37,10 @@ func (s *server) recsPage(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	items, err := s.cfg.Recs.List(ctx, book.Filter{View: view})
 	counts, _ := s.cfg.Recs.Count(ctx)
+	q := r.URL.Query()
 	data := map[string]any{"Product": brand.DisplayName, "Items": items, "View": view, "Views": views, "Counts": counts,
-		"Checks": s.cfg.Recs.Checks(), "Error": errString(err)}
+		"Checks": s.cfg.Recs.Checks(), "Error": errString(err), "Done": q.Get("done"), "DoneID": q.Get("id"),
+		"Problem": q.Get("problem"), "PR": safeURL(q.Get("pr")), "PRNote": q.Get("prnote")}
 	if s.cfg.Runtime != nil {
 		data["Status"] = s.cfg.Runtime.Status()
 	}
@@ -51,8 +54,13 @@ func (s *server) recPage(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
+	q := r.URL.Query()
 	data := map[string]any{"Product": brand.DisplayName, "Item": it, "Error": errString(err), "Reasons": graph.RejectReasons,
-		"Done": r.URL.Query().Get("done"), "Problem": r.URL.Query().Get("problem"), "Binary": brand.BinaryName}
+		"Done": q.Get("done"), "Problem": q.Get("problem"), "Binary": brand.BinaryName, "GitHubOn": s.app() != nil,
+		"PRURL": safeURL(q.Get("pr")), "PRNote": q.Get("prnote")}
+	if s.cfg.FixPRs != nil && it != nil {
+		data["FixPR"] = s.cfg.FixPRs.ForFinding(it.ID)
+	}
 	if it != nil {
 		c := s.cfg.Recs.Checks()[it.CheckID]
 		data["Trail"] = explain.Trail(it.Finding, c)
@@ -138,7 +146,14 @@ func (s *server) react(reaction string) http.HandlerFunc {
 		html := wantsHTML(r)
 		fail := func(code int, msg string) {
 			if html {
-				http.Redirect(w, r, "/findings/"+url.PathEscape(id)+"?problem="+url.QueryEscape(msg), http.StatusSeeOther)
+				dest, sep := "/findings/"+url.PathEscape(id), "?"
+				if b := safeBack(r.FormValue("back")); b != "" {
+					dest = b
+					if strings.Contains(b, "?") {
+						sep = "&"
+					}
+				}
+				http.Redirect(w, r, dest+sep+"problem="+url.QueryEscape(msg), http.StatusSeeOther)
 				return
 			}
 			writeJSON(w, code, map[string]string{"error": msg})
@@ -174,21 +189,86 @@ func (s *server) react(reaction string) http.HandlerFunc {
 		if actor != "machine key" {
 			source += ":" + actor
 		}
+		// Accept with GitHub connected and the person signed in: open the
+		// fix pull request as them first. If it cannot be opened, say why
+		// and record nothing, so they can try again.
+		var pr *fixpr.Record
+		if reaction == graph.ReactionAccepted && s.cfg.FixPRs != nil {
+			cur, _ := s.cfg.Recs.Get(r.Context(), id)
+			switch {
+			case cur == nil:
+			case reportedPR(r, cur, actor) != nil:
+				pr = reportedPR(r, cur, actor)
+				if err := s.cfg.FixPRs.Record(*pr); err != nil {
+					fail(http.StatusInternalServerError, err.Error())
+					return
+				}
+			case r.FormValue("pr") != "0" && cur.Fix.DropIn() && s.session(r) != nil:
+				tok, user, err := s.GitHubToken(r.Context(), r)
+				if err != nil {
+					fail(http.StatusUnauthorized, "sign in with GitHub again: "+err.Error())
+					return
+				}
+				opened, err := s.cfg.FixPRs.Open(r.Context(), cur, tok, user.Login, baseURL(r)+"/findings/"+url.PathEscape(id))
+				if err != nil {
+					fail(http.StatusConflict, "no pull request was opened: "+err.Error())
+					return
+				}
+				pr = opened
+			}
+			if pr != nil {
+				note = strings.TrimSpace(note + " pull request " + pr.URL)
+			}
+		}
 		it, err := s.cfg.Recs.React(r.Context(), id, reaction, reason, note, source)
 		if err != nil {
 			fail(http.StatusBadRequest, err.Error())
 			return
 		}
 		if html {
-			http.Redirect(w, r, "/findings/"+url.PathEscape(id)+"?done="+reaction, http.StatusSeeOther)
+			q := url.Values{"done": {reaction}}
+			if pr != nil {
+				q.Set("pr", pr.URL)
+				q.Set("prnote", pr.Note)
+			}
+			dest := "/findings/" + url.PathEscape(id)
+			if b := safeBack(r.FormValue("back")); b != "" {
+				// Back to the list: name the finding so the banner can say which.
+				q.Set("id", id)
+				dest = b
+			}
+			sep := "?"
+			if strings.Contains(dest, "?") {
+				sep = "&"
+			}
+			http.Redirect(w, r, dest+sep+q.Encode(), http.StatusSeeOther)
 			return
 		}
 		out := map[string]any{"finding": it}
+		if pr != nil {
+			out["pull_request"] = pr
+		}
 		if reaction == graph.ReactionAccepted && it.Fix.DropIn() {
 			out["patch"] = it.Fix.Patch
 		}
 		writeJSON(w, http.StatusOK, out)
 	}
+}
+
+// safeURL keeps only http(s) links, for links passed in a query.
+func safeURL(u string) string {
+	if strings.HasPrefix(u, "https://") || strings.HasPrefix(u, "http://") {
+		return u
+	}
+	return ""
+}
+
+// safeBack allows going back to the findings list after a list action.
+func safeBack(p string) string {
+	if p == "/findings" || strings.HasPrefix(p, "/findings?") && !strings.Contains(p, "//") {
+		return p
+	}
+	return ""
 }
 
 // diffRow is one rendered line of a patch.
@@ -238,19 +318,32 @@ var recsHTML = `{{define "diff"}}<pre class="diff">{{range diffrows .}}<span cla
 <div class="code" style="margin-top:4px">{{range $i, $r := stats .Stats}}{{if $i}} · {{end}}{{index $r 0}} <strong>{{index $r 1}}</strong>{{end}}</div></div>{{end}}{{end}}{{end}}
 {{if gt (len .Evidence) 2}}<div class="conf">and {{sub (len .Evidence) 2}} more production signals on this code: see details</div>{{end}}
 {{if .Fix.DropIn}}{{template "diff" .Fix.Patch}}{{else if .Fix}}<div class="muted"><strong>What to do:</strong> {{or .Fix.Guidance .Reasoning.WhyThisFix}}</div>{{else if .Reasoning.WhyThisFix}}<div class="muted"><strong>What to do:</strong> {{.Reasoning.WhyThisFix}}</div>{{end}}
-<div style="margin-top:8px"><a href="/findings/{{.ID}}">Why, and accept or reject →</a></div>
+{{template "recactions" .}}
 </div>{{end}}
+{{define "recactions"}}<div class="actions">
+{{if not .Reaction}}<form method="post" action="/api/findings/{{.ID}}/accept" class="inline"><input type="hidden" name="format" value="html"><input type="hidden" name="back" value="/findings">
+<input type="password" name="token" autocomplete="off" placeholder="UI token" aria-label="UI token" required>
+<button type="submit">{{if .Fix.DropIn}}Accept{{else}}Accept guidance{{end}}</button></form>
+<form method="post" action="/api/findings/{{.ID}}/reject" class="inline"><input type="hidden" name="format" value="html"><input type="hidden" name="back" value="/findings">
+<select name="reason" aria-label="Reason">{{range rejectreasons}}<option value="{{.}}">{{reasonlabel .}}</option>{{end}}</select>
+<input type="password" name="token" autocomplete="off" placeholder="UI token" aria-label="UI token" required>
+<button class="secondary" type="submit">Reject</button></form>{{end}}
+<a href="/findings/{{.ID}}">Why →</a></div>{{end}}
 {{define "recs"}}<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta http-equiv="refresh" content="30"><title>{{.Product}} findings</title>{{template "style"}}</head><body><main style="max-width:1100px">
+<title>{{.Product}} findings</title>{{template "style"}}</head><body data-autorefresh="30"><main style="max-width:1100px">
 {{template "nav" "findings"}}
 <h1>Findings</h1>
 <div class="muted">Problems in your code and in production, from your rules matrix. Seen-in-production findings come first. Refreshes every 30 seconds.</div>
 {{with .Status}}{{template "statusbar" .}}{{end}}
+{{template "actionbanner" .}}
 <nav class="tabs">{{$v := .View}}{{$c := .Counts}}{{range .Views}}<a href="/findings?view={{.Key}}" {{if eq $v .Key}}class="on"{{end}}>{{.Label}}{{with count $c .Key}} ({{.}}){{end}}</a>{{end}}</nav>
 {{with .Error}}<div class="banner bad">{{.}}</div>{{end}}
 {{range .Items}}{{template "reccard" .}}{{else}}<div class="card"><span class="muted">Nothing here. Code findings appear once a code index is loaded; production findings need a few minutes of traffic.</span></div>{{end}}
 </main></body></html>{{end}}
+{{define "actionbanner"}}{{with .Problem}}<div class="banner bad">{{.}}</div>{{end}}
+{{if eq .Done "accepted"}}<div class="banner good"><strong>Accepted{{with .DoneID}} <a href="/findings/{{.}}" class="code">{{.}}</a>{{end}}.</strong> {{with .PR}}<a href="{{.}}">Pull request opened</a>{{with $.PRNote}}: {{.}}{{end}}.{{else}}See the finding for the change to apply.{{end}}</div>{{end}}
+{{if eq .Done "rejected"}}<div class="banner good"><strong>Rejected{{with .DoneID}} <a href="/findings/{{.}}" class="code">{{.}}</a>{{end}}.</strong> It is listed under Rejected and in <a href="/contributions">Ready to contribute</a>.</div>{{end}}{{end}}
 {{define "rec"}}<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>{{.Product}} finding</title>{{template "style"}}</head><body><main style="max-width:1100px">
@@ -259,7 +352,8 @@ var recsHTML = `{{define "diff"}}<pre class="diff">{{range diffrows .}}<span cla
 {{with .Error}}<div class="banner bad">{{.}}</div>{{end}}
 {{with .Problem}}<div class="banner bad">{{.}}</div>{{end}}
 {{with .Item}}
-{{if eq $.Done "accepted"}}<div class="banner good"><strong>Accepted.</strong> {{if .Fix.DropIn}}Apply the change in your checkout with <span class="code">{{$.Binary}} fix accept {{.ID}}</span>, or <a href="/api/findings/{{.ID}}/patch">download the patch</a>. Opening a pull request for you needs the GitHub App, which comes later.{{else}}There is no drop-in change for this one; follow the guidance below.{{end}}</div>{{end}}
+{{if eq $.Done "accepted"}}<div class="banner good"><strong>Accepted.</strong> {{if $.PRURL}}<a href="{{$.PRURL}}">Pull request opened</a>{{with $.PRNote}}: {{.}}{{end}}.{{else if .Fix.DropIn}}Apply the change in your checkout with <span class="code">{{$.Binary}} fix accept {{.ID}}</span>, or <a href="/api/findings/{{.ID}}/patch">download the patch</a>.{{if not $.GitHubOn}} Connect GitHub (Integrations) and Accept opens a pull request for you instead.{{end}}{{else}}There is no drop-in change for this one; follow the guidance below.{{end}}</div>{{end}}
+{{with $.FixPR}}<div class="banner">Fix pull request <a href="{{.URL}}">{{.Repo}}#{{.Number}}</a>: <strong>{{.State}}</strong>{{if eq .State "open"}}{{if .AutoMerge}}, merges by itself once the repository's checks pass{{else}}, waiting for review{{end}}{{end}}{{with .OpenedBy}} · opened by {{.}}{{end}}.</div>{{end}}
 {{if eq $.Done "rejected"}}<div class="banner good"><strong>Rejected.</strong> It is hidden from the open list and comes back only if this code changes. It is listed under Rejected.</div>{{end}}
 {{with .Reaction}}{{if eq .Reaction "rejected"}}{{if or (eq .Reason "false-positive") (eq .Reason "fix-wrong") (eq .Reason "not-applicable") (eq .Reason "handled-elsewhere")}}<div class="banner">You rejected this finding. Help make the rule more precise: <a href="/contributions/new?from=finding:{{$.Item.ID}}">contribute it as {{if eq .Reason "fix-wrong"}}a wrong-fix report{{else}}a negative example{{end}}</a>. You review and edit everything before anything is sent.</div>{{end}}{{end}}{{end}}
 <div class="chips">{{template "originchip" .Origin}}{{with .Reaction}}<span class="chip">{{.Reaction}}{{with .Reason}} · {{.}}{{end}}</span>{{end}}<span class="chip code">{{.ID}}</span></div>
@@ -275,7 +369,7 @@ var recsHTML = `{{define "diff"}}<pre class="diff">{{range diffrows .}}<span cla
 <h2>Accept or reject</h2>
 <div class="grid2">
 <div class="card"><form method="post" action="/api/findings/{{.ID}}/accept"><input type="hidden" name="format" value="html">
-<div>{{if .Fix.DropIn}}Accept the change. You then apply it from your checkout or the patch; a pull request is opened for you once the GitHub App is set up (coming later).{{else}}Accept the recommendation and follow the guidance.{{end}}</div>
+<div>{{if .Fix.DropIn}}{{if $.GitHubOn}}Accept the change. Signed in with GitHub, this opens a pull request as you, with auto-merge: it merges once the repository's own checks pass. With the start-up key instead, you get the change to apply yourself.{{else}}Accept the change. You then apply it from your checkout or the patch. Connect GitHub (Integrations) and Accept opens a pull request for you instead.{{end}}{{else}}Accept the recommendation and follow the guidance.{{end}}</div>
 <label>UI token<input type="password" name="token" autocomplete="off" required></label>
 <button type="submit">Accept</button></form></div>
 <div class="card"><form method="post" action="/api/findings/{{.ID}}/reject"><input type="hidden" name="format" value="html">

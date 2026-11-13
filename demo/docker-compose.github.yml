@@ -5,7 +5,8 @@
 #
 # The fake runs inside the engine's network, so the browser and the engine
 # both reach it at http://127.0.0.1:7701. It is not GitHub: it signs in
-# everyone as "octo", with write access to demo/shop and read access to
+# everyone as "octo", with write access to demo/shop (holding the demo
+# shop's code, so Accept can open fix pull requests) and read access to
 # demo/partners.
 services:
   engine:
@@ -20,5 +21,8 @@ services:
       context: ..
       dockerfile: Dockerfile
     network_mode: "service:engine"
-    entrypoint: ["tomosu", "dev", "fake-github", "--listen", "0.0.0.0:7701", "--repos", "demo/shop", "--read-only", "demo/partners"]
+    entrypoint: ["tomosu", "dev", "fake-github", "--listen", "0.0.0.0:7701", "--url", "http://127.0.0.1:7701",
+                 "--repos", "demo/shop", "--read-only", "demo/partners", "--files", "demo/shop=/src/shop"]
+    volumes:
+      - ./shop:/src/shop:ro
     depends_on: [engine]
