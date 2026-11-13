@@ -262,8 +262,11 @@ func writeJSONOut(out io.Writer, v any) error {
 }
 
 func runFix(args []string, out, errw io.Writer) error {
+	if len(args) > 0 && args[0] == "draft" {
+		return runFixDraft(args[1:], out, errw)
+	}
 	if len(args) == 0 || (args[0] != "accept" && args[0] != "reject") {
-		return usageError{"usage: fix accept|reject [flags] <finding-id> [path]"}
+		return usageError{"usage: fix accept|reject|draft [flags] <finding-id> [path]"}
 	}
 	action := args[0]
 	fs := flag.NewFlagSet("fix "+action, flag.ContinueOnError)
@@ -346,6 +349,7 @@ func runFix(args []string, out, errw io.Writer) error {
 				fmt.Fprintf(out, "  (no drop-in change: %s)\n", f.Fix.NoDropIn)
 			}
 		}
+		fmt.Fprintf(out, "  Your own model can draft one: %s fix draft %s (off unless you configure a provider)\n", brand.BinaryName, id)
 		if *dryRun {
 			return nil
 		}

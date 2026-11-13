@@ -1,0 +1,332 @@
+// Package models drafts fixes with the customer's own model provider
+// (CLAUDE.md §6.4b). It is off unless a provider is configured, it sends only
+// what DraftInput holds (the enclosing function, the file's imports and the
+// check's name, risk and written guidance, with likely secrets redacted), and
+// it never sees a check's detection logic: DraftInput has no field for it.
+//
+// Providers: OpenAI, Anthropic, Google Gemini, and any OpenAI-compatible
+// endpoint (self-hosted models and gateways inside the customer's network).
+// The call goes from the engine straight to the configured endpoint; nothing
+// passes through tomosu.
+package models
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"regexp"
+	"strings"
+	"time"
+
+	"github.com/tomosuai/tomosu/engine/internal/brand"
+)
+
+// Provider names.
+const (
+	OpenAI           = "openai"
+	OpenAICompatible = "openai-compatible"
+	Anthropic        = "anthropic"
+	Gemini           = "gemini"
+)
+
+// Default endpoints of the public provider APIs; BaseURL overrides them
+// (a regional endpoint, a gateway, a private network endpoint).
+var defaultBase = map[string]string{
+	OpenAI:    "https://api.openai.com/v1",
+	Anthropic: "https://api.anthropic.com/v1",
+	Gemini:    "https://generativelanguage.googleapis.com/v1beta",
+}
+
+// keyEnv is the provider's conventional key variable, read when the
+// product's own variable is unset.
+var keyEnv = map[string]string{
+	OpenAI:    "OPENAI_API_KEY",
+	Anthropic: "ANTHROPIC_API_KEY",
+	Gemini:    "GEMINI_API_KEY",
+}
+
+// ErrOff is returned when no provider is configured: nothing is sent.
+var ErrOff = errors.New("AI-drafted fixes are off: no model provider is configured")
+
+// Config selects the customer's provider. The key is never stored in
+// findings, logs or signals.
+type Config struct {
+	Provider string
+	Model    string
+	BaseURL  string
+	APIKey   string
+	Timeout  time.Duration
+}
+
+// FromEnv reads the configuration from <PREFIX>MODELS_PROVIDER,
+// <PREFIX>MODELS_MODEL, <PREFIX>MODELS_BASE_URL and <PREFIX>MODELS_API_KEY
+// (or the provider's usual key variable). An empty provider means off.
+func FromEnv() Config {
+	c := Config{
+		Provider: strings.ToLower(strings.TrimSpace(os.Getenv(brand.Env("MODELS_PROVIDER")))),
+		Model:    strings.TrimSpace(os.Getenv(brand.Env("MODELS_MODEL"))),
+		BaseURL:  strings.TrimSpace(os.Getenv(brand.Env("MODELS_BASE_URL"))),
+		APIKey:   os.Getenv(brand.Env("MODELS_API_KEY")),
+	}
+	if c.APIKey == "" && keyEnv[c.Provider] != "" {
+		c.APIKey = os.Getenv(keyEnv[c.Provider])
+	}
+	return c
+}
+
+// Enabled reports whether a provider is configured.
+func (c Config) Enabled() bool { return c.Provider != "" }
+
+// Validate reports a configuration that cannot work.
+func (c Config) Validate() error {
+	if !c.Enabled() {
+		return ErrOff
+	}
+	switch c.Provider {
+	case OpenAI, Anthropic, Gemini:
+		if c.APIKey == "" {
+			return fmt.Errorf("model provider %s needs an API key (%s or %s)", c.Provider, brand.Env("MODELS_API_KEY"), keyEnv[c.Provider])
+		}
+	case OpenAICompatible:
+		if c.BaseURL == "" {
+			return fmt.Errorf("model provider %s needs a base URL (%s)", c.Provider, brand.Env("MODELS_BASE_URL"))
+		}
+	default:
+		return fmt.Errorf("unknown model provider %q (want %s, %s, %s or %s)", c.Provider, OpenAI, Anthropic, Gemini, OpenAICompatible)
+	}
+	if c.Model == "" {
+		return fmt.Errorf("model provider %s needs a model name (%s)", c.Provider, brand.Env("MODELS_MODEL"))
+	}
+	return nil
+}
+
+// Describe says where code would be sent, for `doctor`-style output. It
+// never includes the key.
+func (c Config) Describe() string {
+	if !c.Enabled() {
+		return "off (no model provider configured; nothing is sent)"
+	}
+	return fmt.Sprintf("on: %s, model %s, at %s", c.Provider, c.Model, c.base())
+}
+
+func (c Config) base() string {
+	if c.BaseURL != "" {
+		return strings.TrimRight(c.BaseURL, "/")
+	}
+	return defaultBase[c.Provider]
+}
+
+// DraftInput is everything a draft request may carry. It deliberately has
+// no field for a check's condition, parameters, weight or runtime evidence.
+type DraftInput struct {
+	Language     string
+	CheckName    string
+	Risk         string
+	Guidance     string
+	BehaviorNote string
+	Imports      string // the file's import lines
+	Function     string // the enclosing function, verbatim
+}
+
+// Prompt builds the instruction and the user message, redacting likely
+// secrets from the code first.
+func Prompt(in DraftInput) (system, user string) {
+	system = "You fix one reliability problem in one function. Reply with the complete corrected function in a single fenced code block and nothing else. " +
+		"Keep the function's name, parameters, return type and decorators exactly as they are. Change as little as possible, add no new dependencies, " +
+		"and do not change behavior beyond what the fix needs. Use only names that are already imported or defined."
+	var b strings.Builder
+	fmt.Fprintf(&b, "Language: %s\n", in.Language)
+	fmt.Fprintf(&b, "Problem: %s\n", in.CheckName)
+	if in.Risk != "" {
+		fmt.Fprintf(&b, "Why it matters: %s\n", in.Risk)
+	}
+	if in.Guidance != "" {
+		fmt.Fprintf(&b, "How to fix it: %s\n", in.Guidance)
+	}
+	if in.BehaviorNote != "" {
+		fmt.Fprintf(&b, "Expected behavior change: %s\n", in.BehaviorNote)
+	}
+	if strings.TrimSpace(in.Imports) != "" {
+		fmt.Fprintf(&b, "\nThe file's imports:\n```\n%s\n```\n", Redact(in.Imports))
+	}
+	fmt.Fprintf(&b, "\nThe function to fix:\n```\n%s\n```\n", Redact(in.Function))
+	return system, b.String()
+}
+
+var secretPatterns = []*regexp.Regexp{
+	regexp.MustCompile(`-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----`),
+	regexp.MustCompile(`\bAKIA[0-9A-Z]{16}\b`),
+	regexp.MustCompile(`\b(sk|pk|rk)-[A-Za-z0-9_-]{16,}\b`),
+	regexp.MustCompile(`\bsk-ant-[A-Za-z0-9_-]{16,}\b`),
+	regexp.MustCompile(`\bgh[pousr]_[A-Za-z0-9]{20,}\b`),
+	regexp.MustCompile(`\bxox[abprs]-[A-Za-z0-9-]{10,}\b`),
+	regexp.MustCompile(`\bAIza[0-9A-Za-z_-]{30,}\b`),
+	regexp.MustCompile(`\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b`),
+	regexp.MustCompile(`[a-z][a-z0-9+.-]*://[^\s:/@"']+:[^\s@/"']+@`),
+}
+
+// assignment of a literal to a secret-looking name: password = "…"
+var secretAssign = regexp.MustCompile(`(?i)((?:password|passwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|credentials?)\w*["']?\s*[:=]\s*)(["'\x60])([^"'\x60\n]{4,})(["'\x60])`)
+
+// Redact replaces literals that look like credentials with <redacted>.
+func Redact(code string) string {
+	for _, re := range secretPatterns {
+		code = re.ReplaceAllString(code, "<redacted>")
+	}
+	return secretAssign.ReplaceAllString(code, "${1}${2}<redacted>${4}")
+}
+
+var fence = regexp.MustCompile("(?s)```[A-Za-z0-9_+-]*[ \t]*\n(.*?)\n?```")
+
+// ExtractCode returns the first fenced code block of a reply.
+func ExtractCode(reply string) (string, error) {
+	m := fence.FindStringSubmatch(reply)
+	if m == nil {
+		return "", errors.New("the model's reply has no code block")
+	}
+	return m[1], nil
+}
+
+// Draft asks the configured provider for a corrected function and returns
+// the code from its reply. It is time-boxed by cfg.Timeout (default 60s).
+func Draft(ctx context.Context, cfg Config, in DraftInput, client *http.Client) (string, error) {
+	if err := cfg.Validate(); err != nil {
+		return "", err
+	}
+	timeout := cfg.Timeout
+	if timeout <= 0 {
+		timeout = 60 * time.Second
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	if client == nil {
+		client = &http.Client{}
+	}
+	system, user := Prompt(in)
+	var reply string
+	var err error
+	switch cfg.Provider {
+	case OpenAI, OpenAICompatible:
+		reply, err = callOpenAI(ctx, client, cfg, system, user)
+	case Anthropic:
+		reply, err = callAnthropic(ctx, client, cfg, system, user)
+	case Gemini:
+		reply, err = callGemini(ctx, client, cfg, system, user)
+	}
+	if err != nil {
+		return "", err
+	}
+	return ExtractCode(reply)
+}
+
+func post(ctx context.Context, client *http.Client, url string, headers map[string]string, body any, out any) error {
+	b, err := json.Marshal(body)
+	if err != nil {
+		return err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(b))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			return errors.New("the model provider did not answer in time")
+		}
+		return fmt.Errorf("model provider: %w", err)
+	}
+	defer resp.Body.Close()
+	data, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	if resp.StatusCode/100 != 2 {
+		return fmt.Errorf("model provider answered %s", resp.Status)
+	}
+	if err := json.Unmarshal(data, out); err != nil {
+		return fmt.Errorf("model provider sent an unreadable reply: %w", err)
+	}
+	return nil
+}
+
+func callOpenAI(ctx context.Context, client *http.Client, cfg Config, system, user string) (string, error) {
+	var out struct {
+		Choices []struct {
+			Message struct {
+				Content string `json:"content"`
+			} `json:"message"`
+		} `json:"choices"`
+	}
+	headers := map[string]string{}
+	if cfg.APIKey != "" {
+		headers["Authorization"] = "Bearer " + cfg.APIKey
+	}
+	body := map[string]any{"model": cfg.Model, "messages": []map[string]string{
+		{"role": "system", "content": system}, {"role": "user", "content": user}}}
+	if err := post(ctx, client, cfg.base()+"/chat/completions", headers, body, &out); err != nil {
+		return "", err
+	}
+	if len(out.Choices) == 0 {
+		return "", errors.New("the model returned no answer")
+	}
+	return out.Choices[0].Message.Content, nil
+}
+
+func callAnthropic(ctx context.Context, client *http.Client, cfg Config, system, user string) (string, error) {
+	var out struct {
+		Content []struct {
+			Type string `json:"type"`
+			Text string `json:"text"`
+		} `json:"content"`
+	}
+	headers := map[string]string{"x-api-key": cfg.APIKey, "anthropic-version": "2023-06-01"}
+	body := map[string]any{"model": cfg.Model, "max_tokens": 4096, "system": system,
+		"messages": []map[string]string{{"role": "user", "content": user}}}
+	if err := post(ctx, client, cfg.base()+"/messages", headers, body, &out); err != nil {
+		return "", err
+	}
+	var b strings.Builder
+	for _, c := range out.Content {
+		if c.Type == "text" {
+			b.WriteString(c.Text)
+		}
+	}
+	if b.Len() == 0 {
+		return "", errors.New("the model returned no answer")
+	}
+	return b.String(), nil
+}
+
+func callGemini(ctx context.Context, client *http.Client, cfg Config, system, user string) (string, error) {
+	var out struct {
+		Candidates []struct {
+			Content struct {
+				Parts []struct {
+					Text string `json:"text"`
+				} `json:"parts"`
+			} `json:"content"`
+		} `json:"candidates"`
+	}
+	headers := map[string]string{"x-goog-api-key": cfg.APIKey}
+	body := map[string]any{
+		"systemInstruction": map[string]any{"parts": []map[string]string{{"text": system}}},
+		"contents":          []map[string]any{{"role": "user", "parts": []map[string]string{{"text": user}}}},
+	}
+	if err := post(ctx, client, cfg.base()+"/models/"+cfg.Model+":generateContent", headers, body, &out); err != nil {
+		return "", err
+	}
+	if len(out.Candidates) == 0 {
+		return "", errors.New("the model returned no answer")
+	}
+	var b strings.Builder
+	for _, p := range out.Candidates[0].Content.Parts {
+		b.WriteString(p.Text)
+	}
+	return b.String(), nil
+}
