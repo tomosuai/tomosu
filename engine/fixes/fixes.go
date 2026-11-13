@@ -120,6 +120,20 @@ func Apply(src []byte, edits []fixspec.Edit) ([]byte, error) {
 
 var errUnsafe = errors.New("unsafe fix")
 
+// inheritFacts copies file-level facts the indexer does not compute from the
+// source alone (project and third-party facts) from the original file, so a
+// fix is judged against the same versions and labels as the finding.
+func inheritFacts(dst, from *indexer.File) {
+	if dst.Facts == nil {
+		dst.Facts = map[string]any{}
+	}
+	for k, v := range from.Facts {
+		if _, ok := dst.Facts[k]; !ok {
+			dst.Facts[k] = v
+		}
+	}
+}
+
 func verify(ctx context.Context, ev *rules.Evaluator, c *rules.Check, lang indexer.Language, f *indexer.File, src, newSrc []byte, site *indexer.Site) error {
 	if !isSubsequence(src, newSrc) {
 		return fmt.Errorf("%w: the change removes or rewrites code", errUnsafe)
@@ -132,6 +146,8 @@ func verify(ctx context.Context, ev *rules.Evaluator, c *rules.Check, lang index
 	if err != nil {
 		return fmt.Errorf("%w: the changed file cannot be indexed: %v", errUnsafe, err)
 	}
+	inheritFacts(&before, f)
+	inheritFacts(&after, f)
 	if after.ParseErrors > before.ParseErrors {
 		return fmt.Errorf("%w: the changed file does not parse", errUnsafe)
 	}

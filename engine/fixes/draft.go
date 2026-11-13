@@ -131,6 +131,8 @@ func CheckDraft(ctx context.Context, ev *rules.Evaluator, c *rules.Check, f *ind
 	if err != nil {
 		return nil, fmt.Errorf("%w: the drafted file cannot be indexed: %v", errUnsafe, err)
 	}
+	inheritFacts(&before, f)
+	inheritFacts(&after, f)
 	if after.ParseErrors > before.ParseErrors {
 		return nil, fmt.Errorf("%w: the drafted file does not parse", errUnsafe)
 	}

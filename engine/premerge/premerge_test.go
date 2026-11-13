@@ -195,3 +195,18 @@ func TestStripCredentials(t *testing.T) {
 		}
 	}
 }
+
+// Checks can read the file's project facts: dependency versions and the
+// runtime's minimum version, from the nearest manifest.
+func TestProjectFactsReachChecks(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, "svc/requirements.txt", "requests==2.31.0\n")
+	write(t, root, "svc/pyproject.toml", "[project]\nrequires-python = \">=3.11\"\n")
+	write(t, root, "svc/client.py", "import requests\n\n\ndef fetch(u):\n    return requests.get(u)\n")
+	write(t, root, "other/client.py", "import requests\n\n\ndef fetch(u):\n    return requests.get(u)\n")
+	c := check("01.versions", "call", noTimeout+` && code.deps["requests"] == "2.31.0" && code.runtime_major == 3 && code.runtime_minor >= 11`, rules.StatusActive)
+	res := run(t, root, []*rules.Check{c}, Options{}, IndexOptions{})
+	if len(res.Findings) != 1 || res.Findings[0].Location.File != "svc/client.py" {
+		t.Fatalf("want one finding in svc/client.py, got %+v (errors %v)", res.Findings, res.Stats.CheckErrors)
+	}
+}

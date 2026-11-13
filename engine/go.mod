@@ -3,6 +3,7 @@ module github.com/tomosuai/tomosu/engine
 go 1.24
 
 require (
+	github.com/BurntSushi/toml v1.4.0
 	github.com/google/cel-go v0.22.1
 	github.com/mattn/go-sqlite3 v1.14.24
 	github.com/tree-sitter/go-tree-sitter v0.24.0

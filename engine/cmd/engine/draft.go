@@ -138,10 +138,10 @@ func runFixDraft(args []string, out, errw io.Writer) error {
 // raised on.
 func findingSite(ctx context.Context, ev *rules.Evaluator, c *rules.Check, idx *indexer.Index, file string, line int) (*indexer.File, *indexer.Site) {
 	for i := range idx.Files {
-		f := &idx.Files[i]
-		if f.Path != file {
+		if idx.Files[i].Path != file {
 			continue
 		}
+		f := idx.WithCodeFacts(&idx.Files[i])
 		for j := range f.Sites {
 			s := &f.Sites[j]
 			if s.Line != line || (c.Detect != nil && c.Detect.Target != "" && c.Detect.Target != s.Kind) {

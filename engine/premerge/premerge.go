@@ -26,6 +26,7 @@ import (
 	_ "github.com/tomosuai/tomosu/engine/indexer/javascript" // registers the JavaScript and TypeScript indexers
 	_ "github.com/tomosuai/tomosu/engine/indexer/python"     // registers the Python indexer
 	_ "github.com/tomosuai/tomosu/engine/indexer/rust"       // registers the Rust indexer
+	"github.com/tomosuai/tomosu/engine/manifest"
 	"github.com/tomosuai/tomosu/engine/rules"
 )
 
@@ -132,14 +133,17 @@ func IndexRepo(ctx context.Context, root string, o IndexOptions) (*indexer.Index
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	var indexed []string
 	for i := range jobs {
 		if results[i] != nil {
 			idx.Files = append(idx.Files, *results[i])
+			indexed = append(indexed, jobs[i].rel)
 		}
 		if skips[i] != nil {
 			idx.Skipped = append(idx.Skipped, *skips[i])
 		}
 	}
+	idx.Projects = manifest.Discover(root, indexed)
 	return idx, nil
 }
 
@@ -261,7 +265,8 @@ func Evaluate(ctx context.Context, ev *rules.Evaluator, checks []*rules.Check, i
 	res.Stats.ChecksRun = len(report)
 	now := o.Now().UTC()
 	for fi := range idx.Files {
-		f := &idx.Files[fi]
+		// Checks see the file's own facts plus its project's (versions).
+		f := idx.WithCodeFacts(&idx.Files[fi])
 		if is, _ := f.Facts["is_test"].(bool); is && !o.IncludeTests {
 			res.Stats.TestFiles++
 			continue

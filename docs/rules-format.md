@@ -64,7 +64,18 @@ Evaluation is sandboxed: only CEL's standard library, no I/O, a cost limit and a
 
 `detect.target` picks the kind of site the condition runs against. The indexers produce the sites below. Names are resolved through imports and simple assignments: after `import requests as rq` and `s = rq.Session()`, the call `s.post(...)` has callee `requests.Session.post`. Python is dynamic, so resolution is best effort, and `resolved` says whether the base name was found.
 
-**`code` (every site):** `path`, `language`, `imports` (modules imported, top-level and dotted), `is_test`, `has_main`, `parse_errors`.
+**`code` (every site):** `path`, `language`, `imports` (modules imported, top-level and dotted), `is_test`, `has_main`, `parse_errors`, `third_party` (`vendored` or `generated`; absent for the repository's own code).
+
+**Project facts** (in `code` when the file belongs to a project with a dependency manifest: the nearest `requirements*.txt`, `pyproject.toml`, `package.json`, `go.mod` or `Cargo.toml` at or above it, for the file's language):
+
+| Fact | Contents |
+|---|---|
+| `project` | The project's directory (`.` for the repository root). |
+| `deps` | Library name → version. A locked version (`poetry.lock`, `package-lock.json`, `Cargo.lock`) when there is one, else the requirement as declared (`>=2,<3`, `^1.6.0`, `v0.7.0`). Python names are normalized (`Django` → `django`). Libraries only pulled in by others are not listed. |
+| `runtime` | The declared runtime requirement as written: `requires-python`, Poetry's `python`, `.python-version`, `engines.node`, `.nvmrc`, go.mod's `go`, `rust-version` or `rust-toolchain.toml`. |
+| `runtime_major`, `runtime_minor` | The lowest version `runtime` allows, as numbers: `>=3.10,<4` gives 3 and 10, go.mod's `go 1.22.1` gives 1 and 22. |
+
+Project facts are absent for a file with no manifest, so guard with `has()`: `has(code.runtime_major) && code.runtime_major == 1 && code.runtime_minor >= 23`. Manifests under vendored folders are ignored. The index records each project once (`projects`), not per file.
 
 | Target | Facts |
 |---|---|
