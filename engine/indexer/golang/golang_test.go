@@ -416,3 +416,75 @@ func locked() int {
 		t.Fatalf("resources = %v", res)
 	}
 }
+
+func TestSharedStateAndSpawns(t *testing.T) {
+	facts, sites := index(t, `package b
+
+import (
+	"net/http"
+	"sync"
+)
+
+var cache = map[string]int{}
+var items []string
+var hits int
+var mu sync.Mutex
+
+func handle(w http.ResponseWriter, r *http.Request) {
+	hits++
+	cache[r.URL.Path] = 1
+	mu.Lock()
+	items = append(items, "x")
+	mu.Unlock()
+	mu.Lock()
+	defer mu.Unlock()
+	delete(cache, "y")
+}
+
+func fan(xs []string) {
+	var wg sync.WaitGroup
+	for _, x := range xs {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			cache[x] = 2
+		}()
+	}
+	for i := 0; i < 3; i++ {
+		go worker(i)
+	}
+	wg.Wait()
+}
+`)
+	if st := facts["shared_state"].([]any); len(st) != 3 || facts["spawns_goroutines"] != int64(2) {
+		t.Fatalf("facts = %v %v", st, facts["spawns_goroutines"])
+	}
+	writes := map[int]map[string]any{}
+	var spawns []map[string]any
+	for _, s := range sites {
+		switch s["kind"] {
+		case "shared_write":
+			writes[s["line"].(int)] = s
+		case "spawn":
+			spawns = append(spawns, s)
+		}
+	}
+	for l, lock := range map[int]bool{14: false, 15: false, 17: true, 21: true, 30: false} {
+		if writes[l] == nil || writes[l]["under_lock"] != lock {
+			t.Errorf("line %d = %v, want under_lock %v", l, writes[l], lock)
+		}
+	}
+	if writes[30]["in_goroutine"] != true || writes[15]["in_route"] != true {
+		t.Errorf("context: %v %v", writes[30], writes[15])
+	}
+	if len(spawns) != 2 || spawns[0]["captures_loop_var"] != true || spawns[0]["fn_has_waitgroup"] != true ||
+		spawns[1]["func_literal"] != false || spawns[1]["callee"] != "worker" || spawns[1]["captures_loop_var"] != false {
+		t.Errorf("spawns = %v", spawns)
+	}
+	// Loops have their real header now: neither loop is infinite.
+	for _, s := range sites {
+		if s["kind"] == "loop" && s["infinite"] != false {
+			t.Errorf("loop at %v reported infinite", s["line"])
+		}
+	}
+}

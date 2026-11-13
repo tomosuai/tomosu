@@ -79,6 +79,7 @@ func (ix *Indexer) Index(p string, src []byte) (indexer.File, error) {
 	w.collectImports(root)
 	w.errors = countErrors(root)
 	w.visit(root)
+	shared := w.sharedState(root)
 
 	mods := map[string]bool{}
 	for _, target := range w.imports {
@@ -86,13 +87,15 @@ func (ix *Indexer) Index(p string, src []byte) (indexer.File, error) {
 		mods[target] = true
 	}
 	f.Facts = map[string]any{
-		"path":         p,
-		"language":     "python",
-		"imports":      sortedKeys(mods),
-		"is_test":      isTestPath(p),
-		"has_main":     w.hasMain,
-		"parse_errors": int64(w.errors),
-		"is_migration": indexer.IsMigrationPath(p) || mods["alembic"] || mods["django.db.migrations"],
+		"path":           p,
+		"language":       "python",
+		"imports":        sortedKeys(mods),
+		"is_test":        isTestPath(p),
+		"has_main":       w.hasMain,
+		"parse_errors":   int64(w.errors),
+		"is_migration":   indexer.IsMigrationPath(p) || mods["alembic"] || mods["django.db.migrations"],
+		"shared_state":   shared,
+		"spawns_threads": mods["threading"] || mods["concurrent.futures"] || mods["multiprocessing"],
 	}
 	f.ParseErrors = w.errors
 	f.Sites = w.sites
@@ -581,6 +584,258 @@ func (w *walker) stringValue(n *node) (string, bool) {
 
 // literal returns the value of a literal expression: a number, a string
 // without interpolation, or a boolean.
+// sharedState finds module-level and class-level mutable state, and records
+// a shared_write site for every write to it from inside a function, noting
+// whether the write is under a lock (`with lock:`, or between acquire and
+// release on the same lock).
+func (w *walker) sharedState(root *node) []any {
+	state := []any{}
+	module := map[string]string{} // name -> kind
+	counters := map[string]bool{}
+	classAttrs := map[string]map[string]string{} // class -> attr -> kind
+	for _, st := range named(root) {
+		if st.Kind() != "expression_statement" {
+			continue
+		}
+		a := st.NamedChild(0)
+		if a == nil || a.Kind() != "assignment" {
+			continue
+		}
+		l, r := a.ChildByFieldName("left"), a.ChildByFieldName("right")
+		if l == nil || r == nil || l.Kind() != "identifier" {
+			continue
+		}
+		name := w.text(l)
+		kind := pyContainerKind(r, w.text(r))
+		if kind == "" {
+			if r.Kind() == "integer" || r.Kind() == "float" {
+				kind, counters[name] = "counter", true
+			} else {
+				continue
+			}
+		}
+		if kind != "counter" {
+			module[name] = kind
+		}
+		state = append(state, map[string]any{"name": name, "kind": kind, "scope": "module", "line": int64(line(l))})
+	}
+	var classes func(n *node)
+	classes = func(n *node) {
+		if n.Kind() == "class_definition" {
+			cname := w.text(n.ChildByFieldName("name"))
+			if body := n.ChildByFieldName("body"); body != nil {
+				for _, st := range named(body) {
+					if st.Kind() != "expression_statement" || st.NamedChild(0) == nil || st.NamedChild(0).Kind() != "assignment" {
+						continue
+					}
+					a := st.NamedChild(0)
+					l, r := a.ChildByFieldName("left"), a.ChildByFieldName("right")
+					if l == nil || r == nil || l.Kind() != "identifier" {
+						continue
+					}
+					if kind := pyContainerKind(r, w.text(r)); kind != "" {
+						if classAttrs[cname] == nil {
+							classAttrs[cname] = map[string]string{}
+						}
+						classAttrs[cname][w.text(l)] = kind
+						state = append(state, map[string]any{"name": cname + "." + w.text(l), "kind": kind, "scope": "class", "line": int64(line(l))})
+					}
+				}
+			}
+		}
+		for _, c := range named(n) {
+			classes(c)
+		}
+	}
+	classes(root)
+	if len(module) == 0 && len(counters) == 0 && len(classAttrs) == 0 {
+		return state
+	}
+	// Walk every function with its class, its global names and its locks.
+	var fn func(n *node, class string)
+	fn = func(n *node, class string) {
+		switch n.Kind() {
+		case "class_definition":
+			cname := w.text(n.ChildByFieldName("name"))
+			for _, c := range named(n) {
+				fn(c, cname)
+			}
+			return
+		case "function_definition":
+			w.sharedWrites(n, class, module, counters, classAttrs[class])
+			return // nested functions are visited by sharedWrites
+		}
+		for _, c := range named(n) {
+			fn(c, class)
+		}
+	}
+	fn(root, "")
+	return state
+}
+
+func pyContainerKind(r *node, text string) string {
+	switch r.Kind() {
+	case "dictionary", "dictionary_comprehension":
+		return "map"
+	case "list", "list_comprehension":
+		return "list"
+	case "set", "set_comprehension":
+		return "set"
+	case "call":
+		return indexer.MutableKind(text)
+	}
+	return ""
+}
+
+func (w *walker) sharedWrites(fnNode *node, class string, module map[string]string, counters map[string]bool, attrs map[string]string) {
+	body := fnNode.ChildByFieldName("body")
+	if body == nil {
+		return
+	}
+	globals := map[string]bool{}
+	locals := map[string]bool{}
+	if ps := fnNode.ChildByFieldName("parameters"); ps != nil {
+		for _, p := range named(ps) {
+			id := p
+			if c := p.ChildByFieldName("name"); c != nil {
+				id = c
+			} else if p.Kind() != "identifier" && p.NamedChild(0) != nil {
+				id = p.NamedChild(0)
+			}
+			locals[w.text(id)] = true
+		}
+	}
+	// Lock regions: with-blocks on lock-like expressions, and acquire ...
+	// release pairs on one receiver.
+	type span struct{ a, b int }
+	var locked []span
+	acquired := map[string]int{}
+	var scan func(n *node)
+	scan = func(n *node) {
+		switch n.Kind() {
+		case "function_definition", "lambda", "class_definition":
+			if n != fnNode {
+				if n.Kind() == "function_definition" {
+					w.sharedWrites(n, class, module, counters, attrs)
+				}
+				return
+			}
+		case "global_statement":
+			for _, c := range named(n) {
+				globals[w.text(c)] = true
+			}
+		case "with_statement":
+			for _, c := range named(n) {
+				if c.Kind() == "with_clause" && indexer.LockText.MatchString(w.text(c)) {
+					locked = append(locked, span{line(n), int(n.EndRow()) + 1})
+				}
+			}
+		case "call":
+			if f := n.ChildByFieldName("function"); f != nil && f.Kind() == "attribute" {
+				recv, meth := w.text(f.ChildByFieldName("object")), w.text(f.ChildByFieldName("attribute"))
+				switch meth {
+				case "acquire":
+					acquired[recv] = line(n)
+				case "release":
+					if a, ok := acquired[recv]; ok {
+						locked = append(locked, span{a, line(n)})
+						delete(acquired, recv)
+					}
+				}
+			}
+		case "assignment", "augmented_assignment":
+			if l := n.ChildByFieldName("left"); l != nil && l.Kind() == "identifier" && n.Kind() == "assignment" && !globals[w.text(l)] {
+				locals[w.text(l)] = true
+			}
+		}
+		for _, c := range named(n) {
+			scan(c)
+		}
+	}
+	scan(body)
+	for recv, a := range acquired {
+		_ = recv
+		locked = append(locked, span{a, int(fnNode.EndRow()) + 1})
+	}
+	under := func(l int) bool {
+		for _, s := range locked {
+			if l >= s.a && l <= s.b {
+				return true
+			}
+		}
+		return false
+	}
+	target := func(x *node) (name, scope string, ok bool) {
+		switch x.Kind() {
+		case "identifier":
+			n := w.text(x)
+			if _, ok := module[n]; ok && !locals[n] {
+				return n, "module", true
+			}
+		case "attribute":
+			obj, attr := x.ChildByFieldName("object"), w.text(x.ChildByFieldName("attribute"))
+			if obj != nil && (w.text(obj) == "self" || w.text(obj) == "cls" || w.text(obj) == class) {
+				if _, ok := attrs[attr]; ok {
+					return class + "." + attr, "class", true
+				}
+			}
+		}
+		return "", "", false
+	}
+	add := func(at *node, name, scope, op string) {
+		w.sites = append(w.sites, indexer.Site{Kind: indexer.SiteSharedWrite, Line: line(at), EndLine: int(at.EndRow()) + 1,
+			Col: int(at.Col()) + 1, Symbol: "", Facts: map[string]any{"var": name, "scope": scope, "op": op, "under_lock": under(line(at))}})
+	}
+	var walk func(n *node)
+	walk = func(n *node) {
+		switch n.Kind() {
+		case "function_definition", "lambda", "class_definition":
+			if n != fnNode {
+				return
+			}
+		case "assignment", "augmented_assignment":
+			l := n.ChildByFieldName("left")
+			op := "assign"
+			if n.Kind() == "augmented_assignment" {
+				op = "augmented"
+			}
+			switch {
+			case l == nil:
+			case l.Kind() == "subscript":
+				if name, scope, ok := target(l.ChildByFieldName("value")); ok {
+					add(n, name, scope, "subscript")
+				}
+			case l.Kind() == "identifier" && globals[w.text(l)] && (module[w.text(l)] != "" || counters[w.text(l)]):
+				add(n, w.text(l), "module", op)
+			case l.Kind() == "attribute" && op == "augmented":
+				if name, scope, ok := target(l); ok {
+					add(n, name, scope, op)
+				}
+			}
+		case "delete_statement":
+			for _, c := range named(n) {
+				if c.Kind() == "subscript" {
+					if name, scope, ok := target(c.ChildByFieldName("value")); ok {
+						add(n, name, scope, "delete")
+					}
+				}
+			}
+		case "call":
+			if f := n.ChildByFieldName("function"); f != nil && f.Kind() == "attribute" {
+				if meth := w.text(f.ChildByFieldName("attribute")); indexer.MutatingMethod.MatchString(meth) {
+					if name, scope, ok := target(f.ChildByFieldName("object")); ok {
+						add(n, name, scope, "method")
+					}
+				}
+			}
+		}
+		for _, c := range named(n) {
+			walk(c)
+		}
+	}
+	walk(body)
+}
+
 // assignedTo returns the variable a call's result is stored in:
 // `f = open(p)` and `conn = await pool.acquire()` give f and conn.
 func (w *walker) assignedTo(call *node) string {

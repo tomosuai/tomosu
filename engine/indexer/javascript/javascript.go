@@ -190,6 +190,7 @@ func (ix *Indexer) Index(p string, src []byte) (indexer.File, error) {
 	fw := w.framework(root, p)
 	w.errors = tsnode.CountErrors(root)
 	w.visit(root)
+	shared := w.sharedState(root)
 
 	f.Facts = map[string]any{
 		"path":         p,
@@ -198,6 +199,7 @@ func (ix *Indexer) Index(p string, src []byte) (indexer.File, error) {
 		"is_test":      indexer.IsTestPath(p),
 		"has_main":     false,
 		"parse_errors": int64(w.errors),
+		"shared_state": shared,
 	}
 	// Framework facts are added, never substituted: a check that reads only the
 	// facts above behaves exactly as before.
@@ -210,6 +212,7 @@ func (ix *Indexer) Index(p string, src []byte) (indexer.File, error) {
 	f.ParseErrors = w.errors
 	f.Sites = w.sites
 	indexer.AnnotateExitPaths(&f, true, false)
+	indexer.FillCallContext(&f)
 	indexer.AnnotateAgents(&f)
 	return f, nil
 }
@@ -703,6 +706,185 @@ func (w *walker) literal(n *node) (any, bool) {
 		return w.stringValue(n)
 	}
 	return nil, false
+}
+
+// sharedState finds module-level mutable state — in a server process it is
+// shared by every request — and records writes to it from functions.
+func (w *walker) sharedState(root *node) []any {
+	state := []any{}
+	mod := map[string]string{}
+	for _, st := range named(root) {
+		d := st
+		if d.Kind() == "export_statement" {
+			if x := d.ChildByFieldName("declaration"); x != nil {
+				d = x
+			}
+		}
+		if d.Kind() != "lexical_declaration" && d.Kind() != "variable_declaration" {
+			continue
+		}
+		isConst := strings.HasPrefix(w.text(d), "const")
+		for _, v := range named(d) {
+			if v.Kind() != "variable_declarator" {
+				continue
+			}
+			nm, val := v.ChildByFieldName("name"), v.ChildByFieldName("value")
+			if nm == nil || nm.Kind() != "identifier" || val == nil {
+				continue
+			}
+			kind := indexer.MutableKind(w.text(val))
+			if kind == "" && val.Kind() == "object" {
+				kind = "map"
+			}
+			if kind == "" && !isConst && val.Kind() == "number" {
+				kind = "counter"
+			}
+			if kind == "" {
+				continue
+			}
+			mod[w.text(nm)] = kind
+			state = append(state, map[string]any{"name": w.text(nm), "kind": kind, "scope": "module", "line": int64(int(nm.Row()) + 1)})
+		}
+	}
+	if len(mod) == 0 {
+		return state
+	}
+	add := func(at *node, name, op string) {
+		w.sites = append(w.sites, indexer.Site{Kind: indexer.SiteSharedWrite, Line: int(at.Row()) + 1, EndLine: int(at.EndRow()) + 1,
+			Col: int(at.Col()) + 1, Facts: map[string]any{"var": name, "scope": "module", "op": op, "under_lock": false}})
+	}
+	var inFn func(n *node, locals map[string]bool)
+	inFn = func(n *node, locals map[string]bool) {
+		if jsFunctionKinds[n.Kind()] {
+			inner := map[string]bool{}
+			for k := range locals {
+				inner[k] = true
+			}
+			// Names this function declares or takes shadow the module's.
+			for name := range w.declared(n.ChildByFieldName("body"), firstNonNil(n.ChildByFieldName("parameters"), n.ChildByFieldName("parameter"))) {
+				if _, ok := mod[name]; ok {
+					inner[name] = true
+				}
+			}
+			for _, c := range named(n) {
+				inFn(c, inner)
+			}
+			return
+		}
+		if locals != nil {
+			shared := func(x *node) (string, bool) {
+				if x == nil || x.Kind() != "identifier" {
+					return "", false
+				}
+				_, ok := mod[w.text(x)]
+				return w.text(x), ok && !locals[w.text(x)]
+			}
+			switch n.Kind() {
+			case "assignment_expression", "augmented_assignment_expression":
+				l := n.ChildByFieldName("left")
+				op := "assign"
+				if n.Kind() == "augmented_assignment_expression" {
+					op = "augmented"
+				}
+				if l != nil && (l.Kind() == "subscript_expression" || l.Kind() == "member_expression") {
+					if name, ok := shared(l.ChildByFieldName("object")); ok {
+						add(n, name, "subscript")
+					}
+				} else if name, ok := shared(l); ok {
+					add(n, name, op)
+				}
+			case "update_expression":
+				arg := n.ChildByFieldName("argument")
+				if arg == nil {
+					arg = n.NamedChild(0)
+				}
+				if name, ok := shared(arg); ok {
+					add(n, name, "augmented")
+				}
+			case "unary_expression":
+				if strings.HasPrefix(w.text(n), "delete ") {
+					if a := n.ChildByFieldName("argument"); a != nil && (a.Kind() == "subscript_expression" || a.Kind() == "member_expression") {
+						if name, ok := shared(a.ChildByFieldName("object")); ok {
+							add(n, name, "delete")
+						}
+					}
+				}
+			case "call_expression":
+				if f := n.ChildByFieldName("function"); f != nil && f.Kind() == "member_expression" {
+					if indexer.MutatingMethod.MatchString(w.text(f.ChildByFieldName("property"))) {
+						if name, ok := shared(f.ChildByFieldName("object")); ok {
+							add(n, name, "method")
+						}
+					}
+				}
+			}
+		}
+		for _, c := range named(n) {
+			inFn(c, locals)
+		}
+	}
+	inFn(root, nil)
+	return state
+}
+
+// declared returns the names a function declares (parameters, let/const/var,
+// function and class declarations, catch parameters), not the names it
+// only assigns.
+func (w *walker) declared(body, params *node) map[string]bool {
+	out := map[string]bool{}
+	var ids func(t *node)
+	ids = func(t *node) {
+		if t == nil {
+			return
+		}
+		switch t.Kind() {
+		case "identifier", "shorthand_property_identifier_pattern":
+			out[w.text(t)] = true
+			return
+		case "type_annotation":
+			return
+		case "pair_pattern":
+			ids(t.ChildByFieldName("value"))
+			return
+		case "assignment_pattern":
+			ids(t.ChildByFieldName("left"))
+			return
+		}
+		for _, c := range named(t) {
+			ids(c)
+		}
+	}
+	ids(params)
+	var walk func(n *node)
+	walk = func(n *node) {
+		if n == nil {
+			return
+		}
+		if jsFunctionKinds[n.Kind()] || n.Kind() == "class_declaration" {
+			if nm := n.ChildByFieldName("name"); nm != nil && (n.Kind() == "function_declaration" || n.Kind() == "class_declaration" || n.Kind() == "generator_function_declaration") {
+				out[w.text(nm)] = true
+			}
+			return
+		}
+		switch n.Kind() {
+		case "variable_declarator":
+			ids(n.ChildByFieldName("name"))
+		case "catch_clause":
+			ids(n.ChildByFieldName("parameter"))
+		}
+		for _, c := range named(n) {
+			walk(c)
+		}
+	}
+	walk(body)
+	return out
+}
+
+func firstNonNil(a, b *node) *node {
+	if a != nil {
+		return a
+	}
+	return b
 }
 
 // assignedTo returns the variable a call's result is stored in:

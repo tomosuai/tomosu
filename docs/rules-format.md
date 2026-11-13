@@ -188,6 +188,22 @@ site.loop_depth > 0 && has(site.target_effects) && "http" in site.target_effects
 
 Resolution is by name and import path. Dynamic dispatch, callbacks and dependency injection are not followed, so a missing `target` means "not known", not "calls nothing". When a single file is re-indexed (for example to verify a fix), only links within that file are present.
 
+**Shared state and concurrency.** Mutable state that every request or thread shares is reported per file. Writes to it from functions are reported per site.
+
+| Where | Facts |
+|---|---|
+| file `shared_state` | Each entry has `name`, `kind`, `scope` and `line`.<br>`kind`: `map`, `list`, `set`, `counter` or `object`.<br>`scope`: `module` (Python, JavaScript), `class` (Python class attributes), `package` (Go `var`) or `static` (Rust `static mut`).<br>Sync and atomic types, and Rust statics holding a `Mutex`, are not reported. |
+| `shared_write` | `var`, `scope`, `op` (`subscript`, `method`, `assign`, `augmented`, `append`, `delete`), and `under_lock`. `under_lock` covers:<br>• inside `with lock:`<br>• between `acquire()` and `release()`<br>• between `mu.Lock()` and `mu.Unlock()`, or after a deferred unlock.<br>Also: Go `in_goroutine`, and the usual `function`, `in_route`, `in_async`, `in_route_path`. |
+| `spawn` (Go) | A `go` statement: `func_literal`, `callee`, `in_loop`, `captures_loop_var` (a closure uses the loop variable without taking it as an argument; check `code.runtime_minor` — Go 1.22 made it per-iteration), `fn_has_waitgroup`, `fn_has_context`, `recovers`. |
+
+A name the function declares itself (a parameter or local of the same name) is not shared. Python file facts add `spawns_threads`; Go adds `spawns_goroutines`.
+
+Example, an unlocked write to a shared map from a request handler:
+
+```
+site.in_route_path && !site.under_lock && site.op in ["subscript", "method", "delete"]
+```
+
 **Agent constructs** are found in every language from the provider SDKs a file imports (OpenAI, Anthropic, Gemini/Vertex AI, LiteLLM, LangChain, the Vercel AI SDK, and OpenAI-compatible SDKs such as Groq, Mistral and Ollama). Without one of those imports no agent site is produced.
 
 | Target | Facts |

@@ -719,3 +719,38 @@ async function safe(q) {
 		t.Fatalf("resources = %v", res)
 	}
 }
+
+func TestSharedState(t *testing.T) {
+	f := index(t, "c.ts", `import express from "express";
+const app = express();
+const sessions = new Map<string, string>();
+const seen: Record<string, number> = {};
+let requests = 0;
+const LIMIT = 10;
+app.get("/x", async (req, res) => {
+  requests++;
+  sessions.set(req.id, "a");
+  seen[req.id] = 1;
+  delete seen["old"];
+});
+function shadow(sessions: Map<string, string>) { sessions.set("a", "b"); }
+`)
+	if st := f.Facts["shared_state"].([]any); len(st) != 3 {
+		t.Fatalf("shared_state = %v", st)
+	}
+	got := map[int]string{}
+	for _, s := range f.Sites {
+		if s.Kind == indexer.SiteSharedWrite {
+			got[s.Line] = s.Facts["var"].(string) + "/" + s.Facts["op"].(string)
+		}
+	}
+	want := map[int]string{8: "requests/augmented", 9: "sessions/method", 10: "seen/subscript", 11: "seen/delete"}
+	if len(got) != len(want) {
+		t.Fatalf("writes = %v (a parameter named sessions must not count)", got)
+	}
+	for l, x := range want {
+		if got[l] != x {
+			t.Errorf("line %d = %q, want %q", l, got[l], x)
+		}
+	}
+}

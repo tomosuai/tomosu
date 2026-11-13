@@ -117,6 +117,7 @@ func (ix *Indexer) Index(p string, src []byte) (indexer.File, error) {
 	w.collectUses(root)
 	w.errors = tsnode.CountErrors(root)
 	w.visit(root)
+	shared := w.sharedState(root)
 
 	f.Facts = map[string]any{
 		"path":         p,
@@ -125,6 +126,7 @@ func (ix *Indexer) Index(p string, src []byte) (indexer.File, error) {
 		"is_test":      indexer.IsTestPath(p) || w.hasTestAttr,
 		"has_main":     w.hasMain,
 		"parse_errors": int64(w.errors),
+		"shared_state": shared,
 	}
 	f.ParseErrors = w.errors
 	f.Sites = w.sites
@@ -806,6 +808,89 @@ func rustRegexCall(callee string) bool {
 		}
 	}
 	return false
+}
+
+// sharedState finds `static mut` items — the only shared mutable state Rust
+// lets safe-looking code reach without a lock — and records writes to them.
+// Statics holding a Mutex, RwLock or atomic are synchronised by type.
+func (w *walker) sharedState(root *node) []any {
+	state := []any{}
+	statics := map[string]bool{}
+	var find func(n *node)
+	find = func(n *node) {
+		if n.Kind() == "static_item" {
+			mut := false
+			for _, c := range named(n) {
+				if c.Kind() == "mutable_specifier" {
+					mut = true
+				}
+			}
+			if nm := n.ChildByFieldName("name"); nm != nil && mut {
+				statics[w.text(nm)] = true
+				kind := indexer.MutableKind(w.text(n.ChildByFieldName("value")))
+				if kind == "" {
+					kind = "object"
+					if regexp.MustCompile(`^(u|i)(8|16|32|64|128|size)$|^f(32|64)$`).MatchString(w.text(n.ChildByFieldName("type"))) {
+						kind = "counter"
+					}
+				}
+				state = append(state, map[string]any{"name": w.text(nm), "kind": kind, "scope": "static", "line": int64(int(nm.Row()) + 1)})
+			}
+			return
+		}
+		for _, c := range named(n) {
+			find(c)
+		}
+	}
+	find(root)
+	if len(statics) == 0 {
+		return state
+	}
+	add := func(at *node, name, op string) {
+		w.sites = append(w.sites, indexer.Site{Kind: indexer.SiteSharedWrite, Line: int(at.Row()) + 1, EndLine: int(at.EndRow()) + 1,
+			Col: int(at.Col()) + 1, Facts: map[string]any{"var": name, "scope": "static", "op": op, "under_lock": false}})
+	}
+	var walk func(n *node, inFn bool)
+	walk = func(n *node, inFn bool) {
+		if n.Kind() == "function_item" {
+			inFn = true
+		}
+		if inFn {
+			switch n.Kind() {
+			case "assignment_expression", "compound_assignment_expr":
+				if l := n.ChildByFieldName("left"); l != nil {
+					base := l
+					for base.Kind() == "index_expression" || base.Kind() == "field_expression" {
+						if c := base.NamedChild(0); c != nil {
+							base = c
+						} else {
+							break
+						}
+					}
+					if statics[w.text(base)] {
+						op := "assign"
+						if n.Kind() == "compound_assignment_expr" {
+							op = "augmented"
+						} else if l.Kind() == "index_expression" {
+							op = "subscript"
+						}
+						add(n, w.text(base), op)
+					}
+				}
+			case "call_expression":
+				if f := n.ChildByFieldName("function"); f != nil && f.Kind() == "field_expression" {
+					if statics[w.text(f.ChildByFieldName("value"))] && regexp.MustCompile(`^(push|insert|remove|clear|extend|pop|retain|truncate|entry)$`).MatchString(w.text(f.ChildByFieldName("field"))) {
+						add(n, w.text(f.ChildByFieldName("value")), "method")
+					}
+				}
+			}
+		}
+		for _, c := range named(n) {
+			walk(c, inFn)
+		}
+	}
+	walk(root, false)
+	return state
 }
 
 // assignedTo returns the variable a call's result is bound to:

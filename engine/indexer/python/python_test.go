@@ -429,3 +429,62 @@ def never(p):
 		t.Errorf("leak detail: %v %v", res[5], res[24])
 	}
 }
+
+func TestSharedState(t *testing.T) {
+	f := index(t, `import threading
+from fastapi import FastAPI
+app = FastAPI()
+CACHE = {}
+SEEN = set()
+hits = 0
+lock = threading.Lock()
+
+class Registry:
+    items = []
+    def add(self, x):
+        self.items.append(x)
+
+@app.get("/u/{id}")
+async def get_user(id):
+    global hits
+    hits += 1
+    if id not in CACHE:
+        CACHE[id] = await load(id)
+    with lock:
+        SEEN.add(id)
+    lock.acquire()
+    CACHE.pop("x", None)
+    lock.release()
+    del CACHE["y"]
+
+def local_shadow():
+    CACHE = {}
+    CACHE["a"] = 1
+`)
+	if st := f.Facts["shared_state"].([]any); len(st) != 4 {
+		t.Fatalf("shared_state = %v", st)
+	}
+	type w struct {
+		v, op string
+		lock  bool
+	}
+	got := map[int]w{}
+	for _, s := range f.Sites {
+		if s.Kind == indexer.SiteSharedWrite {
+			got[s.Line] = w{s.Facts["var"].(string), s.Facts["op"].(string), s.Facts["under_lock"].(bool)}
+			if s.Line == 19 && (s.Facts["in_route"] != true || s.Facts["in_async"] != true || s.Facts["function"] != "get_user") {
+				t.Errorf("context = %v", s.Facts)
+			}
+		}
+	}
+	want := map[int]w{12: {"Registry.items", "method", false}, 17: {"hits", "augmented", false}, 19: {"CACHE", "subscript", false},
+		21: {"SEEN", "method", true}, 23: {"CACHE", "method", true}, 25: {"CACHE", "delete", false}}
+	if len(got) != len(want) {
+		t.Fatalf("writes = %v (the shadowing local in local_shadow must not count)", got)
+	}
+	for l, x := range want {
+		if got[l] != x {
+			t.Errorf("line %d = %v, want %v", l, got[l], x)
+		}
+	}
+}

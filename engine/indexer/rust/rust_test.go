@@ -414,3 +414,28 @@ func TestExitPathsDrop(t *testing.T) {
 	}
 	t.Fatal("lock() not recorded as an acquisition")
 }
+
+func TestSharedStaticMut(t *testing.T) {
+	facts, sites := index(t, `static mut COUNTER: u64 = 0;
+static mut NAMES: Vec<String> = Vec::new();
+static SAFE: std::sync::Mutex<u32> = std::sync::Mutex::new(0);
+fn bump() {
+    unsafe {
+        COUNTER += 1;
+        NAMES.push("x".into());
+    }
+}
+`)
+	if st := facts["shared_state"].([]any); len(st) != 2 {
+		t.Fatalf("shared_state = %v (a Mutex static is not reported)", st)
+	}
+	n := 0
+	for _, s := range sites {
+		if s["kind"] == "shared_write" {
+			n++
+		}
+	}
+	if n != 2 {
+		t.Errorf("writes = %d", n)
+	}
+}
