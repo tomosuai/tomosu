@@ -171,7 +171,7 @@ func TestEvalBench(t *testing.T) {
 		ID       string
 		CheckID  string `json:"check_id"`
 		Title    string
-		Location    struct {
+		Location struct {
 			File      string
 			StartLine int `json:"start_line"`
 			Symbol    string
@@ -186,7 +186,7 @@ func TestEvalBench(t *testing.T) {
 		Findings []rf
 		Model    *struct {
 			Confirmed, Doubted, FixesDrafted, NewPatterns, Shadow, Ungrounded, Requests, Reused int
-			SummaryLine                                                                       string `json:"summary_line"`
+			SummaryLine                                                                         string `json:"summary_line"`
 		}
 	}
 	var before rep

@@ -118,6 +118,19 @@ func New(name string) (Language, error) {
 	return f(), nil
 }
 
+// ExtensionFor returns the first file extension of a registered language.
+func ExtensionFor(name string) (string, bool) {
+	l, err := New(name)
+	if err != nil {
+		return "", false
+	}
+	defer l.Close()
+	if exts := l.Extensions(); len(exts) > 0 {
+		return exts[0], true
+	}
+	return "", false
+}
+
 // ForExtension returns the language registered for a file extension.
 func ForExtension(ext string) (string, bool) {
 	langMu.RLock()

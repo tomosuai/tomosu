@@ -55,6 +55,12 @@ type Entry struct {
 	Recommendation string `json:"recommendation,omitempty"`
 	Code           string `json:"code,omitempty"`
 	Shadow         bool   `json:"shadow,omitempty"`
+	// Example is the flagged function with its imports, the flagged line
+	// marked "# expect-finding"; Fixed is the same with the verified AI
+	// draft. They become a proposed rule's positive and negative examples.
+	Example  string `json:"example,omitempty"`
+	Fixed    string `json:"fixed,omitempty"`
+	Language string `json:"language,omitempty"`
 	// Runs: the counts of report.ModelSummary.
 	Run *RunCounts `json:"run,omitempty"`
 }

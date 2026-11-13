@@ -84,7 +84,12 @@ type llmStage struct {
 	tokens int // estimated tokens still allowed
 	// shadow holds AI-suggested findings that were kept but not shown.
 	shadow []finding.Finding
+	// examples holds, per AI-suggested finding, the code that becomes a
+	// proposed rule's examples (kept in local memory only).
+	examples map[string]*example
 }
+
+type example struct{ language, flagged, fixed string }
 
 // Summary returns what the model did, or nil when it did not run.
 func (s *llmStage) Summary() *report.ModelSummary { return s.sum }
@@ -138,13 +143,13 @@ func (s *llmStage) apply(ctx context.Context, matched int, findings []finding.Fi
 	go func() { done <- w.run(runCtx, matched, work) }()
 	select {
 	case out := <-done:
-		s.sum, s.shadow = w.sum, w.shadow
+		s.sum, s.shadow, s.examples = w.sum, w.shadow, w.examples
 		s.remember(out)
 		return out
 	case <-runCtx.Done():
 		select {
 		case out := <-done:
-			s.sum, s.shadow = w.sum, w.shadow
+			s.sum, s.shadow, s.examples = w.sum, w.shadow, w.examples
 			s.remember(out)
 			return out
 		default:
@@ -185,6 +190,9 @@ func (s *llmStage) remember(fs []finding.Finding) {
 			e.Recommendation = f.Reasoning.WhyThisFix
 			if f.Fix != nil {
 				e.Code = f.Fix.Before
+			}
+			if ex := s.examples[f.ID]; ex != nil {
+				e.Example, e.Fixed, e.Language = ex.flagged, ex.fixed, ex.language
 			}
 		}
 		es = append(es, e)
@@ -650,6 +658,9 @@ func (s *llmStage) runDrafts(ctx context.Context, fs []finding.Finding, jobs []*
 						continue
 					}
 					m.done = true
+					if ex := s.examples[f.ID]; ex != nil {
+						ex.fixed = joinExample(j.fn.Imports, strings.TrimRight(code, "\n"))
+					}
 					nt.Steps = append(nt.Steps, fmt.Sprintf("draft attempt %d: verified (%s)", attempt+1, strings.Join(d.Safety, "; ")))
 					s.sum.FixesDrafted++
 					if m.alt {
@@ -968,6 +979,7 @@ func (s *llmStage) review(ctx context.Context, fs []finding.Finding, visible boo
 			}
 			out = append(out, f)
 			origin[f.ID] = it
+			s.setExample(f, it)
 		}
 	}
 	out = dedupe(out)
@@ -1045,6 +1057,35 @@ func ground(it reviewItem, g models.Suggestion) ([]string, bool) {
 		}
 	}
 	return out, true
+}
+
+// setExample records the flagged function, with its imports and the flagged
+// lines marked, for `rules propose`.
+func (s *llmStage) setExample(f finding.Finding, it reviewItem) {
+	if s.examples == nil {
+		s.examples = map[string]*example{}
+	}
+	lines := strings.Split(strings.TrimRight(it.region.Text, "\n"), "\n")
+	for l := f.Location.StartLine; l <= max(f.Location.EndLine, f.Location.StartLine); l++ {
+		if i := l - it.region.StartLine; i >= 0 && i < len(lines) && strings.TrimSpace(lines[i]) != "" {
+			lines[i] += "  " + commentFor(it.t.file.Language) + " expect-finding"
+		}
+	}
+	s.examples[f.ID] = &example{language: it.t.file.Language, flagged: joinExample(it.fn.Imports, strings.Join(lines, "\n"))}
+}
+
+func joinExample(imports, fn string) string {
+	if strings.TrimSpace(imports) == "" {
+		return fn + "\n"
+	}
+	return imports + "\n\n\n" + fn + "\n"
+}
+
+func commentFor(lang string) string {
+	if lang == "python" {
+		return "#"
+	}
+	return "//"
 }
 
 // draftSuggestions drafts fixes for AI-suggested findings, verified like any

@@ -237,6 +237,8 @@ func runRules(sub string, args []string, out, errw io.Writer) error {
 			return errors.New("rule tests failed")
 		}
 		return nil
+	case "propose":
+		return rulesPropose(args, out, errw)
 	case "new":
 		return rulesNew(args, out)
 	case "bundle":
