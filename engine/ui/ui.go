@@ -110,6 +110,7 @@ func Handler(cfg Config) (http.Handler, error) {
 		mux.HandleFunc("GET /api/findings/{id}", s.apiRec)
 		mux.HandleFunc("GET /api/findings/{id}/patch", s.apiPatch)
 		mux.HandleFunc("POST /api/findings/{id}/accept", s.react(graph.ReactionAccepted))
+		mux.HandleFunc("POST /api/findings/pr", s.batchPR)
 		mux.HandleFunc("POST /api/findings/{id}/reject", s.react(graph.ReactionRejected))
 	} else {
 		mux.HandleFunc("GET /findings", s.findingsPage)
@@ -322,7 +323,7 @@ var pageTmpl = template.Must(template.New("page").Funcs(template.FuncMap{
 	"stats":         explain.StatRows,
 	"ev0":           ev0,
 	"diffrows":      diffRows,
-	"preview":       func(p string) []diffRow { return previewRows(p, 6) },
+	"preview":       func(p string) []diffRow { return previewRows(p, 5) },
 	"originclass":   originClass,
 	"route":         finding.RouteOf,
 	"routename":     func(k string) string { return finding.RouteName[k] },
@@ -444,7 +445,18 @@ ol.trail{margin:0;padding-left:20px;display:grid;gap:10px}ol.trail div{overflow-
 .routes{display:flex;flex-wrap:wrap;gap:4px;margin-top:6px}.routes a{text-decoration:none}
 .repopicker{align-items:center}.repopicker label.inline{display:flex;gap:8px;align-items:center;margin:0}
 .repopicker select{min-width:16rem}
-pre.diff.preview{margin:6px 0 0;max-height:7.5em;overflow:hidden;font-size:12px;border-radius:6px}
+/* The preview is a grid child, so it needs min-width:0 or its longest line
+   sets the column's width and pushes the row's other cells over each other.
+   Whole lines only: a max-height that cuts one in half reads as a bug. */
+pre.diff.preview{margin:6px 0 0;font-size:12px;line-height:1.5;border-radius:6px;min-width:0;max-width:100%;overflow-x:auto;overflow-y:hidden}
+.row>div{min-width:0}
+.scanbar{position:sticky;top:0;z-index:30;background:var(--card);border-bottom:1px solid var(--line)}
+.scanbar .fill{height:3px;width:30%;background:var(--accent);animation:scanslide 1.6s ease-in-out infinite}
+.scanbar .what{padding:6px 16px 7px;font-size:13px;color:var(--muted)}
+.scanbar .what strong{color:var(--fg)}
+@keyframes scanslide{0%{margin-left:-30%}100%{margin-left:100%}}
+@media (prefers-reduced-motion:reduce){.scanbar .fill{animation:none;width:100%;opacity:.5}}
+.row .risk,.row .meta{overflow-wrap:anywhere}
 .row .guidance{margin-top:4px;font-size:13px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 
 .row:hover{background:color-mix(in srgb,var(--accent) 4%,transparent)}

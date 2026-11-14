@@ -123,14 +123,15 @@ func (s *server) recsPage(w http.ResponseWriter, r *http.Request) {
 		return finding.SeverityRank(items[i].Severity) < finding.SeverityRank(items[j].Severity)
 	})
 	groups := groupRecs(items, s.app() != nil, graph.RejectReasons)
+	pending := pendingRows(s.pendingPRs(r))
 	picker := newRepoPicker("/findings", repo, "findings", byRepo, q)
 	picker.Extra = originSelect(origin, byOrigin, len(inView))
 	picker.Keep.Del("origin") // the origin is the control, not its cargo
 	pg := paginate(q, "page", len(groups), 20)
 	data := map[string]any{"Product": brand.DisplayName, "Groups": pageOf(groups, pg), "Pager": pg, "View": view, "Views": views, "Counts": counts,
 		"Sev": sev, "BySev": bySev, "Routes": routes, "How": how, "HowName": finding.RouteName[how],
-		"RepoPicker": picker,
-		"Origin":     origin, "Origins": origins, "ByOrigin": byOrigin, "Repo": repo, "Branch": branch, "Scanned": q.Get("n"), "All": len(all), "GitHubOn": s.app() != nil, "Reasons": graph.RejectReasons,
+		"RepoPicker": picker, "Pending": pending,
+		"Origin": origin, "Origins": origins, "ByOrigin": byOrigin, "Repo": repo, "Branch": branch, "Scanned": q.Get("n"), "SkippedN": q.Get("skipped"), "All": len(all), "GitHubOn": s.app() != nil, "Reasons": graph.RejectReasons,
 		"Checks": s.cfg.Recs.Checks(), "Error": errString(err), "Done": q.Get("done"), "DoneID": q.Get("id"),
 		"Problem": q.Get("problem"), "PR": safeURL(q.Get("pr")), "PRNote": q.Get("prnote")}
 	if s.cfg.Runtime != nil {
@@ -564,8 +565,12 @@ var recsHTML = `{{define "diff"}}<pre class="diff">{{range diffrows .}}<span cla
 {{with .Status}}{{template "statusbar" .}}{{end}}
 {{template "actionbanner" .}}
 <nav class="tabs">{{$v := .View}}{{$c := .Counts}}{{range .Views}}<a href="/findings?view={{.Key}}{{with $.Origin}}&origin={{.}}{{end}}{{with $.Repo}}&repo={{.}}{{end}}{{with $.Branch}}&branch={{.}}{{end}}" {{if eq $v .Key}}class="on"{{end}}>{{.Label}}{{with count $c .Key}} ({{.}}){{end}}</a>{{end}}</nav>
+{{if eq .Done "batch"}}<div class="banner good"><strong>One pull request for {{.Scanned}} accepted fix(es) in {{.Repo}}.</strong> {{with .PR}}<a href="{{.}}">Open it on GitHub →</a>{{end}}{{if .SkippedN}} {{.SkippedN}} did not apply any more and were left out; each says why on its own page.{{end}}</div>{{end}}
 {{if eq .Done "scanned"}}<div class="banner good"><strong>Scanned {{.Repo}} at {{.Branch}}:</strong> {{.Scanned}} finding(s). The code was deleted after the scan.</div>{{end}}
 {{template "repopicker" .RepoPicker}}
+{{if and .GitHubOn .Pending}}<div class="filterbar batchpr"><span class="muted" style="font-size:13px">Accepted, waiting for a pull request</span>
+{{range .Pending}}<form method="post" action="/api/findings/pr" class="inline"><input type="hidden" name="format" value="html"><input type="hidden" name="repo" value="{{.Repo}}">
+<button type="submit" title="One pull request with all {{.N}} accepted fixes for {{.Repo}}">{{.Repo}} · {{.N}} in one pull request</button></form>{{end}}</div>{{end}}
 {{if .Branch}}<div class="filterbar"><span class="tag state">branch {{.Branch}}{{with .Repo}} · {{.}}{{end}}</span><a href="/findings?view={{.View}}">Show all findings</a><a href="/scan">Scan another branch</a></div>{{end}}
 <div class="filterbar"><span class="muted" style="font-size:13px">Severity</span><a href="?view={{.View}}{{with .How}}&how={{.}}{{end}}{{with .Origin}}&origin={{.}}{{end}}{{with .Repo}}&repo={{.}}{{end}}{{with .Branch}}&branch={{.}}{{end}}" {{if eq .Sev ""}}class="on"{{end}}>All {{.All}}</a>{{range $s := list "Critical" "High" "Low"}}<a href="?view={{$.View}}&sev={{lower $s}}{{with $.How}}&how={{.}}{{end}}{{with $.Origin}}&origin={{.}}{{end}}{{with $.Repo}}&repo={{.}}{{end}}{{with $.Branch}}&branch={{.}}{{end}}" {{if eq (lower $s) (lower $.Sev)}}class="on"{{end}}>{{$s}} {{index $.BySev (lower $s)}}</a>{{end}}</div>
 {{with .Error}}<div class="banner bad">{{.}}</div>{{end}}

@@ -61,6 +61,45 @@ func (s *fixPRService) Open(ctx context.Context, it *book.Item, token, login, li
 	return rec, s.Record(*rec)
 }
 
+// OpenBatch opens one pull request for several accepted findings in one
+// repository, instead of one pull request each.
+func (s *fixPRService) OpenBatch(ctx context.Context, items []*book.Item, token, login string, link func(id string) string) (*fixpr.BatchResult, error) {
+	a := s.gh.App()
+	if a == nil {
+		return nil, errors.New("GitHub is not connected")
+	}
+	checks, version := s.rules()
+	byID := map[string]*rules.Check{}
+	for _, c := range checks {
+		byID[c.ID] = c
+	}
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
+	defer cancel()
+	var rs []fixpr.Request
+	for _, it := range items {
+		src := "template"
+		if it.Fix != nil && it.Fix.Kind == "ai-draft" {
+			src = "ai-drafted"
+		}
+		l := ""
+		if link != nil {
+			l = link(it.ID)
+		}
+		rs = append(rs, fixpr.Request{Finding: it.Finding, Check: byID[it.CheckID], Eval: s.eval, RulesVersion: version,
+			Hosts: a.Hosts(), Token: token, Login: login, Link: l, FixSource: src})
+	}
+	res, err := fixpr.OpenBatch(ctx, rs)
+	if err != nil {
+		return res, err
+	}
+	for _, rec := range res.Records {
+		if err := s.Record(rec); err != nil {
+			return res, err
+		}
+	}
+	return res, nil
+}
+
 func (s *fixPRService) Record(rec fixpr.Record) error {
 	isNew, err := s.store.Put(rec)
 	if err != nil || !isNew {

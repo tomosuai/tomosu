@@ -153,7 +153,7 @@ func runConnect(args []string, out, errw io.Writer) error {
 	fmt.Fprintf(out, "Connected: app %s owned by %s. Its keys are in %s (readable by you only).\nNext: choose its repositories at %s, then run `%s login github`.\n",
 		a.Slug, a.Owner, st.Dir(), a.InstallURL(), brand.BinaryName)
 	if a.PersonalOwner() {
-		fmt.Fprintf(out, "Note: the app belongs to your personal account %s, so GitHub only lets it be installed on %s's own repositories. For an organisation's repositories, run `%s disconnect github`, then `%s connect github --org ORG`, and delete the old app at %s.\n", a.Owner, a.Owner, brand.BinaryName, brand.BinaryName, a.SettingsURL())
+		fmt.Fprintf(out, "Note: the app belongs to your personal account %s, so it can scan %s's own repositories, private ones included; GitHub does not offer an organisation's repositories to an app created outside it. For an organisation's repositories, run `%s disconnect github`, then `%s connect github --org ORG`, and delete the old app at %s.\n", a.Owner, a.Owner, brand.BinaryName, brand.BinaryName, a.SettingsURL())
 	}
 	logEvents(ef.dir(), cfg, events.Event{Kind: events.KindAccess, Source: "cli", Actor: a.Owner, Detail: "connected app " + a.Slug})
 	return nil

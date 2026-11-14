@@ -54,7 +54,9 @@ Beside it sits **Origin**: any, Pre-merge + Runtime, Runtime, or Pre-merge revie
 
 On the Audit report the picker moves the figures with the tables: every tile, table and download is that repository's own, never a total for everything under one repository's name. Pre-merge and runtime stay the **view tabs** on Findings (All open, Pre-merge + Runtime, Runtime, Pre-merge review), which the picker combines with rather than repeating.
 
-A branch scan runs **on the engine, not in the page**: starting one comes straight back, the scan carries on if you go elsewhere, and **Scan a branch** lists what is running until it finishes. One scan per repository and branch at a time. Branch scans index the code in a temporary folder and delete it when the scan ends, so they never become loaded indexes; **Indexes & storage** lists them separately, with the findings they left behind.
+Accepting findings one at a time opens one pull request each, which for a file with forty findings of the same kind is forty reviews of the same change. Findings offers **one pull request for all of a repository's accepted fixes**: one branch, one commit per finding so a reviewer can drop one without losing the rest, and a record per finding, so each finding's page, the fix-pull-request list and the audit report all show it as before. A fix that no longer applies is left out with its reason rather than failing the rest.
+
+A branch scan runs **on the engine, not in the page**: starting one comes straight back, the scan carries on if you go elsewhere, and a slim bar across the top of every page says what is being scanned and for how long until it finishes. It does not know how far along the scan is and does not pretend to. One scan per repository and branch at a time. Branch scans index the code in a temporary folder and delete it when the scan ends, so they never become loaded indexes; **Indexes & storage** lists them separately, with the findings they left behind.
 
 Long lists are paged: findings, the agent's recent work, and the audit report's files, scans, agent runs and activity.
 

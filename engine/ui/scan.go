@@ -169,10 +169,10 @@ func (s *server) scanForget(w http.ResponseWriter, r *http.Request) {
 
 func (s *server) apiScans(w http.ResponseWriter, r *http.Request) {
 	if s.cfg.Branches == nil {
-		writeJSON(w, http.StatusOK, map[string]any{"scans": []any{}})
+		writeJSON(w, http.StatusOK, map[string]any{"scans": []any{}, "running": []any{}})
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"scans": scanRows(s.cfg.Branches.Scans())})
+	writeJSON(w, http.StatusOK, map[string]any{"scans": scanRows(s.cfg.Branches.Scans()), "running": s.cfg.Branches.Running()})
 }
 
 var scanTmpl = template.Must(template.Must(pageTmpl.Clone()).Funcs(template.FuncMap{

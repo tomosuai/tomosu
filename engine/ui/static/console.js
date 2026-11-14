@@ -165,6 +165,53 @@
   });
 })();
 
+// A scan runs on the engine, so it keeps going while you read something
+// else. A slim bar across the top of every page says so, with what is being
+// scanned and for how long, and takes itself away when the scan ends. It
+// does not know how far along the scan is, so it does not pretend to: the
+// bar moves to show work, the text carries the facts.
+(function () {
+  var seen = false;
+  function render(list) {
+    var bar = document.getElementById("scanbar");
+    if (!list || !list.length) {
+      if (bar) bar.remove();
+      // A scan that was running and now is not has finished: show it.
+      if (seen) { seen = false; location.reload(); }
+      return;
+    }
+    seen = true;
+    if (!bar) {
+      bar = document.createElement("div");
+      bar.id = "scanbar";
+      bar.className = "scanbar";
+      bar.innerHTML = '<div class="fill"></div><div class="what"></div>';
+      document.body.insertBefore(bar, document.body.firstChild);
+      document.documentElement.classList.add("has-scanbar");
+    }
+    var names = list.map(function (s) {
+      var mins = Math.max(0, Math.round((Date.now() - new Date(s.at).getTime()) / 60000));
+      return s.repo + " at " + s.branch + " · " + (mins < 1 ? "just started" : mins + " min") + (s.assist ? " · with the model" : "");
+    });
+    bar.querySelector(".what").innerHTML =
+      "<strong>Scanning</strong> " + names.join(" · ") + ' — it runs on the engine, so you can keep working. <a href="/scan">Scan a branch</a>';
+  }
+  function poll() {
+    fetch("/api/scans", { headers: { Accept: "application/json" } })
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (d) { if (d) render(d.running || []); })
+      .catch(function () {});
+  }
+  function onReady(f) {
+    if (document.readyState !== "loading") f();
+    else document.addEventListener("DOMContentLoaded", f);
+  }
+  onReady(function () {
+    poll();
+    setInterval(poll, 5000);
+  });
+})();
+
 // GitHub's install page opens in a new tab. When the person comes back to
 // this tab after choosing repositories there, show the new state at once.
 (function () {
