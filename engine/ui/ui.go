@@ -340,7 +340,7 @@ var pageTmpl = template.Must(template.New("page").Funcs(template.FuncMap{
 		b, _ := json.Marshal(v)
 		return string(b)
 	},
-}).Parse(navHTML + pagerHTML + ghStatusHTML + pageHTML + styleHTML + servicesHTML + serviceHTML + findingsHTML + recsHTML))
+}).Parse(navHTML + pagerHTML + repoPickerHTML + ghStatusHTML + pageHTML + styleHTML + servicesHTML + serviceHTML + findingsHTML + recsHTML))
 
 const pageHTML = `{{define "rules"}}<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -441,6 +441,8 @@ ol.trail{margin:0;padding-left:20px;display:grid;gap:10px}ol.trail div{overflow-
 .tag.route.guidance,.chip.route.guidance{border-color:var(--line);background:transparent;color:var(--muted)}
 .howmade{margin:-4px 0 10px;max-width:70ch}
 .routes{display:flex;flex-wrap:wrap;gap:4px;margin-top:6px}.routes a{text-decoration:none}
+.repopicker{align-items:center}.repopicker label.inline{display:flex;gap:8px;align-items:center;margin:0}
+.repopicker select{min-width:16rem}
 
 .row:hover{background:color-mix(in srgb,var(--accent) 4%,transparent)}
 .row .t{font-weight:600;color:var(--fg);text-decoration:none}.row .t:hover{text-decoration:underline}

@@ -41,6 +41,17 @@ Every finding carries a label saying which of model assist's three cases produce
 
 The Findings page counts them under **How it was found**, and each count filters the list. The same counts appear per scan on **Scan a branch**, in the **Audit report** (and its JSON, as `by_route`), and the **Agent** page groups this week's work by the three cases.
 
+## Narrowing what you are looking at
+
+Findings and the Audit report share one **Repository** picker. It lists every repository with how many it would show, and keeps the filters already chosen, so picking a repository after a severity does not widen back to everything. Two things it is careful about:
+
+- Findings that belong to **no repository** — runtime signals with no code index — cannot be shown under one repository's name. While a repository is picked, the picker says how many are hidden.
+- A repository with nothing in the view you are on stays in the list, at zero, while it is the one picked, so the control always says what is applied.
+
+On the Audit report the picker moves the figures with the tables: every tile, table and download is that repository's own, never a total for everything under one repository's name. Pre-merge and runtime stay the **view tabs** on Findings (All open, Pre-merge + Runtime, Runtime, Pre-merge review), which the picker combines with rather than repeating.
+
+Long lists are paged: findings, the agent's recent work, and the audit report's files, scans, agent runs and activity.
+
 ## The operations log
 
 Everything the dashboard draws comes from a local log in the data folder (`events/events.db`). `scan`, `fix accept|reject`, `publish` and `run` all write to it. The first time the engine opens it, it is filled from earlier Accept and Reject decisions and model-assist runs. Events are kept for `events_days` (default 365; `TOMOSU_EVENTS_DAYS`). The log never leaves the machine.

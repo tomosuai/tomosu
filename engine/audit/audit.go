@@ -84,7 +84,18 @@ type Repo struct {
 	FunctionWeaknessRate  float64        `json:"function_weakness_rate"`
 	OpenFindings          int            `json:"open_findings"`
 	ByLabel               map[string]int `json:"by_label"`
+	ByRoute               map[string]int `json:"by_route"`
 	ByCategory            map[string]int `json:"by_category"`
+	// Activity in the period, counted per repository so a report narrowed
+	// to one repository adds up without guessing at the rows.
+	Scans         int `json:"scans"`
+	AgentRuns     int `json:"agent_runs"`
+	ModelRequests int `json:"model_requests"`
+	Accepted      int `json:"accepted"`
+	Rejected      int `json:"rejected"`
+	PRsOpened     int `json:"fix_prs_opened"`
+	PRsMerged     int `json:"fix_prs_merged"`
+	Changes       int `json:"changes"`
 }
 
 // File is one file with open findings.
@@ -159,7 +170,7 @@ func Build(in Input) Report {
 	repos := map[string]*Repo{}
 	get := func(name string) *Repo {
 		if repos[name] == nil {
-			repos[name] = &Repo{Repo: name, ByLabel: map[string]int{}, ByCategory: map[string]int{}}
+			repos[name] = &Repo{Repo: name, ByLabel: map[string]int{}, ByRoute: map[string]int{}, ByCategory: map[string]int{}}
 		}
 		return repos[name]
 	}
@@ -194,6 +205,7 @@ func Build(in Input) Report {
 		rp := get(f.Location.Repo)
 		rp.OpenFindings++
 		rp.ByLabel[label(f.Origin)]++
+		rp.ByRoute[finding.RouteOf(f).Key]++
 		rp.ByCategory[f.Category]++
 		r.Summary.ByLabel[label(f.Origin)]++
 		r.Summary.ByRoute[finding.RouteOf(f).Key]++
@@ -238,6 +250,7 @@ func Build(in Input) Report {
 			r.Scans = append(r.Scans, Scan{At: e.At, Source: e.Source, Repo: e.Repo, Findings: e.Count, ByLabel: counts(e.Data, "by_label")})
 			if e.Repo != "" {
 				rp := get(e.Repo)
+				rp.Scans++
 				if rp.LastScan == nil || e.At.After(*rp.LastScan) {
 					t := e.At
 					rp.LastScan = &t
@@ -248,6 +261,11 @@ func Build(in Input) Report {
 				Confirmed: num(e.Data, "confirmed"), Doubted: num(e.Data, "doubted"), Drafted: num(e.Data, "fixes_drafted"),
 				NewPatterns: num(e.Data, "new_patterns"), Stopped: str(e.Data, "stopped")})
 			r.Summary.ModelRequests += num(e.Data, "requests")
+			if e.Repo != "" {
+				rp := get(e.Repo)
+				rp.AgentRuns++
+				rp.ModelRequests += num(e.Data, "requests")
+			}
 		case events.KindReaction:
 			what := e.Label + " " + e.CheckID
 			if e.Detail != "" {
@@ -256,8 +274,14 @@ func Build(in Input) Report {
 			switch e.Label {
 			case "accepted":
 				r.Summary.Accepted++
+				if e.Repo != "" {
+					get(e.Repo).Accepted++
+				}
 			case "rejected":
 				r.Summary.Rejected++
+				if e.Repo != "" {
+					get(e.Repo).Rejected++
+				}
 			}
 			r.Activity = append(r.Activity, Activity{At: e.At, Kind: "decision", Actor: actorOf(e), Repo: e.Repo, What: what, Source: e.Source})
 		case events.KindFixPR:
@@ -266,13 +290,22 @@ func Build(in Input) Report {
 			what := strings.TrimSpace(e.Label + " " + e.CheckID + " " + e.Detail)
 			r.Activity = append(r.Activity, Activity{At: e.At, Kind: kindName(e.Kind), Actor: e.Actor, Repo: e.Repo, What: what, Source: e.Source})
 			r.Summary.Changes++
+			if e.Repo != "" {
+				get(e.Repo).Changes++
+			}
 		}
 	}
 	for _, p := range in.PRs {
 		if !p.OpenedAt.Before(in.Since) && !p.OpenedAt.After(in.Until) {
 			r.Summary.PRsOpened++
+			if p.Repo != "" {
+				get(p.Repo).PRsOpened++
+			}
 			if p.State == fixpr.StateMerged {
 				r.Summary.PRsMerged++
+				if p.Repo != "" {
+					get(p.Repo).PRsMerged++
+				}
 			}
 		}
 	}
@@ -555,4 +588,69 @@ func ParseSince(s string, now time.Time) (time.Time, error) {
 		}
 	}
 	return time.Time{}, fmt.Errorf("--since wants 30d, 12h, 2w or a date like 2026-11-01, got %q", s)
+}
+
+// Only narrows a report to one repository: the tables keep that
+// repository's rows and the figures are its own, so a reader is never shown
+// a total for everything under the name of one repository. An unknown name
+// gives an empty report rather than the whole one.
+//
+// Rows that belong to no repository — a setting changed, a rule edited —
+// are kept out, because they are not that repository's history. The counts
+// come from the per-repository tallies made while building, so they add up
+// without re-deriving anything from the rows.
+func (r Report) Only(repo string) Report {
+	if repo == "" {
+		return r
+	}
+	out := Report{GeneratedAt: r.GeneratedAt, Since: r.Since, Until: r.Until}
+	var rp *Repo
+	for i := range r.Repos {
+		if r.Repos[i].Repo == repo {
+			rp = &r.Repos[i]
+			out.Repos = []Repo{r.Repos[i]}
+			break
+		}
+	}
+	for _, f := range r.Files {
+		if f.Repo == repo {
+			out.Files = append(out.Files, f)
+		}
+	}
+	for _, x := range r.Scans {
+		if x.Repo == repo {
+			out.Scans = append(out.Scans, x)
+		}
+	}
+	for _, x := range r.AgentRuns {
+		if x.Repo == repo {
+			out.AgentRuns = append(out.AgentRuns, x)
+		}
+	}
+	for _, x := range r.Activity {
+		if x.Repo == repo {
+			out.Activity = append(out.Activity, x)
+		}
+	}
+	out.Summary = Summary{ByLabel: map[string]int{}, ByRoute: map[string]int{}}
+	if rp == nil {
+		return out
+	}
+	out.Summary = Summary{
+		Repos: 1, Files: rp.Files, FilesWithFindings: rp.FilesWithFindings, FileWeaknessRate: rp.FileWeaknessRate,
+		Functions: rp.Functions, FunctionsWithFindings: rp.FunctionsWithFindings, FunctionWeaknessRate: rp.FunctionWeaknessRate,
+		OpenFindings: rp.OpenFindings, ByLabel: rp.ByLabel, ByRoute: rp.ByRoute,
+		Scans: rp.Scans, AgentRuns: rp.AgentRuns, ModelRequests: rp.ModelRequests,
+		Accepted: rp.Accepted, Rejected: rp.Rejected, PRsOpened: rp.PRsOpened, PRsMerged: rp.PRsMerged, Changes: rp.Changes,
+	}
+	return out
+}
+
+// RepoCounts is the open findings per repository, for a repository picker.
+func (r Report) RepoCounts() map[string]int {
+	out := map[string]int{}
+	for _, x := range r.Repos {
+		out[x.Repo] = x.OpenFindings
+	}
+	return out
 }

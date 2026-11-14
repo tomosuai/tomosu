@@ -39,15 +39,22 @@ func (s *server) auditPage(w http.ResponseWriter, r *http.Request) {
 	rep, since, err := s.auditReport(r)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	q := r.URL.Query()
+	// The picker counts every repository, then the report is narrowed to
+	// the chosen one: figures and tables move together, so no tile ever
+	// shows a total for everything under one repository's name.
+	picker := newRepoPicker("/audit", q.Get("repo"), "findings", rep.RepoCounts(), q)
+	rep = rep.Only(q.Get("repo"))
 	fp, ap := paginate(q, "fpage", len(rep.Files), 25), paginate(q, "apage", len(rep.Activity), 25)
 	sp, gp := paginate(q, "spage", len(rep.Scans), 10), paginate(q, "gpage", len(rep.AgentRuns), 10)
 	_ = auditTmpl.ExecuteTemplate(w, "audit", map[string]any{"Product": brand.DisplayName, "Binary": brand.BinaryName, "R": rep, "Since": since,
+		"RepoPicker": picker, "Repo": q.Get("repo"),
 		"Files": pageOf(rep.Files, fp), "FP": fp, "Activity": pageOf(rep.Activity, ap), "AP": ap, "Scans": pageOf(rep.Scans, sp), "SP": sp, "Agents": pageOf(rep.AgentRuns, gp), "GP": gp,
 		"Error": errString(err), "Tables": audit.Tables, "On": s.cfg.Audit != nil})
 }
 
 func (s *server) apiAudit(w http.ResponseWriter, r *http.Request) {
 	rep, since, err := s.auditReport(r)
+	rep = rep.Only(r.URL.Query().Get("repo"))
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
@@ -92,7 +99,8 @@ var auditTmpl = template.Must(template.Must(pageTmpl.Clone()).Funcs(template.Fun
 <form class="filters" method="get"><label>Period<select name="since" data-autosubmit>{{range $p := list "7d" "30d" "90d" "365d"}}<option{{if eq $p $.Since}} selected{{end}}>{{$p}}</option>{{end}}</select></label></form>
 {{with .R}}
 <p class="muted">{{day .Since}} to {{day .Until}} · generated {{stamp .GeneratedAt}} ·
-Download: <a href="/api/audit?since={{$.Since}}&format=json&download=1">JSON</a> · <a href="/api/audit?since={{$.Since}}&format=text">text</a> · CSV {{range $.Tables}}<a href="/api/audit?since={{$.Since}}&format=csv&table={{.}}">{{.}}</a> {{end}}· same as <span class="code">{{$.Binary}} audit --since {{$.Since}}</span></p>
+Download: <a href="/api/audit?since={{$.Since}}{{with $.Repo}}&repo={{.}}{{end}}&format=json&download=1">JSON</a> · <a href="/api/audit?since={{$.Since}}{{with $.Repo}}&repo={{.}}{{end}}&format=text">text</a> · CSV {{range $.Tables}}<a href="/api/audit?since={{$.Since}}{{with $.Repo}}&repo={{.}}{{end}}&format=csv&table={{.}}">{{.}}</a> {{end}}· same as <span class="code">{{$.Binary}} audit --since {{$.Since}}</span></p>
+{{template "repopicker" $.RepoPicker}}
 {{with .Summary}}<div class="tiles">
 <div class="tile"><b>{{rate .FileWeaknessRate}}</b><span>files with open findings ({{.FilesWithFindings}} of {{.Files}})</span></div>
 <div class="tile"><b>{{rate .FunctionWeaknessRate}}</b><span>functions with open findings ({{.FunctionsWithFindings}} of {{.Functions}})</span></div>

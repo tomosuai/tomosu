@@ -6,16 +6,24 @@ package ui
 import (
 	"html/template"
 	"net/http"
+	"net/url"
 	"time"
 
 	"github.com/tomosuai/tomosu/engine/agentmem"
 	"github.com/tomosuai/tomosu/engine/internal/brand"
 )
 
-func (s *server) agentData() map[string]any {
+// agentRecent is how many entries the page reads at most. A busy week of
+// model assist is thousands of entries; the page shows them a screen at a
+// time rather than one long wall or an arbitrary first 30.
+const agentRecent = 2000
+
+func (s *server) agentData(q url.Values) map[string]any {
 	data := map[string]any{"Product": brand.DisplayName, "Binary": brand.BinaryName, "On": s.cfg.Agent != nil}
 	if s.cfg.Agent != nil {
-		data["Recent"] = s.cfg.Agent.Recent(30)
+		recent := s.cfg.Agent.Recent(agentRecent)
+		pg := paginate(q, "page", len(recent), 25)
+		data["Recent"], data["Pager"] = pageOf(recent, pg), pg
 		data["Digest"] = s.cfg.Agent.Digest(time.Now().AddDate(0, 0, -7))
 	}
 	return data
@@ -23,13 +31,14 @@ func (s *server) agentData() map[string]any {
 
 func (s *server) agentPage(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	_ = agentTmpl.ExecuteTemplate(w, "agent", s.agentData())
+	_ = agentTmpl.ExecuteTemplate(w, "agent", s.agentData(r.URL.Query()))
 }
 
 func (s *server) apiAgent(w http.ResponseWriter, r *http.Request) {
-	data := s.agentData()
+	data := s.agentData(r.URL.Query())
 	delete(data, "Product")
 	delete(data, "Binary")
+	delete(data, "Pager")
 	writeJSON(w, http.StatusOK, data)
 }
 
@@ -55,5 +64,6 @@ var agentTmpl = template.Must(template.Must(pageTmpl.Clone()).Funcs(template.Fun
 {{range .Recent}}<tr><td>{{stamp .At}}</td>{{if isrun .}}<td colspan="2">{{.Mode}} run{{with .Repo}} · {{.}}{{end}}</td><td>{{with .Run}}{{.Confirmed}} confirmed, {{.Doubted}} doubted, {{.FixesDrafted}} drafted, {{.NewPatterns}} new, {{.Requests}} requests{{with .Stopped}} · stopped: {{.}}{{end}}{{end}}</td>
 {{else}}<td>{{.Kind}}{{if .Shadow}} (shadow){{end}}</td><td><a href="/findings/{{.FindingID}}">{{.FindingID}}</a> {{.CheckID}}{{with .Title}} · {{.}}{{end}}<div class="muted">{{.File}}:{{.Line}}</div></td><td>{{with .Verdict}}{{.}}{{end}}{{if .DraftOK}} · {{.FixSource}} verified{{end}}</td>{{end}}</tr>
 {{else}}<tr><td colspan="4" class="muted">Nothing yet.</td></tr>{{end}}</table>
+{{with .Pager}}{{template "pager" .}}{{end}}
 {{end}}
 </main></body></html>{{end}}`))

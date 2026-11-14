@@ -40,7 +40,16 @@ func (s *server) recsPage(w http.ResponseWriter, r *http.Request) {
 	sev := q.Get("sev")
 	repo, branch := q.Get("repo"), q.Get("branch")
 	ctx := r.Context()
-	all, err := s.cfg.Recs.List(ctx, book.Filter{View: view})
+	inView, err := s.cfg.Recs.List(ctx, book.Filter{View: view})
+	// The repository picker counts everything in this view, before the
+	// pickers narrow it, so each option says how many it would show. A
+	// finding with no repository is counted under "" (runtime signals with
+	// no code index), which the picker explains.
+	byRepo := map[string]int{}
+	for _, it := range inView {
+		byRepo[it.Location.Repo]++
+	}
+	all := inView
 	if repo != "" || branch != "" {
 		var kept []book.Item
 		for _, it := range all {
@@ -74,7 +83,8 @@ func (s *server) recsPage(w http.ResponseWriter, r *http.Request) {
 	groups := groupRecs(items, s.app() != nil, graph.RejectReasons)
 	pg := paginate(q, "page", len(groups), 20)
 	data := map[string]any{"Product": brand.DisplayName, "Groups": pageOf(groups, pg), "Pager": pg, "View": view, "Views": views, "Counts": counts,
-		"Sev": sev, "BySev": bySev, "Routes": routes, "How": how, "HowName": finding.RouteName[how], "Repo": repo, "Branch": branch, "Scanned": q.Get("n"), "All": len(all), "GitHubOn": s.app() != nil, "Reasons": graph.RejectReasons,
+		"Sev": sev, "BySev": bySev, "Routes": routes, "How": how, "HowName": finding.RouteName[how],
+		"RepoPicker": newRepoPicker("/findings", repo, "findings", byRepo, q), "Repo": repo, "Branch": branch, "Scanned": q.Get("n"), "All": len(all), "GitHubOn": s.app() != nil, "Reasons": graph.RejectReasons,
 		"Checks": s.cfg.Recs.Checks(), "Error": errString(err), "Done": q.Get("done"), "DoneID": q.Get("id"),
 		"Problem": q.Get("problem"), "PR": safeURL(q.Get("pr")), "PRNote": q.Get("prnote")}
 	if s.cfg.Runtime != nil {
@@ -459,10 +469,11 @@ var recsHTML = `{{define "diff"}}<pre class="diff">{{range diffrows .}}<span cla
 <div class="pagehead"><div><h1>Findings</h1><div class="sub">Reliability problems in your code and in production, most urgent first.</div></div></div>
 {{with .Status}}{{template "statusbar" .}}{{end}}
 {{template "actionbanner" .}}
-<nav class="tabs">{{$v := .View}}{{$c := .Counts}}{{range .Views}}<a href="/findings?view={{.Key}}" {{if eq $v .Key}}class="on"{{end}}>{{.Label}}{{with count $c .Key}} ({{.}}){{end}}</a>{{end}}</nav>
+<nav class="tabs">{{$v := .View}}{{$c := .Counts}}{{range .Views}}<a href="/findings?view={{.Key}}{{with $.Repo}}&repo={{.}}{{end}}{{with $.Branch}}&branch={{.}}{{end}}" {{if eq $v .Key}}class="on"{{end}}>{{.Label}}{{with count $c .Key}} ({{.}}){{end}}</a>{{end}}</nav>
 {{if eq .Done "scanned"}}<div class="banner good"><strong>Scanned {{.Repo}} at {{.Branch}}:</strong> {{.Scanned}} finding(s). The code was deleted after the scan.</div>{{end}}
+{{template "repopicker" .RepoPicker}}
 {{if .Branch}}<div class="filterbar"><span class="tag state">branch {{.Branch}}{{with .Repo}} · {{.}}{{end}}</span><a href="/findings?view={{.View}}">Show all findings</a><a href="/scan">Scan another branch</a></div>{{end}}
-<div class="filterbar"><span class="muted" style="font-size:13px">Severity</span><a href="?view={{.View}}{{with .Repo}}&repo={{.}}{{end}}{{with .Branch}}&branch={{.}}{{end}}" {{if eq .Sev ""}}class="on"{{end}}>All {{.All}}</a>{{range $s := list "Critical" "High" "Low"}}<a href="?view={{$.View}}&sev={{lower $s}}{{with $.Repo}}&repo={{.}}{{end}}{{with $.Branch}}&branch={{.}}{{end}}" {{if eq (lower $s) (lower $.Sev)}}class="on"{{end}}>{{$s}} {{index $.BySev (lower $s)}}</a>{{end}}</div>
+<div class="filterbar"><span class="muted" style="font-size:13px">Severity</span><a href="?view={{.View}}{{with .How}}&how={{.}}{{end}}{{with .Repo}}&repo={{.}}{{end}}{{with .Branch}}&branch={{.}}{{end}}" {{if eq .Sev ""}}class="on"{{end}}>All {{.All}}</a>{{range $s := list "Critical" "High" "Low"}}<a href="?view={{$.View}}&sev={{lower $s}}{{with $.How}}&how={{.}}{{end}}{{with $.Repo}}&repo={{.}}{{end}}{{with $.Branch}}&branch={{.}}{{end}}" {{if eq (lower $s) (lower $.Sev)}}class="on"{{end}}>{{$s}} {{index $.BySev (lower $s)}}</a>{{end}}</div>
 {{with .Error}}<div class="banner bad">{{.}}</div>{{end}}
 {{with .Routes}}<div class="filterbar"><span class="muted" style="font-size:13px" title="Which of the three cases produced the finding: a rule with its own fix, a rule whose fix the model wrote, guidance where nothing could be changed safely, or a pattern the model found where no rule matched.">How it was found</span><a href="?view={{$.View}}{{with $.Sev}}&sev={{.}}{{end}}{{with $.Repo}}&repo={{.}}{{end}}{{with $.Branch}}&branch={{.}}{{end}}" {{if eq $.How ""}}class="on"{{end}}>All {{$.All}}</a>{{range .}}<a href="?view={{$.View}}&how={{.Key}}{{with $.Sev}}&sev={{.}}{{end}}{{with $.Repo}}&repo={{.}}{{end}}{{with $.Branch}}&branch={{.}}{{end}}" {{if eq .Key $.How}}class="on"{{end}}>{{.Name}} {{.N}}</a>{{end}}</div>{{end}}
 <div class="rows">{{range .Groups}}{{template "recrow" .Lead}}{{if .More}}<details class="group"><summary>{{len .More}} more in <span class="code">{{.File}}</span> <span class="muted">— same check, other call sites</span></summary>{{range .More}}{{template "recrow" .}}{{end}}</details>{{end}}{{else}}<div class="empty">Nothing here. Code findings appear once a code index is loaded; production findings need a few minutes of traffic.</div>{{end}}</div>

@@ -244,3 +244,60 @@ func TestFindingsPageLabelsAndCountsHowEachWasFound(t *testing.T) {
 		t.Errorf("a route with no findings must show the empty state:\n%s", none)
 	}
 }
+
+// The Findings page lets a reader pick one repository. Picking one keeps
+// the severity and route filters already chosen, and says plainly that
+// findings belonging to no repository are hidden while one is picked —
+// otherwise they would appear to have vanished.
+func TestFindingsRepositoryPicker(t *testing.T) {
+	// A second repository, so there is something to choose between.
+	other := finding.Finding{ID: "fb-other", CheckID: "01.external-call-timeouts", Origin: finding.OriginPreMerge,
+		Location: finding.Location{Repo: "acme/api", File: "svc.py", StartLine: 3, Symbol: "call"},
+		Fix:      &finding.Fix{Kind: finding.FixTemplate, Patch: "--- a\n+++ b\n"}}
+	b, _, _ := booktest.SetupWith(t, "../..", true, func(c *book.Config) {
+		c.Branches = func() []finding.Finding { return []finding.Finding{other} }
+	})
+	h, err := Handler(Config{Recs: b, Runtime: stubRuntime{}, Token: testToken})
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(h)
+	t.Cleanup(srv.Close)
+
+	page := get(t, srv.URL+"/findings")
+	for _, want := range []string{"All repositories", "acme/api", "demo/shop"} {
+		if !strings.Contains(page, want) {
+			t.Fatalf("the picker must offer %q:\n%s", want, page)
+		}
+	}
+
+	// Picking one repository shows only its findings.
+	only := get(t, srv.URL+"/findings?repo=acme%2Fapi")
+	if !strings.Contains(only, "/findings/fb-other") {
+		t.Error("picking a repository must keep its own findings")
+	}
+	if strings.Contains(only, `class="t" href="/findings/f-`) {
+		t.Error("picking a repository must drop the other repository's findings")
+	}
+
+	// Filters already chosen are carried as hidden fields, and the
+	// repository itself is not, because it is the control.
+	withFilters := get(t, srv.URL+"/findings?sev=high&how="+finding.RouteRuleFix)
+	if !strings.Contains(withFilters, `<input type="hidden" name="sev" value="high">`) {
+		t.Error("the picker must carry the chosen severity")
+	}
+	if !strings.Contains(withFilters, `<input type="hidden" name="how" value="rule-fix">`) {
+		t.Error("the picker must carry the chosen route")
+	}
+	if strings.Contains(withFilters, `<input type="hidden" name="repo"`) {
+		t.Error("the repository is the control itself, not a hidden field")
+	}
+
+	// A repository with nothing in the view being looked at stays in the
+	// picker while it is the one chosen, so the control never looks as if
+	// it reset itself.
+	runtime := get(t, srv.URL+"/findings?repo=acme%2Fapi&view=runtime")
+	if !strings.Contains(runtime, `<option value="acme/api" selected>acme/api (0)</option>`) {
+		t.Errorf("the chosen repository must stay in the picker at zero:\n%s", runtime)
+	}
+}
