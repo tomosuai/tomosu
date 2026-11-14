@@ -3,6 +3,7 @@ package ui
 import (
 	"context"
 	"encoding/json"
+	"github.com/tomosuai/tomosu/engine/accesskeys"
 	"io"
 	"net/http"
 	"net/http/cookiejar"
@@ -35,7 +36,7 @@ func newAuthRig(t *testing.T) *authRig {
 	b, _, _ := booktest.Setup(t, "../..", true)
 	rig := &authRig{gh: ghtest.New(), store: ghapp.OpenStore(t.TempDir())}
 	t.Cleanup(rig.gh.Close)
-	h, err := Handler(Config{Recs: b, Runtime: stubRuntime{}, Token: testToken, GitHub: &GitHub{
+	h, err := Handler(Config{Recs: b, Runtime: stubRuntime{}, Token: testToken, Keys: accesskeys.Open(t.TempDir()), GitHub: &GitHub{
 		Store:  rig.store,
 		Hosts:  rig.gh.Hosts,
 		Admins: func() []string { rig.mu.Lock(); defer rig.mu.Unlock(); return rig.admins },
@@ -334,5 +335,33 @@ func TestPersonalAppSaysItCannotReachOrganisations(t *testing.T) {
 	}
 	if page := get(t, rig2.srv.URL+"/connect/github"); !strings.Contains(page, "belongs to your personal account") || !strings.Contains(page, "Delete GitHub App") {
 		t.Fatal("a personal app must say it cannot be installed on an organisation, and how to fix it")
+	}
+}
+
+func TestKeysPageForSignedInPeople(t *testing.T) {
+	// Someone signed in without admin rights is told why, and how to fix it,
+	// instead of being sent back to the sign-in page.
+	rig := newAuthRig(t)
+	rig.gh.Repos = []ghtest.Repo{{FullName: "acme/shop", Push: true}}
+	rig.admins = []string{"someone-else"}
+	rig.connect(t)
+	c := rig.signIn(t)
+	r, _ := c.Get(rig.srv.URL + "/settings/keys")
+	page := readAll(r.Body)
+	if !strings.Contains(page, "You are signed in as <strong>octo</strong>") || !strings.Contains(page, "Use a key instead") {
+		t.Fatal("a signed-in non-admin must see why and what to do")
+	}
+	if r, _ := c.Get(rig.srv.URL + "/unlock?next=/settings/keys&key=1"); strings.Contains(readAll(r.Body), "Sign in with GitHub</a>") {
+		t.Fatal("'use a key instead' must show the key form, not sign-in again")
+	}
+	// The person who owns a personal app is an admin and can make keys.
+	rig2 := newAuthRig(t)
+	rig2.gh.OwnerType, rig2.gh.User.Login = "User", "acme"
+	rig2.admins = []string{"someone-else"}
+	rig2.connect(t)
+	c2 := rig2.signIn(t)
+	r, _ = c2.Get(rig2.srv.URL + "/settings/keys")
+	if page := readAll(r.Body); !strings.Contains(page, "Create key") {
+		t.Fatal("the app's owner must be able to create keys")
 	}
 }

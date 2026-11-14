@@ -75,7 +75,7 @@ func (s *server) unlockPage(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	_ = unlockTmpl.ExecuteTemplate(w, "unlock", map[string]any{"Product": brand.DisplayName, "Binary": brand.BinaryName,
 		"Next": safeNext(r.URL.Query().Get("next")), "Problem": r.URL.Query().Get("problem"), "GitHub": s.app() != nil, "Unlocked": s.session(r) != nil,
-		"Setup": s.setupOpen(r)})
+		"Setup": s.setupOpen(r), "KeyOnly": r.URL.Query().Get("key") == "1"})
 }
 
 func (s *server) unlockWithKey(w http.ResponseWriter, r *http.Request) {
@@ -122,10 +122,10 @@ var unlockTmpl = template.Must(template.Must(pageTmpl.Clone()).Parse(`{{define "
 <h1>Make changes</h1>
 <div class="muted">Anyone who can open the console can look around. To accept, reject or change anything, unlock this browser once; it stays unlocked for 12 hours or until you sign out.</div>
 {{with .Problem}}<div class="banner bad">{{.}}</div>{{end}}
-{{if .Unlocked}}<div class="banner good">This browser can already make changes. <a href="{{.Next}}">Continue</a></div>{{end}}
+{{if and .Unlocked (not .KeyOnly)}}<div class="banner good">This browser can already make changes. <a href="{{.Next}}">Continue</a></div>{{end}}
 {{if .Setup}}<div class="card" style="margin:16px 0;border-color:var(--accent)"><h2 style="margin-top:0">Set up {{.Product}}</h2><div class="muted">Nobody can sign in yet. You are on the computer that runs the engine, so you can start without a key: the next step connects GitHub so your team can sign in with it.</div>
 <form method="post" action="/setup" style="margin-top:12px"><input type="hidden" name="next" value="{{.Next}}"><button type="submit">Start setup</button></form></div>{{end}}
-{{if .GitHub}}<div class="card" style="margin:16px 0"><a class="btn" href="/auth/github/login?next={{.Next}}">Sign in with GitHub</a><div class="muted" style="margin-top:8px">Recommended: your changes are recorded under your name, and fix pull requests open as you.</div></div>{{end}}
+{{if and .GitHub (not .KeyOnly)}}<div class="card" style="margin:16px 0"><a class="btn" href="/auth/github/login?next={{.Next}}">Sign in with GitHub</a><div class="muted" style="margin-top:8px">Recommended: your changes are recorded under your name, and fix pull requests open as you.</div></div>{{end}}
 <div class="card" style="margin:16px 0"><form method="post" action="/unlock"><input type="hidden" name="next" value="{{.Next}}">
 <label>{{if or .GitHub .Setup}}Or use {{end}}a key<input type="password" name="key" autocomplete="current-password" required autofocus></label>
 <button type="submit">Unlock this browser</button></form>

@@ -202,6 +202,10 @@ func (s *server) isAdmin(se *session) bool {
 	if se.key {
 		return true
 	}
+	// The person who owns a personal app is an admin here.
+	if a := s.app(); a != nil && a.PersonalOwner() && strings.EqualFold(a.Owner, se.user.Login) {
+		return true
+	}
 	admins := []string(nil)
 	if s.cfg.GitHub != nil && s.cfg.GitHub.Admins != nil {
 		admins = s.cfg.GitHub.Admins()
