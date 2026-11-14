@@ -88,7 +88,7 @@ func TestScanABranchFromTheConsole(t *testing.T) {
 	t.Cleanup(srv.Close)
 	rig := &authRig{srv: srv, gh: gh, store: store}
 
-	if page := get(t, srv.URL+"/scan"); !strings.Contains(page, "Not connected") {
+	if page := get(t, srv.URL+"/scan"); !strings.Contains(page, "Connect my personal account") {
 		t.Fatal("scan needs GitHub")
 	}
 	rig.connect(t)

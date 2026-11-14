@@ -10,6 +10,7 @@ package ui
 import (
 	"context"
 	"net/http"
+	"net/url"
 	"sort"
 	"strings"
 	"time"
@@ -55,6 +56,7 @@ func (s *server) refreshRepos(ctx context.Context, r *http.Request, se *session,
 	se.mu.Lock()
 	se.repos, se.reposAt = m, time.Now()
 	se.mu.Unlock()
+	s.sess.save()
 }
 
 // GHStatus is what the GitHub status box shows.
@@ -70,6 +72,18 @@ type GHStatus struct {
 	Next                       string
 	// CanManage: this browser may disconnect or reconnect the app.
 	CanManage bool
+	// Known are the apps connected here before, offered for reconnecting
+	// in one click (nothing new is created on GitHub).
+	Known []KnownApp
+	// Open shows the account choice without a click (the Connect page).
+	Open bool
+}
+
+// KnownApp is an app this engine connected before.
+type KnownApp struct {
+	ID       int64
+	Owner    string
+	Personal bool
 }
 
 // ghStatus builds the box for this request (refreshing the repositories).
@@ -77,12 +91,21 @@ func (s *server) ghStatus(r *http.Request, next string) GHStatus {
 	st := GHStatus{Next: next}
 	a := s.app()
 	if a == nil {
+		if s.cfg.GitHub != nil && s.cfg.GitHub.Store != nil {
+			seen := map[string]bool{}
+			for _, k := range s.cfg.GitHub.Store.Known() {
+				if o := strings.ToLower(k.Owner); !seen[o] {
+					seen[o] = true
+					st.Known = append(st.Known, KnownApp{ID: k.ID, Owner: k.Owner, Personal: k.PersonalOwner()})
+				}
+			}
+		}
 		return st
 	}
 	if se := s.session(r); se != nil && s.isAdmin(se) {
 		st.CanManage = true
 	}
-	st.Connected, st.Owner, st.InstallURL, st.Setting, st.Personal = true, a.Owner, "/connect/github/install", a.SettingsURL(), a.PersonalOwner()
+	st.Connected, st.Owner, st.InstallURL, st.Setting, st.Personal = true, a.Owner, "/connect/github/install?back="+url.QueryEscape(next), a.SettingsURL(), a.PersonalOwner()
 	se := s.githubSession(r)
 	if se == nil {
 		return st
@@ -103,20 +126,26 @@ func (s *server) ghStatus(r *http.Request, next string) GHStatus {
 
 // ghStatusHTML is the shared box. Pages include it with
 // {{template "ghstatus" .GH}}.
-const ghStatusHTML = `{{define "ghstatus"}}<div class="card ghstatus" data-ghstatus>
-{{if not .Connected}}<div><strong>Not connected.</strong> Connect GitHub once to let people sign in with GitHub, scan any branch and open fix pull requests as themselves.</div>
-<div style="margin-top:10px"><a class="btn" href="/connect/github">Connect GitHub</a></div>
+//
+// Not connected, it is one button, Sign in with GitHub, which opens the
+// only choice there is: an organisation or your personal account (or, in
+// one click, an account connected here before). Connected, it shows who is
+// signed in and which repositories they can use, and one Disconnect.
+const ghStatusHTML = `{{define "ghstatus"}}<div class="card ghstatus" id="github" data-ghstatus>
+{{if not .Connected}}<details class="ghconnect"{{if .Open}} open{{end}}><summary class="btn">Sign in with GitHub</summary>
+<div class="ghchoose">{{with .Known}}<div class="ghknown"><div class="muted">Connected here before; continue with it (nothing new is created on GitHub):</div>
+{{range .}}<form method="post" action="/connect/github/start"><input type="hidden" name="app" value="{{.ID}}"><input type="hidden" name="back" value="{{$.Next}}"><button type="submit">Continue with {{.Owner}}</button> <span class="muted">{{if .Personal}}personal account{{else}}organisation{{end}}</span></form>{{end}}
+<div class="muted" style="margin-top:6px">Or connect another account:</div></div>{{end}}
+<div class="ghchoices">
+<form method="post" action="/connect/github/start" class="ghchoice"><input type="hidden" name="where" value="org"><input type="hidden" name="back" value="{{.Next}}"><strong>An organisation</strong>
+<input type="text" name="org" placeholder="its name, from github.com/NAME" aria-label="Organisation name" required><button type="submit">Connect organisation</button></form>
+<form method="post" action="/connect/github/start" class="ghchoice"><input type="hidden" name="where" value="personal"><input type="hidden" name="back" value="{{.Next}}"><strong>My personal account</strong>
+<span class="muted">Repositories you own yourself.</span><button type="submit" class="secondary">Connect my personal account</button></form></div>
+<div class="muted" style="margin-top:8px">GitHub asks you to confirm, then which repositories to allow (private ones included), and brings you back here signed in. For an organisation you need to be one of its owners.</div></div></details>
 {{else}}<div class="ghrow"><span class="ghstep {{if .SignedIn}}ok{{end}}">1</span><div>{{if .SignedIn}}Signed in as <strong>{{.User}}</strong>{{if .Admin}} (admin){{end}}.{{else}}<strong>Sign in with GitHub</strong> to scan and fix: you only see repositories you can open on GitHub.{{end}}</div>
 {{if not .SignedIn}}<a class="btn" href="/auth/github/login?next={{.Next}}">Sign in with GitHub</a>{{end}}</div>
-<div class="ghrow"><span class="ghstep {{if .Repos}}ok{{end}}">2</span><div>{{if .SignedIn}}{{with .Repos}}<strong>{{len .}} repositor{{if eq (len .) 1}}y{{else}}ies{{end}}</strong>{{if $.Private}} ({{$.Private}} private){{end}} available: {{range $i, $r := .}}{{if lt $i 6}}{{if $i}}, {{end}}<span class="code">{{$r.FullName}}</span>{{end}}{{end}}{{if gt (len .) 6}} and {{sub (len .) 6}} more{{end}}.{{else}}<strong>No repositories yet.</strong> Add the ones you want to scan; private ones too.{{end}}{{else}}Repositories: the app can be installed on <strong>{{.Owner}}</strong>'s repositories.{{end}}</div>
-<a class="btn {{if .Repos}}secondary{{end}}" href="{{.InstallURL}}" target="_blank" rel="noopener" data-github-install>Add or remove repositories ↗</a></div>
-{{if .Personal}}<div class="banner" style="margin:10px 0 0">This app belongs to your personal account <strong>{{.Owner}}</strong>, which is a fine place for it: <strong>{{.Owner}}</strong>'s repositories can be scanned, private ones included. GitHub only lets an app be installed on the account it was created in, so repositories owned by an <em>organisation</em> are not offered here. If you need one of those, <a href="/connect/github?move=1">move the app to that organisation</a>.</div>{{end}}
-<div class="muted" style="margin-top:8px">GitHub opens in a new tab. Choose <strong>All repositories</strong> (recommended; private ones included) or pick some, then <strong>Install &amp; Authorize</strong>. Come back to this tab: it updates by itself, and you are signed in.</div>
-{{if .CanManage}}<details class="ghmanage" style="margin-top:12px"><summary>Change account or disconnect</summary>
-<p class="muted">The app is connected to <strong>{{.Owner}}</strong>{{if .Personal}} (a personal account){{else}} (an organisation){{end}}. GitHub cannot move an app between accounts, so changing it means connecting a new app; this browser stays able to make changes in between. Afterwards, delete the old app in <a href="{{.Setting}}" target="_blank" rel="noopener">its settings on GitHub</a> (Advanced → Delete GitHub App).</p>
-<div style="display:flex;gap:8px;flex-wrap:wrap">
-<form method="post" action="/connect/github/disconnect"><input type="hidden" name="where" value="org"><button type="submit">Reconnect to an organisation</button></form>
-<form method="post" action="/connect/github/disconnect"><input type="hidden" name="where" value="personal"><button class="secondary" type="submit">Reconnect to my personal account</button></form>
-<form method="post" action="/connect/github/disconnect"><button class="secondary" type="submit">Disconnect only</button></form></div>
-<p class="muted" style="margin-top:8px">Disconnecting signs everyone out of GitHub here and stops fix pull requests until an app is connected again. Findings, scans and settings are kept.</p></details>{{end}}{{end}}
+<div class="ghrow"><span class="ghstep {{if .Repos}}ok{{end}}">2</span><div>{{if .SignedIn}}{{with .Repos}}<strong>{{len .}} repositor{{if eq (len .) 1}}y{{else}}ies{{end}}</strong>{{if $.Private}} ({{$.Private}} private){{end}} available: {{range $i, $r := .}}{{if lt $i 6}}{{if $i}}, {{end}}<span class="code">{{$r.FullName}}</span>{{end}}{{end}}{{if gt (len .) 6}} and {{sub (len .) 6}} more{{end}}.{{else}}<strong>No repositories yet.</strong> Add the ones you want to scan; private ones too.{{end}}{{else}}Repositories of <strong>{{.Owner}}</strong> that the app may use.{{end}}</div>
+<a class="btn {{if .Repos}}secondary{{end}}" href="{{.InstallURL}}" data-github-install>Add or remove repositories</a></div>
+<div class="ghfoot"><span class="muted">Connected to <strong>{{.Owner}}</strong> ({{if .Personal}}personal account{{else}}organisation{{end}}).</span>
+{{if .CanManage}}<form method="post" action="/connect/github/disconnect" class="inline"><input type="hidden" name="back" value="{{.Next}}"><button type="submit" class="secondary compact">Disconnect</button></form>{{end}}</div>{{end}}
 </div>{{end}}`

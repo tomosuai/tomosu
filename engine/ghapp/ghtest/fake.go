@@ -49,8 +49,11 @@ type Fake struct {
 	DeviceFlow bool
 	// Calls counts requests by path, for assertions.
 	Calls map[string]int
-	PEM   string
-	setup string
+	// AppGone: the app was deleted on GitHub. NotInstalled: it has no
+	// installation yet.
+	AppGone, NotInstalled bool
+	PEM                   string
+	setup                 string
 	// Files are each repository's files on its default branch ("main"),
 	// set with AddFile.
 	files map[string]map[string]map[string]string // repo → branch → path → content
@@ -212,6 +215,19 @@ func (f *Fake) serve(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		f.repoAPI(w, r, strings.TrimPrefix(p, "/api/v3/repos/"))
+	case r.Method == "GET" && p == "/api/v3/app":
+		// The app checks itself with its JWT.
+		if f.AppGone || !strings.HasPrefix(r.Header.Get("Authorization"), "Bearer ") {
+			http.Error(w, `{"message":"Integration not found"}`, http.StatusNotFound)
+			return
+		}
+		writeJSON(w, map[string]any{"id": 42, "slug": "tomosu-test"})
+	case r.Method == "GET" && p == "/api/v3/app/installations":
+		var is []any
+		if !f.NotInstalled {
+			is = append(is, map[string]any{"id": 7})
+		}
+		writeJSON(w, is)
 	case !f.authed(r):
 		http.Error(w, `{"message":"Bad credentials"}`, http.StatusUnauthorized)
 	case p == "/api/v3/user":

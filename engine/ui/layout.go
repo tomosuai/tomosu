@@ -88,6 +88,13 @@ const layoutCSS = `
 .scanjobs .ok .sj-fill{background:var(--ok)}.scanjobs .bad .sj-fill{background:var(--bad)}.scanjobs .sj-note{color:var(--muted);overflow-wrap:anywhere}.scanjobs .bad .sj-note{color:var(--bad)}
 .ghstatus .ghrow{display:flex;align-items:center;gap:12px;padding:6px 0}.ghstatus .ghrow>div{flex:1}
 .ghstatus .ghstep{flex:none;width:24px;height:24px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;font-size:12px;font-weight:600;border:1.5px solid var(--line);color:var(--muted)}
+.ghstatus .ghconnect>summary{display:inline-block;list-style:none;cursor:pointer}.ghstatus .ghconnect>summary::-webkit-details-marker{display:none}
+.ghstatus .ghconnect[open]>summary{margin-bottom:12px}
+.ghstatus .ghchoices{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px}
+.ghstatus .ghchoice{display:flex;flex-direction:column;gap:8px;padding:12px;border:1px solid var(--line);border-radius:10px;margin:0}
+.ghstatus .ghchoice button{align-self:flex-start}.ghstatus .ghchoice input{margin:0}
+.ghstatus .ghknown{margin-bottom:12px}.ghstatus .ghknown form{margin:6px 0}
+.ghstatus .ghfoot{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;border-top:1px solid var(--line);margin-top:8px;padding-top:8px}
 .ghstatus .ghstep.ok{background:var(--accent);border-color:var(--accent);color:#fff;font-size:0}.ghstatus .ghstep.ok::after{content:"✓";font-size:13px}
 .side{position:fixed;inset:0 auto 0 0;width:56px;background:var(--card);border-right:1px solid var(--line);z-index:20;overflow:hidden;transition:width .15s ease;display:flex;flex-direction:column}
 .side:hover,.side:focus-within,html.pinned .side{width:232px;box-shadow:0 0 0 1px var(--line)}

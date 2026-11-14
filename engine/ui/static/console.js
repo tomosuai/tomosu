@@ -20,6 +20,8 @@
       i.type = "hidden"; i.name = "csrf"; i.value = decodeURIComponent(csrf);
       f.appendChild(i);
     });
+    // A page that only hands over to GitHub goes there by itself.
+    document.querySelectorAll("form[data-submit-now]").forEach(function (f) { f.submit(); });
     fetch("/api/auth/me", { credentials: "same-origin" }).then(function (r) { return r.json(); }).then(function (me) {
       var next = encodeURIComponent(location.pathname + location.search);
       var who = document.querySelector(".side .who");
@@ -30,7 +32,7 @@
           who.querySelector(".dot").textContent = me.signed_in ? (me.user || "?").slice(0, 1).toUpperCase() : "🔓";
           who.querySelector(".u").textContent = me.signed_in ? me.user : "Unlocked";
         } else {
-          who.innerHTML = '<span class="dot">🔒</span><span class="label"><a href="/unlock?next=' + next + '">Unlock</a>' + (me.github_connected ? ' · <a href="/auth/github/login?next=' + next + '">Sign in</a>' : "") + '</span>';
+          who.innerHTML = '<span class="dot">🔒</span><span class="label"><a href="/unlock?next=' + next + '">Unlock</a>' + ' · <a href="' + (me.github_connected ? '/auth/github/login?next=' + next : '/connect/github') + '">Sign in</a>' + '</span>';
         }
       }
       if (me.can_change || /^\/unlock/.test(location.pathname)) return;
@@ -39,12 +41,16 @@
       bar.className = "lockbar";
       if (me.setup_open) {
         bar.innerHTML = '<span>View only.</span><a href="/unlock?next=' + next + '">Set up ' + document.title.split(" · ").pop() + '</a><span class="muted">(no key needed on this computer) or</span><a href="/unlock?next=' + next + '">Unlock to make changes</a>';
-      } else bar.innerHTML = '<span>View only.</span>' + (me.github_connected ? '<a href="/auth/github/login?next=' + next + '">Sign in with GitHub</a><span class="muted">or</span>' : "") + '<a href="/unlock?next=' + next + '">Unlock to make changes</a>';
+      } else bar.innerHTML = '<span>View only.</span><a href="' + (me.github_connected ? '/auth/github/login?next=' + next : '/connect/github') + '">Sign in with GitHub</a><span class="muted">or</span><a href="/unlock?next=' + next + '">Unlock to make changes</a>';
+      // With GitHub connected, a change made while signed out signs in
+      // first and comes back to this page: GitHub does not ask again
+      // someone who signed in before.
+      var signIn = me.github_connected ? "/auth/github/login?next=" + next : "/unlock?next=" + next;
       document.body.insertBefore(bar, document.body.firstChild);
       document.querySelectorAll('form[method="post"]').forEach(function (f) {
         var a = f.getAttribute("action") || "";
-        if (/^\/(unlock|auth\/)/.test(a) || f.action.indexOf(location.origin) !== 0) return;
-        f.addEventListener("submit", function (ev) { ev.preventDefault(); location.href = "/unlock?next=" + next; });
+        if (/^\/(unlock|auth\/|connect\/github\/start)/.test(a) || f.action.indexOf(location.origin) !== 0) return;
+        f.addEventListener("submit", function (ev) { ev.preventDefault(); location.href = signIn; });
       });
     }).catch(function () {});
     // List actions come back to the same list (tab and filters kept).

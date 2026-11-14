@@ -26,6 +26,7 @@ import (
 	"html/template"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -53,7 +54,6 @@ const (
 	// this console, so the sign-in GitHub sends back with the installation
 	// (which carries no state) is accepted only here.
 	installCookie = "eng_install"
-	sessionTTL    = 12 * time.Hour
 )
 
 // session is one signed-in or unlocked browser.
@@ -68,6 +68,10 @@ type session struct {
 	// accessKey is the id of the access key that unlocked it; revoking the
 	// key locks the browser again.
 	accessKey string
+	// keyFP identifies the start-up key a key session was unlocked with.
+	keyFP string
+	// appID is the GitHub App a GitHub session was signed in with.
+	appID int64
 	// person is the name typed on the Settings page by whoever uses a
 	// key-unlocked browser. It is recorded next to the key ("Ana (start-up
 	// key)"), never instead of it, and kept for the browser's session.
@@ -75,9 +79,10 @@ type session struct {
 	user    ghapp.User
 	token   ghapp.Token
 	repos   map[string]ghapp.Repo
+	started time.Time
 	expires time.Time
-	// mu guards repos and reposAt, which are refreshed from GitHub while
-	// the person is signed in (so repositories added to the app show up).
+	// mu guards repos, reposAt, person, token and expires, which change
+	// while the person uses the console.
 	mu      sync.Mutex
 	reposAt time.Time
 }
@@ -92,15 +97,36 @@ func (se *session) repoMap() map[string]ghapp.Repo {
 type sessions struct {
 	mu sync.Mutex
 	m  map[string]*session
+	// file keeps the sessions across restarts ("" keeps them in memory).
+	file string
 }
 
+// get returns a live session, extending it when it is used.
 func (ss *sessions) get(id string) *session {
 	ss.mu.Lock()
 	defer ss.mu.Unlock()
 	s := ss.m[id]
-	if s == nil || time.Now().After(s.expires) {
-		delete(ss.m, id)
+	if s == nil {
 		return nil
+	}
+	now := time.Now()
+	s.mu.Lock()
+	expired := now.After(s.expires)
+	extend := !expired && s.expires.Sub(now) < sessionTTL-24*time.Hour
+	if extend {
+		s.expires = now.Add(sessionTTL)
+		if !s.started.IsZero() && s.expires.After(s.started.Add(sessionMaxAge)) {
+			s.expires = s.started.Add(sessionMaxAge)
+		}
+	}
+	s.mu.Unlock()
+	if expired {
+		delete(ss.m, id)
+		ss.saveLocked()
+		return nil
+	}
+	if extend {
+		ss.saveLocked()
 	}
 	return s
 }
@@ -108,53 +134,73 @@ func (ss *sessions) get(id string) *session {
 func (ss *sessions) put(s *session) {
 	ss.mu.Lock()
 	defer ss.mu.Unlock()
+	now := time.Now()
+	if s.started.IsZero() {
+		s.started = now
+	}
+	if s.expires.IsZero() {
+		s.expires = now.Add(sessionTTL)
+	}
 	for id, o := range ss.m {
-		if time.Now().After(o.expires) {
+		if now.After(o.expires) {
 			delete(ss.m, id)
 		}
 	}
 	ss.m[s.id] = s
+	ss.saveLocked()
 }
 
 func (ss *sessions) drop(id string) {
 	ss.mu.Lock()
 	defer ss.mu.Unlock()
 	delete(ss.m, id)
+	ss.saveLocked()
+}
+
+// setCookies gives the browser its session.
+func setSessionCookies(w http.ResponseWriter, r *http.Request, se *session) {
+	sec := secureCookie(r)
+	age := int(sessionMaxAge.Seconds())
+	http.SetCookie(w, &http.Cookie{Name: sessionCookie, Value: se.id, Path: "/", MaxAge: age, HttpOnly: true, SameSite: http.SameSiteLaxMode, Secure: sec})
+	http.SetCookie(w, &http.Cookie{Name: csrfCookie, Value: se.csrf, Path: "/", MaxAge: age, SameSite: http.SameSiteStrictMode, Secure: sec})
 }
 
 // connecting holds the state of Connect flows in progress.
 type connecting struct {
-	mu  sync.Mutex
-	m   map[string]time.Time
-	org map[string]string // the organisation asked for, by state
+	mu   sync.Mutex
+	m    map[string]time.Time
+	org  map[string]string // the organisation asked for, by state
+	back map[string]string // the page to come back to, by state
 }
 
-func (c *connecting) add(state string) { c.addFor(state, "") }
+func (c *connecting) add(state string) { c.addFor(state, "", "") }
 
-func (c *connecting) addFor(state, org string) {
+func (c *connecting) addFor(state, org, back string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.m[state] = time.Now()
 	if c.org == nil {
-		c.org = map[string]string{}
+		c.org, c.back = map[string]string{}, map[string]string{}
 	}
-	c.org[state] = org
+	c.org[state], c.back[state] = org, back
 }
 
 func (c *connecting) take(state string) bool {
-	ok, _ := c.takeOrg(state)
+	ok, _, _ := c.takeOrg(state)
 	return ok
 }
 
-// takeOrg uses a state once and returns the organisation that was asked for.
-func (c *connecting) takeOrg(state string) (bool, string) {
+// takeOrg uses a state once and returns the organisation that was asked for
+// and the page to come back to.
+func (c *connecting) takeOrg(state string) (bool, string, string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	at, ok := c.m[state]
-	org := c.org[state]
+	org, back := c.org[state], c.back[state]
 	delete(c.m, state)
 	delete(c.org, state)
-	return ok && time.Since(at) < 30*time.Minute, org
+	delete(c.back, state)
+	return ok && time.Since(at) < 30*time.Minute, org, back
 }
 
 func (s *server) app() *ghapp.App {
@@ -170,8 +216,14 @@ func (s *server) session(r *http.Request) *session {
 		return nil
 	}
 	se := s.sess.get(c.Value)
-	if se == nil || (!se.key && s.app() == nil) {
+	if se == nil {
 		return nil
+	}
+	if !se.key {
+		// A GitHub session works only with the app it was signed in with.
+		if a := s.app(); a == nil || a.ID != se.appID {
+			return nil
+		}
 	}
 	if se.accessKey != "" && (s.cfg.Keys == nil || !s.cfg.Keys.Has(se.accessKey)) {
 		s.sess.drop(se.id)
@@ -270,12 +322,13 @@ func (s *server) rememberPerson(r *http.Request, name string) bool {
 		name = name[:80]
 	}
 	se.mu.Lock()
-	defer se.mu.Unlock()
-	if se.person == name {
-		return false
-	}
+	changed := se.person != name
 	se.person = name
-	return true
+	se.mu.Unlock()
+	if changed {
+		s.sess.save()
+	}
+	return changed
 }
 
 func (s *server) isAdmin(se *session) bool {
@@ -450,9 +503,11 @@ func baseURL(r *http.Request) string {
 }
 
 func (s *server) connectPage(w http.ResponseWriter, r *http.Request) {
+	gh := s.ghStatus(r, "/connect/github")
+	gh.Open = true
 	data := map[string]any{"App": s.app(), "Base": baseURL(r), "Product": brand.DisplayName,
 		"Problem": r.URL.Query().Get("problem"), "Done": r.URL.Query().Get("done"), "Web": s.hosts().Web, "Perms": ghapp.Permissions,
-		"GH": s.ghStatus(r, "/connect/github"), "Move": r.URL.Query().Get("move") == "1", "Where": r.URL.Query().Get("where")}
+		"GH": gh}
 	if se := s.githubSession(r); se != nil {
 		data["User"] = se.user.Login
 	}
@@ -460,69 +515,219 @@ func (s *server) connectPage(w http.ResponseWriter, r *http.Request) {
 	_ = authTmpl.ExecuteTemplate(w, "connect", data)
 }
 
-// connectStart checks who is asking, then shows the button that sends the
-// app description to GitHub.
+// connectStart connects GitHub for an organisation or a personal account.
+// It reuses an app this engine connected before whenever it can (the one
+// already connected, or a known one for the same account), so connecting
+// again never creates another app on GitHub. Only when there is none does
+// it show the button that sends a new app's description to GitHub.
 func (s *server) connectStart(w http.ResponseWriter, r *http.Request) {
 	if s.cfg.GitHub == nil {
 		http.Error(w, "GitHub connection is not available here", http.StatusNotFound)
 		return
 	}
-	if !s.authorized(r) {
-		http.Redirect(w, r, "/connect/github?problem="+url.QueryEscape("unlock this browser first (or sign in with GitHub as an admin)"), http.StatusSeeOther)
+	back := safeNext(firstOr(r.FormValue("back"), "/connect/github"))
+	fail := func(msg string) {
+		sep := "?"
+		if strings.Contains(back, "?") {
+			sep = "&"
+		}
+		http.Redirect(w, r, back+sep+"problem="+url.QueryEscape(msg)+"#github", http.StatusSeeOther)
+	}
+	actor, _, ok := s.allow(r, scopeAdmin, "")
+	switch {
+	case ok:
+	case s.setupOpen(r) && sameSite(r) && r.FormValue("token") == "" && r.Header.Get("Authorization") == "":
+		// First-time setup on the engine's own computer needs no key.
+		s.startKeySession(w, r, "first-time setup", "", "for first-time setup on the engine's computer")
+		actor = "first-time setup"
+	case s.app() != nil && s.githubSession(r) != nil:
+		fail("Only an admin can change the GitHub connection.")
+		return
+	default:
+		http.Redirect(w, r, "/unlock?next="+url.QueryEscape(back)+"&problem="+url.QueryEscape("Unlock this browser first (or sign in with GitHub as an admin), then connect GitHub."), http.StatusSeeOther)
 		return
 	}
 	base := strings.TrimRight(firstOr(r.FormValue("base"), baseURL(r)), "/")
 	if u, err := url.Parse(base); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-		http.Redirect(w, r, "/connect/github?problem="+url.QueryEscape("the console address must look like http://host:port"), http.StatusSeeOther)
+		fail("the console address must look like http://host:port")
 		return
 	}
-	if r.FormValue("where") == "org" && strings.TrimSpace(r.FormValue("org")) == "" {
-		http.Redirect(w, r, "/connect/github?where=org&problem="+url.QueryEscape("Type the organisation's name as it appears on GitHub, or choose My personal account."), http.StatusSeeOther)
-		return
-	}
-	if r.FormValue("where") == "personal" {
-		r.Form.Set("org", "")
-	}
-	org := ghapp.NormalizeOrg(r.FormValue("org"))
-	if org != "" {
-		back := "/connect/github?where=org&problem="
-		if strings.ContainsAny(org, " \t") {
-			http.Redirect(w, r, back+url.QueryEscape(fmt.Sprintf("GitHub organisation names have no spaces. Use the name from its address, github.com/NAME (for example %q).", strings.Join(strings.Fields(org), "-"))), http.StatusSeeOther)
+	st := s.cfg.GitHub.Store
+	var want *ghapp.App // a known app to reuse
+	org, personal := "", false
+	if id, err := strconv.ParseInt(r.FormValue("app"), 10, 64); err == nil && id > 0 {
+		if want = st.KnownByID(id); want == nil {
+			fail("That app is no longer known here; connect the account again.")
 			return
 		}
-		ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
-		login, kind, err := ghapp.NewClient(s.hosts()).Account(ctx, org)
+	} else {
+		where := r.FormValue("where")
+		personal = where == "personal" || (where == "" && strings.TrimSpace(r.FormValue("org")) == "")
+		if !personal {
+			org = ghapp.NormalizeOrg(r.FormValue("org"))
+			if org == "" {
+				fail("Type the organisation's name as it appears on GitHub (github.com/NAME), or choose your personal account.")
+				return
+			}
+			if strings.ContainsAny(org, " \t") {
+				fail(fmt.Sprintf("GitHub organisation names have no spaces. Use the name from its address, github.com/NAME (for example %q).", strings.Join(strings.Fields(org), "-")))
+				return
+			}
+			ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+			login, kind, err := ghapp.NewClient(s.hosts()).Account(ctx, org)
+			cancel()
+			switch {
+			case errors.Is(err, ghapp.ErrNoAccount):
+				fail(fmt.Sprintf("GitHub has no organisation called %q. Use the name from its address, github.com/NAME.", org))
+				return
+			case err == nil && kind == "User":
+				fail(fmt.Sprintf("%q is a personal account, not an organisation. Choose \"Connect my personal account\" for it.", login))
+				return
+			case err == nil:
+				org = login // GitHub's exact spelling
+			}
+			// If GitHub cannot be reached, carry on; the check after
+			// creating the app still catches a mismatch.
+			want = st.KnownFor(org)
+		} else {
+			want = s.knownPersonal(r)
+		}
+	}
+	cur := s.app()
+	if cur != nil {
+		same := want != nil && want.ID == cur.ID
+		if want == nil && !personal && strings.EqualFold(cur.Owner, org) {
+			same = true
+		}
+		if want == nil && personal && cur.PersonalOwner() && (s.signedInLogin(r) == "" || strings.EqualFold(cur.Owner, s.signedInLogin(r))) {
+			same = true
+		}
+		if same {
+			// Already connected there: just sign in or add repositories.
+			s.afterConnect(w, r, cur, back, -1)
+			return
+		}
+		// Another account: put the current app aside (it is kept, so
+		// switching back is one click too).
+		s.switchAway(w, r, actor, cur)
+	}
+	if want != nil && strings.EqualFold(strings.TrimRight(want.Base, "/"), base) {
+		ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+		n, err := ghapp.NewClient(want.Hosts()).AppInstalls(ctx, want)
 		cancel()
 		switch {
-		case errors.Is(err, ghapp.ErrNoAccount):
-			http.Redirect(w, r, back+url.QueryEscape(fmt.Sprintf("GitHub has no organisation called %q. Use the name from its address, github.com/NAME.", org)), http.StatusSeeOther)
+		case errors.Is(err, ghapp.ErrAppGone):
+			// Deleted on GitHub: forget it and create a new one below.
+			_ = st.Forget(want.ID)
+			s.event("github", actor, "forgot app "+want.Slug+": it no longer exists on GitHub")
+		default:
+			if err != nil {
+				n = -1 // GitHub could not be asked; sign-in will tell
+			}
+			if err := st.SaveApp(want); err != nil {
+				fail("The app could not be connected: " + err.Error())
+				return
+			}
+			s.event("github", actor, "reconnected app "+want.Slug+" ("+want.Owner+")")
+			s.afterConnect(w, r, want, back, n)
 			return
-		case err == nil && kind == "User":
-			http.Redirect(w, r, "/connect/github?problem="+url.QueryEscape(fmt.Sprintf("%q is a personal account, not an organisation. Choose \"In my personal account only\" for it.", login)), http.StatusSeeOther)
-			return
-		case err == nil:
-			org = login // GitHub's exact spelling
 		}
-		// If GitHub cannot be reached, carry on; the check after creating
-		// the app still catches a mismatch.
 	}
-	r.Form.Set("org", org)
-	name := ghapp.AppName(r.FormValue("name"), r.FormValue("org"), brand.DisplayName)
+	if want != nil {
+		// A known app that cannot be reused: create a new one for its account.
+		org = want.Owner
+		if want.PersonalOwner() {
+			org = ""
+		}
+	}
+	name := ghapp.AppName(r.FormValue("name"), org, brand.DisplayName)
 	state := ghapp.NewState()
-	s.conn.addFor(state, org)
+	s.conn.addFor(state, org, back)
 	m := ghapp.NewManifest(name, base, base)
 	h := s.hosts()
-	action := h.NewURL(strings.TrimSpace(r.FormValue("org")), state)
+	action := h.NewURL(org, state)
 	// This page posts to GitHub, so its own policy must allow that.
 	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; script-src 'self'; img-src 'self'; connect-src 'self'; form-action 'self' "+h.Web+"; frame-ancestors 'none'")
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	_ = authTmpl.ExecuteTemplate(w, "continue", map[string]any{"Action": action, "Manifest": m, "Org": r.FormValue("org"), "Perms": ghapp.Permissions})
+	_ = authTmpl.ExecuteTemplate(w, "continue", map[string]any{"Action": action, "Manifest": m, "Org": org, "Perms": ghapp.Permissions})
+}
+
+// signedInLogin is the GitHub login of this browser, if it signed in.
+func (s *server) signedInLogin(r *http.Request) string {
+	if se := s.githubSession(r); se != nil {
+		return se.user.Login
+	}
+	if c, err := r.Cookie(sessionCookie); err == nil {
+		// Signed in with an app that is now put aside.
+		if se := s.sess.get(c.Value); se != nil && !se.key {
+			return se.user.Login
+		}
+	}
+	return ""
+}
+
+// knownPersonal is the known personal app to reuse: the one owned by the
+// person signed in here, otherwise the only one there is.
+func (s *server) knownPersonal(r *http.Request) *ghapp.App {
+	var personal []ghapp.App
+	for _, a := range s.cfg.GitHub.Store.Known() {
+		if a.PersonalOwner() {
+			personal = append(personal, a)
+		}
+	}
+	if login := s.signedInLogin(r); login != "" {
+		for _, a := range personal {
+			if strings.EqualFold(a.Owner, login) {
+				return &a
+			}
+		}
+		return nil
+	}
+	if len(personal) == 1 {
+		return &personal[0]
+	}
+	return nil
+}
+
+// switchAway puts the connected app aside, keeping this browser able to
+// finish connecting the other account.
+func (s *server) switchAway(w http.ResponseWriter, r *http.Request, actor string, cur *ghapp.App) {
+	_ = s.cfg.GitHub.Store.Disconnect()
+	s.event("github", actor, "put aside app "+cur.Slug+" ("+cur.Owner+")")
+	if se := s.session(r); se == nil || !se.key {
+		if c, err := r.Cookie(sessionCookie); err == nil {
+			if old := s.sess.get(c.Value); old != nil && !old.key {
+				actor = old.user.Login
+			}
+		}
+		s.startKeySession(w, r, actor, "", "while switching GitHub accounts")
+	}
+}
+
+// afterConnect continues once an app is connected: to GitHub's page for
+// choosing repositories when it is installed nowhere yet (installs == 0),
+// otherwise straight to sign-in, which GitHub completes without a prompt
+// for someone who signed in before.
+func (s *server) afterConnect(w http.ResponseWriter, r *http.Request, a *ghapp.App, back string, installs int) {
+	if installs == 0 {
+		s.goInstall(w, r, a, back)
+		return
+	}
+	if se := s.githubSession(r); se != nil {
+		sep := "?"
+		if strings.Contains(back, "?") {
+			sep = "&"
+		}
+		http.Redirect(w, r, back+sep+"done="+url.QueryEscape("Connected to "+a.Owner+". You are signed in as "+se.user.Login+".")+"#github", http.StatusSeeOther)
+		return
+	}
+	http.Redirect(w, r, "/auth/github/login?next="+url.QueryEscape(back), http.StatusSeeOther)
 }
 
 // connectCreated receives the app GitHub created and keeps its keys.
 func (s *server) connectCreated(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
-	ok, wantOrg := s.conn.takeOrg(q.Get("state"))
+	ok, wantOrg, back := s.conn.takeOrg(q.Get("state"))
 	if !ok {
 		http.Redirect(w, r, "/connect/github?problem="+url.QueryEscape("this connect link is unknown or expired; start again"), http.StatusSeeOther)
 		return
@@ -541,10 +746,10 @@ func (s *server) connectCreated(w http.ResponseWriter, r *http.Request) {
 	if wantOrg != "" && !strings.EqualFold(wantOrg, a.Owner) {
 		// GitHub created it somewhere else (for example the person may not
 		// create apps in that organisation): say so before installing.
-		http.Redirect(w, r, "/connect/github?move=1&problem="+url.QueryEscape(fmt.Sprintf("You asked for %s, but GitHub created the app in %s. This usually means you are not an owner of %s (only owners can create apps there: ask one to connect, or to make you an owner). Move it below, or use it for %s's own repositories.", wantOrg, a.Owner, wantOrg, a.Owner)), http.StatusSeeOther)
+		http.Redirect(w, r, "/connect/github?problem="+url.QueryEscape(fmt.Sprintf("You asked for %s, but GitHub created the app in %s. This usually means you are not an owner of %s (only owners can create apps there: ask one to connect, or to make you an owner). You can use it for %s's own repositories, or disconnect and try again once you can.", wantOrg, a.Owner, wantOrg, a.Owner)), http.StatusSeeOther)
 		return
 	}
-	s.goInstall(w, r, a)
+	s.goInstall(w, r, a, back)
 }
 
 func (s *server) connectInstalled(w http.ResponseWriter, r *http.Request) {
@@ -558,42 +763,34 @@ func (s *server) connectInstalled(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *server) disconnect(w http.ResponseWriter, r *http.Request) {
+	back := safeNext(firstOr(r.FormValue("back"), "/connect/github"))
+	sep := "?"
+	if strings.Contains(back, "?") {
+		sep = "&"
+	}
 	actor, msg, ok := s.allow(r, scopeAdmin, "")
 	if !ok {
-		http.Redirect(w, r, "/connect/github?problem="+url.QueryEscape(msg), http.StatusSeeOther)
+		http.Redirect(w, r, back+sep+"problem="+url.QueryEscape(msg), http.StatusSeeOther)
 		return
 	}
 	a := s.app()
-	if err := s.cfg.GitHub.Store.Disconnect(); err != nil {
-		http.Redirect(w, r, "/connect/github?problem="+url.QueryEscape(err.Error()), http.StatusSeeOther)
+	if a == nil {
+		http.Redirect(w, r, back, http.StatusSeeOther)
 		return
 	}
-	s.sess.mu.Lock()
-	s.sess.m = map[string]*session{}
-	s.sess.mu.Unlock()
-	// This browser stays able to make changes, so the person can connect
-	// again (for example in an organisation) without hunting for a key.
-	s.startKeySession(w, r, actor, "", "after disconnecting GitHub")
-	done := "Disconnected. This browser can still make changes, so you can connect again now."
-	where := r.FormValue("where")
-	if r.FormValue("move") == "1" && where == "" {
-		where = "org"
+	if err := s.cfg.GitHub.Store.Disconnect(); err != nil {
+		http.Redirect(w, r, back+sep+"problem="+url.QueryEscape(err.Error()), http.StatusSeeOther)
+		return
 	}
-	switch where {
-	case "org":
-		done = "Disconnected. Now type the organisation's name below and create the app there."
-	case "personal":
-		done = "Disconnected. Now create the app in your personal account below."
+	// People signed in with this app are signed out of GitHub here (their
+	// sessions wake up if the same app is connected again). This browser
+	// stays able to make changes, so the person can connect again at once.
+	if se := s.session(r); se == nil || !se.key {
+		s.startKeySession(w, r, actor, "", "after disconnecting GitHub")
 	}
-	if a != nil {
-		done += " The app still exists on GitHub; delete it at " + a.SettingsURL()
-	}
-	s.event("github", actor, "disconnected")
-	next := "/connect/github?done=" + url.QueryEscape(done)
-	if where == "org" || where == "personal" {
-		next += "&where=" + where
-	}
-	http.Redirect(w, r, next, http.StatusSeeOther)
+	s.event("github", actor, "disconnected app "+a.Slug+" ("+a.Owner+")")
+	done := "Disconnected from " + a.Owner + ". Connecting " + a.Owner + " again reuses the same app, so nothing new is created on GitHub."
+	http.Redirect(w, r, back+sep+"done="+url.QueryEscape(done)+"#github", http.StatusSeeOther)
 }
 
 // installPage sends the browser to GitHub's page for choosing the app's
@@ -604,11 +801,16 @@ func (s *server) installPage(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/connect/github", http.StatusSeeOther)
 		return
 	}
-	s.goInstall(w, r, a)
+	s.goInstall(w, r, a, safeNext(firstOr(r.URL.Query().Get("back"), "/connect/github")))
 }
 
-func (s *server) goInstall(w http.ResponseWriter, r *http.Request, a *ghapp.App) {
-	http.SetCookie(w, &http.Cookie{Name: installCookie, Value: ghapp.NewState(), Path: "/auth/github", MaxAge: 1800, HttpOnly: true, SameSite: http.SameSiteLaxMode, Secure: secureCookie(r)})
+// goInstall sends the browser to GitHub's page for choosing repositories;
+// GitHub signs the person in on the way back, to back.
+func (s *server) goInstall(w http.ResponseWriter, r *http.Request, a *ghapp.App, back string) {
+	if back == "" {
+		back = "/connect/github"
+	}
+	http.SetCookie(w, &http.Cookie{Name: installCookie, Value: ghapp.NewState() + "|" + back, Path: "/auth/github", MaxAge: 1800, HttpOnly: true, SameSite: http.SameSiteLaxMode, Secure: secureCookie(r)})
 	http.Redirect(w, r, a.InstallURL(), http.StatusSeeOther)
 }
 
@@ -641,6 +843,9 @@ func (s *server) callback(w http.ResponseWriter, r *http.Request) {
 	if ic, err := r.Cookie(installCookie); err == nil && ic.Value != "" && q.Get("state") == "" && q.Get("installation_id") != "" {
 		// GitHub signed the person in while they installed the app.
 		fromInstall, next = true, "/connect/github"
+		if _, b, ok := strings.Cut(ic.Value, "|"); ok && safeNext(b) == b {
+			next = b
+		}
 		http.SetCookie(w, &http.Cookie{Name: installCookie, Path: "/auth/github", MaxAge: -1})
 	}
 	if a == nil || (!fromInstall && (state == "" || q.Get("state") != state)) {
@@ -664,19 +869,25 @@ func (s *server) callback(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/connect/github?problem="+url.QueryEscape("sign-in failed: "+err.Error()), http.StatusSeeOther)
 		return
 	}
-	se := &session{id: ghapp.NewState() + ghapp.NewState(), csrf: ghapp.NewState(), user: *user, token: *tok, repos: map[string]ghapp.Repo{}, reposAt: time.Now(), expires: time.Now().Add(sessionTTL)}
+	se := &session{id: ghapp.NewState() + ghapp.NewState(), csrf: ghapp.NewState(), user: *user, token: *tok, appID: a.ID, repos: map[string]ghapp.Repo{}, reposAt: time.Now()}
 	for _, rp := range repos {
 		se.repos[strings.ToLower(rp.FullName)] = rp
 	}
+	// Signing in again from a browser that already had a session replaces it.
+	if old := s.session(r); old != nil {
+		s.sess.drop(old.id)
+	}
 	s.sess.put(se)
-	sec := secureCookie(r)
-	http.SetCookie(w, &http.Cookie{Name: sessionCookie, Value: se.id, Path: "/", MaxAge: int(sessionTTL.Seconds()), HttpOnly: true, SameSite: http.SameSiteLaxMode, Secure: sec})
-	http.SetCookie(w, &http.Cookie{Name: csrfCookie, Value: se.csrf, Path: "/", MaxAge: int(sessionTTL.Seconds()), SameSite: http.SameSiteStrictMode, Secure: sec})
+	setSessionCookies(w, r, se)
 	s.event("sign-in", user.Login, "signed in with GitHub")
 	if fromInstall {
 		s.event("github", user.Login, "app installed or updated")
 		n := len(se.repoMap())
-		next += "?done=" + url.QueryEscape(fmt.Sprintf("The app is installed and you are signed in as %s. You can now use %d repositor%s.", user.Login, n, map[bool]string{true: "y", false: "ies"}[n == 1]))
+		sep := "?"
+		if strings.Contains(next, "?") {
+			sep = "&"
+		}
+		next += sep + "done=" + url.QueryEscape(fmt.Sprintf("The app is installed and you are signed in as %s. You can now use %d repositor%s.", user.Login, n, map[bool]string{true: "y", false: "ies"}[n == 1]))
 	}
 	if next == "" {
 		next = "/findings"
@@ -712,56 +923,49 @@ func (s *server) GitHubToken(ctx context.Context, r *http.Request) (string, *gha
 	if se == nil || a == nil {
 		return "", nil, errNotSignedIn
 	}
-	if se.token.Expired() {
-		t, err := ghapp.NewClient(a.Hosts()).Refresh(ctx, a, &se.token)
+	se.mu.Lock()
+	tok := se.token
+	se.mu.Unlock()
+	if tok.Expired() {
+		t, err := ghapp.NewClient(a.Hosts()).Refresh(ctx, a, &tok)
 		if err != nil {
-			return "", nil, err
+			return "", nil, errSignInAgain
 		}
+		se.mu.Lock()
 		se.token = *t
+		se.mu.Unlock()
+		s.sess.save()
+		tok = *t
 	}
-	return se.token.Access, &se.user, nil
+	return tok.Access, &se.user, nil
 }
 
 type authErr string
 
 func (e authErr) Error() string { return string(e) }
 
-const errNotSignedIn = authErr("sign in with GitHub first")
+const (
+	errNotSignedIn = authErr("sign in with GitHub first")
+	errSignInAgain = authErr("your GitHub sign-in has run out; sign in with GitHub again")
+)
 
 var authTmpl = template.Must(template.Must(pageTmpl.Clone()).Parse(`
 {{define "connect"}}<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Connect GitHub</title>{{template "style"}}</head><body><main>
 {{template "nav" "integrations"}}<p><a href="/integrations">← Integrations</a></p><h1>Connect GitHub</h1>
 {{with .Done}}<div class="banner good">{{.}}</div>{{end}}{{with .Problem}}<div class="banner bad">{{.}}</div>{{end}}
 {{template "ghstatus" .GH}}
-{{with .App}}{{if and $.Move .PersonalOwner}}<div class="card" style="border-color:var(--accent)"><h2 style="margin-top:0">Move the app to an organisation</h2>
-<p>GitHub cannot move a private app between accounts, so this takes two clicks: disconnect this one, then create a new app in the organisation (the next page asks for its name). This browser stays able to make changes in between.</p>
-<form method="post" action="/connect/github/disconnect"><input type="hidden" name="move" value="1"><button type="submit">Disconnect and create the app in an organisation</button></form>
-<div class="muted" style="margin-top:8px">Afterwards, delete the old app in <a href="{{.SettingsURL}}" target="_blank" rel="noopener">its settings on GitHub</a> (Advanced → Delete GitHub App).</div></div>{{end}}
-<details class="card"><summary>About this app</summary><dl>
+{{with .App}}<details class="card"><summary>About this app</summary><dl>
 <dt>App</dt><dd><a href="{{.SettingsURL}}" target="_blank" rel="noopener">{{.Name}}</a> ({{.Slug}}), owned by <strong>{{.Owner}}</strong>{{if .PersonalOwner}} (personal account){{end}}</dd>
 <dt>Connected</dt><dd>{{when .CreatedAt}}</dd><dt>Sign-in address</dt><dd class="code">{{.Base}}/auth/github/callback</dd></dl>
-<p>Its keys are kept in this engine's data folder only. In <a href="{{.SettingsURL}}" target="_blank" rel="noopener">its settings on GitHub</a> you can rename it, or tick "Enable Device Flow" to sign in from a terminal without a browser.</p>
-<form method="post" action="/connect/github/disconnect"><button class="secondary" type="submit">Disconnect</button></form></details>
-{{else}}<div class="card"><p>This creates a <strong>private GitHub App</strong> that belongs to you. GitHub returns its keys to this engine only; they are never sent to us. The app asks for:</p>
-<ul>{{range $k, $v := .Perms}}<li>{{$k}}: {{$v}}</li>{{end}}</ul><p>Its webhook is off, so GitHub sends nothing anywhere. After it is created you choose which repositories it may use, then people sign in with GitHub instead of using a key.</p>
-<form method="post" action="/connect/github/start">
-<fieldset style="border:0;padding:0;margin:0 0 10px"><legend style="font-weight:600;margin-bottom:6px">Where are the repositories you want to scan?</legend>
-<label style="display:flex;gap:8px;align-items:center;font-weight:400"><input type="radio" name="where" value="org"{{if ne $.Where "personal"}} checked{{end}} style="width:auto"> In a GitHub organisation (recommended)</label>
-<input type="text" name="org" placeholder="name from its address: github.com/NAME" aria-label="Organisation name" style="margin:4px 0 8px 26px;width:calc(100% - 26px)"{{if eq $.Where "org"}} autofocus{{end}}>
-<label style="display:flex;gap:8px;align-items:center;font-weight:400"><input type="radio" name="where" value="personal"{{if eq $.Where "personal"}} checked{{end}} style="width:auto"> In my personal account only</label>
-<div class="muted" style="margin-top:6px">GitHub only lets a private app be installed where it is created, so this decides which repositories you can choose later. For an organisation you need to be an owner, or an owner approves the request. Private repositories are included either way.</div></fieldset>
-<details><summary class="muted">More options</summary>
-<label>App name (optional; people see it when GitHub asks them to authorise sign-in)<input type="text" name="name" maxlength="34" placeholder="{{.Product}} for your-org"></label>
-<div class="muted" style="margin:-4px 0 10px">Left empty, it is "{{.Product}} for" plus the organisation's name. Names are unique across GitHub; you can rename the app later on GitHub.</div>
-<label>Address of this console, as people open it<input type="text" name="base" value="{{.Base}}"></label></details>
-
-<button type="submit">Continue</button></form></div>{{end}}
+<p>A private GitHub App that belongs to you. Its keys are kept in this engine's data folder only, and it is reused whenever you connect {{.Owner}} again. In <a href="{{.SettingsURL}}" target="_blank" rel="noopener">its settings on GitHub</a> you can rename it, or tick "Enable Device Flow" to sign in from a terminal without a browser.</p></details>
+{{else}}<details class="card"><summary>What connecting does</summary><p>The first time you connect an account, this creates a <strong>private GitHub App</strong> that belongs to that account; connecting it again later reuses it. GitHub returns its keys to this engine only; they are never sent to us. The app asks for:</p>
+<ul>{{range $k, $v := .Perms}}<li>{{$k}}: {{$v}}</li>{{end}}</ul><p>Its webhook is off, so GitHub sends nothing anywhere. Each person only ever sees the repositories they can open on GitHub themselves, and no code is copied until someone scans a branch.</p></details>{{end}}
 </main></body></html>{{end}}
-{{define "continue"}}<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Create the app on GitHub</title>{{template "style"}}</head><body><main>
-{{template "nav" "integrations"}}<h1>Create the app on GitHub</h1>
-<div class="card"><p>GitHub will show the app {{if .Org}}for <strong>{{.Org}}</strong>{{else}}in your personal account{{end}} with the permissions below. Then it takes two clicks on GitHub:</p>
-<ol><li><strong>Create GitHub App</strong>.</li><li>Choose <strong>All repositories</strong> (recommended: every repository{{if .Org}} in {{.Org}}{{end}}, private ones too, and new ones later) or <em>Only select repositories</em>, then <strong>Install &amp; Authorize</strong>.</li></ol>
-<p>You come back here signed in, with your repositories listed. Each person only ever sees the repositories they can open on GitHub themselves, and no code is copied until someone scans a branch.</p>
-<ul>{{range $k, $v := .Perms}}<li>{{$k}}: {{$v}}</li>{{end}}</ul>
-<form method="post" action="{{.Action}}"><input type="hidden" name="manifest" value="{{json .Manifest}}"><button type="submit">Create the app on GitHub</button></form></div>
+{{define "continue"}}<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Connecting GitHub</title>{{template "style"}}</head><body><main>
+{{template "nav" "integrations"}}<h1>Connecting {{if .Org}}{{.Org}}{{else}}your personal account{{end}}</h1>
+<div class="card"><p>Taking you to GitHub. It takes two clicks there, once:</p>
+<ol><li><strong>Create GitHub App</strong>: a private app for {{if .Org}}<strong>{{.Org}}</strong>{{else}}your account{{end}}, reused whenever you connect it again.</li><li>Choose <strong>All repositories</strong> (recommended; private ones too) or <em>Only select repositories</em>, then <strong>Install &amp; Authorize</strong>.</li></ol>
+<p>You come back here signed in, with your repositories listed.</p>
+<form method="post" action="{{.Action}}" data-submit-now><input type="hidden" name="manifest" value="{{json .Manifest}}"><button type="submit">Continue on GitHub</button></form>
+<details style="margin-top:12px"><summary class="muted">Permissions the app asks for</summary><ul>{{range $k, $v := .Perms}}<li>{{$k}}: {{$v}}</li>{{end}}</ul></details></div>
 </main></body></html>{{end}}`))

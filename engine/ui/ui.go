@@ -16,6 +16,7 @@ import (
 	"html/template"
 	"mime/multipart"
 	"net/http"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -96,6 +97,10 @@ func Handler(cfg Config) (http.Handler, error) {
 		return nil, errors.New("ui: token must be at least 16 characters")
 	}
 	s := &server{cfg: cfg, sess: &sessions{m: map[string]*session{}}, conn: &connecting{m: map[string]time.Time{}}, unlock: &unlockCodes{m: map[string]time.Time{}}}
+	if cfg.GitHub != nil && cfg.GitHub.Store != nil {
+		s.sess.file = filepath.Join(cfg.GitHub.Store.Dir(), "sessions.json")
+		s.sess.load(cfg.Token)
+	}
 	if cfg.UnlockCode != "" {
 		s.unlock.add(cfg.UnlockCode)
 	}

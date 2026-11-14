@@ -3,6 +3,7 @@ package ui
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"github.com/tomosuai/tomosu/engine/accesskeys"
 	"io"
 	"net/http"
@@ -10,6 +11,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -351,29 +353,21 @@ func TestAcceptOpensAFixPullRequestAsTheUser(t *testing.T) {
 	}
 }
 
-func TestPersonalAppSaysItCannotReachOrganisations(t *testing.T) {
+func TestPersonalAppShowsNoBanner(t *testing.T) {
+	// A personal app is a fine setup: the box says where it is connected,
+	// in one quiet line, and carries no banner about organisations.
 	rig := newAuthRig(t)
+	rig.gh.OwnerType = "User"
 	rig.connect(t)
-	page := get(t, rig.srv.URL+"/connect/github")
-	if strings.Contains(page, "belongs to the personal account") || !strings.Contains(page, "Add or remove repositories") {
-		t.Fatal("an organisation's app needs no warning")
-	}
-	rig2 := newAuthRig(t)
-	rig2.gh.OwnerType = "User"
-	rig2.connect(t)
-	if a := rig2.store.App(); a == nil || !a.PersonalOwner() {
+	if a := rig.store.App(); a == nil || !a.PersonalOwner() {
 		t.Fatalf("owner type not kept: %+v", a)
 	}
-	// A personal app is a fine setup, so the note says what it can do
-	// before what it cannot, and is not dressed as an error.
-	page = get(t, rig2.srv.URL+"/connect/github")
-	for _, want := range []string{"belongs to your personal account", "private ones included", "move the app to that organisation"} {
-		if !strings.Contains(page, want) {
-			t.Errorf("the note about a personal app must contain %q", want)
-		}
+	page := get(t, rig.srv.URL+"/connect/github")
+	if strings.Contains(page, "belongs to your personal account") || strings.Contains(page, `class="banner`) {
+		t.Fatal("no banner about a personal app")
 	}
-	if strings.Contains(page, `class="banner bad"`) {
-		t.Error("a personal app is not an error, so it must not be shown as one")
+	if !strings.Contains(page, "Connected to <strong>acme</strong> (personal account)") {
+		t.Fatal("the box says where GitHub is connected")
 	}
 }
 
@@ -486,25 +480,105 @@ func TestAppCreatedElsewhereIsReported(t *testing.T) {
 	}
 }
 
-func TestReconnectToAnotherAccount(t *testing.T) {
+func TestDisconnectAndReconnectReusesTheApp(t *testing.T) {
 	rig := newAuthRig(t)
 	rig.connect(t)
+	conversions := func() int { return rig.gh.Calls["/api/v3/app-manifests/manifest-code/conversions"] }
+	if conversions() != 1 {
+		t.Fatalf("connecting creates one app: %d", conversions())
+	}
 	c := rig.signIn(t)
-	page := readAll(func() *http.Response { r, _ := c.Get(rig.srv.URL + "/connect/github"); return r }().Body)
-	for _, want := range []string{"Change account or disconnect", "Reconnect to an organisation", "Reconnect to my personal account", "Disconnect only"} {
-		if !strings.Contains(page, want) {
-			t.Fatalf("missing %q", want)
+	page := readAll(func() *http.Response { r, _ := c.Get(rig.srv.URL + "/scan"); return r }().Body)
+	if !strings.Contains(page, `action="/connect/github/disconnect"`) || !strings.Contains(page, "Connected to <strong>acme</strong> (organisation)") {
+		t.Fatal("an admin can disconnect from the box")
+	}
+	if strings.Contains(get(t, rig.srv.URL+"/scan"), `action="/connect/github/disconnect"`) {
+		t.Fatal("visitors must not see Disconnect")
+	}
+	// Disconnect: back on the same page, with nothing GitHub-specific left
+	// but the choice to sign in again.
+	r, _ := c.PostForm(rig.srv.URL+"/connect/github/disconnect", url.Values{"back": {"/scan"}, "csrf": {csrfOf(c, rig.srv.URL)}})
+	page = readAll(r.Body)
+	if rig.store.App() != nil || r.Request.URL.Path != "/scan" || !strings.Contains(r.Request.URL.Query().Get("done"), "reuses the same app") {
+		t.Fatalf("disconnect: %s", r.Request.URL)
+	}
+	for _, gone := range []string{"Connected to", "Add or remove repositories", "personal account <strong>"} {
+		if strings.Contains(page, gone) {
+			t.Fatalf("after disconnecting the page must not show %q", gone)
 		}
 	}
-	if strings.Contains(get(t, rig.srv.URL+"/connect/github"), "Change account or disconnect") {
-		t.Fatal("visitors must not see the disconnect controls")
-	}
-	r, _ := c.PostForm(rig.srv.URL+"/connect/github/disconnect", url.Values{"where": {"personal"}, "csrf": {csrfOf(c, rig.srv.URL)}})
-	page = readAll(r.Body)
-	if rig.store.App() != nil || !strings.Contains(page, `value="personal" checked`) || !strings.Contains(page, "create the app in your personal account") {
-		t.Fatalf("reconnect to personal: %s", r.Request.URL)
+	if !strings.Contains(page, "Continue with acme") || !strings.Contains(page, "Connect my personal account") {
+		t.Fatal("after disconnecting: one click to reconnect, or another account")
 	}
 	if me := meOf(t, c, rig.srv.URL); me["can_change"] != true {
 		t.Fatalf("the browser must stay able to connect again: %v", me)
+	}
+	// Connecting the same organisation again reuses the app and signs in;
+	// nothing is created on GitHub.
+	r, err := c.PostForm(rig.srv.URL+"/connect/github/start", url.Values{"where": {"org"}, "org": {"acme"}, "back": {"/scan"}, "csrf": {csrfOf(c, rig.srv.URL)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	page = readAll(r.Body)
+	if conversions() != 1 || rig.store.App() == nil {
+		t.Fatalf("reconnecting must reuse the app, not create another (%d created)", conversions())
+	}
+	if r.Request.URL.Path != "/scan" || !strings.Contains(page, "Signed in as <strong>octo</strong>") {
+		t.Fatalf("reconnecting ends signed in, on the page it started from: %s", r.Request.URL)
+	}
+	// Same through the one-click button.
+	c.PostForm(rig.srv.URL+"/connect/github/disconnect", url.Values{"csrf": {csrfOf(c, rig.srv.URL)}})
+	id := fmt.Sprint(rig.store.Known()[0].ID)
+	r, _ = c.PostForm(rig.srv.URL+"/connect/github/start", url.Values{"app": {id}, "csrf": {csrfOf(c, rig.srv.URL)}})
+	if conversions() != 1 || rig.store.App() == nil || !strings.Contains(readAll(r.Body), "Signed in as <strong>octo</strong>") {
+		t.Fatal("one-click reconnect must reuse the app and sign in")
+	}
+	// Asking for the account that is already connected creates nothing.
+	c.PostForm(rig.srv.URL+"/connect/github/start", url.Values{"where": {"org"}, "org": {"acme"}, "csrf": {csrfOf(c, rig.srv.URL)}})
+	if conversions() != 1 {
+		t.Fatal("connecting the connected account again must not create an app")
+	}
+	// An app deleted on GitHub is forgotten and a new one is created.
+	c.PostForm(rig.srv.URL+"/connect/github/disconnect", url.Values{"csrf": {csrfOf(c, rig.srv.URL)}})
+	rig.gh.AppGone = true
+	r, _ = c.PostForm(rig.srv.URL+"/connect/github/start", url.Values{"where": {"org"}, "org": {"acme"}, "csrf": {csrfOf(c, rig.srv.URL)}})
+	if page := readAll(r.Body); !strings.Contains(page, "/organizations/acme/settings/apps/new") || len(rig.store.Known()) != 0 {
+		t.Fatalf("a deleted app must be forgotten and a new one offered: %d known", len(rig.store.Known()))
+	}
+}
+
+func TestSessionsSurviveARestart(t *testing.T) {
+	rig := newAuthRig(t)
+	rig.gh.Repos = []ghtest.Repo{{FullName: "acme/shop", Push: true}}
+	rig.connect(t)
+	c := rig.signIn(t)
+	// The same data folder, a new engine.
+	b, _, _ := booktest.Setup(t, "../..", true)
+	h, err := Handler(Config{Recs: b, Runtime: stubRuntime{}, Token: testToken, GitHub: &GitHub{Store: rig.store, Hosts: rig.gh.Hosts, Admins: func() []string { return nil }}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv2 := httptest.NewServer(h)
+	defer srv2.Close()
+	// Cookies are per host, so carry them over to the new address.
+	u1, _ := url.Parse(rig.srv.URL)
+	u2, _ := url.Parse(srv2.URL)
+	c.Jar.SetCookies(u2, c.Jar.Cookies(u1))
+	if me := meOf(t, c, srv2.URL); me["signed_in"] != true || me["user"] != "octo" {
+		t.Fatalf("a restart must keep people signed in: %v", me)
+	}
+	// A key session from another start-up key is not kept.
+	k := browser()
+	k.PostForm(rig.srv.URL+"/unlock", url.Values{"key": {testToken}})
+	h3, _ := Handler(Config{Recs: b, Runtime: stubRuntime{}, Token: testToken + "-changed", GitHub: &GitHub{Store: rig.store, Hosts: rig.gh.Hosts}})
+	srv3 := httptest.NewServer(h3)
+	defer srv3.Close()
+	u3, _ := url.Parse(srv3.URL)
+	k.Jar.SetCookies(u3, k.Jar.Cookies(u1))
+	if me := meOf(t, k, srv3.URL); me["can_change"] == true {
+		t.Fatal("changing the start-up key must lock browsers unlocked with the old one")
+	}
+	if st, err := os.Stat(filepath.Join(rig.store.Dir(), "sessions.json")); err != nil || st.Mode().Perm() != 0o600 {
+		t.Fatalf("sessions must be readable by the engine only: %v %v", st, err)
 	}
 }

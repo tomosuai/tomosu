@@ -28,13 +28,13 @@ docker compose -f demo/docker-compose.yml -f demo/docker-compose.github.yml up -
 
 Wait one minute, then open <http://127.0.0.1:7600/integrations>.
 
-**What to look at:** the first box, *Sign-in, branch scans and fix pull requests (GitHub)*, says **Not connected**. Until you connect, you make changes by unlocking the browser with the demo's start-up key, `demo-token-change-me`.
+**What to look at:** the first box, *Sign-in, branch scans and fix pull requests (GitHub)*, shows a **Sign in with GitHub** button. Until you connect, you make changes by unlocking the browser with the demo's start-up key, `demo-token-change-me`.
 
 ## 3. Create the app (one click)
 
-1. Click **Connect GitHub**.
-2. If the top of the page says **View only**, click **Unlock to make changes** and type `demo-token-change-me` first. Then choose **In my personal account only** (the stand-in GitHub has no organisations), and click **Continue**.
-3. The next page lists exactly what the app may do: **contents: write, pull requests: write, metadata: read**. Click **Create the app on GitHub**.
+1. Click **Sign in with GitHub**. It offers two choices: an organisation, or your personal account.
+2. If the top of the page says **View only**, click **Unlock to make changes** and type `demo-token-change-me` first. Then click **Connect my personal account** (the stand-in GitHub has no organisations).
+3. The console hands over to GitHub by itself. (Under *Permissions the app asks for* you can see exactly what it may do: **contents: write, pull requests: write, metadata: read**.)
 4. The stand-in GitHub asks where to install the app. It offers `demo/shop` and `demo/partners`. Click **Install**.
 
 **What "working" looks like:** you're back on the *Connect GitHub* page, **already signed in**: installing the app signs you in at the same time. A green message says *The app is installed and you are signed in as octo*, and the GitHub box shows two ticks: *Signed in as octo* and the repositories you can use.
