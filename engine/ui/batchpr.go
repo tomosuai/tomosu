@@ -16,6 +16,7 @@ import (
 
 	"github.com/tomosuai/tomosu/engine/book"
 	"github.com/tomosuai/tomosu/engine/finding"
+	"github.com/tomosuai/tomosu/engine/fixpr"
 )
 
 // pendingPRs is the accepted findings of each repository that carry a
@@ -42,17 +43,86 @@ func (s *server) pendingPRs(r *http.Request) map[string][]*book.Item {
 	return out
 }
 
-// pendingRow is one repository with fixes waiting for a pull request.
+// pendingRow is one repository's accepted fixes: those waiting for a pull
+// request, those already in one, and those with nothing to put in one.
 type pendingRow struct {
 	Repo string
-	N    int
+	// N is how many accepted fixes could go in a pull request now.
+	N int
+	// Open is the pull requests already carrying this repository's fixes.
+	Open []prLink
+	// NoFix counts accepted findings with no drop-in change — guidance, or
+	// a runtime signal. They are not waiting for anything, and saying so
+	// beats leaving a repository off the list for no visible reason.
+	NoFix int
 }
 
-// pendingRows is pendingPRs as a list, biggest first, for a page to offer.
-func pendingRows(m map[string][]*book.Item) []pendingRow {
+// prLink is one open pull request.
+type prLink struct {
+	Number int
+	URL    string
+	N      int
+	State  string
+}
+
+// Anything reports whether this repository is worth a row.
+func (p pendingRow) Anything() bool { return p.N > 0 || len(p.Open) > 0 || p.NoFix > 0 }
+
+// repoState gathers, per repository, what its accepted findings amount to.
+// The Findings page shows one row per repository, or just the chosen one.
+func (s *server) repoState(r *http.Request, only string) []pendingRow {
+	rows := map[string]*pendingRow{}
+	get := func(repo string) *pendingRow {
+		if rows[repo] == nil {
+			rows[repo] = &pendingRow{Repo: repo}
+		}
+		return rows[repo]
+	}
+	if s.cfg.Recs == nil {
+		return nil
+	}
+	items, err := s.cfg.Recs.List(r.Context(), book.Filter{View: "accepted"})
+	if err != nil {
+		return nil
+	}
+	seen := map[int]*prLink{}
+	for i := range items {
+		it := items[i]
+		repo := it.Location.Repo
+		if repo == "" || (only != "" && repo != only) {
+			continue
+		}
+		row := get(repo)
+		var rec *fixpr.Record
+		if s.cfg.FixPRs != nil {
+			rec = s.cfg.FixPRs.ForFinding(it.ID)
+		}
+		switch {
+		case rec != nil:
+			l := seen[rec.Number]
+			if l == nil {
+				l = &prLink{Number: rec.Number, URL: rec.URL, State: rec.State}
+				seen[rec.Number] = l
+				row.Open = append(row.Open, prLink{})
+				row.Open[len(row.Open)-1] = *l
+			}
+			l.N++
+			for j := range row.Open {
+				if row.Open[j].Number == l.Number {
+					row.Open[j].N = l.N
+				}
+			}
+		case !it.Fix.DropIn() || it.Origin == finding.OriginRuntime:
+			row.NoFix++
+		default:
+			row.N++
+		}
+	}
 	var out []pendingRow
-	for repo, items := range m {
-		out = append(out, pendingRow{Repo: repo, N: len(items)})
+	for _, row := range rows {
+		if row.Anything() {
+			out = append(out, *row)
+		}
 	}
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].N != out[j].N {

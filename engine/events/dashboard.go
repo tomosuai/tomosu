@@ -57,6 +57,12 @@ type Dashboard struct {
 	Recent        []Event        `json:"recent"`
 }
 
+// text reads a string from an event's data.
+func text(m map[string]any, k string) string {
+	s, _ := m[k].(string)
+	return s
+}
+
 func num(m map[string]any, k string) int {
 	switch v := m[k].(type) {
 	case float64:
@@ -172,7 +178,14 @@ func Build(es []Event, since, until time.Time) Dashboard {
 		case KindFixPR:
 			put("pr", e.Label, e.At, 1, false)
 		case KindIndexPull:
-			put("index", "downloaded", e.At, float64(e.Count), false)
+			// Indexes reach the engine two ways: pulled from a bucket, or
+			// loaded from the data folder. The chart shows both, named, so
+			// an install with no bucket is not left with an empty frame.
+			series := "downloaded"
+			if text(e.Data, "how") == "loaded" {
+				series = "loaded"
+			}
+			put("index", series, e.At, float64(e.Count), series == "loaded")
 			at := e.At
 			if d.LastIndexPull == nil || at.After(*d.LastIndexPull) {
 				d.LastIndexPull = &at

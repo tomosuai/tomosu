@@ -123,7 +123,9 @@ func (s *server) recsPage(w http.ResponseWriter, r *http.Request) {
 		return finding.SeverityRank(items[i].Severity) < finding.SeverityRank(items[j].Severity)
 	})
 	groups := groupRecs(items, s.app() != nil, graph.RejectReasons)
-	pending := pendingRows(s.pendingPRs(r))
+	// Scoped to the repository being looked at, so the bar answers "what
+	// about this one?" rather than always naming another.
+	pending := s.repoState(r, repo)
 	picker := newRepoPicker("/findings", repo, "findings", byRepo, q)
 	picker.Extra = originSelect(origin, byOrigin, len(inView))
 	picker.Keep.Del("origin") // the origin is the control, not its cargo
@@ -518,6 +520,7 @@ func originClass(o string) string {
 }
 
 var recsHTML = `{{define "diff"}}<pre class="diff">{{range diffrows .}}<span class="{{.Class}}">{{.Text}}</span>{{end}}</pre>{{end}}
+{{define "pricon"}}<svg class="pri" viewBox="0 0 16 16" aria-hidden="true"><circle cx="4" cy="3.5" r="1.6"/><circle cx="4" cy="12.5" r="1.6"/><circle cx="12" cy="12.5" r="1.6"/><path d="M4 5v6M12 11V6a2 2 0 0 0-2-2H8l2-2m-2 2 2 2"/></svg>{{end}}
 {{define "originchip"}}<span class="chip origin {{originclass (print .)}}"><strong>{{.Label}}</strong></span>{{end}}
 {{define "reccard"}}{{$e := ev0 .Finding}}<div class="card rec">
 <div class="chips" style="margin-top:0">{{template "originchip" .Origin}}
@@ -568,9 +571,13 @@ var recsHTML = `{{define "diff"}}<pre class="diff">{{range diffrows .}}<span cla
 {{if eq .Done "batch"}}<div class="banner good"><strong>One pull request for {{.Scanned}} accepted fix(es) in {{.Repo}}.</strong> {{with .PR}}<a href="{{.}}">Open it on GitHub →</a>{{end}}{{if .SkippedN}} {{.SkippedN}} did not apply any more and were left out; each says why on its own page.{{end}}</div>{{end}}
 {{if eq .Done "scanned"}}<div class="banner good"><strong>Scanned {{.Repo}} at {{.Branch}}:</strong> {{.Scanned}} finding(s). The code was deleted after the scan.</div>{{end}}
 {{template "repopicker" .RepoPicker}}
-{{if and .GitHubOn .Pending}}<div class="filterbar batchpr"><span class="muted" style="font-size:13px">Accepted, waiting for a pull request</span>
-{{range .Pending}}<form method="post" action="/api/findings/pr" class="inline"><input type="hidden" name="format" value="html"><input type="hidden" name="repo" value="{{.Repo}}">
-<button type="submit" title="One pull request with all {{.N}} accepted fixes for {{.Repo}}">{{.Repo}} · {{.N}} in one pull request</button></form>{{end}}</div>{{end}}
+{{with .Pending}}<div class="filterbar batchpr"><span class="muted" style="font-size:13px">Accepted fixes</span>
+{{range .}}<span class="prrepo">{{if not $.Repo}}<span class="code">{{.Repo}}</span>{{end}}
+{{range .Open}}<a class="prlink {{lower .State}}" href="{{.URL}}" target="_blank" rel="noopener" title="{{.N}} accepted fix(es) are in this pull request on GitHub">{{template "pricon"}} #{{.Number}} · {{.N}}{{if ne .State "open"}} · {{.State}}{{end}}</a>{{end}}
+{{if and $.GitHubOn .N}}<form method="post" action="/api/findings/pr" class="inline"><input type="hidden" name="format" value="html"><input type="hidden" name="repo" value="{{.Repo}}">
+<button type="submit" title="Put all {{.N}} accepted fix(es) for {{.Repo}} in one pull request">{{template "pricon"}} Open one pull request · {{.N}}</button></form>{{end}}
+{{if .NoFix}}<span class="muted" title="Accepted guidance and production signals have no code change to put in a pull request">{{.NoFix}} with no code change</span>{{end}}
+</span>{{end}}</div>{{end}}
 {{if .Branch}}<div class="filterbar"><span class="tag state">branch {{.Branch}}{{with .Repo}} · {{.}}{{end}}</span><a href="/findings?view={{.View}}">Show all findings</a><a href="/scan">Scan another branch</a></div>{{end}}
 <div class="filterbar"><span class="muted" style="font-size:13px">Severity</span><a href="?view={{.View}}{{with .How}}&how={{.}}{{end}}{{with .Origin}}&origin={{.}}{{end}}{{with .Repo}}&repo={{.}}{{end}}{{with .Branch}}&branch={{.}}{{end}}" {{if eq .Sev ""}}class="on"{{end}}>All {{.All}}</a>{{range $s := list "Critical" "High" "Low"}}<a href="?view={{$.View}}&sev={{lower $s}}{{with $.How}}&how={{.}}{{end}}{{with $.Origin}}&origin={{.}}{{end}}{{with $.Repo}}&repo={{.}}{{end}}{{with $.Branch}}&branch={{.}}{{end}}" {{if eq (lower $s) (lower $.Sev)}}class="on"{{end}}>{{$s}} {{index $.BySev (lower $s)}}</a>{{end}}</div>
 {{with .Error}}<div class="banner bad">{{.}}</div>{{end}}

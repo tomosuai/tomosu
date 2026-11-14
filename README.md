@@ -427,19 +427,12 @@ Full details: [`docs/code-indexes.md`](docs/code-indexes.md). To try the whole f
 
 ## How the GitHub connection works (and keeps your code yours)
 
-Connecting GitHub lets your team sign in with their GitHub accounts and lets **Accept** open a pull request with the fix. Here is exactly what happens, in plain words.
+Connecting GitHub lets your team sign in with their GitHub accounts, and lets **Accept** open a pull request with the fix.
 
-**It's your app, not ours.** When you click *Connect GitHub*, GitHub shows its own page asking you to create a small, private app **in your own account or organisation**. Nothing is created until you click *Create* there. You then choose which repositories it may use, and you can change that, or delete the app, on GitHub at any time.
-
-**Only the keys you need, kept by you.** The app can do three things: read basic repository details, change files and open pull requests. It has no webhook, so GitHub never sends anything anywhere on its own. Its keys come straight from GitHub to your engine and are saved in one file on your machine, readable only by the engine. We never receive them, so we have no way into your repositories.
-
-**Your code stays on your machine.** The engine never keeps a copy of your repositories. Day to day it finds problems from a code index your own CI builds. When someone clicks Accept, it fetches just the one file being fixed, checks the fix for a few seconds, then commits it to a new branch and opens a pull request; the file isn't kept, only the pull request's number and whether it merged. When someone uses **Scan a branch**, the engine downloads that branch into a temporary folder on its own machine, checks it and deletes it straight away; only the findings are kept. Either way the code goes from GitHub to your engine and nowhere else, and only people who can open the repository on GitHub can scan it.
-
-**Changes are made by people, under their names.** Pull requests are opened as the person who clicked Accept, and only if they have write access to that repository on GitHub. They never go straight to your main branch. They merge only after your repository's own checks and reviews pass, so your branch protection always applies.
-
-**Nothing goes to our cloud.** The GitHub connection is only between your engine (on your machine or in your cluster) and GitHub. Your code, the app's keys and your GitHub sign-ins never reach Tomosu's servers. On public repositories, fix pull requests also never mention anything seen in production.
-
-**Easy to undo.** *Disconnect* in the console (or `tomosu disconnect github`) deletes the keys from the engine. Deleting the app on GitHub (*Settings → GitHub Apps*) removes its access completely.
+- **It is your app, not ours.** *Connect GitHub* sends you to GitHub to create a small, private app in your own account or organisation. Its keys go straight to your engine and are kept in one file only the engine can read; we never see them. You choose which repositories it may use, and can change that or delete the app at any time.
+- **Your code stays on your machine.** Accept fetches the one file it is fixing; **Scan a branch** downloads that branch to a temporary folder and deletes it when the scan ends. Only findings and a pull request number are kept. Nothing reaches Tomosu's servers — not your code, not the keys, not your sign-ins.
+- **People make the changes.** A pull request is opened as whoever clicked Accept, only if they have write access, never straight to your main branch, and it merges only after your own checks and reviews pass. Fix pull requests on public repositories never mention what was seen in production.
+- **Easy to undo.** *Disconnect* (or `tomosu disconnect github`) deletes the keys; deleting the app on GitHub removes its access entirely.
 
 More detail: [`docs/github.md`](docs/github.md).
 

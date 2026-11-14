@@ -101,7 +101,11 @@
     draw("c-ttf", function (b) { C.bars(b, d.time_to_fix, { empty: "No accepted fixes in this period." }); });
     draw("c-sources", function (b) { C.bars(b, d.fix_sources, { empty: "No accepted fixes in this period." }); });
     draw("c-signals", function (b) { C.line(b, d.days, d.signals || [], { empty: "No runtime signals recorded (needs live telemetry)." }); });
-    draw("c-impact", function (b) { C.bars(b, d.impact, { empty: "Impact is measured around the deploy that contains a fix." }); });
+    draw("c-impact", function (b) {
+      C.bars(b, d.impact, {
+        empty: "Nothing measured yet. Impact compares a finding's paired runtime signal before and after the deploy that carried its fix, so it needs an accepted fix to reach production and that signal to keep firing (or stop). It stays empty until then — it is not a count of fixes.",
+      });
+    });
     draw("c-model", function (b) {
       C.line(b, d.days, d.model_requests || [], { empty: "Model assist has not run in this period." });
       note(b, "About " + Math.round((d.model_tokens_estimate || 0) / 1000) + "k tokens sent in this period" + (d.model_budget_per_run ? "; budget " + d.model_budget_per_run + " requests per run." : "."));
@@ -126,8 +130,8 @@
     });
     draw("c-agent", function (b) { C.bars(b, d.agent_outcomes, { empty: "Model assist has not run in this period." }); });
     draw("c-index", function (b) {
-      C.line(b, d.days, d.index_pulls || [], { empty: "No code index pulls in this period." });
-      if (d.last_index_pull) note(b, "Last pull: " + new Date(d.last_index_pull).toLocaleString());
+      C.line(b, d.days, d.index_pulls || [], { empty: "No code indexes loaded or pulled in this period." });
+      if (d.last_index_pull) note(b, "Last change: " + new Date(d.last_index_pull).toLocaleString());
     });
   });
 })();

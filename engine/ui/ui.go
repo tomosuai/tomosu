@@ -454,6 +454,12 @@ pre.diff.preview{margin:6px 0 0;font-size:12px;line-height:1.5;border-radius:6px
 .scanbar .fill{height:3px;width:30%;background:var(--accent);animation:scanslide 1.6s ease-in-out infinite}
 .scanbar .what{padding:6px 16px 7px;font-size:13px;color:var(--muted)}
 .scanbar .what strong{color:var(--fg)}
+.batchpr{gap:10px}.prrepo{display:inline-flex;gap:8px;align-items:center;flex-wrap:wrap}
+.prlink{display:inline-flex;gap:5px;align-items:center;text-decoration:none;border:1px solid var(--line);border-radius:999px;padding:3px 10px;font-size:13px}
+.prlink.open{border-color:color-mix(in srgb,var(--ok) 50%,var(--line));color:var(--ok)}
+.prlink.merged{border-color:color-mix(in srgb,var(--accent) 50%,var(--line));color:var(--accent)}
+svg.pri{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+.batchpr button{display:inline-flex;gap:6px;align-items:center}
 @keyframes scanslide{0%{margin-left:-30%}100%{margin-left:100%}}
 @media (prefers-reduced-motion:reduce){.scanbar .fill{animation:none;width:100%;opacity:.5}}
 .row .risk,.row .meta{overflow-wrap:anywhere}

@@ -316,16 +316,52 @@ func runEngineCtx(ctx context.Context, args []string, out, errw io.Writer) error
 			puller.Run(bg, *indexEvery, report)
 		}()
 	}
+	// Loading indexes from the data folder is the common case — most
+	// installs have no bucket to pull from — and it was never recorded, so
+	// the dashboard's code-index chart was empty on every install that did
+	// not use --index-source. Record a load whenever the set changes.
+	indexFingerprint := ""
+	noteIndexes := func() {
+		cs := code.Summary()
+		var b strings.Builder
+		for _, ix := range cs.Indexes {
+			fmt.Fprintf(&b, "%s@%s/%d;", ix.Repo, ix.Commit, ix.Files)
+		}
+		if b.String() == indexFingerprint {
+			return
+		}
+		first := indexFingerprint == ""
+		indexFingerprint = b.String()
+		what := "reloaded"
+		if first {
+			what = "loaded"
+		}
+		addEvents(events.Event{Kind: events.KindIndexPull, Source: "run", Label: "ok", Detail: cs.Dir,
+			Count: len(cs.Indexes), Data: map[string]any{"how": "loaded", "what": what}})
+	}
 	if err := code.Reload(); err != nil {
 		fmt.Fprintf(errw, "warning: code indexes: %v\n", err)
 	}
+	noteIndexes()
 	rcv := ingest.New(ingest.Config{QueueBatches: *queue, Token: ingestToken, SourceItemsPerSec: *sourceLimit})
 	writer := graph.NewWriter(store, code, graph.WriterConfig{SampleOneIn: *sample})
 
 	var wg sync.WaitGroup
 	go rcv.WatchMemory(ctx, time.Second)
 	stopWatch := make(chan struct{})
-	go code.Watch(stopWatch, 15*time.Second)
+	go func() {
+		t := time.NewTicker(15 * time.Second)
+		defer t.Stop()
+		for {
+			select {
+			case <-stopWatch:
+				return
+			case <-t.C:
+				_ = code.Reload()
+				noteIndexes()
+			}
+		}
+	}()
 	defer close(stopWatch)
 	wctx, wcancel := context.WithCancel(context.Background())
 	defer wcancel()
