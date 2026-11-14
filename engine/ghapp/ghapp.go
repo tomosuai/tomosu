@@ -121,6 +121,10 @@ func NewManifest(name, base, homepage string) Manifest {
 		// Come back to the console after installing and also after changing
 		// the repositories later; otherwise GitHub stays on its own page.
 		SetupOnUpdate: true,
+		// Sign the person in while they install, so installing the app and
+		// signing in to the console is one step, not two. GitHub then
+		// returns to the first callback address with a sign-in code.
+		RequestOAuth: true,
 	}
 }
 

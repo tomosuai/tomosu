@@ -77,7 +77,7 @@ func (s *server) ghStatus(r *http.Request, next string) GHStatus {
 	if a == nil {
 		return st
 	}
-	st.Connected, st.Owner, st.InstallURL, st.Setting, st.Personal = true, a.Owner, a.InstallURL(), a.SettingsURL(), a.PersonalOwner()
+	st.Connected, st.Owner, st.InstallURL, st.Setting, st.Personal = true, a.Owner, "/connect/github/install", a.SettingsURL(), a.PersonalOwner()
 	se := s.githubSession(r)
 	if se == nil {
 		return st
@@ -106,5 +106,5 @@ const ghStatusHTML = `{{define "ghstatus"}}<div class="card ghstatus" data-ghsta
 <div class="ghrow"><span class="ghstep {{if .Repos}}ok{{end}}">2</span><div>{{if .SignedIn}}{{with .Repos}}<strong>{{len .}} repositor{{if eq (len .) 1}}y{{else}}ies{{end}}</strong>{{if $.Private}} ({{$.Private}} private){{end}} available: {{range $i, $r := .}}{{if lt $i 6}}{{if $i}}, {{end}}<span class="code">{{$r.FullName}}</span>{{end}}{{end}}{{if gt (len .) 6}} and {{sub (len .) 6}} more{{end}}.{{else}}<strong>No repositories yet.</strong> Add the ones you want to scan; private ones too.{{end}}{{else}}Repositories: the app can be installed on <strong>{{.Owner}}</strong>'s repositories.{{end}}</div>
 <a class="btn {{if .Repos}}secondary{{end}}" href="{{.InstallURL}}" target="_blank" rel="noopener" data-github-install>Add or remove repositories ↗</a></div>
 {{if .Personal}}<div class="banner bad" style="margin:10px 0 0">This app belongs to the personal account <strong>{{.Owner}}</strong>. GitHub only lets a private app be installed where it was created, so organisations and their repositories are not offered. To use an organisation's repositories, <a href="/connect/github?move=1">move the app to the organisation</a>.</div>{{end}}
-<div class="muted" style="margin-top:8px">GitHub opens in a new tab. When you save there, come back to this tab: it updates by itself.</div>{{end}}
+<div class="muted" style="margin-top:8px">GitHub opens in a new tab. Choose <strong>All repositories</strong> (recommended; private ones included) or pick some, then <strong>Install &amp; Authorize</strong>. Come back to this tab: it updates by itself, and you are signed in.</div>{{end}}
 </div>{{end}}`

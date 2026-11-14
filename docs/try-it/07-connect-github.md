@@ -37,13 +37,13 @@ Wait one minute, then open <http://127.0.0.1:7600/integrations>.
 3. The next page lists exactly what the app may do: **contents: write, pull requests: write, metadata: read**. Click **Create the app on GitHub**.
 4. The stand-in GitHub asks where to install the app. It offers `demo/shop` and `demo/partners`. Click **Install**.
 
-**What "working" looks like:** you're back on the *Connect GitHub* page. It shows a green message, *The app is installed*, and a GitHub box with two steps: sign in, and the repositories you can use.
+**What "working" looks like:** you're back on the *Connect GitHub* page, **already signed in**: installing the app signs you in at the same time. A green message says *The app is installed and you are signed in as octo*, and the GitHub box shows two ticks: *Signed in as octo* and the repositories you can use.
 
 On the real GitHub, step 3 shows GitHub's own page with a green **Create GitHub App** button, and step 4 lets you pick the repositories.
 
-## 4. Sign in
+## 4. Signed in
 
-1. Click **Sign in with GitHub**. The stand-in GitHub signs you in straight away as **octo**.
+1. You're already signed in from step 3. (If you ever sign out, **Sign in with GitHub** signs you in again as **octo** straight away.)
 2. Look at the bottom of the left menu (point at it to open it). It shows **octo** and a **Sign out** button.
 3. Open **Findings**. You're signed in, so the small **✓** (accept) and **✗** (reject) buttons work straight away. On a `demo/shop` finding, click **✗** and pick *False positive*.
 

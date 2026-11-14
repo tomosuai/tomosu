@@ -41,6 +41,8 @@ type Fake struct {
 	// Owner owns the created app; OwnerType is "Organization" (default) or
 	// "User".
 	Owner, OwnerType string
+	// installSignIn: the app asks GitHub to sign people in on install.
+	installSignIn bool
 	// PublicURL is the address browsers use, when it differs from URL.
 	PublicURL string
 	// DeviceFlow enables sign-in with a code.
@@ -137,6 +139,12 @@ func (f *Fake) serve(w http.ResponseWriter, r *http.Request) {
 		var m ghapp.Manifest
 		_ = json.Unmarshal([]byte(r.FormValue("manifest")), &m)
 		f.setup = m.SetupURL
+		if m.RequestOAuth && len(m.CallbackURLs) > 0 {
+			// GitHub signs the person in while they install and returns to
+			// the first callback address instead of the setup address.
+			f.setup = m.CallbackURLs[0]
+			f.installSignIn = true
+		}
 		http.Redirect(w, r, m.RedirectURL+"?code=manifest-code&state="+r.URL.Query().Get("state"), http.StatusFound)
 	case r.Method == "GET" && p == "/login/oauth/authorize":
 		// Approve at once and go back to the redirect address.
@@ -173,8 +181,8 @@ func (f *Fake) serve(w http.ResponseWriter, r *http.Request) {
 		for _, rp := range f.Repos {
 			names = append(names, rp.FullName)
 		}
-		fmt.Fprintf(w, `<!doctype html><body style="font:16px system-ui;margin:40px"><h1>Fake GitHub</h1><p>Install the app on: %s</p><p><a href="%s?installation_id=7&setup_action=install">Install</a></p></body>`,
-			html.EscapeString(strings.Join(names, ", ")), html.EscapeString(f.setup))
+		fmt.Fprintf(w, `<!doctype html><body style="font:16px system-ui;margin:40px"><h1>Fake GitHub</h1><p>Install the app on: %s</p><p><a href="%s">Install</a></p></body>`,
+			html.EscapeString(strings.Join(names, ", ")), html.EscapeString(f.setup+f.installCode()))
 	case r.Method == "POST" && p == "/api/graphql":
 		f.graphql(w, r)
 	case r.Method == "GET" && strings.HasPrefix(p, "/api/v3/repos/") && strings.HasSuffix(p, "/installation"):
@@ -209,4 +217,16 @@ func firstOr(a, b string) string {
 		return a
 	}
 	return b
+}
+
+// installCode is the query GitHub adds when it sends the person back after
+// installing: with sign-in on install, a sign-in code too.
+func (f *Fake) installCode() string {
+	q := "?installation_id=7&setup_action=install"
+	if f.installSignIn {
+		c := fmt.Sprintf("code-%d", len(f.codes)+1)
+		f.codes[c] = true
+		q += "&code=" + c
+	}
+	return q
 }

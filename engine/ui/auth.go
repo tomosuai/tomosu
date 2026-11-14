@@ -48,6 +48,10 @@ const (
 	sessionCookie = "eng_session"
 	csrfCookie    = "eng_csrf"
 	stateCookie   = "eng_state"
+	// installCookie marks a browser that went to GitHub's install page from
+	// this console, so the sign-in GitHub sends back with the installation
+	// (which carries no state) is accepted only here.
+	installCookie = "eng_install"
 	sessionTTL    = 12 * time.Hour
 )
 
@@ -344,6 +348,7 @@ func (s *server) authRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /connect/github/start", s.connectStart)
 	mux.HandleFunc("GET /connect/github/created", s.connectCreated)
 	mux.HandleFunc("GET /connect/github/installed", s.connectInstalled)
+	mux.HandleFunc("GET /connect/github/install", s.installPage)
 	mux.HandleFunc("POST /connect/github/disconnect", s.disconnect)
 	mux.HandleFunc("GET /auth/github/login", s.login)
 	mux.HandleFunc("GET /auth/github/callback", s.callback)
@@ -444,7 +449,7 @@ func (s *server) connectCreated(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.event("github", a.Owner, "connected app "+a.Slug)
-	http.Redirect(w, r, a.InstallURL(), http.StatusSeeOther)
+	s.goInstall(w, r, a)
 }
 
 func (s *server) connectInstalled(w http.ResponseWriter, r *http.Request) {
@@ -489,6 +494,22 @@ func (s *server) disconnect(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, next, http.StatusSeeOther)
 }
 
+// installPage sends the browser to GitHub's page for choosing the app's
+// repositories, remembering that it did so (see installCookie).
+func (s *server) installPage(w http.ResponseWriter, r *http.Request) {
+	a := s.app()
+	if a == nil {
+		http.Redirect(w, r, "/connect/github", http.StatusSeeOther)
+		return
+	}
+	s.goInstall(w, r, a)
+}
+
+func (s *server) goInstall(w http.ResponseWriter, r *http.Request, a *ghapp.App) {
+	http.SetCookie(w, &http.Cookie{Name: installCookie, Value: ghapp.NewState(), Path: "/auth/github", MaxAge: 1800, HttpOnly: true, SameSite: http.SameSiteLaxMode, Secure: secureCookie(r)})
+	http.Redirect(w, r, a.InstallURL(), http.StatusSeeOther)
+}
+
 func (s *server) login(w http.ResponseWriter, r *http.Request) {
 	a := s.app()
 	if a == nil {
@@ -513,7 +534,14 @@ func (s *server) callback(w http.ResponseWriter, r *http.Request) {
 		}
 		return c.Value
 	}(), "|")
-	if a == nil || state == "" || r.URL.Query().Get("state") != state {
+	q := r.URL.Query()
+	fromInstall := false
+	if ic, err := r.Cookie(installCookie); err == nil && ic.Value != "" && q.Get("state") == "" && q.Get("installation_id") != "" {
+		// GitHub signed the person in while they installed the app.
+		fromInstall, next = true, "/connect/github"
+		http.SetCookie(w, &http.Cookie{Name: installCookie, Path: "/auth/github", MaxAge: -1})
+	}
+	if a == nil || (!fromInstall && (state == "" || q.Get("state") != state)) {
 		http.Redirect(w, r, "/connect/github?problem="+url.QueryEscape("the sign-in could not be verified; try again"), http.StatusSeeOther)
 		return
 	}
@@ -543,6 +571,11 @@ func (s *server) callback(w http.ResponseWriter, r *http.Request) {
 	http.SetCookie(w, &http.Cookie{Name: sessionCookie, Value: se.id, Path: "/", MaxAge: int(sessionTTL.Seconds()), HttpOnly: true, SameSite: http.SameSiteLaxMode, Secure: sec})
 	http.SetCookie(w, &http.Cookie{Name: csrfCookie, Value: se.csrf, Path: "/", MaxAge: int(sessionTTL.Seconds()), SameSite: http.SameSiteStrictMode, Secure: sec})
 	s.event("sign-in", user.Login, "signed in with GitHub")
+	if fromInstall {
+		s.event("github", user.Login, "app installed or updated")
+		n := len(se.repoMap())
+		next += "?done=" + url.QueryEscape(fmt.Sprintf("The app is installed and you are signed in as %s. You can now use %d repositor%s.", user.Login, n, map[bool]string{true: "y", false: "ies"}[n == 1]))
+	}
 	if next == "" {
 		next = "/findings"
 	}
@@ -624,7 +657,9 @@ var authTmpl = template.Must(template.Must(pageTmpl.Clone()).Parse(`
 </main></body></html>{{end}}
 {{define "continue"}}<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Create the app on GitHub</title>{{template "style"}}</head><body><main>
 {{template "nav" "integrations"}}<h1>Create the app on GitHub</h1>
-<div class="card"><p>GitHub will show the app {{if .Org}}for <strong>{{.Org}}</strong>{{else}}in your personal account{{end}} with the permissions below. Approve it there; you then come back here and choose its repositories.</p>
+<div class="card"><p>GitHub will show the app {{if .Org}}for <strong>{{.Org}}</strong>{{else}}in your personal account{{end}} with the permissions below. Then it takes two clicks on GitHub:</p>
+<ol><li><strong>Create GitHub App</strong>.</li><li>Choose <strong>All repositories</strong> (recommended: every repository{{if .Org}} in {{.Org}}{{end}}, private ones too, and new ones later) or <em>Only select repositories</em>, then <strong>Install &amp; Authorize</strong>.</li></ol>
+<p>You come back here signed in, with your repositories listed. Each person only ever sees the repositories they can open on GitHub themselves, and no code is copied until someone scans a branch.</p>
 <ul>{{range $k, $v := .Perms}}<li>{{$k}}: {{$v}}</li>{{end}}</ul>
 <form method="post" action="{{.Action}}"><input type="hidden" name="manifest" value="{{json .Manifest}}"><button type="submit">Create the app on GitHub</button></form></div>
 </main></body></html>{{end}}`))
