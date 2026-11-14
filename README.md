@@ -97,7 +97,7 @@ Viewing needs nothing. To make changes, unlock the browser once with the start-u
 log in the data folder that never leaves the machine. Details: [`docs/console.md`](docs/console.md).
 Walkthrough: [`docs/try-it/06-console.md`](docs/try-it/06-console.md).
 
-**Sign in with GitHub.** Under *Integrations → Connect GitHub*, the engine creates **your own private GitHub App** in one click (contents and pull requests write, no webhook, only the repositories you pick). Its keys stay in the engine's data folder. People then sign in with GitHub instead of typing the key, and GitHub's own permissions decide who may accept or reject findings in each repository. From a terminal: `tomosu connect github`, `tomosu login github`, `tomosu auth status`. Details: [`docs/github.md`](docs/github.md). Walkthrough with a stand-in GitHub: [`docs/try-it/07-connect-github.md`](docs/try-it/07-connect-github.md).
+**Sign in with GitHub.** Under *Integrations → Connect GitHub*, the engine creates **your own private GitHub App** in one click (contents and pull requests write, no webhook, only the repositories you pick). Its keys stay in the engine's data folder. People then sign in with GitHub instead of typing the key, and GitHub's own permissions decide who may accept or reject findings in each repository. From a terminal: `tomosu connect github`, `tomosu login github`, `tomosu auth status`. How it keeps your code yours: [below](#how-the-github-connection-works-and-keeps-your-code-yours). Details: [`docs/github.md`](docs/github.md). Walkthrough with a stand-in GitHub: [`docs/try-it/07-connect-github.md`](docs/try-it/07-connect-github.md).
 
 **Accept opens a fix pull request.** Signed in with GitHub, Accept (on a finding or straight from the findings list) opens a pull request with the fix **as you**, recomputed on the current default branch, with GitHub auto-merge turned on: it merges once the repository's own required checks pass, never directly. The dashboard counts opened, merged and closed fix pull requests and the time to merge. From a terminal: `tomosu fix accept --pr <id>`, `tomosu fix prs`. Walkthrough: [`docs/try-it/08-accept-opens-a-pull-request.md`](docs/try-it/08-accept-opens-a-pull-request.md).
 
@@ -424,6 +424,24 @@ repository (`--index-keep`). Without a network path to the storage, run
 
 Full details: [`docs/code-indexes.md`](docs/code-indexes.md). To try the whole flow locally:
 [`docs/try-it/04-code-indexes.md`](docs/try-it/04-code-indexes.md).
+
+## How the GitHub connection works (and keeps your code yours)
+
+Connecting GitHub lets your team sign in with their GitHub accounts and lets **Accept** open a pull request with the fix. Here is exactly what happens, in plain words.
+
+**It's your app, not ours.** When you click *Connect GitHub*, GitHub shows its own page asking you to create a small, private app **in your own account or organisation**. Nothing is created until you click *Create* there. You then choose which repositories it may use, and you can change that, or delete the app, on GitHub at any time.
+
+**Only the keys you need, kept by you.** The app can do three things: read basic repository details, change files and open pull requests. It has no webhook, so GitHub never sends anything anywhere on its own. Its keys come straight from GitHub to your engine and are saved in one file on your machine, readable only by the engine. We never receive them, so we have no way into your repositories.
+
+**Your code is not copied anywhere.** The engine never clones your repositories. It finds problems from a code index your own CI builds. When someone clicks Accept, the engine fetches just the one file being fixed from GitHub, checks the fix for a few seconds, then commits it to a new branch and opens a pull request. The file isn't kept; the engine only remembers the pull request's number and whether it merged, for the dashboard.
+
+**Changes are made by people, under their names.** Pull requests are opened as the person who clicked Accept, and only if they have write access to that repository on GitHub. They never go straight to your main branch. They merge only after your repository's own checks and reviews pass, so your branch protection always applies.
+
+**Nothing goes to our cloud.** The GitHub connection is only between your engine (on your machine or in your cluster) and GitHub. Your code, the app's keys and your GitHub sign-ins never reach Tomosu's servers. On public repositories, fix pull requests also never mention anything seen in production.
+
+**Easy to undo.** *Disconnect* in the console (or `tomosu disconnect github`) deletes the keys from the engine. Deleting the app on GitHub (*Settings → GitHub Apps*) removes its access completely.
+
+More detail: [`docs/github.md`](docs/github.md).
 
 ## Privacy
 
