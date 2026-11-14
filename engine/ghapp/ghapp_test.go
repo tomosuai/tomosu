@@ -2,6 +2,7 @@ package ghapp_test
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -14,10 +15,10 @@ import (
 
 func TestManifest(t *testing.T) {
 	m := ghapp.NewManifest("tomosu engine", "http://127.0.0.1:7600", "http://127.0.0.1:7600")
-	if _, ok := m.HookAttributes["url"]; ok {
-		t.Fatalf("the manifest must not send a webhook address (GitHub rejects private ones): %v", m.HookAttributes)
+	if b, _ := json.Marshal(m); strings.Contains(string(b), "hook_attributes") {
+		t.Fatalf("the manifest must not describe a webhook (GitHub rejects private or missing addresses): %s", b)
 	}
-	if m.Public || m.HookAttributes["active"] != false {
+	if m.Public {
 		t.Fatalf("private app without webhook: %+v", m)
 	}
 	if m.DefaultPermissions["contents"] != "write" || m.DefaultPermissions["pull_requests"] != "write" || m.DefaultPermissions["metadata"] != "read" {

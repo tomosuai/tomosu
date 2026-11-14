@@ -72,7 +72,7 @@ type Manifest struct {
 	Name               string            `json:"name"`
 	URL                string            `json:"url"`
 	Description        string            `json:"description"`
-	HookAttributes     map[string]any    `json:"hook_attributes"`
+	HookAttributes     map[string]any    `json:"hook_attributes,omitempty"`
 	RedirectURL        string            `json:"redirect_url"`
 	CallbackURLs       []string          `json:"callback_urls"`
 	SetupURL           string            `json:"setup_url"`
@@ -90,14 +90,15 @@ func NewManifest(name, base, homepage string) Manifest {
 	return Manifest{
 		Name: name, URL: homepage,
 		Description: "Opens reliability fix pull requests when someone accepts a finding in your own engine. Created by your engine; its keys stay with it.",
-		// The webhook is off and has no address: GitHub sends no events
-		// anywhere. GitHub rejects a webhook address it cannot reach from the
-		// internet (such as 127.0.0.1), even an inactive one, so none is sent.
-		HookAttributes: map[string]any{"active": false},
-		RedirectURL:    base + "/connect/github/created",
-		CallbackURLs:   []string{base + "/auth/github/callback", "http://127.0.0.1:" + CLIPort + "/auth/github/callback"},
-		SetupURL:       base + "/connect/github/installed",
-		Public:         false, DefaultPermissions: Permissions, DefaultEvents: []string{},
+		// No webhook: hook_attributes is left out entirely, so the app has no
+		// webhook and GitHub sends no events anywhere. (GitHub rejects a
+		// webhook address it cannot reach from the internet, such as
+		// 127.0.0.1, even when inactive, and rejects hook_attributes without
+		// an address.)
+		RedirectURL:  base + "/connect/github/created",
+		CallbackURLs: []string{base + "/auth/github/callback", "http://127.0.0.1:" + CLIPort + "/auth/github/callback"},
+		SetupURL:     base + "/connect/github/installed",
+		Public:       false, DefaultPermissions: Permissions, DefaultEvents: []string{},
 	}
 }
 
