@@ -189,6 +189,17 @@ func (f *Fake) serve(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, map[string]any{"id": 7})
 	case r.Method == "POST" && p == "/api/v3/app/installations/7/access_tokens":
 		writeJSON(w, map[string]any{"token": f.token()})
+	case strings.HasPrefix(p, "/api/v3/users/"):
+		// Public account lookup: the app's owner and the signed-in user.
+		name := strings.TrimPrefix(p, "/api/v3/users/")
+		switch {
+		case strings.EqualFold(name, f.Owner):
+			writeJSON(w, map[string]any{"login": f.Owner, "type": firstOr(f.OwnerType, "Organization")})
+		case strings.EqualFold(name, f.User.Login):
+			writeJSON(w, map[string]any{"login": f.User.Login, "type": "User"})
+		default:
+			http.Error(w, `{"message":"Not Found"}`, http.StatusNotFound)
+		}
 	case !strings.HasPrefix(p, "/api/v3/") && strings.Contains(p, "/pull/"):
 		f.pullPage(w, r)
 	case !strings.HasPrefix(p, "/api/v3/"):

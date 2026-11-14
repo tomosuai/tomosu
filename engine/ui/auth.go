@@ -21,6 +21,7 @@ package ui
 import (
 	"context"
 	"crypto/subtle"
+	"errors"
 	"fmt"
 	"html/template"
 	"net/http"
@@ -119,22 +120,37 @@ func (ss *sessions) drop(id string) {
 
 // connecting holds the state of Connect flows in progress.
 type connecting struct {
-	mu sync.Mutex
-	m  map[string]time.Time
+	mu  sync.Mutex
+	m   map[string]time.Time
+	org map[string]string // the organisation asked for, by state
 }
 
-func (c *connecting) add(state string) {
+func (c *connecting) add(state string) { c.addFor(state, "") }
+
+func (c *connecting) addFor(state, org string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.m[state] = time.Now()
+	if c.org == nil {
+		c.org = map[string]string{}
+	}
+	c.org[state] = org
 }
 
 func (c *connecting) take(state string) bool {
+	ok, _ := c.takeOrg(state)
+	return ok
+}
+
+// takeOrg uses a state once and returns the organisation that was asked for.
+func (c *connecting) takeOrg(state string) (bool, string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	at, ok := c.m[state]
+	org := c.org[state]
 	delete(c.m, state)
-	return ok && time.Since(at) < 30*time.Minute
+	delete(c.org, state)
+	return ok && time.Since(at) < 30*time.Minute, org
 }
 
 func (s *server) app() *ghapp.App {
@@ -419,9 +435,33 @@ func (s *server) connectStart(w http.ResponseWriter, r *http.Request) {
 	if r.FormValue("where") == "personal" {
 		r.Form.Set("org", "")
 	}
+	org := ghapp.NormalizeOrg(r.FormValue("org"))
+	if org != "" {
+		back := "/connect/github?where=org&problem="
+		if strings.ContainsAny(org, " \t") {
+			http.Redirect(w, r, back+url.QueryEscape(fmt.Sprintf("GitHub organisation names have no spaces. Use the name from its address, github.com/NAME (for example %q).", strings.Join(strings.Fields(org), "-"))), http.StatusSeeOther)
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+		login, kind, err := ghapp.NewClient(s.hosts()).Account(ctx, org)
+		cancel()
+		switch {
+		case errors.Is(err, ghapp.ErrNoAccount):
+			http.Redirect(w, r, back+url.QueryEscape(fmt.Sprintf("GitHub has no organisation called %q. Use the name from its address, github.com/NAME.", org)), http.StatusSeeOther)
+			return
+		case err == nil && kind == "User":
+			http.Redirect(w, r, "/connect/github?problem="+url.QueryEscape(fmt.Sprintf("%q is a personal account, not an organisation. Choose \"In my personal account only\" for it.", login)), http.StatusSeeOther)
+			return
+		case err == nil:
+			org = login // GitHub's exact spelling
+		}
+		// If GitHub cannot be reached, carry on; the check after creating
+		// the app still catches a mismatch.
+	}
+	r.Form.Set("org", org)
 	name := ghapp.AppName(r.FormValue("name"), r.FormValue("org"), brand.DisplayName)
 	state := ghapp.NewState()
-	s.conn.add(state)
+	s.conn.addFor(state, org)
 	m := ghapp.NewManifest(name, base, base)
 	h := s.hosts()
 	action := h.NewURL(strings.TrimSpace(r.FormValue("org")), state)
@@ -434,7 +474,8 @@ func (s *server) connectStart(w http.ResponseWriter, r *http.Request) {
 // connectCreated receives the app GitHub created and keeps its keys.
 func (s *server) connectCreated(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
-	if !s.conn.take(q.Get("state")) {
+	ok, wantOrg := s.conn.takeOrg(q.Get("state"))
+	if !ok {
 		http.Redirect(w, r, "/connect/github?problem="+url.QueryEscape("this connect link is unknown or expired; start again"), http.StatusSeeOther)
 		return
 	}
@@ -449,6 +490,12 @@ func (s *server) connectCreated(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.event("github", a.Owner, "connected app "+a.Slug)
+	if wantOrg != "" && !strings.EqualFold(wantOrg, a.Owner) {
+		// GitHub created it somewhere else (for example the person may not
+		// create apps in that organisation): say so before installing.
+		http.Redirect(w, r, "/connect/github?move=1&problem="+url.QueryEscape(fmt.Sprintf("You asked for %s, but GitHub created the app in %s. This usually means you are not an owner of %s (only owners can create apps there: ask one to connect, or to make you an owner). Move it below, or use it for %s's own repositories.", wantOrg, a.Owner, wantOrg, a.Owner)), http.StatusSeeOther)
+		return
+	}
 	s.goInstall(w, r, a)
 }
 
@@ -645,7 +692,7 @@ var authTmpl = template.Must(template.Must(pageTmpl.Clone()).Parse(`
 <form method="post" action="/connect/github/start">
 <fieldset style="border:0;padding:0;margin:0 0 10px"><legend style="font-weight:600;margin-bottom:6px">Where are the repositories you want to scan?</legend>
 <label style="display:flex;gap:8px;align-items:center;font-weight:400"><input type="radio" name="where" value="org" checked style="width:auto"> In a GitHub organisation (recommended)</label>
-<input type="text" name="org" placeholder="organisation name, as on GitHub" aria-label="Organisation name" style="margin:4px 0 8px 26px;width:calc(100% - 26px)"{{if eq $.Where "org"}} autofocus{{end}}>
+<input type="text" name="org" placeholder="name from its address: github.com/NAME" aria-label="Organisation name" style="margin:4px 0 8px 26px;width:calc(100% - 26px)"{{if eq $.Where "org"}} autofocus{{end}}>
 <label style="display:flex;gap:8px;align-items:center;font-weight:400"><input type="radio" name="where" value="personal" style="width:auto"> In my personal account only</label>
 <div class="muted" style="margin-top:6px">GitHub only lets a private app be installed where it is created, so this decides which repositories you can choose later. For an organisation you need to be an owner, or an owner approves the request. Private repositories are included either way.</div></fieldset>
 <details><summary class="muted">More options</summary>
