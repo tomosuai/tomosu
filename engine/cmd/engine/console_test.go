@@ -318,6 +318,26 @@ func TestConsoleIntegrationsAndContributions(t *testing.T) {
 	if !strings.Contains(draft, "contributions/01.marker.custom/check.yaml") || !strings.Contains(draft, "Developer Certificate of Origin") {
 		t.Errorf("review page:\n%s", draft)
 	}
+	// Open a pull request on GitHub: a prefilled link to the rules
+	// repository, in the contributor's own account; recorded here.
+	if !strings.Contains(draft, "Open a pull request on GitHub") || !strings.Contains(draft, "tomosuai/tomosu") {
+		t.Fatal("the review page offers a pull request on GitHub")
+	}
+	nr := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	r, err := nr.PostForm(e.ui+"/api/contributions", url.Values{"format": {"html"}, "how": {"github"}, "source": {"rule:01.marker.custom"}, "kind": {"rule"}, "title": {"New rule"},
+		"body": {"Why it matters"}, "dco": {"1"}, "file.contributions/x/check.yaml": {"checks: []"}, "signoff": {"Ana B <ana@example.com>"}, "token": {consoleToken}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	loc, _ := url.Parse(r.Header.Get("Location"))
+	if r.StatusCode != 303 || loc == nil || loc.Host != "github.com" || loc.Path != "/tomosuai/tomosu/new/main" ||
+		!strings.HasPrefix(loc.Query().Get("filename"), "contributions/rule/") ||
+		!strings.Contains(loc.Query().Get("value"), "### `contributions/x/check.yaml`") || !strings.Contains(loc.Query().Get("value"), "Signed-off-by: Ana B <ana@example.com>") {
+		t.Fatalf("proposal link: %d %s", r.StatusCode, r.Header.Get("Location"))
+	}
+	if list := e.get(t, "/contributions"); !strings.Contains(list, "pull request started on GitHub") {
+		t.Error("the proposal is recorded under Sent and saved")
+	}
 }
 
 func TestRulesContributeCLI(t *testing.T) {

@@ -575,7 +575,13 @@ func (s *server) newContributionPage(w http.ResponseWriter, r *http.Request) {
 		sort.Slice(files, func(i, j int) bool { return files[i].Path < files[j].Path })
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	_ = pagesTmpl.ExecuteTemplate(w, "newcontribution", map[string]any{"Draft": d, "Files": files, "Error": errString(err), "From": r.URL.Query().Get("from")})
+	ghRepo := ""
+	if p, ok := s.cfg.Console.(GitHubProposer); ok {
+		ghRepo = p.ContribGitHubRepo()
+	}
+	q := r.URL.Query()
+	_ = pagesTmpl.ExecuteTemplate(w, "newcontribution", map[string]any{"Draft": d, "Files": files, "Error": errString(err), "From": q.Get("from"),
+		"GitHubRepo": ghRepo, "Problem": q.Get("problem")})
 }
 
 func (s *server) submitContribution(w http.ResponseWriter, r *http.Request) {
@@ -599,6 +605,24 @@ func (s *server) submitContribution(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.FormValue("dco") != "1" || d.SignOff == "" {
 		redirectOr(w, r, back, http.StatusBadRequest, "tick the DCO box and give your sign-off (Name <email>) to send a contribution", nil)
+		return
+	}
+	if r.FormValue("how") == "github" {
+		p, ok := s.cfg.Console.(GitHubProposer)
+		if !ok {
+			redirectOr(w, r, back, http.StatusNotFound, "proposing on GitHub needs the running engine", nil)
+			return
+		}
+		link, c, err := p.ProposeOnGitHub(d, s.actor(r))
+		if err != nil {
+			redirectOr(w, r, back, http.StatusBadRequest, err.Error(), nil)
+			return
+		}
+		if wantsHTML(r) {
+			http.Redirect(w, r, link, http.StatusSeeOther)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"contribution": c, "url": link})
 		return
 	}
 	c, err := s.cfg.Console.SubmitContribution(d, s.actor(r))
@@ -743,18 +767,19 @@ var pagesTmpl = template.Must(template.Must(pageTmpl.Clone()).Parse(`
 
 {{define "newcontribution"}}` + head + `<title>New contribution</title>{{template "style"}}</head><body><main class="wide">
 {{template "nav" "contributions"}}<p><a href="/contributions">← Contributions</a></p><h1>Review what will be sent</h1>
-{{with .Error}}<div class="banner bad">{{.}}</div>{{end}}
+{{with .Error}}<div class="banner bad">{{.}}</div>{{end}}{{with .Problem}}<div class="banner bad">{{.}}</div>{{end}}
 {{with .Draft}}<form method="post" action="/api/contributions"><input type="hidden" name="format" value="html"><input type="hidden" name="source" value="{{.Source}}"><input type="hidden" name="kind" value="{{.Kind}}">
 <div class="banner">Check every file below: replace names, URLs, secrets and anything else from your own code with neutral examples. Only what is in these boxes is sent.</div>
 <label>Title<input type="text" name="title" value="{{.Title}}"></label>
 <label>Description<textarea name="body" rows="6" style="width:100%">{{.Body}}</textarea></label>
 {{range $.Files}}<label>{{.Path}}<textarea name="file.{{.Path}}" rows="10" style="width:100%;font:12px/1.5 ui-monospace,Menlo,monospace">{{.Content}}</textarea></label>{{end}}
-<label>Send to<input type="text" name="target" value="{{.Target}}"><span class="muted">the rules repository (owner/name), or "bundle" to download a file you send yourself</span></label>
+<details><summary class="muted">Other ways to send</summary><label>Send to<input type="text" name="target" value="{{.Target}}"><span class="muted">a private rules repository you have a token for (owner/name), or "bundle" to save a file you send yourself</span></label></details>
 <label>Credit (name shown as contributor)<input type="text" name="credit" value="{{.Credit}}"></label>
 <label>Sign-off (Name &lt;email&gt;)<input type="text" name="signoff" value="{{.SignOff}}" required></label>
 <label style="display:flex;gap:8px;align-items:center;color:var(--fg)"><input type="checkbox" name="dco" value="1" required> I certify the Developer Certificate of Origin (developercertificate.org) for this contribution.</label>
 
-<button type="submit">Send contribution</button></form>{{end}}
+<div class="chips">{{with $.GitHubRepo}}<button type="submit" name="how" value="github" formtarget="_blank">Open a pull request on GitHub ↗</button>{{end}}<button type="submit" class="secondary" name="how" value="send">Save or send as above</button></div>
+{{with $.GitHubRepo}}<div class="muted" style="margin-top:6px">Opens GitHub in a new tab with a proposal for <strong>{{.}}</strong> filled in. Press <strong>Propose new file</strong>, then <strong>Create pull request</strong>: GitHub forks the repository and opens it from your own account. No token is needed; it is recorded here under Sent and saved.</div>{{end}}</form>{{end}}
 </main></body></html>{{end}}`))
 
 // collectorSnippet is the exporter to add to an OpenTelemetry Collector,

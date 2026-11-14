@@ -229,3 +229,11 @@ type RuleExample struct {
 type RuleCorrector interface {
 	CorrectRule(findingID, actor string) (string, error)
 }
+
+// GitHubProposer proposes a contribution through GitHub's web flow: a link
+// that opens the rules repository's "new file" page, prefilled, so GitHub
+// forks it and opens the pull request in the contributor's own account.
+type GitHubProposer interface {
+	ContribGitHubRepo() string
+	ProposeOnGitHub(d ContributionDraft, actor string) (string, *Contribution, error)
+}

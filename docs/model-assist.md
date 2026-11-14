@@ -60,6 +60,8 @@ Verdicts, drafts and suggestions are kept locally in the data folder (`agent/mem
 
 **Rejected findings:** under **Contributions → Rejected findings → your rules**, **Correct the rule** copies the finding's rule into your rules (`<data-dir>/custom-rules/<rule>.custom/`) with the rejected code as a negative example, and opens it to edit and test. It stays in shadow until you make it active. **Contribute** prepares the same as a contribution to the shared rules.
 
+**Sending a contribution:** on its review page, **Open a pull request on GitHub** opens GitHub in a new tab with a proposal for the rules repository (`contrib.github_repo`, default `tomosuai/tomosu` for now) filled in: one file under `contributions/` holding the description, your sign-off and each file. Press **Propose new file** and **Create pull request**; GitHub forks the repository and opens it from your own account, with no token. **Other ways to send** keeps the previous options: a private rules repository you have a token for, or a file saved in `<data-dir>/contributions/`.
+
 **From the terminal:** when people accept the same pattern at least twice, `tomosu rules propose` does the same for every such pattern:
 
 1. It writes a rule folder with the flagged code as positive examples and the verified AI drafts as negative examples (all taken from local memory).

@@ -174,6 +174,22 @@ type Contrib struct {
 	Repo  string `yaml:"repo"`
 	API   string `yaml:"api"`
 	Token string `yaml:"token"`
+	// GitHubRepo is where "Open a pull request on GitHub" proposes a
+	// contribution, in the contributor's own account, through GitHub's
+	// web flow (owner/name; default DefaultContribGitHub).
+	GitHubRepo string `yaml:"github_repo"`
+}
+
+// DefaultContribGitHub is the rules repository contributions are proposed
+// to until a public one exists (owner, 2026-11-14).
+const DefaultContribGitHub = "tomosuai/tomosu"
+
+// ContribGitHubRepo is the repository contributions are proposed to.
+func (c *Config) ContribGitHubRepo() string {
+	if r := strings.TrimSpace(c.Contrib.GitHubRepo); r != "" {
+		return r
+	}
+	return DefaultContribGitHub
 }
 
 // Index holds the settings of `index`.

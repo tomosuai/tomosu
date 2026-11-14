@@ -306,6 +306,7 @@ var envKeys = []envKey{
 	{"contrib.repo", func(c *Config, v string) error { c.Contrib.Repo = v; return nil }, "rules repository contributions are sent to (GitHub owner/name); empty saves bundles only"},
 	{"contrib.api", func(c *Config, v string) error { c.Contrib.API = v; return nil }, "GitHub API URL for contributions (empty: api.github.com)"},
 	{"contrib.token", func(c *Config, v string) error { c.Contrib.Token = v; return nil }, "token that may open pull requests on the rules repository (secret)"},
+	{"contrib.github_repo", func(c *Config, v string) error { c.Contrib.GitHubRepo = v; return nil }, "repository that \"Open a pull request on GitHub\" proposes contributions to (default tomosuai/tomosu)"},
 	{"index.out", func(c *Config, v string) error { c.Index.Out = v; return nil }, "where `index` writes"},
 	{"index.services", func(c *Config, v string) error { c.Index.Services = listVal(v); return nil }, "service.name values built from this code"},
 	{"run.listen", func(c *Config, v string) error { c.Run.Listen = v; return nil }, "address the engine listens on"},
@@ -535,6 +536,8 @@ func (c *Config) valueOf(key string) string {
 		return c.Contrib.Repo
 	case "contrib.api":
 		return c.Contrib.API
+	case "contrib.github_repo":
+		return c.Contrib.GitHubRepo
 	case "contrib.token":
 		return c.Contrib.Token
 	case "index.out":
