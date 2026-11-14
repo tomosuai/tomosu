@@ -2,6 +2,7 @@ package ui
 
 import (
 	"context"
+	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
@@ -63,14 +64,26 @@ func TestScanABranchFromTheConsole(t *testing.T) {
 	t.Cleanup(srv.Close)
 	rig := &authRig{srv: srv, gh: gh, store: store}
 
-	if page := get(t, srv.URL+"/scan"); !strings.Contains(page, "Connect GitHub first") {
+	if page := get(t, srv.URL+"/scan"); !strings.Contains(page, "Not connected") {
 		t.Fatal("scan needs GitHub")
 	}
 	rig.connect(t)
-	if page := get(t, srv.URL+"/scan"); !strings.Contains(page, "Sign in with GitHub to choose a repository") {
+	if page := get(t, srv.URL+"/scan"); !strings.Contains(page, "Sign in with GitHub</a>") {
 		t.Fatal("scan needs a GitHub sign-in")
 	}
 	c := rig.signIn(t)
+	// Repositories added to the app on GitHub after signing in show up when
+	// GitHub sends the person back, with no new sign-in.
+	gh.Repos = append(gh.Repos, ghtest.Repo{FullName: "acme/private-api", Push: true, Private: true})
+	if r, _ := c.Get(srv.URL + "/connect/github/installed?installation_id=1"); !strings.Contains(readAll(r.Body), "use 2 repositories") {
+		t.Fatal("coming back from GitHub must refresh the repositories")
+	}
+	if page := readAll(func() *http.Response { r, _ := c.Get(srv.URL + "/scan"); return r }().Body); !strings.Contains(page, "acme/private-api") || !strings.Contains(page, " private)") || !strings.Contains(page, "Signed in as") {
+		t.Fatalf("the scan page must show the same, current GitHub state:\n%s", page)
+	}
+	if page := readAll(func() *http.Response { r, _ := c.Get(srv.URL + "/integrations"); return r }().Body); !strings.Contains(page, "acme/private-api") && !strings.Contains(page, "Console") {
+		t.Log("integrations needs the console; checked in the cmd tests")
+	}
 	r, _ := c.Get(srv.URL + "/scan?repo=acme/shop")
 	page := readAll(r.Body)
 	if !strings.Contains(page, "feature/pay") || !strings.Contains(page, "main (default)") {

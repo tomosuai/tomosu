@@ -102,8 +102,8 @@ GitLab and Bitbucket keep using tokens for now (see [integrations](integrations.
 
 The app is **private**, and GitHub only lets a private app be installed on the account that created it:
 
-- **Created with an organisation name** (`connect github --org ORG`, or the *GitHub organisation* field in the console): it can be installed on that organisation's repositories, including private ones. You need to be an owner of the organisation, or an owner approves the request.
-- **Created in your personal account** (the field left empty): it can only be installed on your own repositories. Your organisations don't appear in the list.
+- **Created with an organisation name** (`connect github --org ORG`, or *In a GitHub organisation* in the console, which is the default): it can be installed on that organisation's repositories, including private ones. You need to be an owner of the organisation, or an owner approves the request.
+- **Created in your personal account** (*In my personal account only*): it can only be installed on your own repositories. Your organisations don't appear in the list.
 
 To move from a personal app to an organisation's app:
 1. Click **Disconnect** on *Connect GitHub* (or run `tomosu disconnect github`).
@@ -112,6 +112,8 @@ To move from a personal app to an organisation's app:
 
 The console warns you when the connected app belongs to a personal account, and so do `connect github` and `auth status`.
 
-**Choose repositories** opens GitHub's own page. Open it in a browser where you're signed in to GitHub; if you aren't, GitHub asks you to sign in first. Pick *Only select repositories* to tick private repositories one by one. Back in the console, **Sign in with GitHub** asks you to authorise the app only the first time.
+The same GitHub box appears on *Scan a branch*, *Integrations* and *Connect GitHub*. It shows the account the app belongs to, who is signed in, and how many repositories (and how many private) they can use. The repository list is read again from GitHub while you're signed in, so repositories you add show up without signing in again. For a personal app, the box has a **move the app to the organisation** link that disconnects and starts again in an organisation; the browser stays able to make changes in between.
+
+**Add or remove repositories** opens GitHub's own page in a new tab. When you come back to the console tab, it reloads by itself. Open it in a browser where you're signed in to GitHub; if you aren't, GitHub asks you to sign in first. Pick *Only select repositories* to tick private repositories one by one. Back in the console, **Sign in with GitHub** asks you to authorise the app only the first time.
 
 **Coming back to the console.** After you install the app or change its repositories, GitHub sends you back to the console's `/connect/github` page. The console opens GitHub's page in a new tab, so the console stays open either way. Apps created before 2026-11-13 come back only after the first install, not after later changes. To fix that, tick *Redirect on update* in the app's settings on GitHub, or simply close GitHub's tab and reload the console.

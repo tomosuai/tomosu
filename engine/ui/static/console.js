@@ -99,3 +99,22 @@
     });
   });
 })();
+
+// GitHub's install page opens in a new tab. When the person comes back to
+// this tab after choosing repositories there, show the new state at once.
+(function () {
+  var key = "gh-install-opened";
+  document.addEventListener("click", function (e) {
+    var a = e.target.closest && e.target.closest("a[data-github-install]");
+    if (a) { try { sessionStorage.setItem(key, String(Date.now())); } catch (_) {} }
+  });
+  document.addEventListener("visibilitychange", function () {
+    if (document.visibilityState !== "visible") return;
+    var at = 0;
+    try { at = +sessionStorage.getItem(key) || 0; } catch (_) {}
+    if (at && Date.now() - at > 1500) {
+      try { sessionStorage.removeItem(key); } catch (_) {}
+      location.reload();
+    }
+  });
+})();

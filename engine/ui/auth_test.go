@@ -324,7 +324,7 @@ func TestPersonalAppSaysItCannotReachOrganisations(t *testing.T) {
 	rig := newAuthRig(t)
 	rig.connect(t)
 	page := get(t, rig.srv.URL+"/connect/github")
-	if strings.Contains(page, "belongs to your personal account") || !strings.Contains(page, "Choose repositories in acme") {
+	if strings.Contains(page, "belongs to the personal account") || !strings.Contains(page, "Add or remove repositories") {
 		t.Fatal("an organisation's app needs no warning")
 	}
 	rig2 := newAuthRig(t)
@@ -333,7 +333,7 @@ func TestPersonalAppSaysItCannotReachOrganisations(t *testing.T) {
 	if a := rig2.store.App(); a == nil || !a.PersonalOwner() {
 		t.Fatalf("owner type not kept: %+v", a)
 	}
-	if page := get(t, rig2.srv.URL+"/connect/github"); !strings.Contains(page, "belongs to your personal account") || !strings.Contains(page, "Delete GitHub App") {
+	if page := get(t, rig2.srv.URL+"/connect/github"); !strings.Contains(page, "belongs to the personal account") || !strings.Contains(page, "move the app to the organisation") {
 		t.Fatal("a personal app must say it cannot be installed on an organisation, and how to fix it")
 	}
 }

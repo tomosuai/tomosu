@@ -28,16 +28,16 @@ docker compose -f demo/docker-compose.yml -f demo/docker-compose.github.yml up -
 
 Wait one minute, then open <http://127.0.0.1:7600/integrations>.
 
-**What to look at:** the first box, *Sign-in and fix pull requests (GitHub)*, says **Not connected**. Until you connect, you make changes by unlocking the browser with the demo's start-up key, `demo-token-change-me`.
+**What to look at:** the first box, *Sign-in, branch scans and fix pull requests (GitHub)*, says **Not connected**. Until you connect, you make changes by unlocking the browser with the demo's start-up key, `demo-token-change-me`.
 
 ## 3. Create the app (one click)
 
 1. Click **Connect GitHub**.
-2. If the top of the page says **View only**, click **Unlock to make changes** and type `demo-token-change-me` first. Then leave *GitHub organisation* empty (the stand-in GitHub has no organisations) and *Address of this console* as it is, and click **Continue**.
+2. If the top of the page says **View only**, click **Unlock to make changes** and type `demo-token-change-me` first. Then choose **In my personal account only** (the stand-in GitHub has no organisations), and click **Continue**.
 3. The next page lists exactly what the app may do: **contents: write, pull requests: write, metadata: read**. Click **Create the app on GitHub**.
 4. The stand-in GitHub asks where to install the app. It offers `demo/shop` and `demo/partners`. Click **Install**.
 
-**What "working" looks like:** you're back on the *Connect GitHub* page. It shows a green message, *The app is installed*, and the app's name.
+**What "working" looks like:** you're back on the *Connect GitHub* page. It shows a green message, *The app is installed*, and a GitHub box with two steps: sign in, and the repositories you can use.
 
 On the real GitHub, step 3 shows GitHub's own page with a green **Create GitHub App** button, and step 4 lets you pick the repositories.
 

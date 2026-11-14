@@ -21,6 +21,7 @@ package ui
 import (
 	"context"
 	"crypto/subtle"
+	"fmt"
 	"html/template"
 	"net/http"
 	"net/url"
@@ -66,6 +67,17 @@ type session struct {
 	token     ghapp.Token
 	repos     map[string]ghapp.Repo
 	expires   time.Time
+	// mu guards repos and reposAt, which are refreshed from GitHub while
+	// the person is signed in (so repositories added to the app show up).
+	mu      sync.Mutex
+	reposAt time.Time
+}
+
+// repoMap returns the repositories this person can reach through the app.
+func (se *session) repoMap() map[string]ghapp.Repo {
+	se.mu.Lock()
+	defer se.mu.Unlock()
+	return se.repos
 }
 
 type sessions struct {
@@ -216,7 +228,7 @@ func (s *server) isAdmin(se *session) bool {
 		}
 	}
 	anyPush := false
-	for _, r := range se.repos {
+	for _, r := range se.repoMap() {
 		if r.Admin {
 			return true
 		}
@@ -235,14 +247,14 @@ func (s *server) canWrite(se *session, repo string) bool {
 		return true
 	}
 	if repo != "" {
-		if r, ok := se.repos[strings.ToLower(ghapp.NormalizeRepo(repo, s.hosts().Web))]; ok {
+		if r, ok := se.repoMap()[strings.ToLower(ghapp.NormalizeRepo(repo, s.hosts().Web))]; ok {
 			return r.Push
 		}
 	}
 	if s.isAdmin(se) {
 		return true
 	}
-	for _, r := range se.repos {
+	for _, r := range se.repoMap() {
 		if r.Push {
 			return true
 		}
@@ -350,8 +362,8 @@ func (s *server) me(w http.ResponseWriter, r *http.Request) {
 		if se.key {
 			out["unlocked"], out["user"], out["admin"] = true, sessionActor(se), true
 		} else {
-			repos := make([]string, 0, len(se.repos))
-			for _, rp := range se.repos {
+			repos := make([]string, 0, len(se.repoMap()))
+			for _, rp := range se.repoMap() {
 				repos = append(repos, rp.FullName)
 			}
 			out["signed_in"], out["user"], out["admin"], out["repos"] = true, se.user.Login, s.isAdmin(se), repos
@@ -370,7 +382,8 @@ func baseURL(r *http.Request) string {
 
 func (s *server) connectPage(w http.ResponseWriter, r *http.Request) {
 	data := map[string]any{"App": s.app(), "Base": baseURL(r), "Product": brand.DisplayName,
-		"Problem": r.URL.Query().Get("problem"), "Done": r.URL.Query().Get("done"), "Web": s.hosts().Web, "Perms": ghapp.Permissions}
+		"Problem": r.URL.Query().Get("problem"), "Done": r.URL.Query().Get("done"), "Web": s.hosts().Web, "Perms": ghapp.Permissions,
+		"GH": s.ghStatus(r, "/connect/github"), "Move": r.URL.Query().Get("move") == "1", "Where": r.URL.Query().Get("where")}
 	if se := s.githubSession(r); se != nil {
 		data["User"] = se.user.Login
 	}
@@ -393,6 +406,13 @@ func (s *server) connectStart(w http.ResponseWriter, r *http.Request) {
 	if u, err := url.Parse(base); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 		http.Redirect(w, r, "/connect/github?problem="+url.QueryEscape("the console address must look like http://host:port"), http.StatusSeeOther)
 		return
+	}
+	if r.FormValue("where") == "org" && strings.TrimSpace(r.FormValue("org")) == "" {
+		http.Redirect(w, r, "/connect/github?where=org&problem="+url.QueryEscape("Type the organisation's name as it appears on GitHub, or choose My personal account."), http.StatusSeeOther)
+		return
+	}
+	if r.FormValue("where") == "personal" {
+		r.Form.Set("org", "")
 	}
 	name := ghapp.AppName(r.FormValue("name"), r.FormValue("org"), brand.DisplayName)
 	state := ghapp.NewState()
@@ -429,7 +449,12 @@ func (s *server) connectCreated(w http.ResponseWriter, r *http.Request) {
 
 func (s *server) connectInstalled(w http.ResponseWriter, r *http.Request) {
 	s.event("github", "", "app installed or updated")
-	http.Redirect(w, r, "/connect/github?done="+url.QueryEscape("The app is installed. Sign in with GitHub to make changes."), http.StatusSeeOther)
+	done := "The app is installed. Sign in with GitHub to make changes."
+	if se := s.githubSession(r); se != nil {
+		s.refreshRepos(r.Context(), r, se, 0)
+		done = fmt.Sprintf("The app is installed. You can now use %d repositor%s.", len(se.repoMap()), map[bool]string{true: "y", false: "ies"}[len(se.repoMap()) == 1])
+	}
+	http.Redirect(w, r, "/connect/github?done="+url.QueryEscape(done), http.StatusSeeOther)
 }
 
 func (s *server) disconnect(w http.ResponseWriter, r *http.Request) {
@@ -446,12 +471,22 @@ func (s *server) disconnect(w http.ResponseWriter, r *http.Request) {
 	s.sess.mu.Lock()
 	s.sess.m = map[string]*session{}
 	s.sess.mu.Unlock()
-	done := "Disconnected. Unlock this browser with the start-up key to make changes."
+	// This browser stays able to make changes, so the person can connect
+	// again (for example in an organisation) without hunting for a key.
+	s.startKeySession(w, r, actor, "", "after disconnecting GitHub")
+	done := "Disconnected. This browser can still make changes, so you can connect again now."
+	if r.FormValue("move") == "1" {
+		done = "Disconnected. Now type the organisation's name below and create the app there."
+	}
 	if a != nil {
 		done += " The app still exists on GitHub; delete it at " + a.SettingsURL()
 	}
 	s.event("github", actor, "disconnected")
-	http.Redirect(w, r, "/connect/github?done="+url.QueryEscape(done), http.StatusSeeOther)
+	next := "/connect/github?done=" + url.QueryEscape(done)
+	if r.FormValue("move") == "1" {
+		next += "&where=org"
+	}
+	http.Redirect(w, r, next, http.StatusSeeOther)
 }
 
 func (s *server) login(w http.ResponseWriter, r *http.Request) {
@@ -499,7 +534,7 @@ func (s *server) callback(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/connect/github?problem="+url.QueryEscape("sign-in failed: "+err.Error()), http.StatusSeeOther)
 		return
 	}
-	se := &session{id: ghapp.NewState() + ghapp.NewState(), csrf: ghapp.NewState(), user: *user, token: *tok, repos: map[string]ghapp.Repo{}, expires: time.Now().Add(sessionTTL)}
+	se := &session{id: ghapp.NewState() + ghapp.NewState(), csrf: ghapp.NewState(), user: *user, token: *tok, repos: map[string]ghapp.Repo{}, reposAt: time.Now(), expires: time.Now().Add(sessionTTL)}
 	for _, rp := range repos {
 		se.repos[strings.ToLower(rp.FullName)] = rp
 	}
@@ -562,22 +597,28 @@ var authTmpl = template.Must(template.Must(pageTmpl.Clone()).Parse(`
 {{define "connect"}}<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Connect GitHub</title>{{template "style"}}</head><body><main>
 {{template "nav" "integrations"}}<p><a href="/integrations">← Integrations</a></p><h1>Connect GitHub</h1>
 {{with .Done}}<div class="banner good">{{.}}</div>{{end}}{{with .Problem}}<div class="banner bad">{{.}}</div>{{end}}
-{{with .App}}<div class="card"><dl>
-<dt>App</dt><dd><a href="{{.SettingsURL}}">{{.Name}}</a> ({{.Slug}}), owned by <strong>{{.Owner}}</strong></dd>
+{{template "ghstatus" .GH}}
+{{with .App}}{{if and $.Move .PersonalOwner}}<div class="card" style="border-color:var(--accent)"><h2 style="margin-top:0">Move the app to an organisation</h2>
+<p>GitHub cannot move a private app between accounts, so this takes two clicks: disconnect this one, then create a new app in the organisation (the next page asks for its name). This browser stays able to make changes in between.</p>
+<form method="post" action="/connect/github/disconnect"><input type="hidden" name="move" value="1"><button type="submit">Disconnect and create the app in an organisation</button></form>
+<div class="muted" style="margin-top:8px">Afterwards, delete the old app in <a href="{{.SettingsURL}}" target="_blank" rel="noopener">its settings on GitHub</a> (Advanced → Delete GitHub App).</div></div>{{end}}
+<details class="card"><summary>About this app</summary><dl>
+<dt>App</dt><dd><a href="{{.SettingsURL}}" target="_blank" rel="noopener">{{.Name}}</a> ({{.Slug}}), owned by <strong>{{.Owner}}</strong>{{if .PersonalOwner}} (personal account){{end}}</dd>
 <dt>Connected</dt><dd>{{when .CreatedAt}}</dd><dt>Sign-in address</dt><dd class="code">{{.Base}}/auth/github/callback</dd></dl>
-<p>Its keys are kept in this engine's data folder only. {{if $.User}}You are signed in as <strong>{{$.User}}</strong>.{{else}}<a href="/auth/github/login">Sign in with GitHub</a> to make changes.{{end}}</p>
-{{if .PersonalOwner}}<div class="banner bad"><strong>This app belongs to your personal account {{.Owner}}, so GitHub only lets you install it on {{.Owner}}'s own repositories, not on an organisation's.</strong> To scan an organisation's repositories: click <em>Disconnect</em> below, connect again and type the organisation's name (as it appears on GitHub), then delete this old app in <a href="{{.SettingsURL}}">its settings on GitHub</a> (Advanced → Delete GitHub App).</div>{{end}}
-<p><a class="btn" href="{{.InstallURL}}" target="_blank" rel="noopener">Choose repositories in {{.Owner}} ↗</a> · <a href="{{.SettingsURL}}">App settings on GitHub</a> (tick "Enable Device Flow" there to sign in from a terminal without a browser)</p>
-<div class="muted">Open it in the browser where you are signed in to GitHub{{if not .PersonalOwner}} as an owner of {{.Owner}}{{end}}; GitHub asks you to sign in first if you are not. Pick <em>Only select repositories</em> to choose private repositories one by one. It opens in a new tab and GitHub brings you back here when you save; if it does not, close that tab and reload this page. Then click <em>Sign in with GitHub</em> once; GitHub asks you to authorise the app the first time only.</div>
-<form method="post" action="/connect/github/disconnect"><button class="secondary" type="submit">Disconnect</button></form></div>
-{{else}}<div class="card"><p>This creates a <strong>private GitHub App in your own account or organisation</strong>. GitHub returns its keys to this engine only; they are never sent to us. The app asks for:</p>
-<ul>{{range $k, $v := .Perms}}<li>{{$k}}: {{$v}}</li>{{end}}</ul><p>Its webhook is off, so GitHub sends nothing anywhere. After it is created you choose which repositories it may use, then people sign in with GitHub instead of using the start-up key.</p>
+<p>Its keys are kept in this engine's data folder only. In <a href="{{.SettingsURL}}" target="_blank" rel="noopener">its settings on GitHub</a> you can rename it, or tick "Enable Device Flow" to sign in from a terminal without a browser.</p>
+<form method="post" action="/connect/github/disconnect"><button class="secondary" type="submit">Disconnect</button></form></details>
+{{else}}<div class="card"><p>This creates a <strong>private GitHub App</strong> that belongs to you. GitHub returns its keys to this engine only; they are never sent to us. The app asks for:</p>
+<ul>{{range $k, $v := .Perms}}<li>{{$k}}: {{$v}}</li>{{end}}</ul><p>Its webhook is off, so GitHub sends nothing anywhere. After it is created you choose which repositories it may use, then people sign in with GitHub instead of using a key.</p>
 <form method="post" action="/connect/github/start">
-<label>GitHub organisation that owns the repositories<input type="text" name="org" placeholder="your-org"></label>
-<div class="muted" style="margin:-4px 0 10px">The app is private, so GitHub only lets it be installed where it is created: type the organisation to scan its repositories (you need to be an owner, or have one approve). Leave it empty only for your personal repositories.</div>
+<fieldset style="border:0;padding:0;margin:0 0 10px"><legend style="font-weight:600;margin-bottom:6px">Where are the repositories you want to scan?</legend>
+<label style="display:flex;gap:8px;align-items:center;font-weight:400"><input type="radio" name="where" value="org" checked style="width:auto"> In a GitHub organisation (recommended)</label>
+<input type="text" name="org" placeholder="organisation name, as on GitHub" aria-label="Organisation name" style="margin:4px 0 8px 26px;width:calc(100% - 26px)"{{if eq $.Where "org"}} autofocus{{end}}>
+<label style="display:flex;gap:8px;align-items:center;font-weight:400"><input type="radio" name="where" value="personal" style="width:auto"> In my personal account only</label>
+<div class="muted" style="margin-top:6px">GitHub only lets a private app be installed where it is created, so this decides which repositories you can choose later. For an organisation you need to be an owner, or an owner approves the request. Private repositories are included either way.</div></fieldset>
+<details><summary class="muted">More options</summary>
 <label>App name (optional; people see it when GitHub asks them to authorise sign-in)<input type="text" name="name" maxlength="34" placeholder="{{.Product}} for your-org"></label>
-<div class="muted" style="margin:-4px 0 10px">Left empty, it is "{{.Product}} for" plus the organisation's name. Names are unique across GitHub; you can rename the app later in its settings on GitHub.</div>
-<label>Address of this console, as people open it<input type="text" name="base" value="{{.Base}}"></label>
+<div class="muted" style="margin:-4px 0 10px">Left empty, it is "{{.Product}} for" plus the organisation's name. Names are unique across GitHub; you can rename the app later on GitHub.</div>
+<label>Address of this console, as people open it<input type="text" name="base" value="{{.Base}}"></label></details>
 
 <button type="submit">Continue</button></form></div>{{end}}
 </main></body></html>{{end}}

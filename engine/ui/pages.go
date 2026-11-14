@@ -296,7 +296,7 @@ func (s *server) integrationsPage(w http.ResponseWriter, r *http.Request) {
 			hosts = append(hosts, h)
 		}
 	}
-	_ = pagesTmpl.ExecuteTemplate(w, "integrations", map[string]any{"Hosts": hosts, "GitHubApp": s.githubApp(), "Done": r.URL.Query().Get("done"), "Problem": r.URL.Query().Get("problem")})
+	_ = pagesTmpl.ExecuteTemplate(w, "integrations", map[string]any{"Hosts": hosts, "GitHubApp": s.githubApp(), "GH": s.ghStatus(r, "/integrations"), "Done": r.URL.Query().Get("done"), "Problem": r.URL.Query().Get("problem")})
 }
 
 func (s *server) testIntegration(w http.ResponseWriter, r *http.Request) {
@@ -444,7 +444,7 @@ var pagesTmpl = template.Must(template.Must(pageTmpl.Clone()).Parse(`
 {{template "nav" "integrations"}}<h1>Integrations</h1>
 <div class="muted">Connect GitHub so people sign in with their GitHub account and Accept opens fix pull requests, and add the scan to your CI so pull requests get a comment. Runtime evidence is never posted to a public repository.</div>
 {{template "msgs" .}}
-<h2>Sign-in and fix pull requests (GitHub)</h2><div class="card">{{with .GitHubApp}}<dl><dt>GitHub App</dt><dd><a href="{{.SettingsURL}}">{{.Slug}}</a>, owned by {{.Owner}} — your own app; its keys stay on this engine</dd></dl><p><a href="{{.InstallURL}}" target="_blank" rel="noopener">Choose repositories ↗</a> · <a href="/connect/github">Manage</a></p>{{else}}<p>Not connected. People change things here with the start-up key. <a href="/connect/github">Connect GitHub</a> to let people sign in with their GitHub account and to open fix pull requests as them.</p>{{end}}</div>
+<h2>Sign-in, branch scans and fix pull requests (GitHub)</h2>{{template "ghstatus" .GH}}{{with .GitHubApp}}<p class="muted">Your own app <a href="/connect/github">{{.Slug}}</a>, owned by {{.Owner}}; its keys stay on this engine. <a href="/connect/github">Manage</a></p>{{end}}
 {{range .Hosts}}<h2>Pull request comments from CI ({{.Name}})</h2><div class="card"><dl>
 <dt>Posts</dt><dd>{{.Reports}}</dd><dt>Repository</dt><dd>{{or .Repo "—"}}</dd>
 <dt>Token</dt><dd>{{if .TokenSet}}set ({{.TokenVar}}){{else}}not set: add {{.TokenVar}} in Settings or your CI secrets{{end}}</dd>{{with .LastActivity}}<dt>Last activity</dt><dd>{{.}}</dd>{{end}}</dl>
