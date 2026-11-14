@@ -394,3 +394,55 @@ func TestInstallingSignsYouIn(t *testing.T) {
 		t.Fatal("the install sign-in must not work twice")
 	}
 }
+
+func TestConnectChecksTheOrganisation(t *testing.T) {
+	rig := newAuthRig(t)
+	start := func(org string) *http.Response {
+		r, err := browser().PostForm(rig.srv.URL+"/connect/github/start", url.Values{"token": {testToken}, "where": {"org"}, "org": {org}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	for org, want := range map[string]string{
+		"acme corp": "have no spaces",
+		"nope-org":  "no organisation called",
+		"octo":      "is a personal account",
+		"":          "Type the organisation",
+	} {
+		if r := start(org); !strings.Contains(r.Request.URL.Query().Get("problem"), want) {
+			t.Errorf("%q: want %q, got %q", org, want, r.Request.URL.Query().Get("problem"))
+		}
+	}
+	// A pasted address or another spelling becomes GitHub's exact name.
+	r := start("https://github.com/ACME/")
+	page := readAll(r.Body)
+	if !strings.Contains(page, "/organizations/acme/settings/apps/new") || !strings.Contains(page, "Tomosu for acme") && !strings.Contains(page, " for acme") {
+		t.Fatalf("normalised organisation: %s", page)
+	}
+}
+
+func TestNormalizeOrg(t *testing.T) {
+	for in, want := range map[string]string{"acme": "acme", " @acme ": "acme", "github.com/acme": "acme", "https://github.com/orgs/acme/people": "acme", "https://github.com/acme?tab=repos": "acme"} {
+		if got := ghapp.NormalizeOrg(in); got != want {
+			t.Errorf("%q: %q", in, got)
+		}
+	}
+}
+
+func TestAppCreatedElsewhereIsReported(t *testing.T) {
+	rig := newAuthRig(t)
+	c := browser()
+	r, _ := c.PostForm(rig.srv.URL+"/connect/github/start", url.Values{"token": {testToken}, "where": {"org"}, "org": {"acme"}})
+	page := readAll(r.Body)
+	action, manifest := htmlUnescape(between(page, `action="`, `"`)), htmlUnescape(between(page, `name="manifest" value="`, `"`))
+	// GitHub ends up creating it in the person's own account.
+	rig.gh.Owner, rig.gh.OwnerType = "octo", "User"
+	r, err := c.PostForm(action, url.Values{"manifest": {manifest}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p := r.Request.URL.Query().Get("problem"); r.Request.URL.Path != "/connect/github" || !strings.Contains(p, "You asked for acme, but GitHub created the app in octo") {
+		t.Fatalf("a mismatch must be reported before installing: %s", r.Request.URL)
+	}
+}

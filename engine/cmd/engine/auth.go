@@ -105,6 +105,10 @@ func runConnect(args []string, out, errw io.Writer) error {
 	}
 	local := "http://" + ln.Addr().String()
 	state := ghapp.NewState()
+	*org = ghapp.NormalizeOrg(*org)
+	if strings.ContainsAny(*org, " \t") {
+		return usageError{fmt.Sprintf("GitHub organisation names have no spaces; use the name from its address, github.com/NAME (for example %q)", strings.Join(strings.Fields(*org), "-"))}
+	}
 	m := ghapp.NewManifest(ghapp.AppName(*name, *org, brand.DisplayName), strings.TrimRight(*console, "/"), *console)
 	m.RedirectURL = local + "/connect/github/created"
 	done := make(chan error, 1)
