@@ -754,3 +754,55 @@ function shadow(sessions: Map<string, string>) { sessions.set("a", "b"); }
 		}
 	}
 }
+
+// A client built by axios.create({timeout}) configures every call made
+// through it, so each of those calls carries the factory's options. Without
+// this, a check reading only the call's own options reports every request
+// on a configured instance.
+func TestClientFactoryOptionsReachInstanceCalls(t *testing.T) {
+	f := index(t, "a.js", `
+import axios from "axios";
+const api = axios.create({ baseURL: "/", timeout: 15000 });
+const bare = axios.create({ baseURL: "/" });
+export const calls = {
+  session: () => api.get("/session"),
+  quote: () => bare.get("/quote"),
+};
+async function direct(url) {
+  await axios.get(url);
+}
+`)
+	if kw := list(callAt(t, f, 6), "client_kwargs"); !has(kw, "timeout") || !has(kw, "baseURL") {
+		t.Errorf("api.get client_kwargs = %v, want baseURL and timeout", kw)
+	}
+	if kw := list(callAt(t, f, 7), "client_kwargs"); has(kw, "timeout") {
+		t.Errorf("bare.get client_kwargs = %v, want no timeout", kw)
+	}
+	if kw := list(callAt(t, f, 7), "client_kwargs"); !has(kw, "baseURL") {
+		t.Errorf("bare.get client_kwargs = %v, want baseURL", kw)
+	}
+	// A call that is not made through an instance has the fact, and it is
+	// empty, so one condition serves both shapes.
+	if kw := list(callAt(t, f, 10), "client_kwargs"); len(kw) != 0 {
+		t.Errorf("axios.get client_kwargs = %v, want none", kw)
+	}
+}
+
+// Arrow functions stored in an object or a variable take that name, so
+// findings in a file of API helpers can be told apart.
+func TestFunctionNameFromAssignment(t *testing.T) {
+	f := index(t, "a.js", `
+export const authAPI = {
+  getCurrentUser: () => fetch("/me"),
+  "log-out": () => fetch("/out"),
+};
+const refresh = () => fetch("/refresh");
+obj.handler = function () { return fetch("/h"); };
+`)
+	want := map[int]string{3: "getCurrentUser", 4: "log-out", 6: "refresh", 7: "handler"}
+	for line, name := range want {
+		if got := callAt(t, f, line).Symbol; got != name {
+			t.Errorf("line %d: function = %q, want %q", line, got, name)
+		}
+	}
+}

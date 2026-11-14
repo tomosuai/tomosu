@@ -181,7 +181,7 @@ func (ix *Indexer) Index(p string, src []byte) (indexer.File, error) {
 
 	w := &walker{src: src, lang: ix.lang, imports: map[string]string{}, modules: map[string]bool{},
 		routeFns: map[uint]bool{}}
-	w.fns = []*fnCtx{{vars: map[string]string{}}}
+	w.fns = []*fnCtx{{vars: map[string]string{}, clientOpts: map[string][]any{}}}
 	w.fns[0].scope = w.scanScope(root, nil)
 	w.collectImports(root)
 	w.collectRoutes(root)
@@ -222,6 +222,7 @@ type fnCtx struct {
 	async      bool
 	route      bool
 	vars       map[string]string // local name -> resolved callee or type it came from
+	clientOpts map[string][]any  // local name -> options of the client factory call it came from
 	strings    []any             // lowercased string literals in the function
 	names      []any             // identifiers used in the function
 	scope      *indexer.Scope    // single-assignment literal names
@@ -499,12 +500,59 @@ func (w *walker) visit(n *node) {
 }
 
 // function records a function site and walks its body in a new scope.
+// nameFromParent names a function expression after what it is assigned to:
+// a variable, an object property (`getCurrentUser: () => ...`), a class
+// field, or the key it is stored under. Arrow functions in an object of API
+// helpers are the common case, and "(anonymous)" for every one of them makes
+// findings in such a file indistinguishable.
+func (w *walker) nameFromParent(n *node) string {
+	p := n.Parent()
+	for p != nil && (p.Kind() == "parenthesized_expression" || p.Kind() == "as_expression" ||
+		p.Kind() == "satisfies_expression" || p.Kind() == "non_null_expression") {
+		p = p.Parent()
+	}
+	if p == nil {
+		return ""
+	}
+	switch p.Kind() {
+	case "variable_declarator", "public_field_definition", "field_definition", "property_signature":
+		return w.text(p.ChildByFieldName("name"))
+	case "pair", "pair_pattern":
+		return w.propertyName(p.ChildByFieldName("key"))
+	case "assignment_expression":
+		left := p.ChildByFieldName("left")
+		if left == nil {
+			return ""
+		}
+		if left.Kind() == "member_expression" {
+			return w.text(left.ChildByFieldName("property"))
+		}
+		return w.text(left)
+	}
+	return ""
+}
+
+// propertyName reads an object key, which may be quoted or computed.
+func (w *walker) propertyName(k *node) string {
+	if k == nil {
+		return ""
+	}
+	switch k.Kind() {
+	case "string":
+		if v, ok := w.stringValue(k); ok {
+			return v
+		}
+		return ""
+	case "computed_property_name":
+		return ""
+	}
+	return w.text(k)
+}
+
 func (w *walker) function(n *node) {
 	name := w.text(n.ChildByFieldName("name"))
 	if name == "" {
-		if p := n.Parent(); p != nil && p.Kind() == "variable_declarator" {
-			name = w.text(p.ChildByFieldName("name"))
-		}
+		name = w.nameFromParent(n)
 	}
 	if name == "" {
 		name = "(anonymous)"
@@ -542,7 +590,7 @@ func (w *walker) function(n *node) {
 		pnode = n.ChildByFieldName("parameter") // x => ...
 	}
 	w.fns = append(w.fns, &fnCtx{name: name, qual: qual, async: async, route: w.routeFns[n.StartByte()],
-		vars: map[string]string{}, strings: orEmpty(s.strings), names: orEmpty(s.names),
+		vars: map[string]string{}, clientOpts: map[string][]any{}, strings: orEmpty(s.strings), names: orEmpty(s.names),
 		scope: w.scanScope(body, pnode)})
 	for _, c := range children(n) {
 		w.visit(c)
@@ -563,6 +611,9 @@ func (w *walker) declarator(n *node) {
 	if t, ok := w.resolve(val); ok && t != "" {
 		w.fn().vars[w.text(nameNode)] = t
 	}
+	if opts, ok := w.clientConfig(val); ok {
+		w.fn().clientOpts[w.text(nameNode)] = opts
+	}
 }
 
 func (w *walker) assignment(n *node) {
@@ -574,6 +625,48 @@ func (w *walker) assignment(n *node) {
 	if t, ok := w.resolve(right); ok && t != "" {
 		w.fn().vars[w.text(left)] = t
 	}
+	if opts, ok := w.clientConfig(right); ok {
+		w.fn().clientOpts[w.text(left)] = opts
+	}
+}
+
+// clientFactory matches the calls that build a pre-configured client, such as
+// axios.create({timeout}) or got.extend({timeout}). Settings passed there
+// apply to every request the instance makes.
+var clientFactory = regexp.MustCompile(`\.(create|extend|defaults|withOptions)$`)
+
+// clientConfig returns the option names of the client-factory call an
+// expression comes from. A call made through that instance is already
+// configured by them, even though its own argument list is empty.
+func (w *walker) clientConfig(val *node) ([]any, bool) {
+	v := val
+	for v != nil {
+		switch v.Kind() {
+		case "await_expression", "parenthesized_expression", "non_null_expression", "as_expression", "satisfies_expression":
+			v = v.NamedChild(0)
+			continue
+		}
+		break
+	}
+	if v == nil || v.Kind() != "call_expression" {
+		return nil, false
+	}
+	callee, _ := w.resolve(v.ChildByFieldName("function"))
+	if !clientFactory.MatchString(callee) {
+		return nil, false
+	}
+	return w.args(v.ChildByFieldName("arguments")).kwargs, true
+}
+
+// clientOptsFor finds the options recorded for a local name, innermost
+// function first, the way resolve looks up a name.
+func (w *walker) clientOptsFor(name string) ([]any, bool) {
+	for i := len(w.fns) - 1; i >= 0; i-- {
+		if o, ok := w.fns[i].clientOpts[name]; ok {
+			return o, true
+		}
+	}
+	return nil, false
 }
 
 // ---------------------------------------------------------------- calls
@@ -1118,6 +1211,16 @@ func (w *walker) call(n *node) {
 	discarded := stmt != nil && stmt.Kind() == "expression_statement"
 	fc := w.fn()
 	f["kwargs"], f["kwarg"], f["nargs"] = a.kwargs, a.kwarg, a.nargs
+	// Options the receiver was created with (axios.create({timeout})), so a
+	// check can see that an instance call is already configured.
+	f["client_kwargs"] = []any{}
+	if fnode := n.ChildByFieldName("function"); fnode != nil && fnode.Kind() == "member_expression" {
+		if obj := fnode.ChildByFieldName("object"); obj != nil && obj.Kind() == "identifier" {
+			if opts, ok := w.clientOptsFor(w.text(obj)); ok {
+				f["client_kwargs"] = opts
+			}
+		}
+	}
 	f["args"], f["arg_values"], f["kwarg_values"] = a.args, a.argValues, a.kwargValues
 	f["arg_vars"], f["kwarg_vars"] = a.argVars, a.kwargVars
 	f["has_kwargs_splat"], f["has_args_splat"] = a.kwSplat, a.argSplat

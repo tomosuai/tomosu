@@ -41,6 +41,10 @@ Every step is recorded on the finding and shown by `tomosu explain`, in the JSON
 
 With `llm.runtime` on (the default when model assist is on), `tomosu run` does the same for the findings of repositories it has a source folder for (`--source repo=dir`), in the background. The findings list never waits for it. The local UI's **Agent** page shows the recent agent work and this week's digest. A finding's page shows the model's verdict and drafts, and a **Seen elsewhere** banner when the same check flags code in other repositories or services.
 
+## On a branch scan
+
+**Scan a branch** in the console asks per scan: tick **Ask the model about these findings** before scanning. It runs the same three cases over that branch's findings, under the same budget, while the downloaded code is still on the engine's machine; the code is deleted when the scan ends, as it is for a scan without the model. The box appears only when a model is configured — otherwise the page says model assist is off and links to Settings. A branch scan is a whole repository rather than a diff, which is why it is a choice each time rather than always on. From the terminal, `tomosu scan --github owner/name --branch x` has had model assist all along, since it runs the ordinary scan over the downloaded branch.
+
 ## Memory and digest
 
 Verdicts, drafts and suggestions are kept locally in the data folder (`agent/memory.jsonl`, readable by you only) for `llm.memory_days` (default 180). Nothing in it leaves the machine.

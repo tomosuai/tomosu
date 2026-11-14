@@ -27,6 +27,39 @@ A menu on the left shows icons only and opens when you point at it. **Keep open*
 | Settings | Every setting, its value and where it came from |
 | Setup health | What the engine checked about its setup, with the fix for each gap |
 
+## How each finding was found
+
+Every finding carries a label saying which of model assist's three cases produced it, on the list, on the finding itself, in `scan`'s output and in SARIF (`route`, `route_label`):
+
+| Label | What it means |
+|---|---|
+| **Rule fix** | A rule matched and the fix comes from its check's own template. No model needed. With model assist on it also says whether the model agreed, doubted it, or offered an alternative |
+| **Agent validated fix** | A rule matched but its check has no drop-in fix, so the model drafted one, and the draft passed the same verification a template fix gets |
+| **Guidance only** | A rule matched and no change could be made safely. It says whether the model tried and failed, or was never asked |
+| **Model found this** | No rule matched. The model named the pattern, the engine checked the claim against the indexed facts, and the fix was drafted and verified |
+| **Runtime signal** | Seen in production and traced to this code; there is no code change to offer |
+
+The Contributions page has a second queue, **Found or written by the model**: a pattern no rule matched (case 3) that someone accepted can be offered upstream as a candidate rule, and a fix the model wrote where the check had none (case 2) is the evidence for writing that template. Accepting is the filter, and nothing is sent without the usual review and sign-off.
+
+The Findings page counts them under **How it was found**, and each count filters the list. The same counts appear per scan on **Scan a branch**, in the **Audit report** (and its JSON, as `by_route`), and the **Agent** page groups this week's work by the three cases.
+
+## Narrowing what you are looking at
+
+Findings and the Audit report share one **Repository** picker. It lists every repository with how many it would show, and keeps the filters already chosen, so picking a repository after a severity does not widen back to everything. Two things it is careful about:
+
+- Findings that belong to **no repository** — runtime signals with no code index — cannot be shown under one repository's name. While a repository is picked, the picker says how many are hidden.
+- A repository with nothing in the view you are on stays in the list, at zero, while it is the one picked, so the control always says what is applied.
+
+Beside it sits **Origin**: any, Pre-merge + Runtime, Runtime, or Pre-merge review. Origin used to be three of the view tabs, which mixed *what state is this finding in* with *where did it come from*; the tabs are the state now (All open, Accepted, Rejected, Resolved signals) and the origin is its own control. Links written before the move still work. A pre-merge finding and a runtime one can each come from a rule or from the model, so origin and the **How it was found** labels are separate questions, and the Audit report crosses them in one table.
+
+On the Audit report the picker moves the figures with the tables: every tile, table and download is that repository's own, never a total for everything under one repository's name. Pre-merge and runtime stay the **view tabs** on Findings (All open, Pre-merge + Runtime, Runtime, Pre-merge review), which the picker combines with rather than repeating.
+
+Accepting findings one at a time opens one pull request each, which for a file with forty findings of the same kind is forty reviews of the same change. Findings offers **one pull request for all of a repository's accepted fixes**: one branch, one commit per finding so a reviewer can drop one without losing the rest, and a record per finding, so each finding's page, the fix-pull-request list and the audit report all show it as before. A fix that no longer applies is left out with its reason rather than failing the rest.
+
+A branch scan runs **on the engine, not in the page**: starting one comes straight back, the scan carries on if you go elsewhere, and a small window at the bottom right of every page shows each scan: what it is doing (downloading, reading the code, running the checks, asking the model) and how far it has got as a percentage, then how many findings it left, with a link to them. One scan per repository and branch at a time. Branch scans index the code in a temporary folder and delete it when the scan ends, so they never become loaded indexes; **Indexes & storage** lists them separately, with the findings they left behind.
+
+Long lists are paged: findings, the agent's recent work, and the audit report's files, scans, agent runs and activity.
+
 ## The operations log
 
 Everything the dashboard draws comes from a local log in the data folder (`events/events.db`). `scan`, `fix accept|reject`, `publish` and `run` all write to it. The first time the engine opens it, it is filled from earlier Accept and Reject decisions and model-assist runs. Events are kept for `events_days` (default 365; `TOMOSU_EVENTS_DAYS`). The log never leaves the machine.

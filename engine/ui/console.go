@@ -154,6 +154,28 @@ type IndexRow struct {
 	Repo, Commit, Version, Services, Path string
 	Files                                 int
 	Age                                   string
+	// What the index actually holds, so a reader can see what the checks
+	// run against instead of only a file count.
+	Size      string
+	Languages string
+	Lines     int
+	Sites     int
+	Kinds     []KindCount
+	Contents  []IndexFileRow
+}
+
+// KindCount is one kind of site and how many of it an index holds.
+type KindCount struct {
+	Kind string
+	N    int
+}
+
+// IndexFileRow is one file inside an index.
+type IndexFileRow struct {
+	Path, Language string
+	Lines, Sites   int
+	Kinds          []KindCount
+	ParseErrors    int
 }
 
 // HealthCheck is one setup check.

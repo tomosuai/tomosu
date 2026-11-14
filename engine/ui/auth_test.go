@@ -238,6 +238,12 @@ func TestNoWriteAccessNoChange(t *testing.T) {
 	}
 }
 
+// evaluatorForTest is a fresh evaluator with the default limits.
+func evaluatorForTest() *rules.Evaluator {
+	ev, _ := rules.NewEvaluator(rules.DefaultLimits)
+	return ev
+}
+
 // testPRs opens fix pull requests with the real fixpr package.
 type testPRs struct {
 	gh     *ghtest.Fake
@@ -253,6 +259,31 @@ func (p *testPRs) Open(ctx context.Context, it *book.Item, token, login, link st
 	}
 	return rec, err
 }
+
+// OpenBatch opens one pull request for several accepted findings, with the
+// real fixpr package against the fake GitHub.
+func (p *testPRs) OpenBatch(ctx context.Context, items []*book.Item, token, login string, link func(id string) string) (*fixpr.BatchResult, error) {
+	var rs []fixpr.Request
+	for _, it := range items {
+		l := ""
+		if link != nil {
+			l = link(it.ID)
+		}
+		rs = append(rs, fixpr.Request{Finding: it.Finding, Check: p.checks[it.CheckID], Eval: evaluatorForTest(), Hosts: p.gh.Hosts(),
+			Token: token, Login: login, Link: l})
+	}
+	res, err := fixpr.OpenBatch(ctx, rs)
+	if err != nil {
+		return res, err
+	}
+	for _, rec := range res.Records {
+		if _, err := p.store.Put(rec); err != nil {
+			return res, err
+		}
+	}
+	return res, nil
+}
+
 func (p *testPRs) Record(r fixpr.Record) error        { _, err := p.store.Put(r); return err }
 func (p *testPRs) List() ([]fixpr.Record, error)      { return p.store.List() }
 func (p *testPRs) ForFinding(id string) *fixpr.Record { return p.store.ForFinding(id) }
@@ -333,8 +364,16 @@ func TestPersonalAppSaysItCannotReachOrganisations(t *testing.T) {
 	if a := rig2.store.App(); a == nil || !a.PersonalOwner() {
 		t.Fatalf("owner type not kept: %+v", a)
 	}
-	if page := get(t, rig2.srv.URL+"/connect/github"); !strings.Contains(page, "belongs to the personal account") || !strings.Contains(page, "move the app to the organisation") {
-		t.Fatal("a personal app must say it cannot be installed on an organisation, and how to fix it")
+	// A personal app is a fine setup, so the note says what it can do
+	// before what it cannot, and is not dressed as an error.
+	page = get(t, rig2.srv.URL+"/connect/github")
+	for _, want := range []string{"belongs to your personal account", "private ones included", "move the app to that organisation"} {
+		if !strings.Contains(page, want) {
+			t.Errorf("the note about a personal app must contain %q", want)
+		}
+	}
+	if strings.Contains(page, `class="banner bad"`) {
+		t.Error("a personal app is not an error, so it must not be shown as one")
 	}
 }
 

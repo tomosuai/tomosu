@@ -342,9 +342,13 @@ func (s *server) contributionsPage(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	q := r.URL.Query()
-	queue, list := s.queue(r), s.cfg.Console.Contributions()
+	queue, list, model := s.queue(r), s.cfg.Console.Contributions(), s.modelQueue(r)
 	qp, lp := paginate(q, "qpage", len(queue), 15), paginate(q, "page", len(list), 20)
-	_ = pagesTmpl.ExecuteTemplate(w, "contributions", map[string]any{"List": pageOf(list, lp), "ListPager": lp, "Queue": pageOf(queue, qp), "QueuePager": qp, "QueueTotal": len(queue), "Done": r.URL.Query().Get("done"), "Problem": r.URL.Query().Get("problem")})
+	mp := paginate(q, "mpage", len(model), 15)
+	_ = pagesTmpl.ExecuteTemplate(w, "contributions", map[string]any{"List": pageOf(list, lp), "ListPager": lp,
+		"Queue": pageOf(queue, qp), "QueuePager": qp, "QueueTotal": len(queue),
+		"Model": pageOf(model, mp), "ModelPager": mp, "ModelTotal": len(model),
+		"Done": r.URL.Query().Get("done"), "Problem": r.URL.Query().Get("problem")})
 }
 
 func (s *server) apiContributions(w http.ResponseWriter, r *http.Request) {
@@ -491,6 +495,12 @@ var pagesTmpl = template.Must(template.Must(pageTmpl.Clone()).Parse(`
 {{range .Queue}}<tr><td style="white-space:nowrap">{{when .At}}{{with .By}}<div class="muted">{{.}}</div>{{end}}</td><td><a href="/findings/{{.FindingID}}">{{or .Name .CheckID}}</a><div class="muted code">{{.CheckID}}{{with .File}} · {{.}}{{end}}{{if .Line}}:{{.Line}}{{end}}</div></td><td>{{reasonlabel .Reason}}{{with .Note}}<div class="muted">{{.}}</div>{{end}}</td><td>{{if eq .Kind "precision-report"}}a wrong-fix report{{else}}a negative example{{end}}</td><td><a href="/contributions/new?from=finding:{{.FindingID}}">Review and send →</a></td></tr>
 {{else}}<tr><td colspan="5" class="muted">Nothing waiting. Reject a finding as a false positive or with a wrong fix and it appears here.</td></tr>{{end}}</table></div>
 {{template "pager" .QueuePager}}
+<h2>Found or written by the model{{with .ModelTotal}} ({{.}}){{end}}</h2>
+<div class="muted">What model assist produced and a person then accepted: a pattern no rule matched (case 3), which can become a candidate rule, and a fix the model wrote where the check had none (case 2), which is the evidence for writing that template. Accepting is the filter — a draft nobody took is not worth sending anyone. Nothing here has been sent.</div>
+<div class="card table"><table><tr><th>Accepted</th><th>Finding</th><th>How it was found</th><th>Becomes</th><th></th></tr>
+{{range .Model}}<tr><td style="white-space:nowrap">{{when .At}}{{with .By}}<div class="muted">{{.}}</div>{{end}}</td><td><a href="/findings/{{.FindingID}}">{{or .Name .CheckID}}</a><div class="muted code">{{.CheckID}}{{with .File}} · {{.}}{{end}}{{if .Line}}:{{.Line}}{{end}}</div></td><td>{{if eq .Kind "candidate-rule"}}no rule matched; the model named the pattern{{else}}a rule matched, the model wrote the fix{{end}}</td><td>{{if eq .Kind "candidate-rule"}}a candidate rule{{else}}a fix template{{end}}</td><td><a href="/contributions/new?from=finding:{{.FindingID}}">Review and send →</a></td></tr>
+{{else}}<tr><td colspan="5" class="muted">Nothing waiting. Accept a finding the model found, or one whose fix the model wrote, and it appears here.</td></tr>{{end}}</table></div>
+{{template "pager" .ModelPager}}
 <h2>Sent and saved</h2>
 <p>You can also start from a <a href="/rules/catalog?origin=custom">custom</a> or <a href="/rules/catalog?origin=proposed">proposed</a> rule.</p>
 <div class="card table"><table><tr><th>When</th><th>What</th><th>Status</th><th>Where</th></tr>

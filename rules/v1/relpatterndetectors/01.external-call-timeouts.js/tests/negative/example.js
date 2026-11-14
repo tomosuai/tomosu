@@ -23,3 +23,9 @@ export async function notify(event) {
 export function localWork(items) {
   return items.map((i) => i.id);
 }
+
+// Calls through an instance created with a timeout are already configured,
+// even though the call itself passes no options.
+export async function session() {
+  return client.get("https://accounts.internal/session");
+}

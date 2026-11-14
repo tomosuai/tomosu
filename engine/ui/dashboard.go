@@ -138,7 +138,15 @@ func (s *server) indexesPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	_ = dashTmpl.ExecuteTemplate(w, "indexes", s.cfg.Console.Indexes())
+	v := s.cfg.Console.Indexes()
+	// A branch scan indexes the code into a temporary folder and deletes it
+	// when the scan ends, so it never becomes a loaded index. The page said
+	// nothing about them, which reads as if the scans had not happened.
+	data := map[string]any{"V": v}
+	if s.cfg.Branches != nil {
+		data["Scans"], data["Running"] = scanRows(s.cfg.Branches.Scans()), s.cfg.Branches.Running()
+	}
+	_ = dashTmpl.ExecuteTemplate(w, "indexes", data)
 }
 
 const chartCSS = `<style>
@@ -207,6 +215,8 @@ var dashTmpl = template.Must(template.Must(pageTmpl.Clone()).Funcs(template.Func
 <div class="card chart" id="c-reasons"><h3>Why findings were rejected</h3></div>
 <div class="card chart" id="c-kept"><h3>Fixes kept or reverted</h3></div>
 <div class="card chart" id="c-ttf"><h3>Time to fix</h3></div>
+<div class="card chart" id="c-route"><h3>How open findings were found</h3></div>
+<div class="card chart" id="c-cases"><h3>What the model did, by case</h3></div>
 <div class="card chart" id="c-sources"><h3>Accepted fixes, by source</h3></div>
 <div class="card chart" id="c-signals"><h3>Runtime signals firing</h3></div>
 <div class="card chart" id="c-impact"><h3>Impact of applied fixes</h3></div>
@@ -224,12 +234,27 @@ var dashTmpl = template.Must(template.Must(pageTmpl.Clone()).Funcs(template.Func
 {{range .Checks}}<tr><td>{{.Name}}</td><td class="{{if eq .Status "ok"}}ok{{else}}bad{{end}}">{{if eq .Status "ok"}}✓ ok{{else if eq .Status "warn"}}! check{{else}}✗ missing{{end}}</td><td>{{.Detail}}</td><td>{{.Fix}}</td></tr>{{end}}</table></div>
 </main></body></html>{{end}}
 {{define "indexes"}}<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Indexes & storage</title>{{template "style"}}</head><body><main class="wide">
-{{template "nav" "indexes"}}<h1>Indexes & storage</h1><div class="muted">Code indexes describe your code at each commit; the engine never needs repository credentials. See docs/code-indexes.md.</div>
-<div class="card" style="margin-top:12px"><dl><dt>Index folder</dt><dd class="code">{{.Dir}}</dd><dt>Pulled from</dt><dd class="code">{{or .Store "— (not configured: set --index-source or TOMOSU_INDEX_STORE)"}}</dd><dt>Last pull</dt><dd>{{or .LastPull "—"}}</dd></dl></div>
-<h2>Loaded indexes</h2><div class="card table"><table><tr><th>Repository</th><th>Commit</th><th>Version</th><th>Services</th><th class="num">Files</th><th>Age</th></tr>
-{{range .Indexes}}<tr><td>{{.Repo}}</td><td class="code">{{short .Commit}}</td><td>{{.Version}}</td><td>{{.Services}}</td><td class="num">{{.Files}}</td><td>{{.Age}}</td></tr>{{else}}<tr><td colspan="6" class="muted">No index loaded yet.</td></tr>{{end}}</table></div>
-{{with .Errors}}<h2>Unreadable</h2><div class="card">{{range .}}<div class="bad">{{.}}</div>{{end}}</div>{{end}}
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Indexes & storage</title>{{template "style"}}</head><body>
+{{template "nav" "indexes"}}<main class="wide"><h1>Indexes & storage</h1><div class="muted">Code indexes describe your code at each commit; the engine never needs repository credentials. See docs/code-indexes.md.</div>
+{{with .V}}<div class="card" style="margin-top:12px"><dl><dt>Index folder</dt><dd class="code">{{.Dir}}</dd><dt>Pulled from</dt><dd class="code">{{or .Store "— (not configured: set --index-source or TOMOSU_INDEX_STORE)"}}</dd><dt>Last pull</dt><dd>{{or .LastPull "—"}}</dd></dl></div>
+<h2>Loaded indexes</h2><div class="muted">Built in CI and pulled from your bucket, or indexed from a source folder the engine was given. These stay. An index holds <strong>facts</strong> about your code — the calls, functions, loops, SQL strings and error handling the checks run against — and short fragments of it, never whole files. Open one to see exactly what is in it.</div>
+<div class="card table"><table><tr><th>Repository</th><th>Commit</th><th>Version</th><th>Services</th><th>Languages</th><th class="num">Files</th><th class="num">Lines</th><th class="num">Sites</th><th class="num">Size</th><th>Age</th></tr>
+{{range .Indexes}}<tr><td>{{.Repo}}</td><td class="code">{{short .Commit}}</td><td>{{.Version}}</td><td>{{.Services}}</td><td>{{.Languages}}</td><td class="num">{{.Files}}</td><td class="num">{{.Lines}}</td><td class="num">{{.Sites}}</td><td class="num">{{.Size}}</td><td>{{.Age}}</td></tr>
+<tr><td colspan="10" style="padding-top:0">
+{{with .Kinds}}<div class="kinds">{{range .}}<span class="tag" title="{{.N}} {{.Kind}} site(s) the checks can match">{{.Kind}} {{.N}}</span>{{end}}</div>{{end}}
+<details class="idx"><summary class="muted">What is in <span class="code">{{.Path}}</span></summary>
+<table class="inner"><tr><th>File</th><th>Language</th><th class="num">Lines</th><th class="num">Sites</th><th>Of which</th></tr>
+{{range .Contents}}<tr><td class="code">{{.Path}}</td><td>{{.Language}}</td><td class="num">{{.Lines}}</td><td class="num">{{.Sites}}</td>
+<td>{{range .Kinds}}<span class="tag">{{.Kind}} {{.N}}</span>{{end}}{{if .ParseErrors}}<span class="tag bad" title="part of this file could not be parsed, so some of it is not checked">{{.ParseErrors}} parse error(s)</span>{{end}}</td></tr>{{else}}<tr><td colspan="5" class="muted">No files in this index.</td></tr>{{end}}</table></details></td></tr>
+{{else}}<tr><td colspan="10" class="muted">No index loaded yet.</td></tr>{{end}}</table></div>
+{{with .Errors}}<h2>Unreadable</h2><div class="card">{{range .}}<div class="bad">{{.}}</div>{{end}}</div>{{end}}{{end}}
+<h2>Indexed for a branch scan</h2>
+<div class="muted">A branch scan indexes the code in a temporary folder and <strong>deletes it when the scan ends</strong>, so nothing is kept here. The findings are, with the commit each was found at.</div>
+{{with .Running}}<div class="card table"><table><tr><th>Scanning now</th><th>Branch</th><th>Started</th></tr>
+{{range .}}<tr><td>{{.Repo}}</td><td class="code">{{.Branch}}</td><td>{{stamp .At}}</td></tr>{{end}}</table></div>{{end}}
+<div class="card table"><table><tr><th>Repository</th><th>Branch</th><th>Commit</th><th>Scanned</th><th class="num">Files</th><th class="num">Findings</th></tr>
+{{range .Scans}}<tr><td>{{.Repo}}</td><td class="code">{{.Branch}}</td><td class="code">{{short .Commit}}</td><td>{{stamp .At}}</td><td class="num">{{.Files}}</td><td class="num"><a href="/findings?repo={{.Repo}}&branch={{.Branch}}">{{.Critical}} · {{.High}} · {{.Low}}</a></td></tr>
+{{else}}<tr><td colspan="6" class="muted">No branch scanned yet. <a href="/scan">Scan a branch</a>.</td></tr>{{end}}</table></div>
 </main></body></html>{{end}}`))
 
 func fmtPct(f float64) string { return fmt.Sprintf("%.0f%%", f*100) }

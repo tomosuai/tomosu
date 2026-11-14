@@ -20,6 +20,9 @@ type FixPRs interface {
 	// Open opens (or finds) the fix pull request for an accepted finding,
 	// with the accepting person's GitHub token.
 	Open(ctx context.Context, it *book.Item, token, login, link string) (*fixpr.Record, error)
+	// OpenBatch opens one pull request for several accepted findings of
+	// one repository, rather than one each.
+	OpenBatch(ctx context.Context, items []*book.Item, token, login string, link func(id string) string) (*fixpr.BatchResult, error)
 	// Record keeps a pull request opened elsewhere (the CLI).
 	Record(rec fixpr.Record) error
 	List() ([]fixpr.Record, error)

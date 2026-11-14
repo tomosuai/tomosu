@@ -27,6 +27,7 @@ import (
 
 	"github.com/tomosuai/tomosu/engine/finding"
 	"github.com/tomosuai/tomosu/engine/ghapp"
+	"github.com/tomosuai/tomosu/engine/indexer"
 	"github.com/tomosuai/tomosu/engine/premerge"
 	"github.com/tomosuai/tomosu/engine/rules"
 )
@@ -216,6 +217,10 @@ type Scan struct {
 	Visibility string            `json:"visibility,omitempty"`
 	Findings   []finding.Finding `json:"findings"`
 	Rules      string            `json:"rules"`
+	// Model is what model assist did on this scan, or "" when the scan was
+	// rules only. The page shows it, so a scan that quietly ran without the
+	// model cannot be mistaken for one that ran with it.
+	Model string `json:"model,omitempty"`
 }
 
 // ID makes a branch finding's id distinct from the same finding on another
@@ -234,6 +239,12 @@ type Request struct {
 	Checks       []*rules.Check
 	RulesVersion string
 	Eval         *rules.Evaluator
+	// Assist, when set, is given the findings before the downloaded code is
+	// deleted, with the index and the folder it was built from. It is how
+	// model assist reaches a branch scan without this package knowing about
+	// models. Nil (the default) scans with the rules alone.
+	// It returns the findings to keep and one line describing what it did.
+	Assist func(ctx context.Context, idx *indexer.Index, root string, fs []finding.Finding) ([]finding.Finding, string)
 	// Visibility is recorded on the scan ("public" or "private").
 	Visibility string
 	// Progress, when set, is told what the scan is doing and how far it is
@@ -246,14 +257,6 @@ type Info struct {
 	FullName      string `json:"full_name"`
 	DefaultBranch string `json:"default_branch"`
 	Private       bool   `json:"private"`
-}
-
-// Visibility is "public" or "private".
-func (i Info) Visibility() string {
-	if i.Private {
-		return "private"
-	}
-	return "public"
 }
 
 // RepoInfo looks a repository up (token may be empty for public ones).
@@ -299,6 +302,13 @@ func Run(ctx context.Context, r Request) (*Scan, error) {
 			r.Progress(stage, pct)
 		}
 	}
+	// With the model asked, its work takes the second half of the bar.
+	scale := func(pct int) int {
+		if r.Assist != nil {
+			return pct * 55 / 100
+		}
+		return pct
+	}
 	step("Finding the branch", 2)
 	sha, err := Head(ctx, r.Hosts, r.Token, r.Repo, r.Branch)
 	if err != nil {
@@ -309,23 +319,28 @@ func Run(ctx context.Context, r Request) (*Scan, error) {
 		return nil, err
 	}
 	defer os.RemoveAll(dir)
-	step("Downloading the code", 5)
-	if err := DownloadWithProgress(ctx, r.Hosts, r.Token, r.Repo, sha, dir, func(f float64) { step("Downloading the code", 5+int(f*45)) }); err != nil {
+	step("Downloading the code", scale(5))
+	if err := DownloadWithProgress(ctx, r.Hosts, r.Token, r.Repo, sha, dir, func(f float64) { step("Downloading the code", scale(5+int(f*45))) }); err != nil {
 		return nil, err
 	}
-	step("Reading the code", 52)
+	step("Reading the code", scale(52))
 	idx, err := premerge.IndexRepo(ctx, dir, premerge.IndexOptions{Repo: r.Repo, Commit: sha})
 	if err != nil {
 		return nil, err
 	}
-	step("Running the checks", 75)
+	step("Running the checks", scale(75))
 	res, err := premerge.Evaluate(ctx, r.Eval, r.Checks, idx, premerge.Options{RulesVersion: r.RulesVersion, SourceRoot: dir})
 	if err != nil {
 		return nil, err
 	}
-	step("Saving the findings", 95)
-	out := &Scan{Repo: r.Repo, Branch: r.Branch, Commit: sha, At: time.Now().UTC(), By: r.By, Files: len(idx.Files), Rules: r.RulesVersion, Visibility: r.Visibility}
-	for _, f := range res.Findings {
+	fs, modelLine := res.Findings, ""
+	if r.Assist != nil {
+		step("Asking the model", 60)
+		fs, modelLine = r.Assist(ctx, idx, dir, fs)
+	}
+	step("Saving the findings", 97)
+	out := &Scan{Repo: r.Repo, Branch: r.Branch, Commit: sha, At: time.Now().UTC(), By: r.By, Files: len(idx.Files), Rules: r.RulesVersion, Model: modelLine, Visibility: r.Visibility}
+	for _, f := range fs {
 		f.ID = ID(f.ID, r.Branch)
 		f.Location.Branch = r.Branch
 		out.Findings = append(out.Findings, f)
@@ -438,4 +453,21 @@ func firstNonEmpty(v ...string) string {
 		}
 	}
 	return ""
+}
+
+// Running is a scan that is going on now. A branch scan takes seconds to
+// minutes, so it runs in the background: the page that started it can be
+// left, and the scan carries on.
+type Running struct {
+	Repo   string    `json:"repo"`
+	Branch string    `json:"branch"`
+	By     string    `json:"by,omitempty"`
+	At     time.Time `json:"at"`
+	Assist bool      `json:"assist"`
+	// Stage and Pct say what the scan is doing and how far it has got
+	// (0 to 100), for the progress window.
+	Stage string `json:"stage,omitempty"`
+	Pct   int    `json:"pct"`
+	// Visibility is "public" or "private".
+	Visibility string `json:"visibility,omitempty"`
 }

@@ -76,6 +76,20 @@
     function draw(id, f) { var e = document.getElementById(id); if (!e) return; var box = document.createElement("div"); e.appendChild(box); f(box); }
     function note(box, text) { var p = document.createElement("p"); p.className = "muted"; p.textContent = text; box.appendChild(p); }
     var bar = function (x) { return { name: x.name, open: x.open, fixed: x.fixed }; };
+    // Route keys are short and stable; the charts show the plain names, in
+    // this order, and leave out a route nothing took.
+    var ROUTE_NAMES = {
+      "rule-fix": "Rule fix",
+      "model-fix": "Agent validated fix",
+      "guidance": "Guidance only",
+      "model-found": "Model found it",
+      "runtime": "Runtime signal",
+    };
+    function named(obj, names) {
+      var out = {};
+      Object.keys(names).forEach(function (k) { if (obj && obj[k]) out[names[k]] = obj[k]; });
+      return out;
+    }
     draw("c-findings", function (b) { C.line(b, d.days, d.findings_by_label || [], { title: "findings by label", empty: "No scans or findings in this period." }); });
     draw("c-prs", function (b) { C.line(b, d.days, d.pull_requests || [], { title: "fix pull requests", empty: "No fix pull requests in this period." }); });
     draw("c-reactions", function (b) { C.line(b, d.days, d.reactions || [], { title: "accepted and rejected", empty: "No accepts or rejects in this period." }); });
@@ -87,15 +101,37 @@
     draw("c-ttf", function (b) { C.bars(b, d.time_to_fix, { empty: "No accepted fixes in this period." }); });
     draw("c-sources", function (b) { C.bars(b, d.fix_sources, { empty: "No accepted fixes in this period." }); });
     draw("c-signals", function (b) { C.line(b, d.days, d.signals || [], { empty: "No runtime signals recorded (needs live telemetry)." }); });
-    draw("c-impact", function (b) { C.bars(b, d.impact, { empty: "Impact is measured around the deploy that contains a fix." }); });
+    draw("c-impact", function (b) {
+      C.bars(b, d.impact, {
+        empty: "Nothing measured yet. Impact compares a finding's paired runtime signal before and after the deploy that carried its fix, so it needs an accepted fix to reach production and that signal to keep firing (or stop). It stays empty until then — it is not a count of fixes.",
+      });
+    });
     draw("c-model", function (b) {
       C.line(b, d.days, d.model_requests || [], { empty: "Model assist has not run in this period." });
       note(b, "About " + Math.round((d.model_tokens_estimate || 0) / 1000) + "k tokens sent in this period" + (d.model_budget_per_run ? "; budget " + d.model_budget_per_run + " requests per run." : "."));
     });
+    draw("c-route", function (b) {
+      C.bars(b, named(d.by_route, ROUTE_NAMES), { empty: "No open findings." });
+      note(b, "Case 1 is a rule with its own fix, case 2 a fix the model wrote where the rule had none, case 3 a pattern the model found where no rule matched.");
+    });
+    // The three cases of model assist, from what the runs actually did.
+    draw("c-cases", function (b) {
+      var a = d.agent_outcomes || {};
+      var cases = {
+        "Case 1 · checked, agreed": a.confirmed || 0,
+        "Case 1 · checked, doubted": a.doubted || 0,
+        "Case 2+3 · fix drafted": a.fixes_drafted || 0,
+        "Case 2+3 · draft refused": a.drafts_failed || 0,
+        "Case 3 · pattern found": a.new_patterns || 0,
+        "Case 3 · kept in shadow": a.shadow || 0,
+        "Case 3 · dropped, ungrounded": a.ungrounded || 0,
+      };
+      C.bars(b, cases, { empty: "Model assist has not run in this period." });
+    });
     draw("c-agent", function (b) { C.bars(b, d.agent_outcomes, { empty: "Model assist has not run in this period." }); });
     draw("c-index", function (b) {
-      C.line(b, d.days, d.index_pulls || [], { empty: "No code index pulls in this period." });
-      if (d.last_index_pull) note(b, "Last pull: " + new Date(d.last_index_pull).toLocaleString());
+      C.line(b, d.days, d.index_pulls || [], { empty: "No code indexes loaded or pulled in this period." });
+      if (d.last_index_pull) note(b, "Last change: " + new Date(d.last_index_pull).toLocaleString());
     });
   });
 })();
@@ -119,16 +155,20 @@
   });
 })();
 
-// Scans run in the background; a small window at the bottom right shows
-// each one's progress, and the list of scanned branches updates when one
-// finishes.
+// Scans run on the engine, so they keep going while you read something
+// else. A small window at the bottom right shows each one: what it is
+// doing and how far it has got, then how many findings it found. Scan
+// buttons start a scan without leaving the page.
 (function () {
   "use strict";
   function ready(f) { if (document.readyState !== "loading") f(); else document.addEventListener("DOMContentLoaded", f); }
   ready(function () {
-    var box = document.getElementById("scanjobs");
-    if (!box) return;
+    var box = document.createElement("div");
+    box.className = "scanjobs"; box.hidden = true;
+    box.setAttribute("aria-live", "polite");
+    document.body.appendChild(box);
     var jobs = {}, timer = null, hiddenKey = "scan-jobs-hidden";
+    function key(repo, branch) { return repo + "@" + branch; }
     function hidden() { try { return JSON.parse(sessionStorage.getItem(hiddenKey) || "[]"); } catch (e) { return []; } }
     function hide(ids) { try { sessionStorage.setItem(hiddenKey, JSON.stringify(hidden().concat(ids))); } catch (e) {} }
     function el(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
@@ -137,35 +177,36 @@
       box.hidden = ids.length === 0;
       box.textContent = "";
       if (!ids.length) return;
-      var head = el("div", "sj-head");
       var running = ids.filter(function (id) { return !jobs[id].done; }).length;
+      var head = el("div", "sj-head");
       head.appendChild(el("strong", "", running ? "Scanning " + running + (running === 1 ? " branch" : " branches") : "Scans finished"));
       var close = el("button", "sj-close", "×");
       close.type = "button"; close.title = "Hide finished scans"; close.setAttribute("aria-label", "Hide finished scans");
       close.addEventListener("click", function () { hide(ids.filter(function (id) { return jobs[id].done; })); render(); });
       head.appendChild(close);
       box.appendChild(head);
-      ids.sort(function (a, b) { return jobs[b].started < jobs[a].started ? -1 : 1; }).forEach(function (id) {
+      ids.sort(function (a, b) { return jobs[a].at < jobs[b].at ? 1 : -1; }).forEach(function (id) {
         var j = jobs[id], row = el("div", "sj-row" + (j.error ? " bad" : j.done ? " ok" : ""));
         var top = el("div", "sj-top");
         top.appendChild(el("span", "sj-name", j.repo + " @ " + j.branch));
-        top.appendChild(el("span", "sj-pct", j.error ? "failed" : j.pct + "%"));
+        top.appendChild(el("span", "sj-pct", j.error ? "failed" : (j.done ? 100 : j.pct || 0) + "%"));
         row.appendChild(top);
-        var bar = el("div", "sj-bar"), fill = el("div", "sj-fill");
-        fill.style.width = (j.error ? 100 : j.pct) + "%";
-        bar.setAttribute("role", "progressbar"); bar.setAttribute("aria-valuenow", String(j.pct)); bar.setAttribute("aria-valuemin", "0"); bar.setAttribute("aria-valuemax", "100");
+        var bar = el("div", "sj-bar"), fill = el("div", "sj-fill"), pct = j.error || j.done ? 100 : (j.pct || 0);
+        fill.style.width = pct + "%";
+        bar.setAttribute("role", "progressbar"); bar.setAttribute("aria-valuemin", "0"); bar.setAttribute("aria-valuemax", "100"); bar.setAttribute("aria-valuenow", String(pct));
         bar.appendChild(fill); row.appendChild(bar);
         var note = el("div", "sj-note");
         if (j.error) note.textContent = j.error;
         else if (j.done) {
-          note.textContent = j.findings + (j.findings === 1 ? " finding · " : " findings · ");
-          var a = el("a", "", "View"); a.href = j.next; note.appendChild(a);
-        } else note.textContent = j.stage + "…";
+          note.textContent = j.findings == null ? "Finished · " : j.findings + (j.findings === 1 ? " finding · " : " findings · ");
+          var a = el("a", "", "View"); a.href = "/findings?repo=" + encodeURIComponent(j.repo) + "&branch=" + encodeURIComponent(j.branch); note.appendChild(a);
+        } else note.textContent = (j.stage || "Starting") + (j.assist ? " · with the model" : "") + "…";
         row.appendChild(note);
         box.appendChild(row);
       });
     }
     function refreshList() {
+      if (location.pathname !== "/scan") return;
       fetch(location.href, { credentials: "same-origin" }).then(function (r) { return r.text(); }).then(function (html) {
         var doc = new DOMParser().parseFromString(html, "text/html");
         ["scanned-list", "scanned-pager"].forEach(function (id) {
@@ -175,41 +216,57 @@
       }).catch(function () {});
     }
     function poll() {
-      var open = Object.keys(jobs).filter(function (id) { return !jobs[id].done; });
-      if (!open.length) { timer = null; return; }
-      Promise.all(open.map(function (id) {
-        return fetch("/api/scan-jobs/" + id, { credentials: "same-origin" }).then(function (r) { return r.json(); }).then(function (j) {
-          if (j && j.id) { var was = jobs[id].done; jobs[id] = j; if (j.done && !was && !j.error) refreshList(); }
-        }).catch(function () {});
-      })).then(function () { render(); timer = setTimeout(poll, 700); });
+      timer = null;
+      fetch("/api/scans", { credentials: "same-origin", headers: { Accept: "application/json" } })
+        .then(function (r) { return r.ok ? r.json() : null; })
+        .then(function (d) {
+          if (!d) return;
+          var now = {};
+          (d.running || []).forEach(function (s) { var k = key(s.repo, s.branch); now[k] = true; var j = jobs[k] || {}; s.done = false; s.error = j.pending ? "" : j.error; jobs[k] = s; });
+          var finished = false;
+          Object.keys(jobs).forEach(function (k) {
+            var j = jobs[k];
+            if (j.done || j.pending || now[k]) return;
+            // No longer running: it finished. Find what it left.
+            var sc = (d.scans || []).filter(function (x) { return key(x.repo, x.branch) === k; })[0];
+            j.done = true; finished = true;
+            if (sc && new Date(sc.at) >= new Date(j.at) - 1000) j.findings = (sc.critical || 0) + (sc.high || 0) + (sc.low || 0) || sc.Critical + sc.High + sc.Low;
+            else j.error = "The scan did not finish; see Audit for why.";
+          });
+          if (finished) refreshList();
+          render();
+        })
+        .catch(function () {})
+        .then(function () {
+          var busy = Object.keys(jobs).some(function (k) { return !jobs[k].done; });
+          timer = setTimeout(poll, busy ? 1000 : 8000);
+        });
     }
-    function watch() { render(); if (!timer) timer = setTimeout(poll, 300); }
-    fetch("/api/scan-jobs", { credentials: "same-origin" }).then(function (r) { return r.json(); }).then(function (d) {
-      (d.jobs || []).forEach(function (j) { jobs[j.id] = j; });
-      watch();
-    }).catch(function () {});
+    function kick() { if (timer) clearTimeout(timer); timer = setTimeout(poll, 200); }
     document.querySelectorAll("form[data-scan-form]").forEach(function (f) {
       f.addEventListener("submit", function (ev) {
         if (ev.defaultPrevented) return;
         ev.preventDefault();
         var fd = new FormData(f);
-        fd.set("format", "json"); fd.set("async", "1");
-        var btn = f.querySelector("button[type=submit]");
-        if (btn) btn.disabled = true;
+        fd.set("format", "json");
+        var btns = f.querySelectorAll("button");
+        Array.prototype.forEach.call(btns, function (b) { b.disabled = true; });
+        var k = key(fd.get("repo") || "", fd.get("branch") || "");
         fetch(f.action, { method: "POST", body: new URLSearchParams(fd), credentials: "same-origin", headers: { Accept: "application/json" } })
           .then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j }; }); })
           .then(function (res) {
-            if (btn) btn.disabled = false;
+            Array.prototype.forEach.call(btns, function (b) { b.disabled = false; });
             var j = res.j || {};
-            if (!res.ok || !j.id) {
-              var id = "e" + Date.now();
-              jobs[id] = { id: id, repo: fd.get("repo") || "", branch: fd.get("branch") || "", pct: 0, done: true, error: j.error || j.message || "The scan could not start.", started: new Date().toISOString() };
-            } else jobs[j.id] = j;
-            watch();
+            if (j.repo) k = key(j.repo, j.branch || "");
+            if (!res.ok) jobs[k] = { repo: fd.get("repo") || "", branch: fd.get("branch") || "", done: true, error: j.error || j.message || "The scan could not start.", at: new Date().toISOString() };
+            else jobs[k] = { repo: j.repo, branch: j.branch, at: new Date().toISOString(), pct: 0, stage: "Starting", assist: j.assist };
+            try { sessionStorage.setItem(hiddenKey, JSON.stringify(hidden().filter(function (x) { return x !== k; }))); } catch (e) {}
+            render(); kick();
           })
-          .catch(function () { if (btn) btn.disabled = false; f.submit(); });
+          .catch(function () { Array.prototype.forEach.call(btns, function (b) { b.disabled = false; }); f.submit(); });
       });
     });
+    poll();
   });
 })();
 
