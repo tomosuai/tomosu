@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/tomosuai/tomosu/engine/agentmem"
+	"github.com/tomosuai/tomosu/engine/finding"
 	"io"
 	"net/http"
 	"net/http/cookiejar"
@@ -311,7 +312,7 @@ func TestConsoleIntegrationsAndContributions(t *testing.T) {
 	if code != 400 || !strings.Contains(fmt.Sprint(out), "public") {
 		t.Fatalf("a public repository must be refused while tiers are unassigned: %d %v", code, out)
 	}
-	if list := e.get(t, "/contributions"); !strings.Contains(list, "saved as a bundle") || !strings.Contains(list, "pull request open") {
+	if list := e.get(t, "/contributions"); !strings.Contains(list, "Saved as a file") || !strings.Contains(list, "Pull request open") || !strings.Contains(list, "/download\">Download</a>") {
 		t.Errorf("contributions list:\n%s", list)
 	}
 	draft := e.get(t, "/contributions/new?from=rule:01.marker.custom")
@@ -335,7 +336,7 @@ func TestConsoleIntegrationsAndContributions(t *testing.T) {
 		!strings.Contains(loc.Query().Get("value"), "### `contributions/x/check.yaml`") || !strings.Contains(loc.Query().Get("value"), "Signed-off-by: Ana B <ana@example.com>") {
 		t.Fatalf("proposal link: %d %s", r.StatusCode, r.Header.Get("Location"))
 	}
-	if list := e.get(t, "/contributions"); !strings.Contains(list, "pull request started on GitHub") {
+	if list := e.get(t, "/contributions"); !strings.Contains(list, "Proposed on GitHub") || !strings.Contains(list, "Finish on GitHub") {
 		t.Error("the proposal is recorded under Sent and saved")
 	}
 }
@@ -584,5 +585,15 @@ func TestCorrectTheRuleFromARejectedFinding(t *testing.T) {
 	rule := readBody(r)
 	if !strings.HasSuffix(r.Request.URL.Path, ".custom") || !strings.Contains(rule, "rejected-") || !strings.Contains(rule, ">passes</span>") {
 		t.Fatalf("the copy opens with the rejected code as an example it passes: %s\n%.400s", r.Request.URL, between(rule, "Examples", "Edit"))
+	}
+}
+
+func TestHealthCoversTheNewerFeatures(t *testing.T) {
+	e := startConsole(t, "")
+	page := e.get(t, "/health")
+	for _, want := range []string{"GitHub", "not connected", finding.Agent(), "off: nothing is sent", "Pre-Merge scans", "Your rules", "Sign-in", "Contributions", "tomosuai/tomosu"} {
+		if !strings.Contains(page, want) {
+			t.Errorf("health lacks %q", want)
+		}
 	}
 }

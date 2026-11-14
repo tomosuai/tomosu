@@ -726,9 +726,10 @@ func TestAcceptsOnOneBranchShareOnePullRequest(t *testing.T) {
 	if got, ok := gh.File("demo/shop", ps[0].Head, "app.py"); !ok || !strings.Contains(got, "# checked by the agent") {
 		t.Fatal("the agent's fix is committed to the pull request's branch")
 	}
-	// The Code page shows one pull request with two fixes.
+	// The Code page shows the pull request on each fixed row, and offers
+	// nothing more to open.
 	page := readAll(func() *http.Response { r, _ := c.Get(srv.URL + "/findings?view=accepted"); return r }().Body)
-	if !strings.Contains(page, "PR #1") || !strings.Contains(page, "→ main</span> · 2 fixes") {
-		t.Fatalf("the pull request panel counts both fixes:\n%s", between(page, "prpanel", "</div></div>"))
+	if strings.Count(page, "/demo/shop/pull/1\"") < 2 || strings.Contains(page, "not in a pull request yet") {
+		t.Fatal("both rows link the one pull request; nothing is left without one")
 	}
 }

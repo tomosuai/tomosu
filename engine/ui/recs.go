@@ -131,8 +131,10 @@ func (s *server) recsPage(w http.ResponseWriter, r *http.Request) {
 	// about this one?" rather than always naming another.
 	pending := s.repoState(r, repo)
 	picker := newRepoPicker("/findings", repo, "findings", byRepo, q)
-	picker.Extra = originSelect(origin, byOrigin, len(inView))
-	picker.Keep.Del("origin") // the origin is the control, not its cargo
+	picker.Extra = originSelect(origin, byOrigin, len(inView)) + sevSelect(sev, bySev, len(all)) + howSelect(how, routes, len(all))
+	for _, k := range []string{"origin", "sev", "how"} {
+		picker.Keep.Del(k) // the controls, not their cargo
+	}
 	pg := paginate(q, "page", len(cards), findingsPerPage)
 	data := map[string]any{"Product": brand.DisplayName, "Cards": pageOf(cards, pg), "Pager": pg, "Matching": len(items), "View": view, "Views": views, "Counts": counts,
 		"Sev": sev, "BySev": bySev, "Routes": routes, "How": how, "HowName": finding.RouteName[how],
@@ -151,6 +153,42 @@ func (s *server) recsPage(w http.ResponseWriter, r *http.Request) {
 // Origin and repository are the two questions people ask together ("what is
 // production telling me about this repository?"), so they share a bar
 // rather than growing a second row of filters.
+// sevSelect and howSelect are the severity and "how it was found"
+// controls, in the same bar as repository and origin.
+func sevSelect(chosen string, by map[string]int, all int) template.HTML {
+	opts := []struct{ Key, Label string }{{"", "Any severity"}, {"critical", "Critical"}, {"high", "High"}, {"low", "Low"}}
+	var b strings.Builder
+	b.WriteString(`<label class="inline"><span class="muted" style="font-size:13px">Severity</span><select name="sev" data-autosubmit aria-label="Severity">`)
+	for _, o := range opts {
+		n := all
+		if o.Key != "" {
+			n = by[o.Key]
+		}
+		sel := ""
+		if strings.EqualFold(o.Key, chosen) {
+			sel = " selected"
+		}
+		fmt.Fprintf(&b, `<option value="%s"%s>%s (%d)</option>`, o.Key, sel, o.Label, n)
+	}
+	b.WriteString(`</select></label>`)
+	return template.HTML(b.String())
+}
+
+func howSelect(chosen string, routes []routeCount, all int) template.HTML {
+	var b strings.Builder
+	b.WriteString(`<label class="inline"><span class="muted" style="font-size:13px">Found by</span><select name="how" data-autosubmit aria-label="How it was found">`)
+	fmt.Fprintf(&b, `<option value=""%s>Anything (%d)</option>`, map[bool]string{true: " selected"}[chosen == ""], all)
+	for _, r := range routes {
+		sel := ""
+		if r.Key == chosen {
+			sel = " selected"
+		}
+		fmt.Fprintf(&b, `<option value="%s"%s>%s (%d)</option>`, template.HTMLEscapeString(r.Key), sel, template.HTMLEscapeString(r.Name), r.N)
+	}
+	b.WriteString(`</select></label>`)
+	return template.HTML(b.String())
+}
+
 func originSelect(chosen string, by map[string]int, all int) template.HTML {
 	var b strings.Builder
 	b.WriteString(`<label class="inline"><span class="muted" style="font-size:13px">Origin</span><select name="origin" data-autosubmit aria-label="Origin">`)
@@ -569,20 +607,15 @@ var recsHTML = `{{define "diff"}}<pre class="diff">{{range diffrows .}}<span cla
 <title>Code · {{.Product}}</title>{{template "style"}}</head><body data-autorefresh="30"><main class="wide">
 {{template "nav" "findings"}}
 <div class="pagehead"><div><h1>Code</h1><div class="sub">Reliability findings in your code and in production, most urgent first.</div></div></div>
-{{with .Status}}{{template "statusbar" .}}{{end}}
 {{template "actionbanner" .}}
 <nav class="tabs">{{$v := .View}}{{$c := .Counts}}{{range .Views}}<a href="/findings?view={{.Key}}{{with $.Origin}}&origin={{.}}{{end}}{{with $.Repo}}&repo={{.}}{{end}}{{with $.Branch}}&branch={{.}}{{end}}" {{if eq $v .Key}}class="on"{{end}}>{{.Label}}{{with count $c .Key}} ({{.}}){{end}}</a>{{end}}</nav>
 {{if eq .Done "batch"}}<div class="banner good"><strong>One pull request for {{.Scanned}} accepted fix(es) in {{.Repo}}.</strong> {{with .PR}}<a href="{{.}}">Open it on GitHub →</a>{{end}}{{if .SkippedN}} {{.SkippedN}} did not apply any more and were left out; each says why on its own page.{{end}}</div>{{end}}
 {{if eq .Done "scanned"}}<div class="banner good"><strong>Scanned {{.Repo}} at {{.Branch}}:</strong> {{.Scanned}} finding(s). The code was deleted after the scan.</div>{{end}}
 {{template "repopicker" .RepoPicker}}
-{{with .Pending}}<div class="prstrip"><span class="prlabel">{{template "pricon"}} Pull requests</span>
-{{range .}}{{$repo := .Repo}}{{range .Open}}{{if eq .State "open"}}<a class="prchip" href="{{.URL}}" target="_blank" rel="noopener" title="{{$repo}}: open on GitHub">PR #{{.Number}}{{if not $.Repo}} <span class="muted">{{$repo}}</span>{{end}}{{with .Base}} <span class="muted">→ {{.}}</span>{{end}} · {{.N}} fix{{if ne .N 1}}es{{end}} ↗</a>{{end}}{{end}}
-{{if and $.GitHubOn .N}}<form method="post" action="/api/findings/pr" class="inline"><input type="hidden" name="format" value="html"><input type="hidden" name="repo" value="{{.Repo}}"><button type="submit" class="linkbtn" data-busy="Opening…" title="{{.N}} accepted fix(es) in {{.Repo}} are not in a pull request yet">+ Pull request for {{.N}} accepted fix{{if ne .N 1}}es{{end}}{{if not $.Repo}} in {{.Repo}}{{end}}</button></form>{{end}}{{end}}
-<a class="prall" href="/findings?view=accepted{{with $.Repo}}&repo={{.}}{{end}}">Accepted</a></div>{{end}}
+{{with .Pending}}{{range .}}{{if and $.GitHubOn .N}}<div class="prstrip">{{template "pricon"}} <span>{{.N}} accepted fix{{if ne .N 1}}es{{end}}{{if not $.Repo}} in <span class="code">{{.Repo}}</span>{{end}} not in a pull request yet.</span>
+<form method="post" action="/api/findings/pr" class="inline"><input type="hidden" name="format" value="html"><input type="hidden" name="repo" value="{{.Repo}}"><button type="submit" class="linkbtn" data-busy="Opening…">Open one pull request</button></form></div>{{end}}{{end}}{{end}}
 {{if .Branch}}<div class="filterbar"><span class="tag state">branch {{.Branch}}{{with .Repo}} · {{.}}{{end}}</span><a href="/findings?view={{.View}}">Show all findings</a><a href="/scan">Scan another branch</a></div>{{end}}
-<div class="filterbar"><span class="muted" style="font-size:13px">Severity</span><a href="?view={{.View}}{{with .How}}&how={{.}}{{end}}{{with .Origin}}&origin={{.}}{{end}}{{with .Repo}}&repo={{.}}{{end}}{{with .Branch}}&branch={{.}}{{end}}" {{if eq .Sev ""}}class="on"{{end}}>All {{.All}}</a>{{range $s := list "Critical" "High" "Low"}}<a href="?view={{$.View}}&sev={{lower $s}}{{with $.How}}&how={{.}}{{end}}{{with $.Origin}}&origin={{.}}{{end}}{{with $.Repo}}&repo={{.}}{{end}}{{with $.Branch}}&branch={{.}}{{end}}" {{if eq (lower $s) (lower $.Sev)}}class="on"{{end}}>{{$s}} {{index $.BySev (lower $s)}}</a>{{end}}</div>
 {{with .Error}}<div class="banner bad">{{.}}</div>{{end}}
-{{with .Routes}}<div class="filterbar"><span class="muted" style="font-size:13px" title="Which of the three cases produced the finding: a rule with its own fix, a rule whose fix the model wrote, guidance where nothing could be changed safely, or a pattern the model found where no rule matched.">How it was found</span><a href="?view={{$.View}}{{with $.Sev}}&sev={{.}}{{end}}{{with $.Origin}}&origin={{.}}{{end}}{{with $.Repo}}&repo={{.}}{{end}}{{with $.Branch}}&branch={{.}}{{end}}" {{if eq $.How ""}}class="on"{{end}}>All {{$.All}}</a>{{range .}}<a href="?view={{$.View}}&how={{.Key}}{{with $.Sev}}&sev={{.}}{{end}}{{with $.Origin}}&origin={{.}}{{end}}{{with $.Repo}}&repo={{.}}{{end}}{{with $.Branch}}&branch={{.}}{{end}}" {{if eq .Key $.How}}class="on"{{end}}>{{.Name}} {{.N}}</a>{{end}}</div>{{end}}
 <div class="cardshead"><strong>{{.Matching}} matching finding{{if ne .Matching 1}}s{{end}}</strong>{{with .Pager}}{{if gt .Pages 1}} <span class="muted">· {{.Total}} rules</span>{{end}}{{end}}</div>
 {{if gt .Pager.Pages 1}}<div class="pagertop">{{template "pager" .Pager}}</div>{{end}}
 <div class="rcards">{{range .Cards}}{{template "rulecard" .}}{{else}}<div class="card empty">Nothing here. {{if .Repo}}Try another repository or <a href="/findings">all findings</a>.{{else}}Scan a branch on <a href="/scan">Pre-Merge</a>.{{end}}</div>{{end}}</div>

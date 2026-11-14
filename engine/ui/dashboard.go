@@ -34,6 +34,7 @@ func (s *server) consoleRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /contributions", s.contributionsPage)
 	mux.HandleFunc("POST /api/contributions/propose", s.proposeRule)
 	mux.HandleFunc("POST /api/contributions/correct", s.correctRule)
+	mux.HandleFunc("GET /contributions/{id}/download", s.downloadContribution)
 	mux.HandleFunc("GET /contributions/new", s.newContributionPage)
 	mux.HandleFunc("POST /api/contributions", s.submitContribution)
 	mux.HandleFunc("GET /api/contributions", s.apiContributions)
@@ -169,7 +170,12 @@ func (s *server) healthPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	_ = dashTmpl.ExecuteTemplate(w, "health", map[string]any{"Checks": s.cfg.Console.Health()})
+	checks := s.cfg.Console.Health()
+	if s.restart.needed.Load() {
+		checks = append([]HealthCheck{{Name: "Restart", Status: "warn", Detail: "settings were saved that apply only after a restart",
+			Fix: "use Restart now in the bar at the top of the page"}}, checks...)
+	}
+	_ = dashTmpl.ExecuteTemplate(w, "health", map[string]any{"Checks": checks})
 }
 
 func (s *server) apiHealth(w http.ResponseWriter, r *http.Request) {
@@ -247,9 +253,7 @@ var dashTmpl = template.Must(template.Must(pageTmpl.Clone()).Funcs(template.Func
 </div>
 <div class="dash">
 <div class="card table"><h3 style="font-size:14px;margin:0 0 8px">By fix source</h3><table><tr><th>Source</th><th class="num">Opened</th><th class="num">Merged</th><th class="num">Open</th><th class="num">Closed</th></tr>
-{{range $src, $m := .BySource}}<tr><td>{{$src}}</td><td class="num">{{index $m "opened"}}</td><td class="num">{{index $m "merged"}}</td><td class="num">{{index $m "open"}}</td><td class="num">{{index $m "closed"}}</td></tr>{{else}}<tr><td colspan="5" class="muted">None yet.</td></tr>{{end}}</table></div>
-<div class="card table"><h3 style="font-size:14px;margin:0 0 8px">Latest</h3><table>{{range .Recent}}<tr><td><a href="{{.URL}}">{{.Repo}}#{{.Number}}</a></td><td>{{.State}}{{if and (eq .State "open") .AutoMerge}} · auto-merge{{end}}</td><td><a href="/findings/{{.FindingID}}" class="code">{{.CheckID}}</a></td><td>{{.OpenedBy}}</td><td style="white-space:nowrap">{{stamp .OpenedAt}}</td></tr>{{else}}<tr><td class="muted">{{if $.GitHubOn}}None yet: accept a finding with a drop-in fix while signed in with GitHub.{{else}}Connect GitHub (Connect) and Accept opens fix pull requests.{{end}}</td></tr>{{end}}</table>
-{{if $.GitHubOn}}<form method="post" action="/api/fix-prs/refresh" class="inline" style="margin-top:8px"><input type="hidden" name="format" value="html"><button class="secondary" type="submit">Check status on GitHub now</button></form>{{end}}</div>
+{{range $src, $m := .BySource}}<tr><td>{{$src}}</td><td class="num">{{index $m "opened"}}</td><td class="num">{{index $m "merged"}}</td><td class="num">{{index $m "open"}}</td><td class="num">{{index $m "closed"}}</td></tr>{{else}}<tr><td colspan="5" class="muted">None yet.</td></tr>{{end}}</table>{{if $.GitHubOn}}<form method="post" action="/api/fix-prs/refresh" class="inline" style="margin-top:8px"><input type="hidden" name="format" value="html"><button class="secondary compact" type="submit">Check status on GitHub now</button></form>{{end}}</div>
 <div class="card chart" id="c-prs"><h3>Fix pull requests per day</h3></div>
 </div>{{end}}
 {{with .Digest}}<div class="card" style="margin-bottom:12px"><strong>This week's agent digest.</strong> {{.Runs}} model run(s), {{.Confirmed}} confirmed, {{.Doubted}} doubted, {{.FixesDrafted}} fixes drafted, {{.NewPatterns}} new patterns, {{.Accepted}} accepted and {{.Rejected}} rejected. <a href="/agent">More</a></div>{{end}}
@@ -270,7 +274,6 @@ var dashTmpl = template.Must(template.Must(pageTmpl.Clone()).Funcs(template.Func
 <div class="card chart" id="c-model"><h3>Model requests per day</h3></div>
 <div class="card chart" id="c-agent"><h3>Agent outcomes</h3></div>
 <div class="card chart" id="c-index"><h3>Code indexes pulled</h3></div>
-<div class="card"><h3 style="font-size:14px;margin:0 0 8px">Recent operations</h3><table>{{range .Dashboard.Recent}}<tr><td style="white-space:nowrap">{{stamp .At}}</td><td>{{.Kind}}</td><td>{{.Repo}}{{with .CheckID}} · {{.}}{{end}}{{with .Label}} · {{.}}{{end}}{{with .Detail}} · {{.}}{{end}}</td></tr>{{else}}<tr><td class="muted">Nothing yet.</td></tr>{{end}}</table></div>
 </div>
 <script id="dash-data" type="application/json">{{.Dashboard}}</script>
 </main></body></html>{{end}}
@@ -278,7 +281,7 @@ var dashTmpl = template.Must(template.Must(pageTmpl.Clone()).Funcs(template.Func
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Setup health</title>{{template "style"}}` + chartCSS + `</head><body><main>
 {{template "nav" "health"}}<h1>Setup health</h1><div class="muted">What this engine checked about its own setup, and how to fix what is missing.</div>
 <div class="card table" style="margin-top:12px"><table><tr><th>Check</th><th>Status</th><th>Detail</th><th>Fix</th></tr>
-{{range .Checks}}<tr><td>{{.Name}}</td><td class="{{if eq .Status "ok"}}ok{{else}}bad{{end}}">{{if eq .Status "ok"}}✓ ok{{else if eq .Status "warn"}}! check{{else}}✗ missing{{end}}</td><td>{{.Detail}}</td><td>{{.Fix}}</td></tr>{{end}}</table></div>
+{{range .Checks}}<tr><td>{{.Name}}</td><td class="{{if eq .Status "ok"}}ok{{else}}bad{{end}}">{{if eq .Status "ok"}}✓ ok{{else if eq .Status "warn"}}! check{{else}}✗ missing{{end}}</td><td>{{.Detail}}</td><td>{{if ne .Status "ok"}}{{.Fix}}{{end}}</td></tr>{{end}}</table></div>
 </main></body></html>{{end}}
 {{define "indexes"}}<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Indexes & storage</title>{{template "style"}}</head><body>

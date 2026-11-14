@@ -29,7 +29,7 @@ func TestQueueMemoryAuditInTerminalAndConsole(t *testing.T) {
 		rejected++
 	}
 
-	if page := e.get(t, "/contributions"); !strings.Contains(page, "Rejected findings → your rules (1)") || !strings.Contains(page, "from=finding:"+id) {
+	if page := e.get(t, "/contributions"); !strings.Contains(page, "Rejected findings → your rules (1)") || !strings.Contains(page, `name="finding" value="`+id+`"`) {
 		t.Fatalf("queue on the page:\n%s", page)
 	}
 	out, err := cli(t, "contrib", "queue", "--engine", e.ui)

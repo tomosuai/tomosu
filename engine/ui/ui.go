@@ -351,6 +351,8 @@ var pageTmpl = template.Must(template.New("page").Funcs(template.FuncMap{
 	"product":       func() string { return brand.DisplayName },
 	"asset":         assetURL,
 	"hasprefix":     strings.HasPrefix,
+	"hassuffix":     strings.HasSuffix,
+	"contribkind":   contribKind,
 	"agentline":     agentLine,
 	"agentshort":    agentShort,
 	"list":          func(v ...string) []string { return v },

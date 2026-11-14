@@ -227,7 +227,7 @@ type RuleExample struct {
 // the rejected code as a negative example. The running engine's console
 // implements it.
 type RuleCorrector interface {
-	CorrectRule(findingID, actor string) (string, error)
+	CorrectRule(findingID, actor string) (id, note string, err error)
 }
 
 // GitHubProposer proposes a contribution through GitHub's web flow: a link

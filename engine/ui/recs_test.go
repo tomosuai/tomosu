@@ -283,11 +283,11 @@ func TestFindingsRepositoryPicker(t *testing.T) {
 	// Filters already chosen are carried as hidden fields, and the
 	// repository itself is not, because it is the control.
 	withFilters := get(t, srv.URL+"/findings?sev=high&how="+finding.RouteRuleFix)
-	if !strings.Contains(withFilters, `<input type="hidden" name="sev" value="high">`) {
-		t.Error("the picker must carry the chosen severity")
+	if !strings.Contains(withFilters, `<option value="high" selected>`) {
+		t.Error("the severity control shows the chosen severity")
 	}
-	if !strings.Contains(withFilters, `<input type="hidden" name="how" value="rule-fix">`) {
-		t.Error("the picker must carry the chosen route")
+	if !strings.Contains(withFilters, `<option value="rule-fix" selected>`) {
+		t.Error("the found-by control shows the chosen route")
 	}
 	if strings.Contains(withFilters, `<input type="hidden" name="repo"`) {
 		t.Error("the repository is the control itself, not a hidden field")

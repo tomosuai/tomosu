@@ -493,10 +493,10 @@ func (s *server) contributionsPage(w http.ResponseWriter, r *http.Request) {
 	mp := paginate(q, "mpage", len(model), 15)
 	pending := s.modelPending(r)
 	pp := paginate(q, "ppage", len(pending), 15)
-	_ = pagesTmpl.ExecuteTemplate(w, "contributions", map[string]any{"List": pageOf(list, lp), "ListPager": lp,
+	_ = pagesTmpl.ExecuteTemplate(w, "contributions", map[string]any{"List": pageOf(list, lp), "ListPager": lp, "ListTotal": len(list),
 		"Queue": pageOf(queue, qp), "QueuePager": qp, "QueueTotal": len(queue),
 		"Model": pageOf(model, mp), "ModelPager": mp, "ModelTotal": len(model),
-		"Pending": pageOf(pending, pp), "PendingPager": pp, "PendingTotal": len(pending), "Patterns": s.agentPatterns(),
+		"Pending": pageOf(pending, pp), "PendingPager": pp, "PendingTotal": len(pending), "Patterns": s.agentPatterns(), "AgentOn": s.settingValue("llm.enabled") == "true",
 		"Done": r.URL.Query().Get("done"), "Problem": r.URL.Query().Get("problem")})
 }
 
@@ -546,12 +546,52 @@ func (s *server) correctRule(w http.ResponseWriter, r *http.Request) {
 		redirectOr(w, r, "/contributions", http.StatusUnauthorized, msg, nil)
 		return
 	}
-	id, err := c.CorrectRule(r.FormValue("finding"), actor)
+	id, note, err := c.CorrectRule(r.FormValue("finding"), actor)
 	if err != nil {
 		redirectOr(w, r, "/contributions", http.StatusBadRequest, "The rule was not copied: "+err.Error(), nil)
 		return
 	}
-	redirectOr(w, r, "/rules/catalog/"+url.PathEscape(id), http.StatusOK, "Your copy "+id+" has the rejected code as an example it must not flag. Change its condition below and test it; it stays in shadow until you make it active.", map[string]string{"id": id})
+	redirectOr(w, r, "/rules/catalog/"+url.PathEscape(id), http.StatusOK, note, map[string]string{"id": id, "note": note})
+}
+
+// contribKind names a contribution's kind for people.
+func contribKind(k string) string {
+	switch k {
+	case "negative-example":
+		return "False positive"
+	case "precision-report":
+		return "Wrong fix"
+	case "candidate-rule":
+		return "New rule"
+	case "fix-template":
+		return "Fix template"
+	case "rule":
+		return "Rule"
+	}
+	return k
+}
+
+// downloadContribution serves a contribution saved as a file (a bundle).
+func (s *server) downloadContribution(w http.ResponseWriter, r *http.Request) {
+	if s.cfg.Console == nil {
+		http.NotFound(w, r)
+		return
+	}
+	// The file holds code examples: only for people who may make changes.
+	if s.session(r) == nil && !s.machineKey(r) {
+		http.Redirect(w, r, "/unlock?next=/contributions", http.StatusSeeOther)
+		return
+	}
+	id := r.PathValue("id")
+	for _, c := range s.cfg.Console.Contributions() {
+		if c.ID == id && strings.HasSuffix(c.Target, ".tar.gz") {
+			w.Header().Set("Content-Type", "application/gzip")
+			w.Header().Set("Content-Disposition", `attachment; filename="`+c.ID+`.tar.gz"`)
+			http.ServeFile(w, r, c.Target)
+			return
+		}
+	}
+	http.NotFound(w, r)
 }
 
 func (s *server) apiContributions(w http.ResponseWriter, r *http.Request) {
@@ -740,9 +780,9 @@ var pagesTmpl = template.Must(template.Must(pageTmpl.Clone()).Parse(`
 <div class="muted">Turn rejected findings, accepted {{product}} Agent work and your own rules into rules. You review exactly what is sent; nothing is sent automatically.</div>
 {{template "msgs" .}}
 <h2>Rejected findings → your rules{{with .QueueTotal}} ({{.}}){{end}}</h2>
-<div class="muted">Each one can make its rule more precise. <strong>Correct the rule</strong> copies it into your rules with this code as an example it must not flag, and opens it to edit and test; whether it becomes active is up to you.</div>
+<div class="muted">Each one can make its rule more precise. <strong>Correct the rule</strong> copies it into your rules with this code as an example it must not flag{{if .AgentOn}}, and {{product}} Agent rewrites and tests its condition{{end}}. Contribute it from the rule's page; whether it becomes active is up to you.</div>
 <div class="card table"><table><tr><th>Rejected</th><th>Finding</th><th>Why</th><th>Becomes</th><th></th></tr>
-{{range .Queue}}<tr><td style="white-space:nowrap">{{when .At}}{{with .By}}<div class="muted">{{.}}</div>{{end}}</td><td><a href="/findings/{{.FindingID}}">{{or .Name .CheckID}}</a><div class="muted code">{{.CheckID}}{{with .File}} · {{.}}{{end}}{{if .Line}}:{{.Line}}{{end}}</div></td><td>{{reasonlabel .Reason}}{{with .Note}}<div class="muted">{{.}}</div>{{end}}</td><td>{{if eq .Kind "precision-report"}}a wrong-fix report{{else}}a negative example{{end}}</td><td><div class="icons" style="gap:8px;justify-content:flex-end">{{if not (hasprefix .CheckID "ai.")}}<form method="post" action="/api/contributions/correct" class="inline"><input type="hidden" name="format" value="html"><input type="hidden" name="finding" value="{{.FindingID}}"><button type="submit" class="compact" data-busy="Copying the rule…">Correct the rule</button></form>{{end}}<a class="btn secondary compact" href="/contributions/new?from=finding:{{.FindingID}}">Contribute</a></div></td></tr>
+{{range .Queue}}<tr><td style="white-space:nowrap">{{when .At}}{{with .By}}<div class="muted">{{.}}</div>{{end}}</td><td><a href="/findings/{{.FindingID}}">{{or .Name .CheckID}}</a><div class="muted code">{{.CheckID}}{{with .File}} · {{.}}{{end}}{{if .Line}}:{{.Line}}{{end}}</div></td><td>{{reasonlabel .Reason}}{{with .Note}}<div class="muted">{{.}}</div>{{end}}</td><td>{{if eq .Kind "precision-report"}}a wrong-fix report{{else}}a negative example{{end}}</td><td><div class="icons" style="gap:8px;justify-content:flex-end">{{if not (hasprefix .CheckID "ai.")}}<form method="post" action="/api/contributions/correct" class="inline"><input type="hidden" name="format" value="html"><input type="hidden" name="finding" value="{{.FindingID}}"><button type="submit" class="compact" data-busy="{{if $.AgentOn}}Correcting and testing…{{else}}Copying the rule…{{end}}">{{if $.AgentOn}}Correct with {{product}} Agent{{else}}Correct the rule{{end}}</button></form>{{end}}</div></td></tr>
 {{else}}<tr><td colspan="5" class="muted">Nothing waiting. Reject a finding as a false positive or with a wrong fix and it appears here.</td></tr>{{end}}</table></div>
 {{template "pager" .QueuePager}}
 <h2>From {{product}} Agent{{with .ModelTotal}} ({{.}}){{end}}</h2>
@@ -758,10 +798,13 @@ var pagesTmpl = template.Must(template.Must(pageTmpl.Clone()).Parse(`
 <td>{{if .RuleID}}<a href="/rules/catalog/{{.RuleID}}" class="code">{{.RuleID}}</a> <span class="chip">{{.RuleStatus}}</span>{{else}}<span class="muted">none yet</span>{{end}}</td>
 <td>{{if .RuleID}}<a class="btn secondary compact" href="/rules/catalog/{{.RuleID}}">View rule</a>{{else}}<form method="post" action="/api/contributions/propose" class="inline"><input type="hidden" name="format" value="html"><input type="hidden" name="pattern" value="{{.Key}}"><button type="submit" class="compact" data-busy="Making the rule…">Make a rule</button></form>{{end}}</td></tr>{{end}}</table></div>{{end}}
 
-<h2>Sent and saved</h2>
-<p>You can also start from a <a href="/rules/catalog?origin=custom">custom</a> or <a href="/rules/catalog?origin=proposed">proposed</a> rule.</p>
-<div class="card table"><table><tr><th>When</th><th>What</th><th>Status</th><th>Where</th></tr>
-{{range .List}}<tr><td>{{when .At}}</td><td>{{.Kind}}: {{.Title}}<div class="muted">{{.Actor}}</div></td><td>{{.Status}}</td><td>{{if .URL}}<a href="{{.URL}}">{{.Target}}</a>{{else}}{{.Target}}{{end}}</td></tr>{{else}}<tr><td colspan="4" class="muted">None yet.</td></tr>{{end}}</table></div>
+<h2>Sent and saved{{with .ListTotal}} ({{.}}){{end}}</h2>
+<div class="muted">Contributions you proposed or saved. To start one from your own rules, open a <a href="/rules/catalog?origin=custom">custom</a> or <a href="/rules/catalog?origin=proposed">proposed</a> rule and choose Contribute this rule.</div>
+<div class="card table"><table><tr><th>When</th><th>Contribution</th><th>Status</th><th></th></tr>
+{{range .List}}<tr><td style="white-space:nowrap">{{when .At}}<div class="muted">{{.Actor}}</div></td><td><span class="chip">{{contribkind .Kind}}</span> {{.Title}}</td>
+<td>{{if hasprefix .Status "pull request open"}}<span class="pill ok">Pull request open</span>{{else if hasprefix .Status "pull request started"}}<span class="pill open">Proposed on GitHub</span>{{else if hasprefix .Status "saved"}}<span class="pill">Saved as a file</span>{{else}}<span class="pill">{{.Status}}</span>{{end}}</td>
+<td style="text-align:right">{{if .URL}}<a class="btn secondary compact" href="{{.URL}}" target="_blank" rel="noopener">{{if hasprefix .Status "pull request started"}}Finish on GitHub ↗{{else}}Open on GitHub ↗{{end}}</a>{{else if hassuffix .Target ".tar.gz"}}<a class="btn secondary compact" href="/contributions/{{.ID}}/download">Download</a>{{else}}<span class="muted code">{{.Target}}</span>{{end}}</td></tr>
+{{else}}<tr><td colspan="4" class="muted">None yet.</td></tr>{{end}}</table></div>
 {{template "pager" .ListPager}}
 </main></body></html>{{end}}
 

@@ -127,7 +127,7 @@ Download: <a href="/api/audit?since={{$.Since}}{{with $.Repo}}&repo={{.}}{{end}}
 {{else}}<tr><td colspan="9" class="muted">No repositories yet: load a code index or run a scan.</td></tr>{{end}}</table></div>
 <h2>Files with open findings</h2>
 <div class="card table"><table><tr><th>Repository</th><th>File</th><th class="num">Findings</th><th>Functions</th><th>Checks</th></tr>
-{{range $.Files}}<tr><td>{{.Repo}}</td><td class="code">{{.File}}</td><td class="num">{{.Findings}}</td><td class="code">{{range $j, $s := .Functions}}{{if $j}}, {{end}}{{$s}}{{end}}</td><td class="code">{{range $j, $s := .Checks}}{{if $j}}, {{end}}{{$s}}{{end}}</td></tr>
+{{range $.Files}}<tr><td>{{.Repo}}</td><td class="code">{{.File}}</td><td class="num">{{.Findings}}</td><td class="code">{{range $j, $s := .Functions}}{{if $j}}, {{end}}{{$s}}{{end}}</td><td class="code">{{if gt (len .Checks) 1}}<details class="cellmore"><summary>{{len .Checks}} checks</summary>{{range .Checks}}<div>{{.}}</div>{{end}}</details>{{else}}{{range .Checks}}{{.}}{{end}}{{end}}</td></tr>
 {{else}}<tr><td colspan="5" class="muted">None.</td></tr>{{end}}</table></div>{{template "pager" $.FP}}
 <div class="grid2">
 <div><h2>Scans</h2><div class="card table"><table><tr><th>When</th><th>By</th><th>Repository</th><th class="num">Findings</th></tr>
