@@ -4,7 +4,9 @@
 
 - **Unlock:** click *Unlock to make changes*, type the start-up key (printed when the engine starts, or set with `TOMOSU_UI_TOKEN` / `--ui-token-file`), and the browser stays unlocked for 12 hours or until you lock it. No form asks for the key again.
 - **One-click link:** the engine prints `unlock http://127.0.0.1:7600/unlock/…` when it starts (one use, 15 minutes); `tomosu run --open` opens it for you, and `tomosu unlock-link` makes a new one.
-- **Scripts and CI** send the key as `Authorization: Bearer <key>` (the machine key). Every change is recorded in the operations log with who made it.
+- **First-time setup, no key:** before anyone can sign in (GitHub not connected, no access key yet), opening the console on the computer that runs the engine shows **Set up tomosu**; one click unlocks the browser and goes to *Connect GitHub*. From any other computer this is not offered. If the console runs in a container published only on this computer (as in the demo), start the engine with `--local-console` (or `TOMOSU_LOCAL_CONSOLE=true`) so the visit counts as local.
+- **Access keys:** *Settings → Access keys* (or `tomosu keys create --name CI`, `keys list`, `keys revoke <id>` on the engine's computer) makes named keys for scripts, CI and installs. A key is shown once, only a scrambled copy (SHA-256) is kept in `<data-dir>/access-keys.json`, and revoking it stops it at once, including in browsers it unlocked.
+- **Scripts and CI** send the start-up key or an access key as `Authorization: Bearer <key>`. Every change is recorded in the operations log with who made it (an access key is recorded by its name).
 
 ## Navigation
 

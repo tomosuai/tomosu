@@ -37,7 +37,9 @@
       // View only: say so once at the top, and send any change to the unlock page.
       var bar = document.createElement("div");
       bar.className = "lockbar";
-      bar.innerHTML = '<span>View only.</span>' + (me.github_connected ? '<a href="/auth/github/login?next=' + next + '">Sign in with GitHub</a><span class="muted">or</span>' : "") + '<a href="/unlock?next=' + next + '">Unlock to make changes</a>';
+      if (me.setup_open) {
+        bar.innerHTML = '<span>View only.</span><a href="/unlock?next=' + next + '">Set up ' + document.title.split(" · ").pop() + '</a><span class="muted">(no key needed on this computer) or</span><a href="/unlock?next=' + next + '">Unlock to make changes</a>';
+      } else bar.innerHTML = '<span>View only.</span>' + (me.github_connected ? '<a href="/auth/github/login?next=' + next + '">Sign in with GitHub</a><span class="muted">or</span>' : "") + '<a href="/unlock?next=' + next + '">Unlock to make changes</a>';
       document.body.insertBefore(bar, document.body.firstChild);
       document.querySelectorAll('form[method="post"]').forEach(function (f) {
         var a = f.getAttribute("action") || "";

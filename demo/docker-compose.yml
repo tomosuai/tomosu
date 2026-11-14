@@ -29,7 +29,7 @@ services:
       - >-
         tomosu index /src/shop --repo demo/shop --commit demo-1 --service shop --version demo-1 --out /data/indexes/shop.json &&
         tomosu index /src/partners --repo demo/partners --commit demo-1 --service partners --version demo-1 --out /data/indexes/partners.json &&
-        exec tomosu run --listen 0.0.0.0 --ui 0.0.0.0:7600 --data-dir /data --eval-interval 30s --source demo/shop=/src/shop --source demo/partners=/src/partners
+        exec tomosu run --listen 0.0.0.0 --ui 0.0.0.0:7600 --local-console --data-dir /data --eval-interval 30s --source demo/shop=/src/shop --source demo/partners=/src/partners
     environment:
       # Fixed token for the demo, so Accept / Reject can be tried without
       # reading the logs. Real installs use the one-time token or a secret.

@@ -503,3 +503,44 @@ jobs:
       - name: Remove everything (reset, step 6)
         if: always()
         run: $COMPOSE down -v
+
+  try-it-setup-keys:
+    runs-on: ubuntu-latest
+    env:
+      COMPOSE: docker compose -f demo/docker-compose.yml
+      UI: http://127.0.0.1:7600
+      JAR: /tmp/jar.txt
+    steps:
+      - uses: actions/checkout@v4
+      - name: Start the demo (guide 12, step 2)
+        run: |
+          $COMPOSE up -d --build
+          for i in $(seq 1 60); do curl -fsS $UI/api/runtime/status > /dev/null && break; sleep 2; done
+      - name: Set up with one click (step 3)
+        run: |
+          curl -fsS $UI/api/auth/me | grep -q '"setup_open": *true'
+          curl -fsS $UI/unlock | grep -q 'Start setup'
+          curl -fsS -L -b $JAR -c $JAR -X POST $UI/setup -o /tmp/after.html -w '%{url_effective}\n' | grep -q '/connect/github'
+          curl -fsS -b $JAR $UI/api/auth/me | grep -q '"can_change": *true'
+      - name: Make, use and revoke an access key (step 4)
+        run: |
+          csrf=$(awk '$6=="eng_csrf"{print $7}' $JAR)
+          curl -fsS -b $JAR -d format=html -d name=installer -d csrf=$csrf $UI/settings/keys > /tmp/keys.html
+          key=$(python3 -c 'import re; print(re.search(r"value=\"(ak_[a-z0-9]+)\"", open("/tmp/keys.html").read()).group(1))')
+          curl -fsS -H "Authorization: Bearer $key" $UI/api/keys | grep -q '"installer"'
+          curl -fsS $UI/api/auth/me | grep -q '"setup_open": *false'
+          id=$(curl -fsS -H "Authorization: Bearer $key" $UI/api/keys | python3 -c 'import json,sys; print(json.load(sys.stdin)["keys"][0]["id"])')
+          curl -fsS -b $JAR -d format=html -d csrf=$csrf $UI/settings/keys/$id/revoke > /dev/null
+          code=$(curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $key" $UI/api/keys); test "$code" = 401
+      - name: The same from the terminal (step 5)
+        run: |
+          $COMPOSE exec -T engine tomosu keys create --name CI --data-dir /data | grep -q '^ak_'
+          $COMPOSE exec -T engine tomosu keys list --data-dir /data | grep -q 'CI'
+          curl -fsS -b $JAR $UI/settings/keys | grep -q '>CI<'
+          $COMPOSE exec -T engine tomosu keys revoke CI --data-dir /data | grep -q 'Revoked'
+      - name: Show logs if anything failed
+        if: failure()
+        run: $COMPOSE logs --tail 100
+      - name: Remove everything (reset, step 6)
+        if: always()
+        run: $COMPOSE down -v
