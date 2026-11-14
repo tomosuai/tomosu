@@ -1,8 +1,8 @@
-# Try it: Ready to contribute, Agent memory and Audit reports
+# Try it: Rejected findings → your rules, Agent memory and Audit reports
 
 **What you'll see:**
 
-- **Ready to contribute:** findings you rejected wait in a list, ready to become contributions.
+- **Rejected findings → your rules:** findings you rejected wait in a list, ready to make their rule more precise.
 - **Agent memory:** what model assist remembers on your machine, why, and how much.
 - **Audit reports:** which repositories and files were checked and when, which agents ran, and the reliability weakness rate. You can download the report as a file.
 - **The terminal:** the same three things from the command line.
@@ -31,7 +31,7 @@ Wait two minutes. When you first make a change, click **Unlock to make changes**
 2. On any finding, click the small **✗** and pick **False positive: the code is fine**.
 3. Open **Contributions** in the left menu.
 
-**What "working" looks like:** at the top, **Ready to contribute (1)** lists the finding you rejected, why, and that it would become *a negative example*. Click **Review and send →** to see exactly what would be sent. Nothing is sent until you tick the sign-off box and press Send, as in [guide 6](06-console.md#5-reject-a-finding-and-offer-it-as-a-contribution). Once it's sent or saved, it leaves the list.
+**What "working" looks like:** at the top, **Rejected findings → your rules (1)** lists the finding you rejected, why, and that it would become *a negative example*. Click **Correct the rule**: it copies that rule into your own rules, with the rejected code as an example the rule must not flag, and opens the rule's page (with model assist on, Tomosu Agent also rewrites and tests the rule's condition). From the rule's page you can contribute it; nothing is sent until you review it, tick the sign-off box and press Send, as in [guide 6](06-console.md#5-reject-a-finding-and-offer-it-as-a-contribution).
 
 A reject with the reason *Other* doesn't appear here, because it doesn't say what the rule got wrong.
 

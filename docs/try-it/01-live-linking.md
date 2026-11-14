@@ -77,7 +77,7 @@ Reload <http://localhost:7600> after about 20 seconds. Everything is back, histo
 docker compose -f demo/docker-compose.yml run --rm --entrypoint tomosu engine scan /src/shop
 ```
 
-It lists 9 findings in the shop's code, each with the line, the risk and how to fix it. These are the same problems you just saw in the live numbers. The [next guide](02-runtime-findings.md) shows the engine spotting them in the live data.
+It lists 10 findings in the shop's code, each with the line, the risk and how to fix it. These are the same problems you just saw in the live numbers. The [next guide](02-runtime-findings.md) shows the engine spotting them in the live data.
 
 **Optional automatic check:** on a Mac or Linux, `scripts/check-demo.sh` prints a summary of what's linked and ends with `OK`.
 
