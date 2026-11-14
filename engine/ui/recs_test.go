@@ -336,3 +336,32 @@ func TestFindingsOriginFilter(t *testing.T) {
 		t.Error("the origin must survive choosing a severity")
 	}
 }
+
+func TestFindingsShowFifteenAPage(t *testing.T) {
+	var many []finding.Finding
+	for i := 0; i < 20; i++ {
+		many = append(many, finding.Finding{ID: fmt.Sprintf("fb-many-%02d", i), CheckID: "01.external-call-timeouts", Origin: finding.OriginPreMerge,
+			Location: finding.Location{Repo: "acme/many", File: fmt.Sprintf("svc%02d.py", i), StartLine: 3, Symbol: "call"},
+			Fix:      &finding.Fix{Kind: finding.FixTemplate, Patch: "--- a\n+++ b\n"}})
+	}
+	b, _, _ := booktest.SetupWith(t, "../..", true, func(c *book.Config) {
+		c.Branches = func() []finding.Finding { return many }
+	})
+	h, err := Handler(Config{Recs: b, Runtime: stubRuntime{}, Token: testToken})
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(h)
+	t.Cleanup(srv.Close)
+	page := get(t, srv.URL+"/findings?repo=acme%2Fmany")
+	if strings.Count(page, "fb-many-") == 0 || !strings.Contains(page, "1–15 of 20") {
+		t.Fatalf("the first page holds 15 findings:\n%.600s", page)
+	}
+	if strings.Count(page, `class="pager"`) != 2 {
+		t.Fatal("the pager is above and below the list")
+	}
+	next := get(t, srv.URL+"/findings?repo=acme%2Fmany&page=2")
+	if !strings.Contains(next, "16–20 of 20") || !strings.Contains(next, "repo=acme%2Fmany") {
+		t.Fatal("page 2 holds the rest, keeping the filters in its links")
+	}
+}
