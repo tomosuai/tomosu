@@ -14,6 +14,7 @@ var parity = []struct{ Feature, CLI, UI string }{
 	{"Findings and reasoning", "explain <finding-id>", "/findings"},
 	{"Pre-merge scan", "scan", "/findings?view=pre-merge"},
 	{"Scan a branch on GitHub", "scan --github", "/scan"},
+	{"Scan a public repository", "--public", "/scan"},
 	{"Accept and Reject", "fix accept|reject", "/findings"},
 	{"Fix pull request on Accept", "fix accept --pr", "/findings"},
 	{"Fix pull requests and their status", "fix prs", "/dashboard"},

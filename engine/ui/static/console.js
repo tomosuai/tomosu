@@ -118,3 +118,122 @@
     }
   });
 })();
+
+// Scans run in the background; a small window at the bottom right shows
+// each one's progress, and the list of scanned branches updates when one
+// finishes.
+(function () {
+  "use strict";
+  function ready(f) { if (document.readyState !== "loading") f(); else document.addEventListener("DOMContentLoaded", f); }
+  ready(function () {
+    var box = document.getElementById("scanjobs");
+    if (!box) return;
+    var jobs = {}, timer = null, hiddenKey = "scan-jobs-hidden";
+    function hidden() { try { return JSON.parse(sessionStorage.getItem(hiddenKey) || "[]"); } catch (e) { return []; } }
+    function hide(ids) { try { sessionStorage.setItem(hiddenKey, JSON.stringify(hidden().concat(ids))); } catch (e) {} }
+    function el(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+    function render() {
+      var ids = Object.keys(jobs).filter(function (id) { return hidden().indexOf(id) < 0; });
+      box.hidden = ids.length === 0;
+      box.textContent = "";
+      if (!ids.length) return;
+      var head = el("div", "sj-head");
+      var running = ids.filter(function (id) { return !jobs[id].done; }).length;
+      head.appendChild(el("strong", "", running ? "Scanning " + running + (running === 1 ? " branch" : " branches") : "Scans finished"));
+      var close = el("button", "sj-close", "×");
+      close.type = "button"; close.title = "Hide finished scans"; close.setAttribute("aria-label", "Hide finished scans");
+      close.addEventListener("click", function () { hide(ids.filter(function (id) { return jobs[id].done; })); render(); });
+      head.appendChild(close);
+      box.appendChild(head);
+      ids.sort(function (a, b) { return jobs[b].started < jobs[a].started ? -1 : 1; }).forEach(function (id) {
+        var j = jobs[id], row = el("div", "sj-row" + (j.error ? " bad" : j.done ? " ok" : ""));
+        var top = el("div", "sj-top");
+        top.appendChild(el("span", "sj-name", j.repo + " @ " + j.branch));
+        top.appendChild(el("span", "sj-pct", j.error ? "failed" : j.pct + "%"));
+        row.appendChild(top);
+        var bar = el("div", "sj-bar"), fill = el("div", "sj-fill");
+        fill.style.width = (j.error ? 100 : j.pct) + "%";
+        bar.setAttribute("role", "progressbar"); bar.setAttribute("aria-valuenow", String(j.pct)); bar.setAttribute("aria-valuemin", "0"); bar.setAttribute("aria-valuemax", "100");
+        bar.appendChild(fill); row.appendChild(bar);
+        var note = el("div", "sj-note");
+        if (j.error) note.textContent = j.error;
+        else if (j.done) {
+          note.textContent = j.findings + (j.findings === 1 ? " finding · " : " findings · ");
+          var a = el("a", "", "View"); a.href = j.next; note.appendChild(a);
+        } else note.textContent = j.stage + "…";
+        row.appendChild(note);
+        box.appendChild(row);
+      });
+    }
+    function refreshList() {
+      fetch(location.href, { credentials: "same-origin" }).then(function (r) { return r.text(); }).then(function (html) {
+        var doc = new DOMParser().parseFromString(html, "text/html");
+        ["scanned-list", "scanned-pager"].forEach(function (id) {
+          var now = document.getElementById(id), fresh = doc.getElementById(id);
+          if (now && fresh) now.replaceWith(fresh);
+        });
+      }).catch(function () {});
+    }
+    function poll() {
+      var open = Object.keys(jobs).filter(function (id) { return !jobs[id].done; });
+      if (!open.length) { timer = null; return; }
+      Promise.all(open.map(function (id) {
+        return fetch("/api/scan-jobs/" + id, { credentials: "same-origin" }).then(function (r) { return r.json(); }).then(function (j) {
+          if (j && j.id) { var was = jobs[id].done; jobs[id] = j; if (j.done && !was && !j.error) refreshList(); }
+        }).catch(function () {});
+      })).then(function () { render(); timer = setTimeout(poll, 700); });
+    }
+    function watch() { render(); if (!timer) timer = setTimeout(poll, 300); }
+    fetch("/api/scan-jobs", { credentials: "same-origin" }).then(function (r) { return r.json(); }).then(function (d) {
+      (d.jobs || []).forEach(function (j) { jobs[j.id] = j; });
+      watch();
+    }).catch(function () {});
+    document.querySelectorAll("form[data-scan-form]").forEach(function (f) {
+      f.addEventListener("submit", function (ev) {
+        if (ev.defaultPrevented) return;
+        ev.preventDefault();
+        var fd = new FormData(f);
+        fd.set("format", "json"); fd.set("async", "1");
+        var btn = f.querySelector("button[type=submit]");
+        if (btn) btn.disabled = true;
+        fetch(f.action, { method: "POST", body: new URLSearchParams(fd), credentials: "same-origin", headers: { Accept: "application/json" } })
+          .then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j }; }); })
+          .then(function (res) {
+            if (btn) btn.disabled = false;
+            var j = res.j || {};
+            if (!res.ok || !j.id) {
+              var id = "e" + Date.now();
+              jobs[id] = { id: id, repo: fd.get("repo") || "", branch: fd.get("branch") || "", pct: 0, done: true, error: j.error || j.message || "The scan could not start.", started: new Date().toISOString() };
+            } else jobs[j.id] = j;
+            watch();
+          })
+          .catch(function () { if (btn) btn.disabled = false; f.submit(); });
+      });
+    });
+  });
+})();
+
+// Settings → Appearance: System default, Light or Dark, kept per browser.
+(function () {
+  "use strict";
+  function ready(f) { if (document.readyState !== "loading") f(); else document.addEventListener("DOMContentLoaded", f); }
+  ready(function () {
+    var btns = document.querySelectorAll("[data-theme-choice]");
+    if (!btns.length) return;
+    function current() { try { return localStorage.getItem("theme") || "system"; } catch (e) { return "system"; } }
+    function mark() {
+      var t = current();
+      btns.forEach(function (b) { b.setAttribute("aria-checked", String(b.getAttribute("data-theme-choice") === t)); });
+    }
+    btns.forEach(function (b) {
+      b.addEventListener("click", function () {
+        var t = b.getAttribute("data-theme-choice");
+        try { if (t === "system") localStorage.removeItem("theme"); else localStorage.setItem("theme", t); } catch (e) {}
+        if (t === "system") document.documentElement.removeAttribute("data-theme");
+        else document.documentElement.setAttribute("data-theme", t);
+        mark();
+      });
+    });
+    mark();
+  });
+})();

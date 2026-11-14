@@ -99,7 +99,7 @@ Pre-merge analysis (see docs/scan.md):
   %[1]s fix accept <finding-id> [path]   write a finding's drop-in fix into your checkout (with a model configured, also a confirmed AI-drafted fix)
   %[1]s fix reject <finding-id> --reason <r>   dismiss a finding for this code
   %[1]s fix draft <finding-id> [path]    ask your own model for a fix where no template exists (off by default)
-  %[1]s scan --github owner/name [--branch b]   scan a branch on GitHub through your app (downloaded, scanned, deleted)
+  %[1]s scan --github owner/name [--branch b] [--public]   scan a branch on GitHub through your app, or any public repository with --public (downloaded, scanned, deleted)
   %[1]s fix accept --pr <finding-id>      open the fix as a pull request on GitHub as you, with auto-merge (needs login github)
   %[1]s fix prs [--refresh] [--json]      fix pull requests opened from Accept, and their status
   %[1]s rules contribute finding:<id> [path]   turn a rejected finding into a contribution (shown in full; sent only with --yes)

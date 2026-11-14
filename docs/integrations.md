@@ -10,7 +10,7 @@ The engine posts its pre-merge results where your team reviews code:
 
 Comments carry each finding's risk and fix, with the model's verdict and drafts when model assist is on. They are found again by a hidden marker, so a run never adds a second comment. **A public repository never receives runtime evidence**: findings seen in production are shown there as pre-merge findings, with no production numbers.
 
-The console's **Integrations** page shows the CI file to add for each host, whether a token is set, the last activity, and a **Test connection** button.
+The console's **Integrations** page covers GitHub sign-in and OpenTelemetry. CI pull request comments are set up with the files below, and checked with `POST /api/integrations/{host}/test` (or `tomosu publish`).
 
 ## GitHub
 

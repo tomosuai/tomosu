@@ -201,12 +201,13 @@ func TestConsoleIntegrationsAndContributions(t *testing.T) {
 	srv := f.serve(t, "github")
 	e := startConsole(t, fmt.Sprintf("integrations:\n  github:\n    api: %s\n    repo: acme/svc\n    token: t\ncontrib:\n  api: %s\n  repo: acme/rules\n  token: t\n", srv.URL, srv.URL))
 	page := e.get(t, "/integrations")
-	for _, want := range []string{".github/workflows/reliability.yml", "Connect GitHub"} {
+	for _, want := range []string{"Connect GitHub", "Production: OpenTelemetry", "sending_queue", "OTLP/gRPC"} {
 		if !strings.Contains(page, want) {
 			t.Errorf("integrations page lacks %q", want)
 		}
 	}
-	for _, gone := range []string{"GitLab", "Bitbucket"} {
+	// CI pull request comments are set up from the command line and docs now.
+	for _, gone := range []string{"GitLab", "Bitbucket", "Pull request comments from CI"} {
 		if strings.Contains(page, gone) {
 			t.Errorf("integrations page still shows %s", gone)
 		}

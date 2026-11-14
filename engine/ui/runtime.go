@@ -38,6 +38,20 @@ type RuntimeStatus struct {
 	Signals        int     `json:"runtime_signals"`
 	ActiveFindings int     `json:"active_findings"`
 	Detail         any     `json:"detail"`
+	// OTLP says where collectors send data, and what has arrived.
+	OTLP *OTLPInfo `json:"otlp,omitempty"`
+}
+
+// OTLPInfo is the engine's OpenTelemetry (OTLP) receiver.
+type OTLPInfo struct {
+	Listen        string `json:"listen"`
+	GRPCPort      string `json:"grpc_port,omitempty"`
+	HTTPPort      string `json:"http_port,omitempty"`
+	TokenRequired bool   `json:"token_required"`
+	Spans         uint64 `json:"spans"`
+	Logs          uint64 `json:"logs"`
+	Points        uint64 `json:"metric_points"`
+	Services      int    `json:"services"`
 }
 
 func severity(n int) string {

@@ -146,13 +146,19 @@ func (b branchScanner) Branches(ctx context.Context, token, repo string) ([]ghsc
 	return ghscan.Branches(ctx, h, token, repo)
 }
 
-func (b branchScanner) Scan(ctx context.Context, token, repo, branch, by string) (*ghscan.Scan, error) {
-	h, err := b.hosts()
-	if err != nil {
-		return nil, err
+func (b branchScanner) Scan(ctx context.Context, q ui.ScanRequest) (*ghscan.Scan, error) {
+	var h ghapp.Hosts
+	if q.Hosts != nil {
+		h = *q.Hosts
+	} else {
+		var err error
+		if h, err = b.hosts(); err != nil {
+			return nil, err
+		}
 	}
+	repo, branch, by := q.Repo, q.Branch, q.By
 	checks, version := b.rules()
-	sc, err := ghscan.Run(ctx, ghscan.Request{Hosts: h, Token: token, Repo: repo, Branch: branch, By: by, Checks: checks, RulesVersion: version, Eval: b.eval})
+	sc, err := ghscan.Run(ctx, ghscan.Request{Hosts: h, Token: q.Token, Repo: repo, Branch: branch, By: by, Checks: checks, RulesVersion: version, Eval: b.eval, Visibility: q.Visibility, Progress: q.Progress})
 	if err != nil {
 		return nil, err
 	}

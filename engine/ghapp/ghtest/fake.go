@@ -204,6 +204,14 @@ func (f *Fake) serve(w http.ResponseWriter, r *http.Request) {
 		f.pullPage(w, r)
 	case !strings.HasPrefix(p, "/api/v3/"):
 		http.NotFound(w, r)
+	case r.Method == "GET" && strings.HasPrefix(p, "/api/v3/repos/") && r.Header.Get("Authorization") == "":
+		// Public repositories can be read without signing in; private ones
+		// look like they do not exist, as on GitHub.
+		if !f.public(strings.TrimPrefix(p, "/api/v3/repos/")) {
+			http.Error(w, `{"message":"Not Found"}`, http.StatusNotFound)
+			return
+		}
+		f.repoAPI(w, r, strings.TrimPrefix(p, "/api/v3/repos/"))
 	case !f.authed(r):
 		http.Error(w, `{"message":"Bad credentials"}`, http.StatusUnauthorized)
 	case p == "/api/v3/user":
@@ -240,4 +248,14 @@ func (f *Fake) installCode() string {
 		q += "&code=" + c
 	}
 	return q
+}
+
+// public says whether the repository in an API path is public.
+func (f *Fake) public(rest string) bool {
+	parts := strings.SplitN(rest, "/", 3)
+	if len(parts) < 2 {
+		return false
+	}
+	rp := f.repo(parts[0] + "/" + parts[1])
+	return rp != nil && !rp.Private
 }
