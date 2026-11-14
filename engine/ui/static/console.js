@@ -104,6 +104,25 @@
         model.value = ms.indexOf(cur) >= 0 ? cur : ms[0];
       });
     }
+    // The restarting page waits for the engine to answer again (a new
+    // process, so nothing is pending any more), then goes back.
+    var wait = document.querySelector("[data-restart-wait]");
+    if (wait) {
+      var back = wait.getAttribute("data-restart-wait") || "/settings", tries = 0, down = false;
+      var poll = function () {
+        tries++;
+        fetch("/api/auth/me", { credentials: "same-origin", cache: "no-store" }).then(function (r) { return r.json(); }).then(function (me) {
+          if (down || !me.restart_needed) {
+            location.href = back + (back.indexOf("?") >= 0 ? "&" : "?") + "done=" + encodeURIComponent("The engine restarted with the saved settings.");
+          } else if (tries < 90) setTimeout(poll, 1000);
+        }).catch(function () {
+          down = true;
+          if (tries < 90) setTimeout(poll, 1000);
+          else wait.textContent = "The engine has not come back after 90 seconds. Check where it runs (for example its container logs).";
+        });
+      };
+      setTimeout(poll, 1200);
+    }
     // A page that only hands over to GitHub goes there by itself.
     document.querySelectorAll("form[data-submit-now]").forEach(function (f) { busy(f.querySelector("button[data-busy]")); f.submit(); });
     fetch("/api/auth/me", { credentials: "same-origin" }).then(function (r) { return r.json(); }).then(function (me) {
@@ -118,6 +137,24 @@
         } else {
           who.innerHTML = '<span class="dot">🔒</span><span class="label"><a href="/unlock?next=' + next + '">Unlock</a>' + ' · <a href="' + (me.github_connected ? '/auth/github/login?next=' + next : '/connect/github') + '">Sign in</a>' + '</span>';
         }
+      }
+      // A saved change waits for a restart: say so on every page, with the
+      // button for those who may restart.
+      if (me.restart_needed && !document.querySelector("[data-restart-wait]")) {
+        var rb = document.createElement("div");
+        rb.className = "restartbar";
+        rb.innerHTML = '<span><strong>Settings changed.</strong> Restart the engine to apply them.</span>';
+        if (me.can_restart) {
+          var f = document.createElement("form");
+          f.method = "post"; f.action = "/api/engine/restart"; f.className = "inline";
+          f.innerHTML = '<input type="hidden" name="format" value="html"><input type="hidden" name="back"><button type="submit" class="compact" data-busy="Restarting…">Restart now</button>';
+          f.querySelector('[name="back"]').value = location.pathname + location.search.replace(/[?&](done|problem)=[^&]*/g, "").replace(/^&/, "?");
+          if (csrf) { var ci = document.createElement("input"); ci.type = "hidden"; ci.name = "csrf"; ci.value = decodeURIComponent(csrf); f.appendChild(ci); }
+          rb.appendChild(f);
+        } else {
+          rb.insertAdjacentHTML("beforeend", '<span class="muted">An admin can restart it from this bar.</span>');
+        }
+        document.body.insertBefore(rb, document.body.firstChild);
       }
       if (me.can_change || /^\/unlock/.test(location.pathname)) return;
       // View only: say so once at the top, and send any change to the unlock page.

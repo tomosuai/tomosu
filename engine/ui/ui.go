@@ -70,6 +70,10 @@ type Config struct {
 	// (for example a container published on 127.0.0.1). Like a visit from
 	// 127.0.0.1, it allows first-time setup without a key.
 	LocalConsole bool
+	// Restart, when set (by `run`), restarts the engine in place: a clean
+	// shutdown, then the same command again. Settings that need a restart
+	// offer it in the console.
+	Restart func()
 }
 
 // Agent supplies model assist's recent work and digest.
@@ -132,6 +136,7 @@ func Handler(cfg Config) (http.Handler, error) {
 	s.authRoutes(mux)
 	s.unlockRoutes(mux)
 	s.ruleNewRoutes(mux)
+	s.restartRoutes(mux)
 	s.scanRoutes(mux)
 	s.fixPRRoutes(mux)
 	s.memoryRoutes(mux)
@@ -150,6 +155,8 @@ type server struct {
 	sess   *sessions
 	conn   *connecting
 	unlock *unlockCodes
+	// restart says a saved change needs a restart to take effect.
+	restart pendingRestart
 }
 
 func secure(h http.Handler) http.Handler {
@@ -348,7 +355,7 @@ var pageTmpl = template.Must(template.New("page").Funcs(template.FuncMap{
 		b, _ := json.Marshal(v)
 		return string(b)
 	},
-}).Parse(navHTML + pagerHTML + repoPickerHTML + ghStatusHTML + pageHTML + styleHTML + servicesHTML + serviceHTML + findingsHTML + recsHTML))
+}).Parse(navHTML + pagerHTML + repoPickerHTML + ghStatusHTML + pageHTML + styleHTML + servicesHTML + serviceHTML + findingsHTML + recsHTML + restartingHTML))
 
 const pageHTML = `{{define "rules"}}<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">

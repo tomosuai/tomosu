@@ -478,7 +478,11 @@ func (s *server) authRoutes(mux *http.ServeMux) {
 
 // me tells the page who is signed in, so it can show the right controls.
 func (s *server) me(w http.ResponseWriter, r *http.Request) {
-	out := map[string]any{"github_connected": s.app() != nil, "signed_in": false, "unlocked": false, "can_change": false, "setup_open": s.setupOpen(r)}
+	out := map[string]any{"github_connected": s.app() != nil, "signed_in": false, "unlocked": false, "can_change": false, "setup_open": s.setupOpen(r),
+		"restart_needed": s.restart.needed.Load(), "can_restart": false}
+	if se := s.session(r); se != nil && s.cfg.Restart != nil && s.isAdmin(se) {
+		out["can_restart"] = true
+	}
 	if a := s.app(); a != nil {
 		out["app"] = a.Slug
 		out["login_url"] = "/auth/github/login"

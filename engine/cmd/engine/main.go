@@ -21,8 +21,19 @@ import (
 	"github.com/tomosuai/tomosu/engine/ruletest"
 )
 
+// startEnv is the environment the engine was started with, before .env is
+// read into it and before Settings saves secrets into it, so a restart
+// starts exactly as the first start did (values from .env are read again,
+// not mistaken for variables set where the engine was started).
+var startEnv = os.Environ()
+
 func main() {
-	if err := run(os.Args[1:], os.Stdout, os.Stderr); err != nil {
+	err := run(os.Args[1:], os.Stdout, os.Stderr)
+	if errors.Is(err, errRestart) {
+		reexec()
+		return
+	}
+	if err != nil {
 		var ce codeError
 		if errors.As(err, &ce) {
 			if ce.msg != "" {

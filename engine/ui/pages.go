@@ -45,7 +45,7 @@ func redirectOr(w http.ResponseWriter, r *http.Request, to string, code int, msg
 // settable in config.yaml or the environment): only Anthropic and OpenAI
 // are offered as providers, so the endpoint for OpenAI-compatible servers
 // is not shown.
-var hiddenSettings = map[string]bool{"llm.base_url": true}
+var hiddenSettings = map[string]bool{"llm.base_url": true, "llm.api_key": true}
 
 // settingsProviders are the providers offered on the Settings page.
 var settingsProviders = []string{models.Anthropic, models.OpenAI}
@@ -93,7 +93,8 @@ func (s *server) settingsPage(w http.ResponseWriter, r *http.Request) {
 	}
 	recordedAs, person, canName := s.auditIdentity(r)
 	_ = pagesTmpl.ExecuteTemplate(w, "settings", map[string]any{"Groups": gs, "All": all, "Done": r.URL.Query().Get("done"), "Problem": r.URL.Query().Get("problem"),
-		"RecordedAs": recordedAs, "Person": person, "CanName": canName, "ModelSuggestions": modelSuggestionsJSON(), "ModelLists": settingsModels(), "Providers": settingsProviders, "CurrentProvider": s.currentProvider()})
+		"RecordedAs": recordedAs, "Person": person, "CanName": canName, "ModelSuggestions": modelSuggestionsJSON(), "ModelLists": settingsModels(), "Providers": settingsProviders, "CurrentProvider": s.currentProvider(),
+		"LegacyKey": s.settingValue("llm.api_key") != "", "LegacyFor": "llm." + s.currentProvider() + "_api_key"})
 }
 
 // essentialSettings are the settings the Settings page shows by default;
@@ -103,13 +104,14 @@ var essentialSettings = map[string]struct {
 	group, about string
 	order        int
 }{
-	"llm.enabled":  {"Your own AI model (optional)", "Turn model assist on. Off by default; nothing is sent to any model while it is off.", 1},
-	"llm.provider": {"Your own AI model (optional)", "anthropic or openai.", 2},
-	"llm.model":    {"Your own AI model (optional)", "The provider's model. Choosing a provider selects its recommended model.", 3},
-	"llm.api_key":  {"Your own AI model (optional)", "Your provider key. Saved to .env and never shown again.", 4},
-	"run.admins":   {"People", "GitHub logins allowed to change settings (comma-separated). Empty: repository admins.", 1},
-	"contrib.repo": {"Contributions", "Where contributions go: the rules repository (owner/name), or empty to save them as files.", 1},
-	"events_days":  {"History", "How many days the activity log and audit reports keep.", 1},
+	"llm.enabled":           {"Your own AI model (optional)", "Turn model assist on. Off by default; nothing is sent to any model while it is off.", 1},
+	"llm.provider":          {"Your own AI model (optional)", "anthropic or openai.", 2},
+	"llm.model":             {"Your own AI model (optional)", "The provider's model. Choosing a provider selects its recommended model.", 3},
+	"llm.anthropic_api_key": {"Your own AI model (optional)", "Used when the provider is anthropic. Saved to .env and never shown again.", 4},
+	"llm.openai_api_key":    {"Your own AI model (optional)", "Used when the provider is openai. Saved to .env and never shown again.", 5},
+	"run.admins":            {"People", "GitHub logins allowed to change settings (comma-separated). Empty: repository admins.", 1},
+	"contrib.repo":          {"Contributions", "Where contributions go: the rules repository (owner/name), or empty to save them as files.", 1},
+	"events_days":           {"History", "How many days the activity log and audit reports keep.", 1},
 }
 
 var groupRank = map[string]int{"People": 1, "Your own AI model (optional)": 2, "Contributions": 3, "History": 4}
@@ -136,6 +138,16 @@ func settingsModels() map[string][]string {
 		out[p] = models.Suggested[p]
 	}
 	return out
+}
+
+// settingValue is a setting's current value as the Settings page shows it.
+func (s *server) settingValue(key string) string {
+	for _, st := range s.cfg.Console.Settings() {
+		if st.Key == key {
+			return st.Value
+		}
+	}
+	return ""
 }
 
 // currentProvider is the configured provider (openai when unset, as the
@@ -201,7 +213,8 @@ func (s *server) saveSettings(w http.ResponseWriter, r *http.Request) {
 		}
 		msg += "."
 		if res.Restart {
-			msg += " Restart the engine to apply."
+			s.restart.needed.Store(true)
+			msg += " Restart the engine to apply it."
 		}
 	}
 	redirectOr(w, r, "/settings", http.StatusOK, msg, res)
@@ -556,7 +569,7 @@ var pagesTmpl = template.Must(template.Must(pageTmpl.Clone()).Parse(`
 {{range .Groups}}<h2>{{.Name}}</h2><div class="card table"><table><tr><th>Setting</th><th>Value</th>{{if $.All}}<th>From</th>{{end}}</tr>
 {{range .Settings}}<tr><td><strong>{{.Key}}</strong><div class="muted" style="font-size:12px">{{.About}}</div>{{if $.All}}<div class="code muted">{{.Variable}}</div>{{end}}</td>
 <td>{{if .FromEnv}}<span class="code">{{.Value}}</span><div class="chip" title="Set by an environment variable; change it where the engine is started">environment override</div>
-{{else if .Secret}}<input type="password" name="set.{{.Key}}" placeholder="{{if .Value}}{{.Value}} (leave empty to keep){{else}}not set{{end}}" autocomplete="off"><input type="hidden" name="secret.{{.Key}}" value="1">
+{{else if .Secret}}<input type="password" name="set.{{.Key}}" placeholder="{{if .Value}}{{.Value}} (leave empty to keep){{else if and $.LegacyKey (eq .Key $.LegacyFor)}}using the key saved before (leave empty to keep){{else}}not set{{end}}" autocomplete="off"><input type="hidden" name="secret.{{.Key}}" value="1">
 {{else if eq .Key "llm.enabled"}}<select name="set.{{.Key}}"><option value="false"{{if ne .Value "true"}} selected{{end}}>Off</option><option value="true"{{if eq .Value "true"}} selected{{end}}>On</option></select>
 {{else if eq .Key "llm.provider"}}<select name="set.{{.Key}}" id="llm-provider" class="fixedsel" data-models="{{$.ModelSuggestions}}">{{$v := $.CurrentProvider}}{{$known := false}}{{range $p := $.Providers}}<option{{if eq $p $v}} selected{{$known = true}}{{end}}>{{$p}}</option>{{end}}{{if and $v (not $known)}}<option selected>{{$v}}</option>{{end}}</select>
 {{else if eq .Key "llm.model"}}<select name="set.{{.Key}}" id="llm-model" class="fixedsel">{{$v := .Value}}{{$known := false}}{{range index $.ModelLists $.CurrentProvider}}<option{{if eq . $v}} selected{{$known = true}}{{end}}>{{.}}</option>{{end}}{{if and $v (not $known)}}<option selected>{{$v}}</option>{{end}}</select>

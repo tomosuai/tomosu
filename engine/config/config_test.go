@@ -227,3 +227,18 @@ func TestTimeoutIsParsed(t *testing.T) {
 		t.Fatalf("%v %v", err, c)
 	}
 }
+
+func TestKeyFollowsTheProvider(t *testing.T) {
+	l := LLM{Provider: "openai", APIKey: "generic", AnthropicAPIKey: "ant", OpenAIAPIKey: "oai"}
+	if l.Key() != "oai" {
+		t.Fatalf("openai uses its own key: %q", l.Key())
+	}
+	l.Provider = "anthropic"
+	if l.Key() != "ant" {
+		t.Fatalf("anthropic uses its own key: %q", l.Key())
+	}
+	l.AnthropicAPIKey = ""
+	if l.Key() != "generic" {
+		t.Fatalf("without its own key, api_key is used: %q", l.Key())
+	}
+}

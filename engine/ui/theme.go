@@ -68,6 +68,8 @@ form.actrow,.actrow{display:flex;gap:14px;align-items:center;padding:14px 0;bord
 .actrow.done strong{display:inline}.actrow.done .muted{margin-left:8px}
 td:has(>a>.sev){white-space:nowrap}
 select.fixedsel{width:260px;max-width:100%}
+.restartbar{position:sticky;top:0;z-index:16;display:flex;gap:12px;align-items:center;justify-content:center;flex-wrap:wrap;padding:8px 16px;font-size:14px;background:color-mix(in srgb,var(--warn) 12%,var(--card));border-bottom:1px solid color-mix(in srgb,var(--warn) 35%,var(--line))}
+.restartbar form{margin:0}
 .actnote{font-size:13px;color:var(--muted);padding-top:12px;border-top:1px solid var(--line)}
 .ghstatus .ghrow{padding:10px 0}.ghstatus .ghrow+.ghrow{border-top:1px solid var(--line)}
 .ghstatus .ghstep.ok{background:var(--ok);border-color:var(--ok)}

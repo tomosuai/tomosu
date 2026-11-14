@@ -274,7 +274,9 @@ var envKeys = []envKey{
 	{"llm.enabled", func(c *Config, v string) (err error) { c.LLM.Enabled, err = boolVal(v); return }, "turn model assist on"},
 	{"llm.provider", func(c *Config, v string) error { c.LLM.Provider = strings.ToLower(v); return nil }, "openai, anthropic, gemini or openai-compatible"},
 	{"llm.model", func(c *Config, v string) error { c.LLM.Model = v; return nil }, "model name, matching the provider: for example claude-opus-5-5 (anthropic) or gpt-5.6-sol (openai)"},
-	{"llm.api_key", func(c *Config, v string) error { c.LLM.APIKey = v; return nil }, "API key (secret)"},
+	{"llm.api_key", func(c *Config, v string) error { c.LLM.APIKey = v; return nil }, "API key for any provider, used when the provider has no key of its own (secret)"},
+	{"llm.anthropic_api_key", func(c *Config, v string) error { c.LLM.AnthropicAPIKey = v; return nil }, "Anthropic's API key, used when the provider is anthropic (secret)"},
+	{"llm.openai_api_key", func(c *Config, v string) error { c.LLM.OpenAIAPIKey = v; return nil }, "OpenAI's API key, used when the provider is openai (secret)"},
 	{"llm.base_url", func(c *Config, v string) error { c.LLM.BaseURL = v; return nil }, "gateway or self-hosted endpoint"},
 	{"llm.timeout", func(c *Config, v string) (err error) { c.LLM.Timeout, err = time.ParseDuration(v); return }, "per request, e.g. 60s"},
 	{"llm.max_functions", func(c *Config, v string) (err error) { c.LLM.MaxFunctions, err = intVal(v); return }, "most functions reviewed per run"},
@@ -330,7 +332,7 @@ func absFromCwd(p string) string {
 }
 
 // secretKeys are never printed.
-var secretKeys = map[string]bool{"llm.api_key": true, "integrations.github.token": true, "integrations.gitlab.token": true,
+var secretKeys = map[string]bool{"llm.api_key": true, "llm.anthropic_api_key": true, "llm.openai_api_key": true, "integrations.github.token": true, "integrations.gitlab.token": true,
 	"integrations.bitbucket.token": true, "contrib.token": true}
 
 // IsSecret reports whether a key holds a secret (stored in .env, masked).
@@ -473,6 +475,10 @@ func (c *Config) valueOf(key string) string {
 		return c.LLM.Model
 	case "llm.api_key":
 		return c.LLM.APIKey
+	case "llm.anthropic_api_key":
+		return c.LLM.AnthropicAPIKey
+	case "llm.openai_api_key":
+		return c.LLM.OpenAIAPIKey
 	case "llm.base_url":
 		return c.LLM.BaseURL
 	case "llm.timeout":
