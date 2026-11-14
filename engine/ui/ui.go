@@ -460,6 +460,10 @@ pre.diff.preview{margin:6px 0 0;font-size:12px;line-height:1.5;border-radius:6px
 .prlink.merged{border-color:color-mix(in srgb,var(--accent) 50%,var(--line));color:var(--accent)}
 svg.pri{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
 .batchpr button{display:inline-flex;gap:6px;align-items:center}
+.kinds{display:flex;flex-wrap:wrap;gap:4px;margin:2px 0 6px}
+details.idx>summary{cursor:pointer;font-size:13px}
+table.inner{width:100%;margin-top:8px;font-size:13px}table.inner th{font-weight:600}
+.tag.bad{border-color:var(--bad);color:var(--bad)}
 @keyframes scanslide{0%{margin-left:-30%}100%{margin-left:100%}}
 @media (prefers-reduced-motion:reduce){.scanbar .fill{animation:none;width:100%;opacity:.5}}
 .row .risk,.row .meta{overflow-wrap:anywhere}

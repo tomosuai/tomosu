@@ -237,9 +237,16 @@ var dashTmpl = template.Must(template.Must(pageTmpl.Clone()).Funcs(template.Func
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Indexes & storage</title>{{template "style"}}</head><body>
 {{template "nav" "indexes"}}<main class="wide"><h1>Indexes & storage</h1><div class="muted">Code indexes describe your code at each commit; the engine never needs repository credentials. See docs/code-indexes.md.</div>
 {{with .V}}<div class="card" style="margin-top:12px"><dl><dt>Index folder</dt><dd class="code">{{.Dir}}</dd><dt>Pulled from</dt><dd class="code">{{or .Store "— (not configured: set --index-source or TOMOSU_INDEX_STORE)"}}</dd><dt>Last pull</dt><dd>{{or .LastPull "—"}}</dd></dl></div>
-<h2>Loaded indexes</h2><div class="muted">Built in CI and pulled from your bucket, or indexed from a source folder the engine was given. These stay.</div>
-<div class="card table"><table><tr><th>Repository</th><th>Commit</th><th>Version</th><th>Services</th><th class="num">Files</th><th>Age</th></tr>
-{{range .Indexes}}<tr><td>{{.Repo}}</td><td class="code">{{short .Commit}}</td><td>{{.Version}}</td><td>{{.Services}}</td><td class="num">{{.Files}}</td><td>{{.Age}}</td></tr>{{else}}<tr><td colspan="6" class="muted">No index loaded yet.</td></tr>{{end}}</table></div>
+<h2>Loaded indexes</h2><div class="muted">Built in CI and pulled from your bucket, or indexed from a source folder the engine was given. These stay. An index holds <strong>facts</strong> about your code — the calls, functions, loops, SQL strings and error handling the checks run against — and short fragments of it, never whole files. Open one to see exactly what is in it.</div>
+<div class="card table"><table><tr><th>Repository</th><th>Commit</th><th>Version</th><th>Services</th><th>Languages</th><th class="num">Files</th><th class="num">Lines</th><th class="num">Sites</th><th class="num">Size</th><th>Age</th></tr>
+{{range .Indexes}}<tr><td>{{.Repo}}</td><td class="code">{{short .Commit}}</td><td>{{.Version}}</td><td>{{.Services}}</td><td>{{.Languages}}</td><td class="num">{{.Files}}</td><td class="num">{{.Lines}}</td><td class="num">{{.Sites}}</td><td class="num">{{.Size}}</td><td>{{.Age}}</td></tr>
+<tr><td colspan="10" style="padding-top:0">
+{{with .Kinds}}<div class="kinds">{{range .}}<span class="tag" title="{{.N}} {{.Kind}} site(s) the checks can match">{{.Kind}} {{.N}}</span>{{end}}</div>{{end}}
+<details class="idx"><summary class="muted">What is in <span class="code">{{.Path}}</span></summary>
+<table class="inner"><tr><th>File</th><th>Language</th><th class="num">Lines</th><th class="num">Sites</th><th>Of which</th></tr>
+{{range .Contents}}<tr><td class="code">{{.Path}}</td><td>{{.Language}}</td><td class="num">{{.Lines}}</td><td class="num">{{.Sites}}</td>
+<td>{{range .Kinds}}<span class="tag">{{.Kind}} {{.N}}</span>{{end}}{{if .ParseErrors}}<span class="tag bad" title="part of this file could not be parsed, so some of it is not checked">{{.ParseErrors}} parse error(s)</span>{{end}}</td></tr>{{else}}<tr><td colspan="5" class="muted">No files in this index.</td></tr>{{end}}</table></details></td></tr>
+{{else}}<tr><td colspan="10" class="muted">No index loaded yet.</td></tr>{{end}}</table></div>
 {{with .Errors}}<h2>Unreadable</h2><div class="card">{{range .}}<div class="bad">{{.}}</div>{{end}}</div>{{end}}{{end}}
 <h2>Indexed for a branch scan</h2>
 <div class="muted">A branch scan indexes the code in a temporary folder and <strong>deletes it when the scan ends</strong>, so nothing is kept here. The findings are, with the commit each was found at.</div>

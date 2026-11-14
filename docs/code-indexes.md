@@ -8,6 +8,8 @@ tomosu index . --pack --out dist   ──►   s3:// gs:// azblob://   ──►
 tomosu index push --to <store> dist      or a shared folder           verifies them, links production
 ```
 
+The console's **Indexes & storage** page shows what is loaded and what is in it: the repository and commit, the languages, how many files and lines it covers, how many sites the checks can match and of what kind (calls, functions, loops, SQL, error handling), the file's size and path on disk, and a per-file breakdown. A file the parser could not fully read says so, because part of it is not being checked.
+
 ## 1. Build a package
 
 ```bash

@@ -239,12 +239,68 @@ type Summary struct {
 // IndexInfo describes one index.
 type IndexInfo struct {
 	File     string    `json:"file"`
+	Path     string    `json:"path,omitempty"` // where the file is on disk
+	Bytes    int64     `json:"bytes,omitempty"`
 	Repo     string    `json:"repo"`
 	Commit   string    `json:"commit"`
 	Version  string    `json:"version,omitempty"`
 	Services []string  `json:"services,omitempty"`
 	Files    int       `json:"files"`
 	Loaded   time.Time `json:"loaded"`
+	// Languages, Lines and Sites say what is actually in the index, so a
+	// reader can see what the checks run against rather than taking the
+	// engine's word that something was indexed.
+	Languages []string       `json:"languages,omitempty"`
+	Lines     int            `json:"lines,omitempty"`
+	Sites     int            `json:"sites,omitempty"`
+	ByKind    map[string]int `json:"by_kind,omitempty"`
+	// Contents is one row per indexed file.
+	Contents []FileInfo `json:"contents,omitempty"`
+}
+
+// FileInfo is one file inside an index.
+type FileInfo struct {
+	Path     string         `json:"path"`
+	Language string         `json:"language"`
+	Lines    int            `json:"lines"`
+	Sites    int            `json:"sites"`
+	ByKind   map[string]int `json:"by_kind,omitempty"`
+	// ParseErrors is how much of the file the parser could not read.
+	ParseErrors int `json:"parse_errors,omitempty"`
+}
+
+// describe reads what an index holds: its languages, how many lines it
+// covers, and the sites by kind. The checks run against these, so the
+// console can show them instead of only a file count.
+func describe(ix *indexer.Index) (langs []string, lines, sites int, byKind map[string]int, contents []FileInfo) {
+	byKind = map[string]int{}
+	seen := map[string]bool{}
+	if ix == nil {
+		return nil, 0, 0, byKind, nil
+	}
+	for _, f := range ix.Files {
+		if f.Language != "" && !seen[f.Language] {
+			seen[f.Language] = true
+			langs = append(langs, f.Language)
+		}
+		fi := FileInfo{Path: f.Path, Language: f.Language, Lines: f.Lines, Sites: len(f.Sites),
+			ParseErrors: f.ParseErrors, ByKind: map[string]int{}}
+		for _, st := range f.Sites {
+			byKind[st.Kind]++
+			fi.ByKind[st.Kind]++
+		}
+		lines += f.Lines
+		sites += len(f.Sites)
+		contents = append(contents, fi)
+	}
+	sort.Strings(langs)
+	sort.Slice(contents, func(i, j int) bool {
+		if contents[i].Sites != contents[j].Sites {
+			return contents[i].Sites > contents[j].Sites
+		}
+		return contents[i].Path < contents[j].Path
+	})
+	return langs, lines, sites, byKind, contents
 }
 
 // Summary lists loaded indexes.
@@ -253,8 +309,14 @@ func (s *Store) Summary() Summary {
 	defer s.mu.RUnlock()
 	out := Summary{Dir: s.dir, Errors: map[string]string{}}
 	for _, e := range s.entries {
-		out.Indexes = append(out.Indexes, IndexInfo{File: filepath.Base(e.Path), Repo: e.Repo, Commit: e.Commit, Version: e.Version,
-			Services: e.Services, Files: e.Files, Loaded: e.Loaded})
+		langs, lines, sites, byKind, contents := describe(e.Index)
+		var size int64
+		if fi, err := os.Stat(e.Path); err == nil {
+			size = fi.Size()
+		}
+		out.Indexes = append(out.Indexes, IndexInfo{File: filepath.Base(e.Path), Path: e.Path, Bytes: size,
+			Repo: e.Repo, Commit: e.Commit, Version: e.Version, Services: e.Services, Files: e.Files, Loaded: e.Loaded,
+			Languages: langs, Lines: lines, Sites: sites, ByKind: byKind, Contents: contents})
 	}
 	sort.Slice(out.Indexes, func(i, j int) bool { return out.Indexes[i].File < out.Indexes[j].File })
 	for k, v := range s.errs {
