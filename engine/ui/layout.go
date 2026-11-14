@@ -89,23 +89,28 @@ var (
 	assetVer = map[string]string{}
 )
 
-type navItem struct{ Key, Href, Label, Icon, Group string }
+type navItem struct {
+	Key, Href, Label, Icon, Group string
+	// External opens in a new tab (the docs).
+	External bool
+}
 
 // Icons are 24-unit stroke paths.
 var navItems = []navItem{
-	{"dashboard", "/dashboard", "Dashboard", `<path d="M4 13h6V4H4zM14 20h6v-9h-6zM4 20h6v-4H4zM14 4v4h6V4z"/>`, "Work"},
-	{"findings", "/findings", "Findings", `<path d="M9 6h11M9 12h11M9 18h11"/><circle cx="4.5" cy="6" r="1"/><circle cx="4.5" cy="12" r="1"/><circle cx="4.5" cy="18" r="1"/>`, "Work"},
-	{"scan", "/scan", "Pre-Merge", `<circle cx="6" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="18" cy="9" r="2"/><path d="M6 7v10M18 11c0 4-6 3-6 6M16 18l2.5 2.5M20 16.5a3 3 0 1 1-6 0 3 3 0 0 1 6 0z"/>`, "Work"},
-	{"services", "/", "Runtime", `<path d="M3 12h4l3-8 4 16 3-8h4"/>`, "Work"},
-	{"rules", "/rules/catalog", "Rules", `<path d="M5 4h11l3 3v13H5z"/><path d="M8 10h8M8 14h8M8 18h5"/>`, "Rules"},
-	{"contributions", "/contributions", "Contributions", `<path d="M12 21s-7-4.5-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 11c0 5.5-7 10-7 10z"/>`, "Rules"},
-	{"agent", "/agent", "Agent", `<rect x="5" y="8" width="14" height="11" rx="3"/><path d="M12 4v4M9 13h.01M15 13h.01M9 16h6"/>`, "AI agent"},
-	{"memory", "/memory", "Agent memory", `<path d="M9 4a3 3 0 0 0-3 3v.5A3 3 0 0 0 4 10v1a3 3 0 0 0 1.5 2.6V15a3 3 0 0 0 3 3H9M15 4a3 3 0 0 1 3 3v.5a3 3 0 0 1 2 2.5v1a3 3 0 0 1-1.5 2.6V15a3 3 0 0 1-3 3H15M9 4v16M15 4v16"/>`, "AI agent"},
-	{"audit", "/audit", "Audit reports", `<path d="M7 3h8l4 4v14H7z"/><path d="M15 3v4h4M10 12h6M10 16h6M4 7v14h3"/>`, "Reports"},
-	{"integrations", "/integrations", "Connect", `<circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="6" r="2.5"/><circle cx="6" cy="18" r="2.5"/><path d="M6 8.5v7M8.5 6h7M18 8.5c0 6-6 9.5-9.5 9.5"/>`, "Setup"},
-	{"indexes", "/indexes", "Indexes & storage", `<ellipse cx="12" cy="6" rx="7" ry="2.5"/><path d="M5 6v12c0 1.4 3.1 2.5 7 2.5s7-1.1 7-2.5V6M5 12c0 1.4 3.1 2.5 7 2.5s7-1.1 7-2.5"/>`, "Setup"},
-	{"settings", "/settings", "Settings", `<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1 7 17M17 7l2.1-2.1"/>`, "Setup"},
-	{"health", "/health", "Setup health", `<path d="M4 12h3l2-4 4 8 2-4h5"/><rect x="2.5" y="3.5" width="19" height="17" rx="3"/>`, "Setup"},
+	{"dashboard", "/dashboard", "Dashboard", `<path d="M4 13h6V4H4zM14 20h6v-9h-6zM4 20h6v-4H4zM14 4v4h6V4z"/>`, "Work", false},
+	{"findings", "/findings", "Code", `<path d="M8 7l-5 5 5 5M16 7l5 5-5 5M13.5 4l-3 16"/>`, "Work", false},
+	{"scan", "/scan", "Pre-Merge", `<circle cx="6" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="18" cy="9" r="2"/><path d="M6 7v10M18 11c0 4-6 3-6 6M16 18l2.5 2.5M20 16.5a3 3 0 1 1-6 0 3 3 0 0 1 6 0z"/>`, "Work", false},
+	{"services", "/", "Runtime", `<path d="M3 12h4l3-8 4 16 3-8h4"/>`, "Work", false},
+	{"rules", "/rules/catalog", "Rules", `<path d="M5 4h11l3 3v13H5z"/><path d="M8 10h8M8 14h8M8 18h5"/>`, "Rules", false},
+	{"contributions", "/contributions", "Contributions", `<path d="M12 21s-7-4.5-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 11c0 5.5-7 10-7 10z"/>`, "Rules", false},
+	{"agent", "/agent", "Agent", `<rect x="5" y="8" width="14" height="11" rx="3"/><path d="M12 4v4M9 13h.01M15 13h.01M9 16h6"/>`, "AI agent", false},
+	{"memory", "/memory", "Agent memory", `<path d="M9 4a3 3 0 0 0-3 3v.5A3 3 0 0 0 4 10v1a3 3 0 0 0 1.5 2.6V15a3 3 0 0 0 3 3H9M15 4a3 3 0 0 1 3 3v.5a3 3 0 0 1 2 2.5v1a3 3 0 0 1-1.5 2.6V15a3 3 0 0 1-3 3H15M9 4v16M15 4v16"/>`, "AI agent", false},
+	{"audit", "/audit", "Audit reports", `<path d="M7 3h8l4 4v14H7z"/><path d="M15 3v4h4M10 12h6M10 16h6M4 7v14h3"/>`, "Reports", false},
+	{"integrations", "/integrations", "Connect", `<circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="6" r="2.5"/><circle cx="6" cy="18" r="2.5"/><path d="M6 8.5v7M8.5 6h7M18 8.5c0 6-6 9.5-9.5 9.5"/>`, "Setup", false},
+	{"indexes", "/indexes", "Indexes & storage", `<ellipse cx="12" cy="6" rx="7" ry="2.5"/><path d="M5 6v12c0 1.4 3.1 2.5 7 2.5s7-1.1 7-2.5V6M5 12c0 1.4 3.1 2.5 7 2.5s7-1.1 7-2.5"/>`, "Setup", false},
+	{"settings", "/settings", "Settings", `<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1 7 17M17 7l2.1-2.1"/>`, "Setup", false},
+	{"health", "/health", "Setup health", `<path d="M4 12h3l2-4 4 8 2-4h5"/><rect x="2.5" y="3.5" width="19" height="17" rx="3"/>`, "Setup", false},
+	{"docs", "https://tomosu.ai/docs", "Docs", `<path d="M6 4h9l3 3v13H6z"/><path d="M9 11h6M9 15h6M15 4v3h3"/>`, "Help", true},
 }
 
 const layoutCSS = `
@@ -151,7 +156,7 @@ main.wide{max-width:1200px}
 
 const navHTML = `{{define "nav"}}<script src="{{asset "console.js"}}"></script>
 <aside class="side" aria-label="Main menu"><a class="brand" href="/dashboard" title="{{product}}">{{logo}}<span class="label">{{product}}</span></a>
-{{$on := .}}{{$g := ""}}{{range navitems}}{{if ne .Group $g}}<div class="grp"><span class="label">{{.Group}}</span></div>{{$g = .Group}}{{end}}<a class="item{{if eq .Key $on}} on{{end}}" href="{{.Href}}" title="{{.Label}}"{{if eq .Key $on}} aria-current="page"{{end}}><svg viewBox="0 0 24 24" aria-hidden="true">{{icon .Icon}}</svg><span class="label">{{.Label}}</span></a>{{end}}
+{{$on := .}}{{$g := ""}}{{range navitems}}{{if ne .Group $g}}<div class="grp"><span class="label">{{.Group}}</span></div>{{$g = .Group}}{{end}}<a class="item{{if eq .Key $on}} on{{end}}" href="{{.Href}}" title="{{.Label}}"{{if eq .Key $on}} aria-current="page"{{end}}{{if .External}} target="_blank" rel="noopener"{{end}}><svg viewBox="0 0 24 24" aria-hidden="true">{{icon .Icon}}</svg><span class="label">{{.Label}}</span></a>{{end}}
 <div class="who" hidden></div>
 <button class="pin" type="button" title="Keep the menu open"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4h6l-1 6 3 3H7l3-3zM12 13v7"/></svg><span class="label">Keep open</span></button>
 </aside>{{end}}`

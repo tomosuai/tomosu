@@ -32,7 +32,7 @@ func (s *server) pendingPRs(r *http.Request) map[string][]*book.Item {
 	}
 	for i := range items {
 		it := items[i]
-		if it.Location.Repo == "" || !it.Fix.DropIn() || it.Origin == finding.OriginRuntime {
+		if it.Location.Repo == "" || !it.Fix.HasChange() || it.Origin == finding.OriginRuntime {
 			continue
 		}
 		if rec := s.cfg.FixPRs.ForFinding(it.ID); rec != nil {
@@ -63,6 +63,7 @@ type prLink struct {
 	URL    string
 	N      int
 	State  string
+	Base   string
 }
 
 // Anything reports whether this repository is worth a row.
@@ -85,7 +86,7 @@ func (s *server) repoState(r *http.Request, only string) []pendingRow {
 	if err != nil {
 		return nil
 	}
-	seen := map[int]*prLink{}
+	seen := map[string]*prLink{}
 	for i := range items {
 		it := items[i]
 		repo := it.Location.Repo
@@ -99,20 +100,20 @@ func (s *server) repoState(r *http.Request, only string) []pendingRow {
 		}
 		switch {
 		case rec != nil:
-			l := seen[rec.Number]
+			l := seen[rec.URL]
 			if l == nil {
-				l = &prLink{Number: rec.Number, URL: rec.URL, State: rec.State}
-				seen[rec.Number] = l
+				l = &prLink{Number: rec.Number, URL: rec.URL, State: rec.State, Base: rec.Base}
+				seen[rec.URL] = l
 				row.Open = append(row.Open, prLink{})
 				row.Open[len(row.Open)-1] = *l
 			}
 			l.N++
 			for j := range row.Open {
-				if row.Open[j].Number == l.Number {
+				if row.Open[j].URL == l.URL {
 					row.Open[j].N = l.N
 				}
 			}
-		case !it.Fix.DropIn() || it.Origin == finding.OriginRuntime:
+		case !it.Fix.HasChange() || it.Origin == finding.OriginRuntime:
 			row.NoFix++
 		default:
 			row.N++

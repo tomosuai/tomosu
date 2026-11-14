@@ -80,7 +80,7 @@ The browser stays unlocked (7 days from its last use, also across engine restart
 
 **Accept:** on the same page, under **Your decision**, click **Accept**. A green message confirms it. The finding now shows an **accepted** tag and appears under the **Accepted** tab. Accepting records your decision and gives you the change. With GitHub connected it opens a pull request instead ([guide 8](08-accept-opens-a-pull-request.md)).
 
-**Reject:** go back to **Findings**. On **Popular cache entry expiry causes recompute stampede** (in `top_products`), click the small **✗** at the right and pick a reason such as *Handled elsewhere*. It disappears from the open list and shows up under **Rejected**, with your reason. It would come back only if that code changed.
+**Reject:** go back to **Code**. On **Popular cache entry expiry causes recompute stampede** (in `top_products`), click the small **✗** at the right and pick a reason such as *Handled elsewhere*. It disappears from the open list and shows up under **Rejected**, with your reason. It would come back only if that code changed.
 
 The small **✓** next to each finding accepts it straight from the list.
 

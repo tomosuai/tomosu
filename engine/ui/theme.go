@@ -70,6 +70,40 @@ td:has(>a>.sev){white-space:nowrap}
 select.fixedsel{width:260px;max-width:100%}
 .restartbar{position:sticky;top:0;z-index:16;display:flex;gap:12px;align-items:center;justify-content:center;flex-wrap:wrap;padding:8px 16px;font-size:14px;background:color-mix(in srgb,var(--warn) 12%,var(--card));border-bottom:1px solid color-mix(in srgb,var(--warn) 35%,var(--line))}
 .restartbar form{margin:0}
+/* Code page: one card per rule. */
+.cardshead{display:flex;align-items:baseline;gap:8px;margin:14px 0 10px;font-size:15px}
+.rcards{display:grid;gap:14px}
+.rcard{display:flex;background:var(--card);border:1px solid var(--line);border-radius:10px;box-shadow:var(--shadow);overflow:hidden}
+.rcount{flex:none;width:56px;display:flex;justify-content:center;padding-top:16px;font-weight:700;font-size:15px;color:#fff;background:var(--muted)}
+.rcard.sev-critical .rcount{background:var(--bad)}.rcard.sev-high .rcount{background:#c77700}.rcard.sev-low .rcount{background:color-mix(in srgb,var(--muted) 70%,var(--card))}
+.rmain{flex:1;min-width:0}
+.rhead{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:14px 16px 4px}
+.rname{font-weight:650;font-size:16px;color:var(--fg);text-decoration:none}.rname:hover{text-decoration:underline}
+.rtags{margin-left:auto;display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.rtag{display:inline-flex;align-items:center;gap:4px;font-size:12px;color:var(--muted)}.rtag svg{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.rdesc{padding:2px 16px 12px;font-size:14px;color:var(--fg);max-width:90ch;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.rdesc.open{display:block}.rmoretext{padding:0 16px 10px;font-size:13px;background:none;border:0;color:var(--accent);cursor:pointer;justify-self:start}
+.rlocs{border-top:1px solid var(--line)}
+.loc{display:grid;grid-template-columns:minmax(0,1fr) auto 104px 104px;gap:14px;align-items:center;padding:9px 16px;border-top:1px solid var(--line)}
+.loc .lstate{justify-self:start}.loc .icons{justify-content:flex-end}
+.rlocs>.loc:first-child{border-top:0}.loc:hover{background:color-mix(in srgb,var(--accent) 4%,transparent)}
+.lwhere{min-width:0;display:flex;gap:8px;align-items:baseline;overflow:hidden}
+.lfile{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:13px;color:var(--accent);text-decoration:none;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.lwhere .muted{font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.lmeta{display:flex;gap:14px;font-size:13px;color:var(--muted);white-space:nowrap}.lmeta span{display:inline-flex;gap:5px;align-items:center}
+.lmeta svg{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.lstate .pill{text-transform:capitalize}.pill.open{color:var(--accent);border-color:color-mix(in srgb,var(--accent) 35%,var(--line));background:color-mix(in srgb,var(--accent) 7%,var(--card))}
+.loc.done{opacity:.75}
+.rmore>summary{cursor:pointer;padding:10px 16px;border-top:1px solid var(--line);color:var(--accent);font-size:14px;list-style:none}.rmore>summary::-webkit-details-marker{display:none}
+.rmore>summary::before{content:"⌄ ";}.rmore[open]>summary{display:none}
+.prpanel{margin:8px 0 4px;padding:12px 16px}.prhead{display:flex;gap:10px;align-items:baseline;flex-wrap:wrap;margin-bottom:6px}.prhead strong{display:inline-flex;gap:6px;align-items:center}
+.prrow{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:6px 0;border-top:1px solid var(--line)}.prrow:first-of-type{border-top:0}.prname{margin-right:4px}
+/* Pop-up after Accept or Reject. */
+.toasts{position:fixed;top:16px;right:16px;z-index:60;display:grid;gap:8px;width:min(380px,calc(100vw - 32px))}
+.toast{background:var(--card);border:1px solid var(--line);border-left:4px solid var(--ok);border-radius:10px;box-shadow:0 8px 28px rgba(0,0,0,.18);padding:10px 14px;font-size:14px;display:flex;gap:10px;align-items:flex-start;animation:toastin .15s ease-out}
+.toast.bad{border-left-color:var(--bad)}.toast a{font-weight:600}.toast button{margin-left:auto;background:none;border:0;color:var(--muted);padding:0 2px;font-size:18px;line-height:1}
+@keyframes toastin{from{transform:translateY(-6px);opacity:0}to{transform:none;opacity:1}}
+@media (max-width:760px){.loc{grid-template-columns:1fr auto auto;}.lmeta{grid-column:1/-1;order:3}.rcount{width:40px}}
 .actnote{font-size:13px;color:var(--muted);padding-top:12px;border-top:1px solid var(--line)}
 .ghstatus .ghrow{padding:10px 0}.ghstatus .ghrow+.ghrow{border-top:1px solid var(--line)}
 .ghstatus .ghstep.ok{background:var(--ok);border-color:var(--ok)}

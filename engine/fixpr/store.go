@@ -23,13 +23,15 @@ const (
 
 // Record is one fix pull request.
 type Record struct {
-	FindingID string     `json:"finding_id"`
-	CheckID   string     `json:"check_id"`
-	Category  string     `json:"category,omitempty"`
-	Repo      string     `json:"repo"`
-	Number    int        `json:"number"`
-	URL       string     `json:"url"`
-	Branch    string     `json:"branch"`
+	FindingID string `json:"finding_id"`
+	CheckID   string `json:"check_id"`
+	Category  string `json:"category,omitempty"`
+	Repo      string `json:"repo"`
+	Number    int    `json:"number"`
+	URL       string `json:"url"`
+	Branch    string `json:"branch"`
+	// Base is the branch the pull request merges into.
+	Base      string     `json:"base,omitempty"`
 	State     string     `json:"state"`
 	AutoMerge bool       `json:"auto_merge"`
 	Public    bool       `json:"public,omitempty"`
@@ -43,6 +45,8 @@ type Record struct {
 	Note string `json:"note,omitempty"`
 	// Existing marks a pull request that was already open. Not stored.
 	Existing bool `json:"existing,omitempty"`
+	// Joined marks a fix added to an open pull request. Not stored.
+	Joined bool `json:"joined,omitempty"`
 }
 
 // HoursToMerge is how long the pull request took to merge, or 0.
@@ -111,7 +115,8 @@ func (s *Store) ForFinding(id string) *Record {
 	return nil
 }
 
-// Put adds a record, or updates the one with the same repository and number.
+// Put adds a record, or updates the one for the same finding in the same
+// pull request (several findings can share one pull request).
 // It reports whether the record is new.
 func (s *Store) Put(r Record) (bool, error) {
 	s.mu.Lock()
@@ -122,7 +127,7 @@ func (s *Store) Put(r Record) (bool, error) {
 	}
 	r.Note, r.Existing = "", false
 	for i := range rs {
-		if rs[i].Repo == r.Repo && rs[i].Number == r.Number {
+		if rs[i].Repo == r.Repo && rs[i].Number == r.Number && (rs[i].FindingID == r.FindingID || rs[i].FindingID == "" || r.FindingID == "") {
 			if r.OpenedAt.IsZero() || rs[i].OpenedAt.Before(r.OpenedAt) {
 				r.OpenedAt = rs[i].OpenedAt
 			}
@@ -204,7 +209,20 @@ type Stats struct {
 func Summarise(rs []Record, since time.Time) Stats {
 	st := Stats{BySource: map[string]map[string]int{}}
 	var hours []float64
+	// One pull request can fix several findings: count pull requests.
+	var pulls []Record
+	seen := map[string]bool{}
 	for _, r := range rs {
+		key := fmt.Sprintf("%s#%d", r.Repo, r.Number)
+		if r.Number == 0 {
+			key = r.FindingID
+		}
+		if !seen[key] {
+			seen[key] = true
+			pulls = append(pulls, r)
+		}
+	}
+	for _, r := range pulls {
 		if !since.IsZero() && r.OpenedAt.Before(since) {
 			continue
 		}
@@ -239,4 +257,55 @@ func Summarise(rs []Record, since time.Time) Stats {
 		st.MedianHoursToMerge = hours[len(hours)/2]
 	}
 	return st
+}
+
+// OpenPulls are the open fix pull requests, newest first: one record per
+// pull request.
+func (s *Store) OpenPulls() []Record {
+	rs, err := s.List()
+	if err != nil {
+		return nil
+	}
+	var out []Record
+	for _, p := range ByPull(rs) {
+		if p.State == StateOpen {
+			out = append(out, p.Record)
+		}
+	}
+	return out
+}
+
+// ByPull groups records by pull request: one entry per pull request with
+// the findings it fixes, newest first.
+func ByPull(rs []Record) []Pull {
+	idx := map[string]int{}
+	var out []Pull
+	for _, r := range rs {
+		key := r.URL
+		if key == "" {
+			continue
+		}
+		i, ok := idx[key]
+		if !ok {
+			idx[key] = len(out)
+			out = append(out, Pull{Record: r})
+			i = len(out) - 1
+		}
+		p := &out[i]
+		p.Findings = append(p.Findings, r.FindingID)
+		if r.OpenedAt.Before(p.OpenedAt) {
+			p.OpenedAt = r.OpenedAt
+		}
+		if r.State != "" {
+			p.State = r.State
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].OpenedAt.After(out[j].OpenedAt) })
+	return out
+}
+
+// Pull is one pull request and the findings it fixes.
+type Pull struct {
+	Record
+	Findings []string
 }

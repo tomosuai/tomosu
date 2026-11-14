@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/tomosuai/tomosu/engine/accesskeys"
+	"github.com/tomosuai/tomosu/engine/finding"
+	"github.com/tomosuai/tomosu/engine/fixes"
 	"io"
 	"net/http"
 	"net/http/cookiejar"
@@ -255,7 +257,7 @@ type testPRs struct {
 
 func (p *testPRs) Open(ctx context.Context, it *book.Item, token, login, link string) (*fixpr.Record, error) {
 	ev, _ := rules.NewEvaluator(rules.DefaultLimits)
-	rec, err := fixpr.Open(ctx, fixpr.Request{Finding: it.Finding, Check: p.checks[it.CheckID], Eval: ev, Hosts: p.gh.Hosts(), Token: token, Login: login, Link: link})
+	rec, err := fixpr.Open(ctx, fixpr.Request{Finding: it.Finding, Check: p.checks[it.CheckID], Eval: ev, Hosts: p.gh.Hosts(), Token: token, Login: login, Link: link, OpenPRs: p.store.OpenPulls()})
 	if err == nil {
 		_, err = p.store.Put(*rec)
 	}
@@ -317,10 +319,13 @@ func TestAcceptOpensAFixPullRequestAsTheUser(t *testing.T) {
 	rig := &authRig{srv: srv, gh: gh, store: store}
 	id := findingID(t, srv, "01.retry-backoff", "checkout")
 
-	// Every open card in the list carries Accept and Reject.
+	// Every open place in the list carries Accept and Reject, done in place.
 	list := get(t, srv.URL+"/findings")
-	if a, c := strings.Count(list, `aria-label="Accept"`), strings.Count(list, `<div class="row">`); a == 0 || a != c || strings.Count(list, `aria-label="Reject"`) != c {
-		t.Fatalf("accept forms %d for %d cards", a, c)
+	if a, c := strings.Count(list, `aria-label="Accept"`), strings.Count(list, `<div class="loc" data-finding=`); a == 0 || a != c || strings.Count(list, `aria-label="Reject"`) != c {
+		t.Fatalf("accept forms %d for %d places", a, c)
+	}
+	if !strings.Contains(list, `<section class="rcard sev-`) || !strings.Contains(list, `data-ajax`) {
+		t.Fatal("findings are listed as rule cards, accepted in place")
 	}
 
 	rig.connect(t)
@@ -655,5 +660,75 @@ func TestScanOffersRepositoriesWhenConnected(t *testing.T) {
 	page := get(t, rig.srv.URL+"/scan")
 	if !strings.Contains(page, "Show my repositories") || strings.Contains(page, "connect GitHub once") {
 		t.Fatal("connected but signed out, Pre-Merge offers the repositories in one click, not connecting again")
+	}
+}
+
+func TestAcceptsOnOneBranchShareOnePullRequest(t *testing.T) {
+	src, _ := os.ReadFile("../../demo/shop/app.py")
+	// A fix the agent drafted (no rule to recompute it from): its saved change.
+	lines := strings.SplitN(string(src), "\n", 2)
+	drafted := lines[0] + "  # checked by the agent\n" + lines[1]
+	ai := finding.Finding{ID: "f-agent-1", CheckID: finding.AICheckPrefix + "01", Title: "Agent finding", Category: "01", Origin: finding.OriginPreMerge,
+		Location: finding.Location{Repo: "demo/shop", File: "app.py", StartLine: 1},
+		Fix:      &finding.Fix{Kind: finding.FixAIDraft, Patch: fixes.LineDiff("app.py", src, []byte(drafted)), Safety: []string{"parses"}}}
+	b, _, checks := booktest.SetupWith(t, "../..", true, func(c *book.Config) { c.Branches = func() []finding.Finding { return []finding.Finding{ai} } })
+	gh := ghtest.New()
+	t.Cleanup(gh.Close)
+	gh.Repos = []ghtest.Repo{{FullName: "demo/shop", Push: true, Private: true}}
+	gh.AddFile("demo/shop", "app.py", string(src))
+	byID := map[string]*rules.Check{}
+	for _, c := range checks {
+		byID[c.ID] = c
+	}
+	prs := &testPRs{gh: gh, store: fixpr.OpenStore(t.TempDir()), checks: byID}
+	store := ghapp.OpenStore(t.TempDir())
+	h, err := Handler(Config{Recs: b, Runtime: stubRuntime{}, Token: testToken, FixPRs: prs,
+		GitHub: &GitHub{Store: store, Hosts: gh.Hosts, Admins: func() []string { return nil }}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(h)
+	t.Cleanup(srv.Close)
+	rig := &authRig{srv: srv, gh: gh, store: store}
+	rig.connect(t)
+	c := rig.signIn(t)
+	accept := func(id string) map[string]any {
+		t.Helper()
+		req, _ := http.NewRequest("POST", srv.URL+"/api/findings/"+id+"/accept", strings.NewReader(url.Values{"format": {"json"}}.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.Header.Set("Accept", "application/json")
+		req.Header.Set("X-CSRF-Token", csrfOf(c, srv.URL))
+		r, err := c.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out map[string]any
+		json.NewDecoder(r.Body).Decode(&out)
+		r.Body.Close()
+		if r.StatusCode != 200 {
+			t.Fatalf("accept %s: %d %v", id, r.StatusCode, out)
+		}
+		return out
+	}
+	first := accept(findingID(t, srv, "01.retry-backoff", "checkout"))
+	if msg, _ := first["message"].(string); !strings.Contains(msg, "Opened pull request #1") {
+		t.Fatalf("the first accept opens a pull request: %v", first["message"])
+	}
+	// The agent's fix on the same repository and branch joins it.
+	second := accept("f-agent-1")
+	if msg, _ := second["message"].(string); !strings.Contains(msg, "Added to pull request #1") {
+		t.Fatalf("a second fix for the branch joins the open pull request: %v", second["message"])
+	}
+	ps := gh.Pulls("demo/shop")
+	if len(ps) != 1 || !strings.Contains(ps[0].Body, "Agent finding") {
+		t.Fatalf("one pull request listing both fixes: %+v", ps)
+	}
+	if got, ok := gh.File("demo/shop", ps[0].Head, "app.py"); !ok || !strings.Contains(got, "# checked by the agent") {
+		t.Fatal("the agent's fix is committed to the pull request's branch")
+	}
+	// The Code page shows one pull request with two fixes.
+	page := readAll(func() *http.Response { r, _ := c.Get(srv.URL + "/findings?view=accepted"); return r }().Body)
+	if !strings.Contains(page, "#1 → main · 2 fixes") {
+		t.Fatalf("the pull request panel counts both fixes:\n%s", between(page, "prpanel", "</div></div>"))
 	}
 }

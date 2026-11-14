@@ -51,8 +51,8 @@ var originOf = map[string]finding.Origin{
 	"seen": finding.OriginBoth, "runtime": finding.OriginRuntime, "pre-merge": finding.OriginPreMerge,
 }
 
-// findingsPerPage is how many rows the findings list shows at a time. A
-// row is one check in one file; its other call sites fold under it.
+// findingsPerPage is how many rule cards the Code page shows at a time;
+// each card lists every place its rule matched.
 const findingsPerPage = 15
 
 func (s *server) recsPage(w http.ResponseWriter, r *http.Request) {
@@ -126,15 +126,15 @@ func (s *server) recsPage(w http.ResponseWriter, r *http.Request) {
 	sort.SliceStable(items, func(i, j int) bool {
 		return finding.SeverityRank(items[i].Severity) < finding.SeverityRank(items[j].Severity)
 	})
-	groups := groupRecs(items, s.app() != nil, graph.RejectReasons)
+	cards := ruleCards(items, s.app() != nil, graph.RejectReasons, s.prsByFinding(), s.categoryNames())
 	// Scoped to the repository being looked at, so the bar answers "what
 	// about this one?" rather than always naming another.
 	pending := s.repoState(r, repo)
 	picker := newRepoPicker("/findings", repo, "findings", byRepo, q)
 	picker.Extra = originSelect(origin, byOrigin, len(inView))
 	picker.Keep.Del("origin") // the origin is the control, not its cargo
-	pg := paginate(q, "page", len(groups), findingsPerPage)
-	data := map[string]any{"Product": brand.DisplayName, "Groups": pageOf(groups, pg), "Pager": pg, "View": view, "Views": views, "Counts": counts,
+	pg := paginate(q, "page", len(cards), findingsPerPage)
+	data := map[string]any{"Product": brand.DisplayName, "Cards": pageOf(cards, pg), "Pager": pg, "Matching": len(items), "View": view, "Views": views, "Counts": counts,
 		"Sev": sev, "BySev": bySev, "Routes": routes, "How": how, "HowName": finding.RouteName[how],
 		"RepoPicker": picker, "Pending": pending,
 		"Origin": origin, "Origins": origins, "ByOrigin": byOrigin, "Repo": repo, "Branch": branch, "Scanned": q.Get("n"), "SkippedN": q.Get("skipped"), "All": len(all), "GitHubOn": s.app() != nil, "Reasons": graph.RejectReasons,
@@ -399,7 +399,7 @@ func (s *server) react(reaction string) http.HandlerFunc {
 					fail(http.StatusInternalServerError, err.Error())
 					return
 				}
-			case r.FormValue("pr") != "0" && cur.Fix.DropIn() && s.githubSession(r) != nil:
+			case r.FormValue("pr") != "0" && cur.Fix.HasChange() && s.githubSession(r) != nil:
 				tok, user, err := s.GitHubToken(r.Context(), r)
 				if err != nil {
 					fail(http.StatusUnauthorized, "sign in with GitHub again: "+err.Error())
@@ -440,11 +440,11 @@ func (s *server) react(reaction string) http.HandlerFunc {
 			http.Redirect(w, r, dest+sep+q.Encode(), http.StatusSeeOther)
 			return
 		}
-		out := map[string]any{"finding": it}
+		out := map[string]any{"finding": it, "message": s.reactMessage(r, reaction, it, pr)}
 		if pr != nil {
 			out["pull_request"] = pr
 		}
-		if reaction == graph.ReactionAccepted && it.Fix.DropIn() {
+		if reaction == graph.ReactionAccepted && it.Fix.HasChange() {
 			out["patch"] = it.Fix.Patch
 		}
 		writeJSON(w, http.StatusOK, out)
@@ -566,28 +566,28 @@ var recsHTML = `{{define "diff"}}<pre class="diff">{{range diffrows .}}<span cla
 <a href="/findings/{{.ID}}">Why →</a></div>{{end}}
 {{define "recs"}}<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Findings · {{.Product}}</title>{{template "style"}}</head><body data-autorefresh="30"><main class="wide">
+<title>Code · {{.Product}}</title>{{template "style"}}</head><body data-autorefresh="30"><main class="wide">
 {{template "nav" "findings"}}
-<div class="pagehead"><div><h1>Findings</h1><div class="sub">Reliability problems in your code and in production, most urgent first.</div></div></div>
+<div class="pagehead"><div><h1>Code</h1><div class="sub">Reliability findings in your code and in production, most urgent first.</div></div></div>
 {{with .Status}}{{template "statusbar" .}}{{end}}
 {{template "actionbanner" .}}
 <nav class="tabs">{{$v := .View}}{{$c := .Counts}}{{range .Views}}<a href="/findings?view={{.Key}}{{with $.Origin}}&origin={{.}}{{end}}{{with $.Repo}}&repo={{.}}{{end}}{{with $.Branch}}&branch={{.}}{{end}}" {{if eq $v .Key}}class="on"{{end}}>{{.Label}}{{with count $c .Key}} ({{.}}){{end}}</a>{{end}}</nav>
 {{if eq .Done "batch"}}<div class="banner good"><strong>One pull request for {{.Scanned}} accepted fix(es) in {{.Repo}}.</strong> {{with .PR}}<a href="{{.}}">Open it on GitHub →</a>{{end}}{{if .SkippedN}} {{.SkippedN}} did not apply any more and were left out; each says why on its own page.{{end}}</div>{{end}}
 {{if eq .Done "scanned"}}<div class="banner good"><strong>Scanned {{.Repo}} at {{.Branch}}:</strong> {{.Scanned}} finding(s). The code was deleted after the scan.</div>{{end}}
 {{template "repopicker" .RepoPicker}}
-{{with .Pending}}<div class="filterbar batchpr"><span class="muted" style="font-size:13px">Accepted fixes</span>
-{{range .}}<span class="prrepo">{{if not $.Repo}}<span class="code">{{.Repo}}</span>{{end}}
-{{range .Open}}<a class="prlink {{lower .State}}" href="{{.URL}}" target="_blank" rel="noopener" title="{{.N}} accepted fix(es) are in this pull request on GitHub">{{template "pricon"}} #{{.Number}} · {{.N}}{{if ne .State "open"}} · {{.State}}{{end}}</a>{{end}}
+{{with .Pending}}<div class="card prpanel"><div class="prhead"><strong>{{template "pricon"}} Pull requests</strong><span class="muted">Accepted fixes go into one pull request per repository and branch.</span></div>
+{{range .}}<div class="prrow">{{if not $.Repo}}<span class="code prname">{{.Repo}}</span>{{end}}
+{{range .Open}}<a class="prlink {{lower .State}}" href="{{.URL}}" target="_blank" rel="noopener" title="Open on GitHub">#{{.Number}}{{with .Base}} → {{.}}{{end}} · {{.N}} fix{{if ne .N 1}}es{{end}}{{if ne .State "open"}} · {{.State}}{{end}}</a>{{end}}
 {{if and $.GitHubOn .N}}<form method="post" action="/api/findings/pr" class="inline"><input type="hidden" name="format" value="html"><input type="hidden" name="repo" value="{{.Repo}}">
-<button type="submit" title="Put all {{.N}} accepted fix(es) for {{.Repo}} in one pull request">{{template "pricon"}} Open one pull request · {{.N}}</button></form>{{end}}
-{{if .NoFix}}<span class="muted" title="Accepted guidance and production signals have no code change to put in a pull request">{{.NoFix}} with no code change</span>{{end}}
-</span>{{end}}</div>{{end}}
+<button type="submit" class="compact" data-busy="Opening…" title="Put all {{.N}} accepted fix(es) for {{.Repo}} that have no pull request yet into one">Open one pull request · {{.N}}</button></form>{{end}}
+{{if .NoFix}}<span class="muted" title="Accepted guidance and production signals have no code change to put in a pull request">{{.NoFix}} guidance only</span>{{end}}</div>{{end}}</div>{{end}}
 {{if .Branch}}<div class="filterbar"><span class="tag state">branch {{.Branch}}{{with .Repo}} · {{.}}{{end}}</span><a href="/findings?view={{.View}}">Show all findings</a><a href="/scan">Scan another branch</a></div>{{end}}
 <div class="filterbar"><span class="muted" style="font-size:13px">Severity</span><a href="?view={{.View}}{{with .How}}&how={{.}}{{end}}{{with .Origin}}&origin={{.}}{{end}}{{with .Repo}}&repo={{.}}{{end}}{{with .Branch}}&branch={{.}}{{end}}" {{if eq .Sev ""}}class="on"{{end}}>All {{.All}}</a>{{range $s := list "Critical" "High" "Low"}}<a href="?view={{$.View}}&sev={{lower $s}}{{with $.How}}&how={{.}}{{end}}{{with $.Origin}}&origin={{.}}{{end}}{{with $.Repo}}&repo={{.}}{{end}}{{with $.Branch}}&branch={{.}}{{end}}" {{if eq (lower $s) (lower $.Sev)}}class="on"{{end}}>{{$s}} {{index $.BySev (lower $s)}}</a>{{end}}</div>
 {{with .Error}}<div class="banner bad">{{.}}</div>{{end}}
 {{with .Routes}}<div class="filterbar"><span class="muted" style="font-size:13px" title="Which of the three cases produced the finding: a rule with its own fix, a rule whose fix the model wrote, guidance where nothing could be changed safely, or a pattern the model found where no rule matched.">How it was found</span><a href="?view={{$.View}}{{with $.Sev}}&sev={{.}}{{end}}{{with $.Origin}}&origin={{.}}{{end}}{{with $.Repo}}&repo={{.}}{{end}}{{with $.Branch}}&branch={{.}}{{end}}" {{if eq $.How ""}}class="on"{{end}}>All {{$.All}}</a>{{range .}}<a href="?view={{$.View}}&how={{.Key}}{{with $.Sev}}&sev={{.}}{{end}}{{with $.Origin}}&origin={{.}}{{end}}{{with $.Repo}}&repo={{.}}{{end}}{{with $.Branch}}&branch={{.}}{{end}}" {{if eq .Key $.How}}class="on"{{end}}>{{.Name}} {{.N}}</a>{{end}}</div>{{end}}
+<div class="cardshead"><strong>{{.Matching}} matching finding{{if ne .Matching 1}}s{{end}}</strong>{{with .Pager}}{{if gt .Pages 1}} <span class="muted">· {{.Total}} rules</span>{{end}}{{end}}</div>
 {{if gt .Pager.Pages 1}}<div class="pagertop">{{template "pager" .Pager}}</div>{{end}}
-<div class="rows">{{range .Groups}}{{template "recrow" .Lead}}{{if .More}}<details class="group"><summary>{{len .More}} more in <span class="code">{{.File}}</span> <span class="muted">— same check, other call sites</span></summary>{{range .More}}{{template "recrow" .}}{{end}}</details>{{end}}{{else}}<div class="empty">Nothing here. Code findings appear once a code index is loaded; production findings need a few minutes of traffic.</div>{{end}}</div>
+<div class="rcards">{{range .Cards}}{{template "rulecard" .}}{{else}}<div class="card empty">Nothing here. {{if .Repo}}Try another repository or <a href="/findings">all findings</a>.{{else}}Scan a branch on <a href="/scan">Pre-Merge</a>.{{end}}</div>{{end}}</div>
 {{template "pager" .Pager}}
 </main></body></html>{{end}}
 {{define "actionbanner"}}{{with .Problem}}<div class="banner bad">{{.}}</div>{{end}}
@@ -617,7 +617,7 @@ var recsHTML = `{{define "diff"}}<pre class="diff">{{range diffrows .}}<span cla
 <h2>Why</h2>
 <div class="card"><ol class="trail">{{range $.Trail}}<li><strong>{{.Title}}</strong>{{range .Lines}}<div>{{.}}</div>{{end}}</li>{{end}}</ol></div>
 {{if not .Reaction}}<h2>Your decision</h2>
-<div class="card"><div class="muted" style="margin-bottom:10px">{{if .Fix.DropIn}}{{if $.GitHubOn}}Accept opens a pull request as you; it merges once the repository's checks pass.{{else}}Accept gives you the change to apply (<span class="code">{{$.Binary}} fix accept {{.ID}}</span>). With GitHub connected it opens a pull request instead.{{end}}{{else}}Accept the recommendation and follow the guidance.{{end}}</div>
+<div class="card"><div class="muted" style="margin-bottom:10px">{{if .Fix.HasChange}}{{if $.GitHubOn}}Accept puts the fix in this branch's pull request (opening one if there is none), as you; it merges once the repository's checks pass.{{else}}Accept gives you the change to apply (<span class="code">{{$.Binary}} fix accept {{.ID}}</span>). With GitHub connected it opens a pull request instead.{{end}}{{else}}Accept the recommendation and follow the guidance.{{end}}</div>
 <div class="icons" style="gap:8px"><form method="post" action="/api/findings/{{.ID}}/accept"><input type="hidden" name="format" value="html"><button type="submit">{{if and $.GitHubOn .Fix.DropIn}}Accept and open pull request{{else}}Accept{{end}}</button></form>
 <details class="pop"><summary class="btn secondary" style="cursor:pointer">Reject…</summary>
 <form method="post" action="/api/findings/{{.ID}}/reject" class="menu" style="left:0;right:auto"><input type="hidden" name="format" value="html"><div class="h">Reject because…</div>{{range $.Reasons}}<button type="submit" name="reason" value="{{.}}">{{reasonlabel .}}</button>{{end}}
@@ -656,4 +656,35 @@ func countFor(c book.Counts, view string) int {
 		return c.Rejected
 	}
 	return 0
+}
+
+// reactMessage says in one line what an Accept or Reject did, for the
+// pop-up on the Code page.
+func (s *server) reactMessage(r *http.Request, reaction string, it *book.Item, pr *fixpr.Record) string {
+	if reaction != graph.ReactionAccepted {
+		return "Rejected. It is hidden from the open list."
+	}
+	switch {
+	case pr != nil && pr.Joined:
+		n := 0
+		if s.cfg.FixPRs != nil {
+			if rs, err := s.cfg.FixPRs.List(); err == nil {
+				for _, x := range rs {
+					if x.URL == pr.URL {
+						n++
+					}
+				}
+			}
+		}
+		return fmt.Sprintf("Accepted. Added to pull request #%d (%d fixes for %s).", pr.Number, max(n, 2), firstOr(pr.Base, "this branch"))
+	case pr != nil && pr.Existing:
+		return fmt.Sprintf("Accepted. Its pull request #%d is already open.", pr.Number)
+	case pr != nil:
+		return fmt.Sprintf("Accepted. Opened pull request #%d into %s; later fixes for that branch go into it too.", pr.Number, firstOr(pr.Base, "the branch"))
+	case it != nil && it.Fix.HasChange() && s.app() != nil && s.githubSession(r) == nil:
+		return "Accepted. Sign in with GitHub to have it opened as a pull request."
+	case it != nil && it.Fix.HasChange():
+		return "Accepted. Apply the change, or connect GitHub to get a pull request."
+	}
+	return "Accepted. Follow the guidance; there is no code change to make."
 }

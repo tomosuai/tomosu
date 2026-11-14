@@ -123,6 +123,58 @@
       };
       setTimeout(poll, 1200);
     }
+    // Pop-ups: a short message that goes away by itself.
+    function toast(msg, link, bad) {
+      var box = document.querySelector(".toasts");
+      if (!box) { box = document.createElement("div"); box.className = "toasts"; box.setAttribute("role", "status"); document.body.appendChild(box); }
+      var t = document.createElement("div");
+      t.className = "toast" + (bad ? " bad" : "");
+      var span = document.createElement("span"); span.textContent = msg; t.appendChild(span);
+      if (link) { var a = document.createElement("a"); a.href = link.url; a.target = "_blank"; a.rel = "noopener"; a.textContent = " " + link.text; span.appendChild(a); }
+      var x = document.createElement("button"); x.type = "button"; x.setAttribute("aria-label", "Close"); x.textContent = "×";
+      x.addEventListener("click", function () { t.remove(); }); t.appendChild(x);
+      box.appendChild(t);
+      setTimeout(function () { t.remove(); }, bad ? 12000 : 8000);
+    }
+    // Accept and Reject on the Code page: done in place, with a pop-up,
+    // instead of reloading the page.
+    document.addEventListener("submit", function (ev) {
+      var f = ev.target;
+      if (ev.defaultPrevented || !f.hasAttribute || !f.hasAttribute("data-ajax") || !window.fetch) return;
+      ev.preventDefault();
+      var fd = new FormData(f, ev.submitter || undefined);
+      fd.set("format", "json");
+      var row = f.closest(".loc"), icons = f.closest(".icons");
+      if (icons) icons.style.opacity = ".5";
+      fetch(f.action, { method: "POST", body: fd, credentials: "same-origin", headers: { "Accept": "application/json", "X-CSRF-Token": decodeURIComponent(csrf || "") } })
+        .then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j }; }); })
+        .then(function (res) {
+          if (icons) icons.style.opacity = "";
+          if (!res.ok) { toast(res.j.error || "That did not work.", null, true); return; }
+          var pr = res.j.pull_request;
+          toast(res.j.message || "Done.", pr && pr.url ? { url: pr.url, text: "Open #" + pr.number + " ↗" } : null);
+          if (row) {
+            row.classList.add("done");
+            var st = row.querySelector(".lstate");
+            if (st) {
+              st.innerHTML = "";
+              var el;
+              if (pr && pr.url) { el = document.createElement("a"); el.className = "prlink open"; el.href = pr.url; el.target = "_blank"; el.rel = "noopener"; el.textContent = "#" + pr.number; }
+              else { el = document.createElement("span"); el.className = "pill" + (/accept/.test(f.action) ? " ok" : ""); el.textContent = /accept/.test(f.action) ? "accepted" : "rejected"; }
+              st.appendChild(el);
+            }
+            row.querySelectorAll("form[data-ajax], details.pop").forEach(function (n) { n.remove(); });
+          }
+        })
+        .catch(function () { if (icons) icons.style.opacity = ""; toast("Could not reach the engine. Try again.", null, true); });
+    });
+    // Long rule descriptions: two lines, with Show more.
+    document.querySelectorAll("[data-clamp]").forEach(function (d) {
+      if (d.scrollHeight <= d.clientHeight + 2) return;
+      var b = document.createElement("button"); b.type = "button"; b.className = "rmoretext"; b.textContent = "Show more";
+      b.addEventListener("click", function () { var o = d.classList.toggle("open"); b.textContent = o ? "Hide" : "Show more"; });
+      d.insertAdjacentElement("afterend", b);
+    });
     // A page that only hands over to GitHub goes there by itself.
     document.querySelectorAll("form[data-submit-now]").forEach(function (f) { busy(f.querySelector("button[data-busy]")); f.submit(); });
     fetch("/api/auth/me", { credentials: "same-origin" }).then(function (r) { return r.json(); }).then(function (me) {

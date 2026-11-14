@@ -53,6 +53,11 @@ type Request struct {
 	Link string
 	// FixSource is "template" or "ai-drafted".
 	FixSource string
+	// OpenPRs are the fix pull requests this engine has open, newest
+	// first. When one is for the same repository and base branch, the fix
+	// is added to it as one more commit instead of opening another (if it
+	// is still open on GitHub).
+	OpenPRs []Record
 }
 
 // Problems Open reports in words a person can act on.
@@ -110,7 +115,8 @@ func Open(ctx context.Context, r Request) (*Record, error) {
 	if repo == "" {
 		return nil, fmt.Errorf("%w: %q", ErrNotGitHub, f.Location.Repo)
 	}
-	if r.Check == nil {
+	drafted := f.Fix != nil && f.Fix.Kind == finding.FixAIDraft && f.Fix.Patch != ""
+	if r.Check == nil && !drafted {
 		return nil, fmt.Errorf("the check %s is not loaded in this engine", f.CheckID)
 	}
 	cl := ghapp.NewClient(r.Hosts)
@@ -129,6 +135,17 @@ func Open(ctx context.Context, r Request) (*Record, error) {
 	// default branch.
 	base := firstNonEmpty(f.Location.Branch, info.DefaultBranch)
 	owner := strings.SplitN(repo, "/", 2)[0]
+
+	// One pull request per repository and branch: add to the open one.
+	for _, in := range r.OpenPRs {
+		if !strings.EqualFold(in.Repo, repo) || in.Base != base || in.Number == 0 || in.Branch == "" || in.State != StateOpen {
+			continue
+		}
+		var cur pull
+		if err := cl.API(ctx, "GET", fmt.Sprintf("/repos/%s/pulls/%d", repo, in.Number), r.Token, nil, &cur); err == nil && cur.State == "open" && !cur.Merged {
+			return addTo(ctx, cl, r, repo, base, info, in, cur, drafted)
+		}
+	}
 
 	// Already opened for this finding and still open: return it.
 	var open []pull
@@ -158,13 +175,9 @@ func Open(ctx context.Context, r Request) (*Record, error) {
 	if err != nil {
 		return nil, fmt.Errorf("reading %s from GitHub: %w", fp, err)
 	}
-	fresh, err := Recompute(ctx, r, src)
+	fresh, newSrc, err := change(ctx, r, src, drafted)
 	if err != nil {
 		return nil, err
-	}
-	newSrc, err := fixes.ApplyText(src, fresh.Fix.Edits)
-	if err != nil {
-		return nil, fmt.Errorf("the fix does not apply cleanly to the current %s: %w", fp, err)
 	}
 
 	// Branch from the default branch's head, commit, open the pull request.
@@ -201,6 +214,7 @@ func Open(ctx context.Context, r Request) (*Record, error) {
 		return nil, fmt.Errorf("opening the pull request: %w", err)
 	}
 	rec := newRecord(r, repo, branch, info, p)
+	rec.Base = base
 	rec.Note = enableAutoMerge(ctx, cl, r.Token, info, p)
 	rec.AutoMerge = rec.Note == ""
 	if rec.AutoMerge {
@@ -350,4 +364,82 @@ func firstNonEmpty(v ...string) string {
 		}
 	}
 	return ""
+}
+
+// change is the file with the fix applied: a rule's fix is recomputed on
+// the current code; a fix the agent drafted is its saved change, applied
+// where that code is now.
+func change(ctx context.Context, r Request, src []byte, drafted bool) (*finding.Finding, []byte, error) {
+	f := r.Finding
+	if drafted {
+		out, err := fixes.ApplyPatch(src, f.Fix.Patch)
+		if err != nil {
+			return nil, nil, fmt.Errorf("the fix does not apply to the current %s: %w", f.Location.File, err)
+		}
+		return &f, out, nil
+	}
+	fresh, err := Recompute(ctx, r, src)
+	if err != nil {
+		return nil, nil, err
+	}
+	out, err := fixes.ApplyText(src, fresh.Fix.Edits)
+	if err != nil {
+		return nil, nil, fmt.Errorf("the fix does not apply cleanly to the current %s: %w", f.Location.File, err)
+	}
+	return fresh, out, nil
+}
+
+// addTo commits one more fix to an open fix pull request's branch and
+// lists it in the description.
+func addTo(ctx context.Context, cl *ghapp.Client, r Request, repo, base string, info repoInfo, in Record, p pull, drafted bool) (*Record, error) {
+	f := r.Finding
+	fp := f.Location.File
+	var file struct {
+		Content string `json:"content"`
+		SHA     string `json:"sha"`
+	}
+	// The file as it is on the pull request's branch, so fixes to the same
+	// file build on each other.
+	if err := cl.API(ctx, "GET", "/repos/"+repo+"/contents/"+escapePath(fp)+"?ref="+url.QueryEscape(in.Branch), r.Token, nil, &file); err != nil {
+		if ghapp.IsStatus(err, 404) {
+			return nil, fmt.Errorf("%s is not on %s's branch %s any more", fp, repo, in.Branch)
+		}
+		return nil, err
+	}
+	src, err := base64.StdEncoding.DecodeString(strings.ReplaceAll(file.Content, "\n", ""))
+	if err != nil {
+		return nil, fmt.Errorf("reading %s from GitHub: %w", fp, err)
+	}
+	_, newSrc, err := change(ctx, r, src, drafted)
+	if err != nil {
+		return nil, err
+	}
+	name := f.CheckID
+	if r.Check != nil && r.Check.Name != "" {
+		name = r.Check.Name
+	} else if f.Title != "" {
+		name = f.Title
+	}
+	where := firstNonEmpty(f.Location.Symbol, fp)
+	msg := fmt.Sprintf("fix: %s in %s\n\n%s\n\n%s-Fix: %s (finding %s)", name, where, f.Risk, brand.DisplayName, f.CheckID, f.ID)
+	if err := cl.API(ctx, "PUT", "/repos/"+repo+"/contents/"+escapePath(fp), r.Token, map[string]string{
+		"message": msg, "content": base64.StdEncoding.EncodeToString(newSrc), "sha": file.SHA, "branch": in.Branch,
+	}, nil); err != nil {
+		return nil, fmt.Errorf("adding the fix to pull request #%d: %w", in.Number, err)
+	}
+	// List it in the description too (best effort).
+	var cur struct {
+		Body string `json:"body"`
+	}
+	if cl.API(ctx, "GET", fmt.Sprintf("/repos/%s/pulls/%d", repo, in.Number), r.Token, nil, &cur) == nil {
+		line := fmt.Sprintf("\n- %s in `%s` (%s:%d)", name, where, fp, f.Location.StartLine)
+		if r.Link != "" {
+			line += " · [details](" + r.Link + ")"
+		}
+		_ = cl.API(ctx, "PATCH", fmt.Sprintf("/repos/%s/pulls/%d", repo, in.Number), r.Token, map[string]string{"body": cur.Body + line}, nil)
+	}
+	rec := newRecord(r, repo, in.Branch, info, p)
+	rec.Base, rec.AutoMerge, rec.Joined = base, in.AutoMerge, true
+	rec.Note = fmt.Sprintf("added to pull request #%d", in.Number)
+	return rec, nil
 }

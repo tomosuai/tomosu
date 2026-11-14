@@ -174,6 +174,22 @@ func (f *Fake) repoAPI(w http.ResponseWriter, r *http.Request, rest string) {
 		f.pulls[name] = append(f.pulls[name], p)
 		w.WriteHeader(http.StatusCreated)
 		writeJSON(w, f.pullJSON(name, p))
+	case strings.HasPrefix(sub, "pulls/") && r.Method == "PATCH":
+		n, _ := strconv.Atoi(strings.TrimPrefix(sub, "pulls/"))
+		var in struct {
+			Body *string `json:"body"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&in)
+		for i := range f.pulls[name] {
+			if p := f.pulls[name][i]; p.Number == n {
+				if in.Body != nil {
+					p.Body = *in.Body
+				}
+				writeJSON(w, f.pullJSON(name, p))
+				return
+			}
+		}
+		http.NotFound(w, r)
 	case strings.HasPrefix(sub, "pulls/") && r.Method == "GET":
 		n, _ := strconv.Atoi(strings.TrimPrefix(sub, "pulls/"))
 		for _, p := range f.pulls[name] {

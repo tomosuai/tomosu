@@ -28,7 +28,7 @@ To make changes, click **Unlock to make changes** at the top once and type the d
 
 ## 3. The menu
 
-On the left there is a narrow bar of icons with the logo at the top. Point at it and it opens, showing the names: Dashboard, Findings, Runtime, Rules, Agent, Contributions, Connect, Indexes & storage, Settings, Setup health. Click **Keep open** at the bottom to pin it open; click it again to let it fold away.
+On the left there is a narrow bar of icons with the logo at the top. Point at it and it opens, showing the names: Dashboard, Code, Runtime, Rules, Agent, Contributions, Connect, Indexes & storage, Settings, Setup health. Click **Keep open** at the bottom to pin it open; click it again to let it fold away.
 
 ## 4. The dashboard
 
@@ -41,7 +41,7 @@ On the left there is a narrow bar of icons with the logo at the top. Point at it
 
 ## 5. Reject a finding and offer it as a contribution
 
-1. Click **Findings**. On any finding, click the small **✗** at the right and pick *False positive: the code is fine*.
+1. Click **Code**. On any finding, click the small **✗** at the right and pick *False positive: the code is fine*.
 2. The page now offers to **contribute it as a negative example**. Click that link.
 3. You'll see **exactly what would be sent**: a title, a description and the code. Edit the code box to remove anything specific (in real use: names, addresses, secrets).
 4. Leave **Send to** as `bundle`, fill in a sign-off like `Ana B <ana@example.com>`, tick the **Developer Certificate of Origin** box, and click **Send contribution**.
