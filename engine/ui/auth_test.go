@@ -80,7 +80,7 @@ func (rig *authRig) connect(t *testing.T) {
 	if err := json.Unmarshal([]byte(manifest), &m); err != nil {
 		t.Fatalf("manifest: %v (%s)", err, manifest)
 	}
-	if m.Public || m.HookAttributes["active"] != false || m.DefaultPermissions["contents"] != "write" || m.DefaultPermissions["pull_requests"] != "write" {
+	if m.Public || m.HookAttributes != nil || m.DefaultPermissions["contents"] != "write" || m.DefaultPermissions["pull_requests"] != "write" {
 		t.Fatalf("the app must be private, without a webhook, with contents and pull request write: %+v", m)
 	}
 	// The browser submits the form to GitHub, which comes back with a code.
