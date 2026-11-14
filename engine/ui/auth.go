@@ -527,16 +527,23 @@ func (s *server) disconnect(w http.ResponseWriter, r *http.Request) {
 	// again (for example in an organisation) without hunting for a key.
 	s.startKeySession(w, r, actor, "", "after disconnecting GitHub")
 	done := "Disconnected. This browser can still make changes, so you can connect again now."
-	if r.FormValue("move") == "1" {
+	where := r.FormValue("where")
+	if r.FormValue("move") == "1" && where == "" {
+		where = "org"
+	}
+	switch where {
+	case "org":
 		done = "Disconnected. Now type the organisation's name below and create the app there."
+	case "personal":
+		done = "Disconnected. Now create the app in your personal account below."
 	}
 	if a != nil {
 		done += " The app still exists on GitHub; delete it at " + a.SettingsURL()
 	}
 	s.event("github", actor, "disconnected")
 	next := "/connect/github?done=" + url.QueryEscape(done)
-	if r.FormValue("move") == "1" {
-		next += "&where=org"
+	if where == "org" || where == "personal" {
+		next += "&where=" + where
 	}
 	http.Redirect(w, r, next, http.StatusSeeOther)
 }
@@ -691,9 +698,9 @@ var authTmpl = template.Must(template.Must(pageTmpl.Clone()).Parse(`
 <ul>{{range $k, $v := .Perms}}<li>{{$k}}: {{$v}}</li>{{end}}</ul><p>Its webhook is off, so GitHub sends nothing anywhere. After it is created you choose which repositories it may use, then people sign in with GitHub instead of using a key.</p>
 <form method="post" action="/connect/github/start">
 <fieldset style="border:0;padding:0;margin:0 0 10px"><legend style="font-weight:600;margin-bottom:6px">Where are the repositories you want to scan?</legend>
-<label style="display:flex;gap:8px;align-items:center;font-weight:400"><input type="radio" name="where" value="org" checked style="width:auto"> In a GitHub organisation (recommended)</label>
+<label style="display:flex;gap:8px;align-items:center;font-weight:400"><input type="radio" name="where" value="org"{{if ne $.Where "personal"}} checked{{end}} style="width:auto"> In a GitHub organisation (recommended)</label>
 <input type="text" name="org" placeholder="name from its address: github.com/NAME" aria-label="Organisation name" style="margin:4px 0 8px 26px;width:calc(100% - 26px)"{{if eq $.Where "org"}} autofocus{{end}}>
-<label style="display:flex;gap:8px;align-items:center;font-weight:400"><input type="radio" name="where" value="personal" style="width:auto"> In my personal account only</label>
+<label style="display:flex;gap:8px;align-items:center;font-weight:400"><input type="radio" name="where" value="personal"{{if eq $.Where "personal"}} checked{{end}} style="width:auto"> In my personal account only</label>
 <div class="muted" style="margin-top:6px">GitHub only lets a private app be installed where it is created, so this decides which repositories you can choose later. For an organisation you need to be an owner, or an owner approves the request. Private repositories are included either way.</div></fieldset>
 <details><summary class="muted">More options</summary>
 <label>App name (optional; people see it when GitHub asks them to authorise sign-in)<input type="text" name="name" maxlength="34" placeholder="{{.Product}} for your-org"></label>

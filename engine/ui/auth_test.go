@@ -446,3 +446,26 @@ func TestAppCreatedElsewhereIsReported(t *testing.T) {
 		t.Fatalf("a mismatch must be reported before installing: %s", r.Request.URL)
 	}
 }
+
+func TestReconnectToAnotherAccount(t *testing.T) {
+	rig := newAuthRig(t)
+	rig.connect(t)
+	c := rig.signIn(t)
+	page := readAll(func() *http.Response { r, _ := c.Get(rig.srv.URL + "/connect/github"); return r }().Body)
+	for _, want := range []string{"Change account or disconnect", "Reconnect to an organisation", "Reconnect to my personal account", "Disconnect only"} {
+		if !strings.Contains(page, want) {
+			t.Fatalf("missing %q", want)
+		}
+	}
+	if strings.Contains(get(t, rig.srv.URL+"/connect/github"), "Change account or disconnect") {
+		t.Fatal("visitors must not see the disconnect controls")
+	}
+	r, _ := c.PostForm(rig.srv.URL+"/connect/github/disconnect", url.Values{"where": {"personal"}, "csrf": {csrfOf(c, rig.srv.URL)}})
+	page = readAll(r.Body)
+	if rig.store.App() != nil || !strings.Contains(page, `value="personal" checked`) || !strings.Contains(page, "create the app in your personal account") {
+		t.Fatalf("reconnect to personal: %s", r.Request.URL)
+	}
+	if me := meOf(t, c, rig.srv.URL); me["can_change"] != true {
+		t.Fatalf("the browser must stay able to connect again: %v", me)
+	}
+}

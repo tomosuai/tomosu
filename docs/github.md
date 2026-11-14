@@ -119,3 +119,10 @@ The same GitHub box appears on *Scan a branch*, *Integrations* and *Connect GitH
 **Add or remove repositories** opens GitHub's own page in a new tab. When you come back to the console tab, it reloads by itself. Open it in a browser where you're signed in to GitHub; if you aren't, GitHub asks you to sign in first. Pick *Only select repositories* to tick private repositories one by one. Back in the console, **Sign in with GitHub** asks you to authorise the app only the first time.
 
 **Coming back to the console.** After you install the app or change its repositories, GitHub sends you back to the console's `/connect/github` page. The console opens GitHub's page in a new tab, so the console stays open either way. Apps created before 2026-11-13 come back only after the first install, not after later changes. To fix that, tick *Redirect on update* in the app's settings on GitHub, or simply close GitHub's tab and reload the console.
+
+**Disconnecting or changing account.** In the GitHub box (on *Integrations*, *Connect GitHub* and *Scan a branch*), admins have **Change account or disconnect** with three choices:
+- **Reconnect to an organisation**
+- **Reconnect to my personal account**
+- **Disconnect only**
+
+Reconnecting disconnects the current app and opens the connect form with that choice already selected. The browser stays able to make changes in between. Disconnecting signs everyone out of GitHub on this engine and stops fix pull requests until an app is connected again; findings, scans and settings are kept. From a terminal: `tomosu disconnect github`, then `tomosu connect github [--org ORG]`. Afterwards, delete the old app on GitHub (its settings → *Advanced* → *Delete GitHub App*).
