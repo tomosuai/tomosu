@@ -1,9 +1,11 @@
 package ui
 
 import (
+	"encoding/json"
 	"fmt"
 	"github.com/tomosuai/tomosu/engine/ghapp"
 	"github.com/tomosuai/tomosu/engine/internal/brand"
+	"github.com/tomosuai/tomosu/engine/models"
 	"html/template"
 	"net"
 	"net/http"
@@ -79,7 +81,7 @@ func (s *server) settingsPage(w http.ResponseWriter, r *http.Request) {
 	}
 	recordedAs, person, canName := s.auditIdentity(r)
 	_ = pagesTmpl.ExecuteTemplate(w, "settings", map[string]any{"Groups": gs, "All": all, "Done": r.URL.Query().Get("done"), "Problem": r.URL.Query().Get("problem"),
-		"RecordedAs": recordedAs, "Person": person, "CanName": canName})
+		"RecordedAs": recordedAs, "Person": person, "CanName": canName, "ModelSuggestions": modelSuggestionsJSON()})
 }
 
 // essentialSettings are the settings the Settings page shows by default;
@@ -91,7 +93,7 @@ var essentialSettings = map[string]struct {
 }{
 	"llm.enabled":  {"Your own AI model (optional)", "Turn model assist on. Off by default; nothing is sent to any model while it is off.", 1},
 	"llm.provider": {"Your own AI model (optional)", "openai, anthropic, gemini or openai-compatible.", 2},
-	"llm.model":    {"Your own AI model (optional)", "The model name, for example the provider's current default.", 3},
+	"llm.model":    {"Your own AI model (optional)", "The model name. Choosing a provider fills in its recommended model; pick another from the list or type any name it accepts.", 3},
 	"llm.api_key":  {"Your own AI model (optional)", "Your provider key. Saved to .env and never shown again.", 4},
 	"llm.base_url": {"Your own AI model (optional)", "Only for openai-compatible endpoints (self-hosted models, gateways).", 5},
 	"run.admins":   {"People", "GitHub logins allowed to change settings (comma-separated). Empty: repository admins.", 1},
@@ -107,6 +109,13 @@ func (s *server) apiSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"settings": s.cfg.Console.Settings()})
+}
+
+// modelSuggestionsJSON is the models offered for each provider, for the
+// Settings page's model field.
+func modelSuggestionsJSON() string {
+	b, _ := json.Marshal(models.Suggested)
+	return string(b)
 }
 
 func (s *server) saveSettings(w http.ResponseWriter, r *http.Request) {
@@ -134,6 +143,14 @@ func (s *server) saveSettings(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		changes[key] = v[0]
+	}
+	// A model that belongs to another provider (a Claude model with
+	// OpenAI) would only fail at the first request: refuse it now.
+	if p, ok := changes["llm.provider"]; ok {
+		if msg := models.ModelMismatch(p, changes["llm.model"]); msg != "" {
+			redirectOr(w, r, "/settings", http.StatusBadRequest, "Nothing saved: "+msg+".", nil)
+			return
+		}
 	}
 	res, err := s.cfg.Console.SaveSettings(changes, s.actor(r))
 	if err != nil {
@@ -510,7 +527,8 @@ var pagesTmpl = template.Must(template.Must(pageTmpl.Clone()).Parse(`
 <td>{{if .FromEnv}}<span class="code">{{.Value}}</span><div class="chip" title="Set by an environment variable; change it where the engine is started">environment override</div>
 {{else if .Secret}}<input type="password" name="set.{{.Key}}" placeholder="{{if .Value}}{{.Value}} (leave empty to keep){{else}}not set{{end}}" autocomplete="off"><input type="hidden" name="secret.{{.Key}}" value="1">
 {{else if eq .Key "llm.enabled"}}<select name="set.{{.Key}}"><option value="false"{{if ne .Value "true"}} selected{{end}}>Off</option><option value="true"{{if eq .Value "true"}} selected{{end}}>On</option></select>
-{{else if eq .Key "llm.provider"}}<select name="set.{{.Key}}"><option value=""{{if eq .Value ""}} selected{{end}}>—</option>{{$v := .Value}}{{range $p := list "openai" "anthropic" "gemini" "openai-compatible"}}<option{{if eq $p $v}} selected{{end}}>{{$p}}</option>{{end}}</select>
+{{else if eq .Key "llm.provider"}}<select name="set.{{.Key}}" id="llm-provider" data-models="{{$.ModelSuggestions}}"><option value=""{{if eq .Value ""}} selected{{end}}>—</option>{{$v := .Value}}{{range $p := list "openai" "anthropic" "gemini" "openai-compatible"}}<option{{if eq $p $v}} selected{{end}}>{{$p}}</option>{{end}}</select>
+{{else if eq .Key "llm.model"}}<input type="text" name="set.{{.Key}}" value="{{.Value}}" id="llm-model" list="llm-models" autocomplete="off"><datalist id="llm-models"></datalist><div class="muted" id="llm-model-hint" style="font-size:12px"></div>
 {{else}}<input type="text" name="set.{{.Key}}" value="{{.Value}}">{{end}}</td>
 {{if $.All}}<td class="muted">{{.Source}}</td>{{end}}</tr>{{end}}</table></div>{{end}}
 <div class="card" style="margin-top:12px">

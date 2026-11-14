@@ -405,3 +405,32 @@ func TestDashboardRecommendsWhatIsLeftAndConnectShowsStatus(t *testing.T) {
 		}
 	}
 }
+
+func TestSettingsModelFollowsTheProvider(t *testing.T) {
+	e := startConsole(t, "")
+	jar, _ := cookiejar.New(nil)
+	c := &http.Client{Jar: jar}
+	c.PostForm(e.ui+"/unlock", url.Values{"key": {consoleToken}, "next": {"/settings"}})
+	u, _ := url.Parse(e.ui)
+	csrf := ""
+	for _, ck := range jar.Cookies(u) {
+		if ck.Name == "eng_csrf" {
+			csrf = ck.Value
+		}
+	}
+	page := e.get(t, "/settings")
+	for _, want := range []string{`id="llm-provider"`, `data-models="`, "claude-opus-5-5", `list="llm-models"`} {
+		if !strings.Contains(page, want) {
+			t.Errorf("settings lacks %q", want)
+		}
+	}
+	// A model of another provider is refused before anything is saved.
+	r, _ := c.PostForm(e.ui+"/api/settings", url.Values{"format": {"html"}, "csrf": {csrf}, "set.llm.provider": {"openai"}, "set.llm.model": {"claude-opus-5-5"}})
+	if p := r.Request.URL.Query().Get("problem"); !strings.Contains(p, "belongs to anthropic, but the provider is openai") {
+		t.Fatalf("mismatch must be refused: %q", p)
+	}
+	r, _ = c.PostForm(e.ui+"/api/settings", url.Values{"format": {"html"}, "csrf": {csrf}, "set.llm.provider": {"anthropic"}, "set.llm.model": {"claude-opus-5-5"}})
+	if p := r.Request.URL.Query().Get("problem"); p != "" {
+		t.Fatalf("a matching model saves: %q", p)
+	}
+}

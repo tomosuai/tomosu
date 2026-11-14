@@ -110,7 +110,48 @@ func (c Config) Validate() error {
 	if c.Model == "" {
 		return fmt.Errorf("model provider %s needs a model name (%s)", c.Provider, brand.Env("MODELS_MODEL"))
 	}
+	if msg := ModelMismatch(c.Provider, c.Model); msg != "" {
+		return errors.New(msg)
+	}
 	return nil
+}
+
+// Suggested are model names offered for each provider, the first being the
+// one filled in when the provider is chosen. They are suggestions: any name
+// the provider accepts works. Checked against the providers' model pages
+// on 2026-11-14; update them as providers release models.
+var Suggested = map[string][]string{
+	Anthropic: {"claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"},
+	OpenAI:    {"gpt-5.6-sol", "gpt-5.2", "gpt-5.1"},
+	Gemini:    {"gemini-3.8-flash", "gemini-3.5-flash-lite", "gemini-flash-latest"},
+}
+
+// families are the model name prefixes that belong to one provider only.
+var families = map[string][]string{
+	Anthropic: {"claude"},
+	OpenAI:    {"gpt-", "chatgpt", "o1", "o3", "o4"},
+	Gemini:    {"gemini", "gemma"},
+}
+
+// ModelMismatch explains a model name that clearly belongs to another
+// provider (a Claude model with OpenAI, say), or returns "". Names it does
+// not recognise pass, and an OpenAI-compatible endpoint can serve anything.
+func ModelMismatch(provider, model string) string {
+	provider, m := strings.ToLower(strings.TrimSpace(provider)), strings.ToLower(strings.TrimSpace(model))
+	if m == "" || provider == OpenAICompatible || families[provider] == nil {
+		return ""
+	}
+	for other, prefixes := range families {
+		if other == provider {
+			continue
+		}
+		for _, p := range prefixes {
+			if strings.HasPrefix(m, p) {
+				return fmt.Sprintf("model %q belongs to %s, but the provider is %s: choose a %s model (for example %s)", model, other, provider, provider, Suggested[provider][0])
+			}
+		}
+	}
+	return ""
 }
 
 // Describe says where code would be sent, for `doctor`-style output. It

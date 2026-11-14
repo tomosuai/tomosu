@@ -289,3 +289,15 @@ func mustRead(t *testing.T, p string) string {
 	}
 	return string(b)
 }
+
+func TestEngineEnvExampleIsCurrent(t *testing.T) {
+	// engine/.env.example is EnvExample() written out (`config init --env
+	// --out engine/.env.example --force`); a new setting must appear there.
+	b, err := os.ReadFile("../.env.example")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(b) != EnvExample() {
+		t.Fatal("engine/.env.example is out of date: run `tomosu config init --env --out engine/.env.example --force`")
+	}
+}
