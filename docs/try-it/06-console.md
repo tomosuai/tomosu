@@ -28,7 +28,7 @@ To make changes, click **Unlock to make changes** at the top once and type the d
 
 ## 3. The menu
 
-On the left there is a narrow bar of icons with the logo at the top. Point at it and it opens, showing the names: Dashboard, Code, Runtime, Rules, Agent, Contributions, Connect, Indexes & storage, Settings, Setup health. Click **Keep open** at the bottom to pin it open; click it again to let it fold away.
+On the left there is a narrow bar of icons with the logo at the top. Point at it and it opens, showing the names: Dashboard, Pre-Merge, Runtime, Code, Rules, Agent, Contributions, Connect, Indexes & storage, Settings, Setup health. Click **Keep open** at the bottom to pin it open; click it again to let it fold away.
 
 ## 4. The dashboard
 
