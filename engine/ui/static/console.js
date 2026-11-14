@@ -88,36 +88,21 @@
         else fallback();
       });
     });
-    // Settings: the model follows the provider. Choosing a provider fills
-    // in its recommended model when the current one belongs to another
-    // provider (or is empty), and the model field suggests that provider's
-    // models; any other name can still be typed.
+    // Settings: the model follows the provider. Choosing a provider lists
+    // its models and selects the recommended one (the first), keeping the
+    // current model if it is one of them. Both are fixed-width selects, so
+    // nothing on the page moves.
     var prov = document.getElementById("llm-provider"), model = document.getElementById("llm-model");
-    if (prov && model) {
+    if (prov && model && model.tagName === "SELECT") {
       var sugg = {};
       try { sugg = JSON.parse(prov.getAttribute("data-models") || "{}"); } catch (e) {}
-      var list = document.getElementById("llm-models"), hint = document.getElementById("llm-model-hint");
-      var all = function () { var out = []; Object.keys(sugg).forEach(function (k) { out = out.concat(sugg[k]); }); return out; };
-      var family = { anthropic: /^claude/i, openai: /^(gpt-|chatgpt|o[134])/i, gemini: /^(gemini|gemma)/i };
-      var belongsElsewhere = function (p, m) {
-        return Object.keys(family).some(function (k) { return k !== p && family[k].test(m); });
-      };
-      var fill = function (changed) {
-        var p = prov.value, ms = sugg[p] || [];
-        list.innerHTML = "";
-        ms.forEach(function (m) { var o = document.createElement("option"); o.value = m; list.appendChild(o); });
-        var cur = model.value.trim();
-        if (changed && ms.length && (cur === "" || belongsElsewhere(p, cur) || (all().indexOf(cur) >= 0 && ms.indexOf(cur) < 0))) {
-          model.value = ms[0];
-          if (hint) hint.textContent = "Set to " + ms[0] + ", the recommended " + p + " model. Pick another from the list or type any name.";
-        } else if (changed && p === "openai-compatible") {
-          if (belongsElsewhere("", cur) && all().indexOf(cur) >= 0) model.value = "";
-          model.placeholder = "the name your endpoint serves";
-          if (hint) hint.textContent = "Type the model name your endpoint serves, and set llm.base_url.";
-        } else if (hint && changed) hint.textContent = "";
-      };
-      prov.addEventListener("change", function () { fill(true); });
-      fill(false);
+      prov.addEventListener("change", function () {
+        var ms = sugg[prov.value] || [], cur = model.value;
+        if (!ms.length) return;
+        model.innerHTML = "";
+        ms.forEach(function (m) { var o = document.createElement("option"); o.textContent = m; o.value = m; model.appendChild(o); });
+        model.value = ms.indexOf(cur) >= 0 ? cur : ms[0];
+      });
     }
     // A page that only hands over to GitHub goes there by itself.
     document.querySelectorAll("form[data-submit-now]").forEach(function (f) { busy(f.querySelector("button[data-busy]")); f.submit(); });

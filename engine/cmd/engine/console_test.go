@@ -419,9 +419,15 @@ func TestSettingsModelFollowsTheProvider(t *testing.T) {
 		}
 	}
 	page := e.get(t, "/settings")
-	for _, want := range []string{`id="llm-provider"`, `data-models="`, "claude-opus-5-5", `list="llm-models"`} {
+	for _, want := range []string{`id="llm-provider"`, `data-models="`, `<select name="set.llm.model" id="llm-model" class="fixedsel">`, "<option>anthropic</option>", "gpt-5.6-sol"} {
 		if !strings.Contains(page, want) {
 			t.Errorf("settings lacks %q", want)
+		}
+	}
+	// Only Anthropic and OpenAI are offered for now.
+	for _, gone := range []string{"<option>gemini</option>", "<option>openai-compatible</option>", "llm.base_url"} {
+		if strings.Contains(page, gone) {
+			t.Errorf("settings must not offer %q", gone)
 		}
 	}
 	// A model of another provider is refused before anything is saved.

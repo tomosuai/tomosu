@@ -6,9 +6,12 @@ package ui
 // their addresses and gain the bar.
 
 import (
+	"crypto/sha256"
 	"embed"
+	"encoding/hex"
 	"net/http"
 	"strings"
+	"sync"
 )
 
 //go:embed static/*
@@ -54,9 +57,37 @@ func serveStatic(w http.ResponseWriter, r *http.Request) {
 	case strings.HasSuffix(name, ".css"):
 		w.Header().Set("Content-Type", "text/css; charset=utf-8")
 	}
-	w.Header().Set("Cache-Control", "max-age=300")
+	if r.URL.Query().Get("v") != "" {
+		// Addressed by its content: a changed file gets a new address.
+		w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+	} else {
+		w.Header().Set("Cache-Control", "max-age=300")
+	}
 	_, _ = w.Write(b)
 }
+
+// assetURL is a static file's address with its content's fingerprint, so a
+// browser never keeps running an old script after the engine is updated.
+func assetURL(name string) string {
+	assetMu.Lock()
+	defer assetMu.Unlock()
+	if v, ok := assetVer[name]; ok {
+		return "/static/" + name + "?v=" + v
+	}
+	b, err := static.ReadFile("static/" + name)
+	if err != nil {
+		return "/static/" + name
+	}
+	h := sha256.Sum256(b)
+	v := hex.EncodeToString(h[:6])
+	assetVer[name] = v
+	return "/static/" + name + "?v=" + v
+}
+
+var (
+	assetMu  sync.Mutex
+	assetVer = map[string]string{}
+)
 
 type navItem struct{ Key, Href, Label, Icon, Group string }
 
@@ -118,7 +149,7 @@ main.wide{max-width:1200px}
 .signin-note{font-size:13px;color:var(--muted)}
 `
 
-const navHTML = `{{define "nav"}}<script src="/static/console.js"></script>
+const navHTML = `{{define "nav"}}<script src="{{asset "console.js"}}"></script>
 <aside class="side" aria-label="Main menu"><a class="brand" href="/dashboard" title="{{product}}">{{logo}}<span class="label">{{product}}</span></a>
 {{$on := .}}{{$g := ""}}{{range navitems}}{{if ne .Group $g}}<div class="grp"><span class="label">{{.Group}}</span></div>{{$g = .Group}}{{end}}<a class="item{{if eq .Key $on}} on{{end}}" href="{{.Href}}" title="{{.Label}}"{{if eq .Key $on}} aria-current="page"{{end}}><svg viewBox="0 0 24 24" aria-hidden="true">{{icon .Icon}}</svg><span class="label">{{.Label}}</span></a>{{end}}
 <div class="who" hidden></div>

@@ -72,7 +72,7 @@ Every setting can also be an environment variable; `engine/.env.example` lists t
 |---|---|---|---|
 | `llm.enabled` | `TOMOSU_LLM_ENABLED` | `false` | Turns model assist on |
 | `llm.provider` | `TOMOSU_LLM_PROVIDER` | `openai` | `openai`, `anthropic`, `gemini` or `openai-compatible` |
-| `llm.model` | `TOMOSU_LLM_MODEL` | (required) | Model name, matching the provider. In Settings, choosing a provider fills in its recommended model (`claude-opus-5-5`, `gpt-5.6-sol`, `gemini-3.8-flash`) and the field suggests others; any name the provider accepts can be typed. A model that clearly belongs to another provider (a Claude model with `openai`) is refused when saving. |
+| `llm.model` | `TOMOSU_LLM_MODEL` | (required) | Model name, matching the provider. Settings offers Anthropic and OpenAI for now: choosing one lists its models and selects the recommended one (`claude-opus-5-5` or `gpt-5.6-sol`). Gemini, OpenAI-compatible endpoints and `llm.base_url` still work from `config.yaml` or the environment. A model that clearly belongs to another provider (a Claude model with `openai`) is refused when saving. |
 | `llm.api_key` | `TOMOSU_LLM_API_KEY` | the provider's usual variable | The key (write `${VAR}` in `config.yaml`) |
 | `llm.base_url` | `TOMOSU_LLM_BASE_URL` | the provider's | Gateway or self-hosted endpoint |
 | `llm.validate` | `TOMOSU_LLM_VALIDATE` | `true` | Case 1 |

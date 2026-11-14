@@ -41,6 +41,15 @@ func redirectOr(w http.ResponseWriter, r *http.Request, to string, code int, msg
 
 // --- settings ---
 
+// hiddenSettings are not offered on the Settings page for now (still
+// settable in config.yaml or the environment): only Anthropic and OpenAI
+// are offered as providers, so the endpoint for OpenAI-compatible servers
+// is not shown.
+var hiddenSettings = map[string]bool{"llm.base_url": true}
+
+// settingsProviders are the providers offered on the Settings page.
+var settingsProviders = []string{models.Anthropic, models.OpenAI}
+
 func (s *server) settingsPage(w http.ResponseWriter, r *http.Request) {
 	if s.consoleOff(w, "settings", "Settings") {
 		return
@@ -49,6 +58,9 @@ func (s *server) settingsPage(w http.ResponseWriter, r *http.Request) {
 	groups := map[string][]Setting{}
 	var order []string
 	for _, st := range s.cfg.Console.Settings() {
+		if hiddenSettings[st.Key] {
+			continue
+		}
 		if !all {
 			e, ok := essentialSettings[st.Key]
 			if !ok {
@@ -81,7 +93,7 @@ func (s *server) settingsPage(w http.ResponseWriter, r *http.Request) {
 	}
 	recordedAs, person, canName := s.auditIdentity(r)
 	_ = pagesTmpl.ExecuteTemplate(w, "settings", map[string]any{"Groups": gs, "All": all, "Done": r.URL.Query().Get("done"), "Problem": r.URL.Query().Get("problem"),
-		"RecordedAs": recordedAs, "Person": person, "CanName": canName, "ModelSuggestions": modelSuggestionsJSON()})
+		"RecordedAs": recordedAs, "Person": person, "CanName": canName, "ModelSuggestions": modelSuggestionsJSON(), "ModelLists": settingsModels(), "Providers": settingsProviders, "CurrentProvider": s.currentProvider()})
 }
 
 // essentialSettings are the settings the Settings page shows by default;
@@ -92,10 +104,9 @@ var essentialSettings = map[string]struct {
 	order        int
 }{
 	"llm.enabled":  {"Your own AI model (optional)", "Turn model assist on. Off by default; nothing is sent to any model while it is off.", 1},
-	"llm.provider": {"Your own AI model (optional)", "openai, anthropic, gemini or openai-compatible.", 2},
-	"llm.model":    {"Your own AI model (optional)", "The model name. Choosing a provider fills in its recommended model; pick another from the list or type any name it accepts.", 3},
+	"llm.provider": {"Your own AI model (optional)", "anthropic or openai.", 2},
+	"llm.model":    {"Your own AI model (optional)", "The provider's model. Choosing a provider selects its recommended model.", 3},
 	"llm.api_key":  {"Your own AI model (optional)", "Your provider key. Saved to .env and never shown again.", 4},
-	"llm.base_url": {"Your own AI model (optional)", "Only for openai-compatible endpoints (self-hosted models, gateways).", 5},
 	"run.admins":   {"People", "GitHub logins allowed to change settings (comma-separated). Empty: repository admins.", 1},
 	"contrib.repo": {"Contributions", "Where contributions go: the rules repository (owner/name), or empty to save them as files.", 1},
 	"events_days":  {"History", "How many days the activity log and audit reports keep.", 1},
@@ -114,8 +125,28 @@ func (s *server) apiSettings(w http.ResponseWriter, r *http.Request) {
 // modelSuggestionsJSON is the models offered for each provider, for the
 // Settings page's model field.
 func modelSuggestionsJSON() string {
-	b, _ := json.Marshal(models.Suggested)
+	b, _ := json.Marshal(settingsModels())
 	return string(b)
+}
+
+// settingsModels are the models offered per provider on the Settings page.
+func settingsModels() map[string][]string {
+	out := map[string][]string{}
+	for _, p := range settingsProviders {
+		out[p] = models.Suggested[p]
+	}
+	return out
+}
+
+// currentProvider is the configured provider (openai when unset, as the
+// engine assumes).
+func (s *server) currentProvider() string {
+	for _, st := range s.cfg.Console.Settings() {
+		if st.Key == "llm.provider" && st.Value != "" {
+			return st.Value
+		}
+	}
+	return models.OpenAI
 }
 
 func (s *server) saveSettings(w http.ResponseWriter, r *http.Request) {
@@ -527,8 +558,8 @@ var pagesTmpl = template.Must(template.Must(pageTmpl.Clone()).Parse(`
 <td>{{if .FromEnv}}<span class="code">{{.Value}}</span><div class="chip" title="Set by an environment variable; change it where the engine is started">environment override</div>
 {{else if .Secret}}<input type="password" name="set.{{.Key}}" placeholder="{{if .Value}}{{.Value}} (leave empty to keep){{else}}not set{{end}}" autocomplete="off"><input type="hidden" name="secret.{{.Key}}" value="1">
 {{else if eq .Key "llm.enabled"}}<select name="set.{{.Key}}"><option value="false"{{if ne .Value "true"}} selected{{end}}>Off</option><option value="true"{{if eq .Value "true"}} selected{{end}}>On</option></select>
-{{else if eq .Key "llm.provider"}}<select name="set.{{.Key}}" id="llm-provider" data-models="{{$.ModelSuggestions}}"><option value=""{{if eq .Value ""}} selected{{end}}>—</option>{{$v := .Value}}{{range $p := list "openai" "anthropic" "gemini" "openai-compatible"}}<option{{if eq $p $v}} selected{{end}}>{{$p}}</option>{{end}}</select>
-{{else if eq .Key "llm.model"}}<input type="text" name="set.{{.Key}}" value="{{.Value}}" id="llm-model" list="llm-models" autocomplete="off"><datalist id="llm-models"></datalist><div class="muted" id="llm-model-hint" style="font-size:12px"></div>
+{{else if eq .Key "llm.provider"}}<select name="set.{{.Key}}" id="llm-provider" class="fixedsel" data-models="{{$.ModelSuggestions}}">{{$v := $.CurrentProvider}}{{$known := false}}{{range $p := $.Providers}}<option{{if eq $p $v}} selected{{$known = true}}{{end}}>{{$p}}</option>{{end}}{{if and $v (not $known)}}<option selected>{{$v}}</option>{{end}}</select>
+{{else if eq .Key "llm.model"}}<select name="set.{{.Key}}" id="llm-model" class="fixedsel">{{$v := .Value}}{{$known := false}}{{range index $.ModelLists $.CurrentProvider}}<option{{if eq . $v}} selected{{$known = true}}{{end}}>{{.}}</option>{{end}}{{if and $v (not $known)}}<option selected>{{$v}}</option>{{end}}</select>
 {{else}}<input type="text" name="set.{{.Key}}" value="{{.Value}}">{{end}}</td>
 {{if $.All}}<td class="muted">{{.Source}}</td>{{end}}</tr>{{end}}</table></div>{{end}}
 <div class="card" style="margin-top:12px">

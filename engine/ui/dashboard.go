@@ -205,7 +205,7 @@ const chartCSS = `<style>
 .tableview{margin-top:6px;font-size:12px}.tableview summary{cursor:pointer;color:var(--muted)}
 .filters{display:flex;flex-wrap:wrap;gap:8px;align-items:end;margin:8px 0 4px}.filters label{font-size:12px}
 .ok{color:var(--ok)}.bad{color:var(--bad)}
-</style><script src="/static/charts.js"></script>`
+</style><script src="{{asset "charts.js"}}"></script>`
 
 var dashTmpl = template.Must(template.Must(pageTmpl.Clone()).Funcs(template.FuncMap{
 	"stamp": func(t time.Time) string { return t.Local().Format("2006-01-02 15:04") },

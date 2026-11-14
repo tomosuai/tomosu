@@ -341,6 +341,7 @@ var pageTmpl = template.Must(template.New("page").Funcs(template.FuncMap{
 	"icon":          func(s string) template.HTML { return template.HTML(s) },
 	"logo":          func() template.HTML { return template.HTML(logoSVG()) },
 	"product":       func() string { return brand.DisplayName },
+	"asset":         assetURL,
 	"list":          func(v ...string) []string { return v },
 	"lower":         strings.ToLower,
 	"json": func(v any) string {
@@ -394,7 +395,7 @@ const pageHTML = `{{define "rules"}}<!doctype html>
 {{else}}<span class="muted">None yet.</span>{{end}}</div>
 </main></body></html>{{end}}`
 
-const styleHTML = `{{define "style"}}<script src="/static/theme.js"></script><style>
+const styleHTML = `{{define "style"}}<script src="{{asset "theme.js"}}"></script><style>
 :root{--bg:#fafaf8;--fg:#1d1d1b;--muted:#6b6b66;--line:#e2e1dc;--card:#fff;--ok:#1f7a4d;--bad:#b3261e;--accent:#2f5bd3;--on-accent:#fff}
 @media (prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#161615;--fg:#ecebe7;--muted:#a3a29c;--line:#33322f;--card:#1f1f1d;--ok:#5cc28f;--bad:#f2867d;--accent:#8aa8ff;--on-accent:#10162b;color-scheme:dark}}
 :root[data-theme=dark]{--bg:#161615;--fg:#ecebe7;--muted:#a3a29c;--line:#33322f;--card:#1f1f1d;--ok:#5cc28f;--bad:#f2867d;--accent:#8aa8ff;--on-accent:#10162b;color-scheme:dark}:root[data-theme=light]{color-scheme:light}
