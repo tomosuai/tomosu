@@ -24,7 +24,7 @@ var parity = []struct{ Feature, CLI, UI string }{
 	{"Agent work and weekly digest", "digest", "/agent"},
 	{"Agent memory: what, why, how much", "memory stats", "/memory"},
 	{"Delete agent memory", "memory reset", "/memory"},
-	{"Ready to contribute", "contrib queue", "/contributions"},
+	{"Rejected findings → your rules", "contrib queue", "/contributions"},
 	{"Contribute a rejected finding", "rules contribute finding:<id>", "/contributions"},
 	{"Contribute your own rule", "rules contribute <rule-id>", "/rules/catalog"},
 	{"Rules catalogue", "rules stats", "/rules/catalog"},

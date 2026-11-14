@@ -34,7 +34,7 @@ Every step is recorded on the finding and shown by `tomosu explain`, in the JSON
 - **One budget per run:** `llm.max_calls` requests, `llm.max_functions` functions reviewed, `llm.max_run_tokens` estimated tokens and `llm.max_run_time` (default 5 minutes). When it runs out, the work done so far is kept and the rest is skipped.
 - **Never blocking:** the model works on a copy of the findings. If the provider is missing, fails, is slow or runs out of time, you get exactly the rules' findings. This is enforced by tests.
 - **What is sent:** the function involved (every line numbered, likely secrets replaced by placeholders and restored locally), the file's import lines, the check's public name, risk and guidance, and the template fix's diff (case 1). Never other files, runtime evidence, or any check's detection logic.
-- **Visibility:** an opening notice says what is sent and to which provider, and a closing line counts what the model did, for example `model (openai gpt-x): 8 confirmed, 1 doubted, 2 fixes drafted, 0 new patterns, 5 of 30 requests used`.
+- **Visibility:** an opening notice says what is sent and to which provider, and a closing line counts what the model did, for example `model (openai gpt-x): 9 confirmed, 1 doubted, 3 fixes drafted, 0 new patterns, 5 of 30 requests used`.
 - **Nothing is applied automatically.** Drafted fixes are shown as patches. You apply them only by choosing Accept (§6.4c).
 
 ## In the running engine

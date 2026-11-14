@@ -45,7 +45,7 @@ jobs:
         run: |
           out=$(docker compose -f demo/docker-compose.yml run --rm --entrypoint tomosu engine scan /src/shop)
           echo "$out"
-          echo "$out" | grep -q "9 findings"
+          echo "$out" | grep -q "10 findings"
           echo "$out" | grep -q "Fix (drop-in, unverified until your tests run)"
       - name: Stopping the engine does not stop the shop
         run: |
@@ -134,11 +134,11 @@ jobs:
         run: |
           out=$($COMPOSE run --rm assist scan /src/shop 2>&1); echo "$out"
           echo "$out" | grep -q "note: model assist is on"
-          echo "$out" | grep -q "9 findings"
+          echo "$out" | grep -q "10 findings"
           echo "$out" | grep -q "Tomosu Agent: verified"
           echo "$out" | grep -q "Tomosu Agent: doubts it, ranked lower"
           echo "$out" | grep -q "Fix drafted by Tomosu Agent"
-          echo "$out" | grep -q "2 fixes drafted"
+          echo "$out" | grep -q "3 fixes drafted"
           echo "$out" | grep -q "Fix (drop-in, unverified until your tests run)"
       - name: A problem no rule covers (step 4)
         run: |
@@ -378,8 +378,8 @@ jobs:
             [ -n "$id" ] && break; sleep 3
           done
           curl -fsS -X POST -H "Authorization: Bearer $TOKEN" -d reason=false-positive $UI/api/findings/$id/reject > /dev/null
-          curl -fsS $UI/contributions | grep -q 'Ready to contribute (1)'
-          curl -fsS $UI/contributions | grep -q "from=finding:$id"
+          curl -fsS $UI/contributions | grep -q 'Rejected findings → your rules (1)'
+          curl -fsS $UI/contributions | grep -q "name=\"finding\" value=\"$id\""
       - name: Agent memory (step 4)
         run: |
           curl -fsS $UI/memory | grep -q 'What it stores, and why'
