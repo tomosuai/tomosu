@@ -83,6 +83,25 @@ type Manifest struct {
 	SetupOnUpdate      bool              `json:"setup_on_update"`
 }
 
+// AppName is the app's name on GitHub when none is given: "Tomosu for
+// <org>" when an organisation is named (what people then see on GitHub's
+// "Authorize" page), otherwise the product name with a short random suffix,
+// because app names are unique across all of GitHub. At most 34 characters.
+func AppName(given, org, product string) string {
+	n := strings.TrimSpace(given)
+	if n == "" {
+		if org = strings.TrimSpace(org); org != "" {
+			n = product + " for " + org
+		} else {
+			n = product + " engine " + NewState()[:6]
+		}
+	}
+	if len(n) > 34 {
+		n = strings.TrimSpace(n[:34])
+	}
+	return n
+}
+
 // NewManifest describes the customer's app. base is where the engine's
 // console is reached (for example http://127.0.0.1:7600).
 func NewManifest(name, base, homepage string) Manifest {

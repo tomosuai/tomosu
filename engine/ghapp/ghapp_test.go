@@ -13,6 +13,21 @@ import (
 	"github.com/tomosuai/tomosu/engine/ghapp/ghtest"
 )
 
+func TestAppName(t *testing.T) {
+	if n := ghapp.AppName("", "your-org", "Tomosu"); n != "Tomosu for your-org" {
+		t.Fatalf("org name: %q", n)
+	}
+	if n := ghapp.AppName("  Reliability bot ", "acme", "Tomosu"); n != "Reliability bot" {
+		t.Fatalf("given name: %q", n)
+	}
+	if n := ghapp.AppName("", "", "Tomosu"); !strings.HasPrefix(n, "Tomosu engine ") || len(n) != len("Tomosu engine ")+6 {
+		t.Fatalf("personal default: %q", n)
+	}
+	if n := ghapp.AppName("", "a-very-long-organisation-name-indeed", "Tomosu"); len(n) > 34 {
+		t.Fatalf("too long: %q", n)
+	}
+}
+
 func TestManifest(t *testing.T) {
 	m := ghapp.NewManifest("tomosu engine", "http://127.0.0.1:7600", "http://127.0.0.1:7600")
 	if b, _ := json.Marshal(m); strings.Contains(string(b), "hook_attributes") {

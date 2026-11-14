@@ -82,7 +82,7 @@ func runConnect(args []string, out, errw io.Writer) error {
 	}
 	fs, ef, cf := authCommandFlags("connect github")
 	org := fs.String("org", "", "GitHub organisation that owns the repositories; the app can only be installed where it is created (default: your personal account)")
-	name := fs.String("name", brand.DisplayName+" engine "+ghapp.NewState()[:6], "app name, unique on GitHub")
+	name := fs.String("name", "", "app name, unique on GitHub (default: \""+brand.DisplayName+" for ORG\", or a random suffix without --org)")
 	console := fs.String("console", "http://127.0.0.1:7600", "address people open the engine's console at (sign-in comes back there)")
 	port := fs.String("port", ghapp.CLIPort, "local port for this command")
 	wait := fs.Duration("timeout", 15*time.Minute, "how long to wait for GitHub")
@@ -105,7 +105,7 @@ func runConnect(args []string, out, errw io.Writer) error {
 	}
 	local := "http://" + ln.Addr().String()
 	state := ghapp.NewState()
-	m := ghapp.NewManifest(*name, strings.TrimRight(*console, "/"), *console)
+	m := ghapp.NewManifest(ghapp.AppName(*name, *org, brand.DisplayName), strings.TrimRight(*console, "/"), *console)
 	m.RedirectURL = local + "/connect/github/created"
 	done := make(chan error, 1)
 	mux := http.NewServeMux()
