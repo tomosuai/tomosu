@@ -321,7 +321,7 @@ jobs:
           open("/tmp/manifest", "w").write(html.unescape(re.search(r'name="manifest" value="([^"]*)"', p).group(1)))
           EOF
           curl -fsS -L -c $JAR -b $JAR --data-urlencode "manifest@/tmp/manifest" "$(cat /tmp/action)" > /dev/null
-          curl -fsS -L -c $JAR -b $JAR "$UI/auth/github/login?next=/findings" | grep -q 'class="inline"'
+          curl -fsS -L -c $JAR -b $JAR "$UI/auth/github/login?next=/findings" | grep -q 'aria-label="Accept"'
       - name: Accept opens a fix pull request (step 4)
         run: |
           csrf=$(awk '$6=="eng_csrf"{print $7}' $JAR)
