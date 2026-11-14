@@ -90,8 +90,10 @@ func NewManifest(name, base, homepage string) Manifest {
 	return Manifest{
 		Name: name, URL: homepage,
 		Description: "Opens reliability fix pull requests when someone accepts a finding in your own engine. Created by your engine; its keys stay with it.",
-		// The webhook is off: GitHub sends no events anywhere.
-		HookAttributes: map[string]any{"url": base + "/connect/github/no-webhook", "active": false},
+		// The webhook is off and has no address: GitHub sends no events
+		// anywhere. GitHub rejects a webhook address it cannot reach from the
+		// internet (such as 127.0.0.1), even an inactive one, so none is sent.
+		HookAttributes: map[string]any{"active": false},
 		RedirectURL:    base + "/connect/github/created",
 		CallbackURLs:   []string{base + "/auth/github/callback", "http://127.0.0.1:" + CLIPort + "/auth/github/callback"},
 		SetupURL:       base + "/connect/github/installed",
