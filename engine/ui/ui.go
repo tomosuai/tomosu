@@ -350,6 +350,7 @@ var pageTmpl = template.Must(template.New("page").Funcs(template.FuncMap{
 	"logo":          func() template.HTML { return template.HTML(logoSVG()) },
 	"product":       func() string { return brand.DisplayName },
 	"asset":         assetURL,
+	"hasprefix":     strings.HasPrefix,
 	"agentline":     agentLine,
 	"agentshort":    agentShort,
 	"list":          func(v ...string) []string { return v },

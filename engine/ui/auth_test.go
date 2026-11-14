@@ -728,7 +728,7 @@ func TestAcceptsOnOneBranchShareOnePullRequest(t *testing.T) {
 	}
 	// The Code page shows one pull request with two fixes.
 	page := readAll(func() *http.Response { r, _ := c.Get(srv.URL + "/findings?view=accepted"); return r }().Body)
-	if !strings.Contains(page, "#1 → main · 2 fixes") {
+	if !strings.Contains(page, "PR #1") || !strings.Contains(page, "→ main</span> · 2 fixes") {
 		t.Fatalf("the pull request panel counts both fixes:\n%s", between(page, "prpanel", "</div></div>"))
 	}
 }

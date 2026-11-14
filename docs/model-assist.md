@@ -58,6 +58,8 @@ Verdicts, drafts and suggestions are kept locally in the data folder (`agent/mem
 
 **In the console:** accept a finding from Tomosu Agent and it appears under **Contributions → Accepted patterns → your rules**. **Make a rule** writes it to `<data-dir>/proposed-rules/<category>.proposed-<name>/` (its `check.yaml` plus `tests/positive` with the accepted code and `tests/negative` with the checked fix) and opens it on **Rules**, where its examples are shown and it can be edited, tested, made active or contributed.
 
+**Rejected findings:** under **Contributions → Rejected findings → your rules**, **Correct the rule** copies the finding's rule into your rules (`<data-dir>/custom-rules/<rule>.custom/`) with the rejected code as a negative example, and opens it to edit and test. It stays in shadow until you make it active. **Contribute** prepares the same as a contribution to the shared rules.
+
 **From the terminal:** when people accept the same pattern at least twice, `tomosu rules propose` does the same for every such pattern:
 
 1. It writes a rule folder with the flagged code as positive examples and the verified AI drafts as negative examples (all taken from local memory).

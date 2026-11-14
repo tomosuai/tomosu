@@ -33,6 +33,7 @@ func (s *server) consoleRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/integrations/{host}/test", s.testIntegration)
 	mux.HandleFunc("GET /contributions", s.contributionsPage)
 	mux.HandleFunc("POST /api/contributions/propose", s.proposeRule)
+	mux.HandleFunc("POST /api/contributions/correct", s.correctRule)
 	mux.HandleFunc("GET /contributions/new", s.newContributionPage)
 	mux.HandleFunc("POST /api/contributions", s.submitContribution)
 	mux.HandleFunc("GET /api/contributions", s.apiContributions)

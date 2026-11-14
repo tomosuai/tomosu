@@ -839,3 +839,36 @@ func (c *console) ProposeRule(key, actor string) (string, string, error) {
 	c.reloadCustom()
 	return res.ID, res.Status, nil
 }
+
+// CorrectRule copies the rule behind a rejected finding into the user's
+// rules (or uses the copy already there) and adds the rejected code as a
+// negative example, so the copy can be changed until it no longer flags it.
+func (c *console) CorrectRule(findingID, actor string) (string, error) {
+	it, err := c.recs.Get(context.Background(), findingID)
+	if err != nil || it == nil {
+		return "", fmt.Errorf("no finding %s", findingID)
+	}
+	if it.AISuggested() {
+		return "", fmt.Errorf("this was found by %s, not by a rule: there is no rule to correct", finding.Agent())
+	}
+	id, err := c.CustomizeRule(it.CheckID, actor)
+	if err != nil {
+		return "", err
+	}
+	code := c.codeAround(it.Location.Repo, it.Location.File, it.Location.StartLine)
+	ext := filepath.Ext(it.Location.File)
+	if ext != ".py" {
+		code = strings.Replace(code, "# ", "// ", 2)
+	}
+	dir := filepath.Join(c.customDir(), id, "tests", "negative")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return "", err
+	}
+	name := "rejected-" + slug(findingID) + ext
+	if err := os.WriteFile(filepath.Join(dir, name), []byte(code), 0o644); err != nil {
+		return "", err
+	}
+	c.logRule(id, "negative example from rejected finding "+findingID, actor)
+	c.reloadCustom()
+	return id, nil
+}

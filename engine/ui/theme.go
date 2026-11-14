@@ -73,7 +73,9 @@ select.fixedsel{width:260px;max-width:100%}
 /* Code page: one card per rule. */
 .cardshead{display:flex;align-items:baseline;gap:8px;margin:14px 0 10px;font-size:15px}
 .rcards{display:grid;gap:14px}
-.rcard{display:flex;background:var(--card);border:1px solid var(--line);border-radius:10px;box-shadow:var(--shadow);overflow:hidden}
+.rcard{display:flex;background:var(--card);border:1px solid var(--line);border-radius:10px;box-shadow:var(--shadow);position:relative}
+.rcard:has(details.pop[open]){z-index:20}
+.rcount{border-radius:9px 0 0 9px}
 .rcount{flex:none;width:56px;display:flex;justify-content:center;padding-top:16px;font-weight:700;font-size:15px;color:#fff;background:var(--muted)}
 .rcard.sev-critical .rcount{background:var(--bad)}.rcard.sev-high .rcount{background:#c77700}.rcard.sev-low .rcount{background:color-mix(in srgb,var(--muted) 70%,var(--card))}
 .rmain{flex:1;min-width:0}
@@ -96,6 +98,12 @@ select.fixedsel{width:260px;max-width:100%}
 .loc.done{opacity:.75}
 .rmore>summary{cursor:pointer;padding:10px 16px;border-top:1px solid var(--line);color:var(--accent);font-size:14px;list-style:none}.rmore>summary::-webkit-details-marker{display:none}
 .rmore>summary::before{content:"⌄ ";}.rmore[open]>summary{display:none}
+.prstrip{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:8px 0 4px;font-size:13px}
+.prlabel{display:inline-flex;gap:6px;align-items:center;color:var(--muted);margin-right:2px}
+.prchip{display:inline-flex;gap:4px;align-items:center;border:1px solid var(--line);border-radius:999px;padding:2px 10px;text-decoration:none;color:var(--fg);background:var(--card)}
+.prchip:hover{border-color:var(--accent)}
+button.linkbtn{background:none;border:0;padding:2px 4px;color:var(--accent);font-weight:500;font-size:13px}button.linkbtn:hover{text-decoration:underline;filter:none}
+.prall{margin-left:auto;color:var(--muted);font-size:13px}
 .prpanel{margin:8px 0 4px;padding:12px 16px}.prhead{display:flex;gap:10px;align-items:baseline;flex-wrap:wrap;margin-bottom:6px}.prhead strong{display:inline-flex;gap:6px;align-items:center}
 .prrow{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:6px 0;border-top:1px solid var(--line)}.prrow:first-of-type{border-top:0}.prname{margin-right:4px}
 /* Pop-up after Accept or Reject. */

@@ -222,3 +222,10 @@ type RuleProposer interface {
 type RuleExample struct {
 	Kind, File, Code string // Kind: flags (positive) or passes (negative)
 }
+
+// RuleCorrector copies a rejected finding's rule into the user's rules with
+// the rejected code as a negative example. The running engine's console
+// implements it.
+type RuleCorrector interface {
+	CorrectRule(findingID, actor string) (string, error)
+}

@@ -537,3 +537,32 @@ func TestAcceptedAgentPatternBecomesARuleFromContributions(t *testing.T) {
 		t.Fatal("once made, the pattern links to its rule")
 	}
 }
+
+func TestCorrectTheRuleFromARejectedFinding(t *testing.T) {
+	e := startConsole(t, "")
+	var fs struct {
+		Findings []struct {
+			ID string `json:"id"`
+		} `json:"findings"`
+	}
+	waitFor(t, func() bool {
+		json.Unmarshal([]byte(e.get(t, "/api/findings?view=pre-merge")), &fs)
+		return len(fs.Findings) > 0
+	})
+	id := fs.Findings[0].ID
+	if code, out := e.post(t, "/api/findings/"+id+"/reject", url.Values{"reason": {"false-positive"}}); code != 200 {
+		t.Fatalf("reject: %d %v", code, out)
+	}
+	page := e.get(t, "/contributions")
+	if !strings.Contains(page, "Rejected findings → your rules (1)") || !strings.Contains(page, "Correct the rule") || strings.Contains(page, "Waiting for your decision") {
+		t.Fatalf("rejected findings offer Correct the rule:\n%s", between(page, "<h2>", "</table>"))
+	}
+	r, err := http.PostForm(e.ui+"/api/contributions/correct", url.Values{"format": {"html"}, "finding": {id}, "token": {consoleToken}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rule := readBody(r)
+	if !strings.HasSuffix(r.Request.URL.Path, ".custom") || !strings.Contains(rule, "rejected-") || !strings.Contains(rule, ">passes</span>") {
+		t.Fatalf("the copy opens with the rejected code as an example it passes: %s\n%.400s", r.Request.URL, between(rule, "Examples", "Edit"))
+	}
+}
