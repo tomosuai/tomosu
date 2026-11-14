@@ -456,3 +456,50 @@ jobs:
       - name: Remove everything (reset, step 8)
         if: always()
         run: $COMPOSE down -v
+
+  try-it-scan-branch:
+    runs-on: ubuntu-latest
+    env:
+      COMPOSE: docker compose -f demo/docker-compose.yml -f demo/docker-compose.github.yml
+      UI: http://127.0.0.1:7600
+      GH: http://127.0.0.1:7701
+      TOKEN: demo-token-change-me
+      JAR: /tmp/jar.txt
+    steps:
+      - uses: actions/checkout@v4
+      - name: Start, connect and sign in (guide 11, steps 1 and 2)
+        run: |
+          $COMPOSE up -d --build
+          for i in $(seq 1 60); do curl -fsS $UI/api/runtime/status > /dev/null && curl -fsS $GH/apps/x/installations/new > /dev/null && break; sleep 2; done
+          curl -fsS -c $JAR -b $JAR -X POST -d token=$TOKEN $UI/connect/github/start > /tmp/continue.html
+          python3 - <<'EOF'
+          import html, re
+          p = open("/tmp/continue.html").read()
+          open("/tmp/action", "w").write(html.unescape(re.search(r'action="([^"]+)"', p).group(1)))
+          open("/tmp/manifest", "w").write(html.unescape(re.search(r'name="manifest" value="([^"]*)"', p).group(1)))
+          EOF
+          curl -fsS -L -c $JAR -b $JAR --data-urlencode "manifest@/tmp/manifest" "$(cat /tmp/action)" > /dev/null
+          curl -fsS -L -c $JAR -b $JAR "$UI/auth/github/login?next=/scan" | grep -q 'Choose'
+      - name: Scan a branch (step 3)
+        run: |
+          csrf=$(awk '$6=="eng_csrf"{print $7}' $JAR)
+          page=$(curl -fsS -b $JAR "$UI/scan?repo=demo/shop")
+          echo "$page" | grep -q 'feature/new-checkout'
+          echo "$page" | grep -q 'main (default)'
+          curl -fsS -L -b $JAR -c $JAR -d format=html -d repo=demo/shop -d branch=feature/new-checkout -d csrf=$csrf $UI/scan > /tmp/list.html
+          grep -q 'Scanned demo/shop at feature/new-checkout' /tmp/list.html
+          grep -q 'branch feature/new-checkout' /tmp/list.html
+          curl -fsS -b $JAR $UI/scan | grep -q 'feature/new-checkout'
+      - name: Fix it on that branch (step 4)
+        run: |
+          csrf=$(awk '$6=="eng_csrf"{print $7}' $JAR)
+          id=$(curl -fsS "$UI/api/findings" | python3 -c 'import json,sys; f=[x for x in json.load(sys.stdin)["findings"] if x["location"].get("branch")=="feature/new-checkout" and (x.get("fix") or {}).get("patch")]; print(f[0]["id"])')
+          curl -fsS -b $JAR -X POST -d csrf=$csrf $UI/api/findings/$id/accept | tee /tmp/acc.json
+          num=$(python3 -c 'import json; print(json.load(open("/tmp/acc.json"))["pull_request"]["number"])')
+          curl -fsS $GH/demo/shop/pull/$num | grep -q 'feature/new-checkout ←'
+      - name: Show logs if anything failed
+        if: failure()
+        run: $COMPOSE logs --tail 100
+      - name: Remove everything (reset, step 6)
+        if: always()
+        run: $COMPOSE down -v

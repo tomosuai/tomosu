@@ -1,6 +1,8 @@
 package ghtest
 
 import (
+	"archive/tar"
+	"compress/gzip"
 	"crypto/sha1"
 	"encoding/base64"
 	"encoding/hex"
@@ -8,6 +10,7 @@ import (
 	"fmt"
 	"html"
 	"net/http"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -32,6 +35,20 @@ func (f *Fake) AddFile(repo, path, content string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.branch(repo, "main")[path] = content
+}
+
+// AddBranch makes a branch from main (later AddFileOn changes it).
+func (f *Fake) AddBranch(repo, branch string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.copyBranch(repo, "main", branch)
+}
+
+// AddFileOn puts a file on a branch.
+func (f *Fake) AddFileOn(repo, branch, path, content string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.branch(repo, branch)[path] = content
 }
 
 // File returns a file on a branch.
@@ -166,6 +183,53 @@ func (f *Fake) repoAPI(w http.ResponseWriter, r *http.Request, rest string) {
 			}
 		}
 		http.NotFound(w, r)
+	case sub == "branches" && r.Method == "GET":
+		var out []any
+		var names []string
+		for b := range f.files[name] {
+			names = append(names, b)
+		}
+		sort.Strings(names)
+		if r.URL.Query().Get("page") != "" && r.URL.Query().Get("page") != "1" {
+			names = nil
+		}
+		for _, b := range names {
+			out = append(out, map[string]any{"name": b, "commit": map[string]any{"sha": "head-" + b}, "protected": b == "main"})
+		}
+		if out == nil {
+			out = []any{}
+		}
+		writeJSON(w, out)
+	case strings.HasPrefix(sub, "branches/") && r.Method == "GET":
+		b := strings.TrimPrefix(sub, "branches/")
+		if _, ok := f.files[name][b]; !ok {
+			http.Error(w, `{"message":"Branch not found"}`, http.StatusNotFound)
+			return
+		}
+		writeJSON(w, map[string]any{"name": b, "commit": map[string]any{"sha": "head-" + b}})
+	case strings.HasPrefix(sub, "tarball/") && r.Method == "GET":
+		b := strings.TrimPrefix(strings.TrimPrefix(sub, "tarball/"), "head-")
+		files, ok := f.files[name][b]
+		if !ok {
+			http.Error(w, `{"message":"Not Found"}`, http.StatusNotFound)
+			return
+		}
+		f.Calls["tarball"]++
+		w.Header().Set("Content-Type", "application/x-gzip")
+		gz := gzip.NewWriter(w)
+		tw := tar.NewWriter(gz)
+		top := strings.ReplaceAll(name+"-"+b, "/", "-") + "/"
+		_ = tw.WriteHeader(&tar.Header{Name: top, Typeflag: tar.TypeDir, Mode: 0o755})
+		for p, c := range files {
+			_ = tw.WriteHeader(&tar.Header{Name: top + p, Typeflag: tar.TypeReg, Mode: 0o644, Size: int64(len(c))})
+			_, _ = tw.Write([]byte(c))
+		}
+		// A link and a path escaping the folder, which a download must skip.
+		_ = tw.WriteHeader(&tar.Header{Name: top + "link.py", Typeflag: tar.TypeSymlink, Linkname: "/etc/passwd"})
+		_ = tw.WriteHeader(&tar.Header{Name: top + "../escape.py", Typeflag: tar.TypeReg, Mode: 0o644, Size: 1})
+		_, _ = tw.Write([]byte("x"))
+		_ = tw.Close()
+		_ = gz.Close()
 	case strings.HasPrefix(sub, "contents/") && r.Method == "GET":
 		path, ref := strings.TrimPrefix(sub, "contents/"), r.URL.Query().Get("ref")
 		if ref == "" {

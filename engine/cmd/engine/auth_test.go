@@ -158,3 +158,35 @@ func TestFixAcceptOpensAPullRequestFromTheCLI(t *testing.T) {
 		t.Fatalf("fix prs: %v %s", err, out.String())
 	}
 }
+
+func TestScanABranchFromTheCLI(t *testing.T) {
+	gh := ghtest.New()
+	defer gh.Close()
+	gh.Repos = []ghtest.Repo{{FullName: "acme/shop", Push: true}}
+	src, _ := os.ReadFile("../../../demo/shop/app.py")
+	gh.AddFile("acme/shop", "app.py", "print('ok')\n")
+	gh.AddBranch("acme/shop", "feature/pay")
+	gh.AddFileOn("acme/shop", "feature/pay", "app.py", string(src))
+	data := filepath.Join(t.TempDir(), "data")
+	st := ghapp.OpenStore(data)
+	cl := ghapp.NewClient(gh.Hosts())
+	a, _ := cl.Convert(context.Background(), "manifest-code", "http://127.0.0.1:7600")
+	st.SaveApp(a)
+	tok, _ := cl.Exchange(context.Background(), a, gh.Code(), "x")
+	st.SaveLogin(&ghapp.Login{User: ghapp.User{Login: "octo"}, Token: *tok})
+	var out, errw bytes.Buffer
+	err := run([]string{"scan", "--github", "acme/shop", "--branch", "feature/pay", "--rules", "../../../rules", "--data-dir", data, "--format", "json"}, &out, &errw)
+	if err != nil {
+		t.Fatalf("%v\n%s", err, errw.String())
+	}
+	if !strings.Contains(out.String(), `"repo": "acme/shop"`) || !strings.Contains(out.String(), "01.retry-backoff") || !strings.Contains(errw.String(), "deleted afterwards") {
+		t.Fatalf("out: %.500s\nerr: %s", out.String(), errw.String())
+	}
+	out.Reset()
+	if err := run([]string{"scan", "--github", "acme/shop", "--rules", "../../../rules", "--data-dir", data}, &out, &errw); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(out.String(), "01.retry-backoff") {
+		t.Fatal("the default branch (main) has no such problem")
+	}
+}

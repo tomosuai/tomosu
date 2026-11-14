@@ -11,6 +11,7 @@ import (
 	"github.com/tomosuai/tomosu/engine/bundle"
 	"github.com/tomosuai/tomosu/engine/fixpr"
 	"github.com/tomosuai/tomosu/engine/ghapp"
+	"github.com/tomosuai/tomosu/engine/ghscan"
 	"github.com/tomosuai/tomosu/engine/indexsync"
 	"github.com/tomosuai/tomosu/engine/objstore"
 	"io"
@@ -395,7 +396,8 @@ func runEngineCtx(ctx context.Context, args []string, out, errw io.Writer) error
 	go evaluator.Run(ctx)
 
 	view := &runtimeView{store: store, code: code, rcv: rcv, writer: writer, started: time.Now(), window: *window, eval: evaluator, rules: live, puller: puller}
-	bookCfg := book.Config{Code: code, Rules: live, Eval: ev, Store: store, Sources: sources,
+	branchScans := ghscan.OpenStore(dataDir)
+	bookCfg := book.Config{Code: code, Rules: live, Eval: ev, Store: store, Sources: sources, Branches: branchScans.Findings,
 		Runtime: func(status string) ([]finding.Finding, error) { return evaluator.Findings(rt.Filter{Status: status}) }}
 	var mem *agentmem.Memory
 	if cfg != nil && cfg.LLM.Enabled {
@@ -500,6 +502,7 @@ func runEngineCtx(ctx context.Context, args []string, out, errw io.Writer) error
 		cfg.Audit = auditView{code: code, recs: recs, evlog: evlog, prs: prs.store}
 		go prs.watch(ctx, 5*time.Minute)
 		cfg.UnlockCode = ui.NewUnlockCode()
+		cfg.Branches = branchScanner{store: branchScans, gh: ghapp.OpenStore(dataDir), eval: ev, rules: live.Current, evlog: evlog}
 		cfg.Names = func() (map[string]string, map[string]string) {
 			cats, checks := map[string]string{}, map[string]string{}
 			if src := live.p.Load(); src != nil {

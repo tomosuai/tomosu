@@ -48,6 +48,10 @@ type Config struct {
 	// never waits for it, and its result is dropped if the index or rules
 	// changed meanwhile.
 	Assist func(ctx context.Context, e *codestore.Entry, root string, fs []finding.Finding) []finding.Finding
+	// Branches, when set, returns findings from on-demand branch scans.
+	// They are listed with the others but never joined with production
+	// signals, which come from the deployed code.
+	Branches func() []finding.Finding
 	// OnReaction, when set, is told about every Accept and Reject (for the
 	// operations log).
 	OnReaction func(it *Item, r graph.Reaction)
@@ -186,6 +190,9 @@ func (b *Book) List(ctx context.Context, f Filter) ([]Item, error) {
 		return nil, err
 	}
 	all := correlate.Join(code, rt, checks)
+	if b.cfg.Branches != nil {
+		all = append(all, b.cfg.Branches()...)
+	}
 	keep := func(it Item) bool {
 		rejected := it.Reaction != nil && it.Reaction.Reaction == graph.ReactionRejected
 		switch f.View {

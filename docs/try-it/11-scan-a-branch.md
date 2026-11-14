@@ -1,0 +1,58 @@
+# Try it: scan any branch
+
+**What you'll see:** choosing a repository and one of its branches, and getting that branch's findings in a few seconds. The code is downloaded to a temporary folder on your engine's machine, checked and deleted. Then you'll accept a fix that opens a pull request into that branch.
+
+**Time:** about 5 minutes.
+
+This uses the **stand-in GitHub** from [guide 7](07-connect-github.md). Its `demo/shop` repository has two branches, `main` and `feature/new-checkout`.
+
+---
+
+## 1. Start the demo with the stand-in GitHub
+
+```
+docker compose -f demo/docker-compose.yml -f demo/docker-compose.github.yml up -d --build
+```
+
+Wait one minute.
+
+## 2. Connect and sign in
+
+Do **steps 3 and 4 of [guide 7](07-connect-github.md#3-create-the-app-one-click)**: Connect GitHub, Create, Install, then Sign in with GitHub. If you're still connected from before, just sign in.
+
+## 3. Scan a branch
+
+1. In the left menu, under **Work**, click **Scan a branch**.
+2. Choose the repository **demo/shop**. A **Branch** list appears, with `main (default)` and `feature/new-checkout`.
+3. Choose **feature/new-checkout** and click **Scan this branch**.
+
+**What "working" looks like:**
+
+- After a few seconds you're on **Findings**, with a green line saying **Scanned demo/shop at feature/new-checkout**, how many findings there are, and that the code was deleted after the scan.
+- The list shows only that branch's findings, each tagged **branch feature/new-checkout**, with its severity and the small ✓ / ✗ buttons. **Show all findings** takes you back to everything.
+
+Back on **Scan a branch**, the **Scanned branches** table lists the scan:
+
+- the commit, when it ran and who ran it;
+- its Critical, High and Low counts, which open those findings;
+- a button to scan again, and one (✗) to remove the scan and its findings.
+
+## 4. Fix it on that branch
+
+On one of the branch's findings tagged **fix ready**, click **✓**. The banner says **Pull request opened**. Click it: the stand-in GitHub shows the pull request going **into feature/new-checkout**, not main.
+
+## 5. The same from the terminal
+
+On your own computer, after `tomosu connect github` and `tomosu login github`:
+
+```
+tomosu scan --github your-org/your-repo --branch feature/x
+```
+
+It prints the findings like any scan, and says the code was downloaded to a temporary folder and deleted afterwards.
+
+## 6. Reset
+
+```
+docker compose -f demo/docker-compose.yml -f demo/docker-compose.github.yml down -v
+```

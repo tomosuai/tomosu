@@ -197,14 +197,29 @@ func runScan(args []string, out, errw io.Writer) error {
 	engine := fs.String("engine", "", "running engine (e.g. http://localhost:7600): findings it sees in production are labeled Pre-merge + Runtime")
 	repoFlag := fs.String("repo", "", "repository name to record (default: git origin); use the engine's name so ids and code links match")
 	cf := configFlag(fs)
+	ghRepo := fs.String("github", "", "scan a repository on GitHub (owner/name) through your GitHub App, instead of a folder (needs `login github`)")
+	ghBranch := fs.String("branch", "", "with --github: the branch to scan (default: the repository's default branch)")
 	var excludes listFlag
 	fs.Var(&excludes, "exclude", "directory names to skip (repeatable or comma-separated)")
 	pos, err := parseAnywhere(fs, args)
 	if err != nil {
 		return err
 	}
-	if len(pos) > 1 {
-		return usageError{"usage: scan [flags] [path]"}
+	if len(pos) > 1 || (*ghRepo != "" && len(pos) > 0) {
+		return usageError{"usage: scan [flags] [path] | scan --github owner/name [--branch name]"}
+	}
+	if *ghRepo != "" {
+		// Download the branch into a temporary folder on this machine, scan
+		// it like any folder, then delete it.
+		dir, cleanup, err := downloadBranch(ef, *ghRepo, *ghBranch, errw)
+		if err != nil {
+			return err
+		}
+		defer cleanup()
+		pos = []string{dir}
+		if *repoFlag == "" {
+			*repoFlag = *ghRepo
+		}
 	}
 	fail := func(err error) error { return codeError{code: exitScanError, msg: "scan failed: " + err.Error()} }
 

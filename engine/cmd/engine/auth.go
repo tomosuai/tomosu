@@ -401,6 +401,8 @@ func devFakeGitHub(args []string, out io.Writer) error {
 		if err != nil {
 			return err
 		}
+		// A second branch, so Scan a branch has something to choose.
+		f.AddBranch(repo, "feature/new-checkout")
 	}
 	fmt.Fprintf(out, "fake GitHub (not the real one) on %s\nPoint the engine at it with:\n  %s=%s/api/v3\n  %s=%s\nEveryone who signs in here is \"octo\".\n",
 		base, brand.Env("INTEGRATIONS_GITHUB_API"), base, brand.Env("INTEGRATIONS_GITHUB_WEB"), base)
