@@ -78,6 +78,9 @@ var navItems = []navItem{
 }
 
 const layoutCSS = `
+.ghstatus .ghrow{display:flex;align-items:center;gap:12px;padding:6px 0}.ghstatus .ghrow>div{flex:1}
+.ghstatus .ghstep{flex:none;width:24px;height:24px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;font-size:12px;font-weight:600;border:1.5px solid var(--line);color:var(--muted)}
+.ghstatus .ghstep.ok{background:var(--accent);border-color:var(--accent);color:#fff;font-size:0}.ghstatus .ghstep.ok::after{content:"✓";font-size:13px}
 .side{position:fixed;inset:0 auto 0 0;width:56px;background:var(--card);border-right:1px solid var(--line);z-index:20;overflow:hidden;transition:width .15s ease;display:flex;flex-direction:column}
 .side:hover,.side:focus-within,html.pinned .side{width:232px;box-shadow:0 0 0 1px var(--line)}
 html.pinned .side{box-shadow:none}

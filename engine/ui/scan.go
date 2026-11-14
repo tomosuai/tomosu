@@ -69,16 +69,17 @@ func (s *server) scanPage(w http.ResponseWriter, r *http.Request) {
 		pg := paginate(q, "page", len(rows), 15)
 		data["Scans"], data["Pager"] = pageOf(rows, pg), pg
 	}
+	data["GH"] = s.ghStatus(r, "/scan")
 	if se := s.githubSession(r); se != nil && s.cfg.Branches != nil {
 		data["User"] = se.user.Login
 		var repos []string
-		for _, rp := range se.repos {
+		for _, rp := range se.repoMap() {
 			repos = append(repos, rp.FullName)
 		}
 		sort.Strings(repos)
 		data["Repos"] = repos
 		if repo := q.Get("repo"); repo != "" {
-			if _, ok := se.repos[strings.ToLower(repo)]; !ok {
+			if _, ok := se.repoMap()[strings.ToLower(repo)]; !ok {
 				data["Problem"] = "You cannot reach " + repo + " through the GitHub App (is it installed on it?)"
 			} else if tok, _, err := s.GitHubToken(r.Context(), r); err != nil {
 				data["Problem"] = err.Error()
@@ -113,7 +114,10 @@ func (s *server) scanPost(w http.ResponseWriter, r *http.Request) {
 		redirectOr(w, r, back, http.StatusUnauthorized, msg, nil)
 		return
 	}
-	if _, ok := se.repos[strings.ToLower(repo)]; !ok {
+	if _, ok := se.repoMap()[strings.ToLower(repo)]; !ok {
+		s.refreshRepos(r.Context(), r, se, 0) // added on GitHub just now?
+	}
+	if _, ok := se.repoMap()[strings.ToLower(repo)]; !ok {
 		redirectOr(w, r, back, http.StatusForbidden, "you cannot reach "+repo+" through the GitHub App", nil)
 		return
 	}
@@ -163,9 +167,8 @@ var scanTmpl = template.Must(template.Must(pageTmpl.Clone()).Funcs(template.Func
 {{template "nav" "scan"}}
 <div class="pagehead"><div><h1>Scan a branch</h1><div class="sub">Check any branch of a repository the GitHub App is installed on. The code is downloaded to a temporary folder on this engine's machine, checked, and deleted; only the findings are kept, and nothing leaves your environment.</div></div></div>
 {{with .Problem}}<div class="banner bad">{{.}}</div>{{end}}{{with .Done}}<div class="banner good">{{.}}</div>{{end}}
-{{if not .GitHubOn}}<div class="card">Connect GitHub first (<a href="/connect/github">Integrations → Connect GitHub</a>) and install the app on the repositories you want to scan.</div>
-{{else if not .User}}<div class="card">Sign in with GitHub to choose a repository: the scan reads the code as you, so you only see repositories you can open on GitHub. <a class="btn" href="/auth/github/login?next=/scan">Sign in with GitHub</a></div>
-{{else}}<div class="card"><form method="get" action="/scan" class="grid2" style="align-items:end"><label>Repository<select name="repo" data-autosubmit><option value="">Choose…</option>{{range .Repos}}<option{{if eq . $.Repo}} selected{{end}}>{{.}}</option>{{else}}<option disabled>The app is not installed on any repository you can open</option>{{end}}</select></label></form>
+{{template "ghstatus" .GH}}
+{{if and .User .Repos}}<div class="card"><form method="get" action="/scan" class="grid2" style="align-items:end"><label>Repository<select name="repo" data-autosubmit><option value="">Choose…</option>{{range .Repos}}<option{{if eq . $.Repo}} selected{{end}}>{{.}}</option>{{else}}<option disabled>No repositories yet</option>{{end}}</select></label></form>
 {{with .BranchList}}<form method="post" action="/scan" class="grid2" style="align-items:end;margin-top:12px"><input type="hidden" name="format" value="html"><input type="hidden" name="repo" value="{{$.Repo}}">
 <label>Branch<select name="branch">{{range .}}<option value="{{.Name}}"{{if eq .Name $.Default}} selected{{end}}>{{.Name}}{{if eq .Name $.Default}} (default){{end}}{{if .Protected}} · protected{{end}}</option>{{end}}</select></label>
 <button type="submit">Scan this branch</button></form>

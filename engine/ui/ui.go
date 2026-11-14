@@ -336,7 +336,7 @@ var pageTmpl = template.Must(template.New("page").Funcs(template.FuncMap{
 		b, _ := json.Marshal(v)
 		return string(b)
 	},
-}).Parse(navHTML + pagerHTML + pageHTML + styleHTML + servicesHTML + serviceHTML + findingsHTML + recsHTML))
+}).Parse(navHTML + pagerHTML + ghStatusHTML + pageHTML + styleHTML + servicesHTML + serviceHTML + findingsHTML + recsHTML))
 
 const pageHTML = `{{define "rules"}}<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
