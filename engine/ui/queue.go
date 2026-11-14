@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/tomosuai/tomosu/engine/book"
+	"github.com/tomosuai/tomosu/engine/events"
 	"github.com/tomosuai/tomosu/engine/finding"
 	"github.com/tomosuai/tomosu/engine/graph"
 )
@@ -133,12 +134,74 @@ func (s *server) queue(r *http.Request) []QueueItem {
 }
 
 // modelQueue is what the model found or wrote and someone accepted.
+//
+// A model's draft lives on a finding only while the run that made it is in
+// memory, so an accepted finding read back later no longer says the model
+// wrote its fix. The decision itself does say so — the route is recorded
+// with the reaction — so the queue is built from the findings where it can
+// be, and filled in from the operations log where it cannot.
 func (s *server) modelQueue(r *http.Request) []QueueItem {
 	if s.cfg.Recs == nil || s.cfg.Console == nil {
 		return []QueueItem{}
 	}
+	done := s.cfg.Console.Contributions()
 	items, _ := s.cfg.Recs.List(r.Context(), book.Filter{View: "accepted"})
-	return BuildModelQueue(items, s.cfg.Console.Contributions())
+	out := BuildModelQueue(items, done)
+	byID := map[string]book.Item{}
+	have := map[string]bool{}
+	for _, it := range items {
+		byID[it.ID] = it
+	}
+	for _, q := range out {
+		have[q.FindingID] = true
+	}
+	sent := map[string]bool{}
+	for _, c := range done {
+		if id, ok := strings.CutPrefix(c.Source, "finding:"); ok {
+			sent[id] = true
+		}
+	}
+	es, _ := s.cfg.Console.Events(events.Filter{Kinds: []string{events.KindReaction}, Limit: 2000})
+	for _, e := range es {
+		if e.Label != string(graph.ReactionAccepted) {
+			continue
+		}
+		kind := ""
+		switch str(e.Data, "route") {
+		case finding.RouteModelFound:
+			kind = "candidate-rule"
+		case finding.RouteModelFix:
+			kind = "fix-template"
+		default:
+			continue
+		}
+		id := str(e.Data, "finding_id")
+		if id == "" || have[id] || sent[id] {
+			continue
+		}
+		// Only what is still an open question: a finding that has since
+		// been rejected or has gone away is not worth offering.
+		it, ok := byID[id]
+		if !ok {
+			continue
+		}
+		have[id] = true
+		name := it.Name
+		if name == "" {
+			name = str(e.Data, "title")
+		}
+		out = append(out, QueueItem{FindingID: id, CheckID: e.CheckID, Name: name, Repo: e.Repo,
+			File: it.Location.File, Line: it.Location.StartLine, Symbol: it.Location.Symbol,
+			Reason: "accepted", By: e.Actor, At: e.At, Kind: kind})
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].At.After(out[j].At) })
+	return out
+}
+
+// str reads a string from an event's data.
+func str(m map[string]any, k string) string {
+	s, _ := m[k].(string)
+	return s
 }
 
 func (s *server) apiQueue(w http.ResponseWriter, r *http.Request) {
