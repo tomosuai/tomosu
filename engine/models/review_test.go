@@ -112,3 +112,13 @@ func TestKeyEnvNamesTheProvidersUsualVariable(t *testing.T) {
 		t.Fatal("KeyEnv")
 	}
 }
+
+func TestReviewKeepsTheAgentsSeverity(t *testing.T) {
+	if normSeverity(" High ") != "high" || normSeverity("severe") != "" || normSeverity("") != "" {
+		t.Fatal("severity must be critical, high, low or empty")
+	}
+	system, _ := ReviewBatchPrompt(ReviewBatchInput{Categories: []Category{{ID: "01", Name: "Timeouts"}}})
+	if !strings.Contains(system, `"severity": "critical|high|low"`) {
+		t.Fatal("the review asks for a severity")
+	}
+}

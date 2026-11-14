@@ -21,7 +21,6 @@ import (
 	"strings"
 
 	"github.com/tomosuai/tomosu/engine/finding"
-	"github.com/tomosuai/tomosu/engine/fixes"
 	"github.com/tomosuai/tomosu/engine/ghapp"
 	"github.com/tomosuai/tomosu/engine/internal/brand"
 )
@@ -124,7 +123,8 @@ func OpenBatch(ctx context.Context, rs []Request) (*BatchResult, error) {
 			out.Skipped[f.ID] = ErrNoCode.Error()
 			continue
 		}
-		if r.Check == nil {
+		drafted := f.Fix != nil && f.Fix.Kind == finding.FixAIDraft && f.Fix.Patch != ""
+		if r.Check == nil && !drafted {
 			out.Skipped[f.ID] = fmt.Sprintf("the check %s is not loaded in this engine", f.CheckID)
 			continue
 		}
@@ -143,17 +143,17 @@ func OpenBatch(ctx context.Context, rs []Request) (*BatchResult, error) {
 			out.Skipped[f.ID] = "reading " + fp + " from GitHub: " + err.Error()
 			continue
 		}
-		fresh, err := Recompute(ctx, r, src)
+		_, newSrc, err := change(ctx, r, src, drafted)
 		if err != nil {
 			out.Skipped[f.ID] = err.Error()
 			continue
 		}
-		newSrc, err := fixes.ApplyText(src, fresh.Fix.Edits)
-		if err != nil {
-			out.Skipped[f.ID] = "the fix does not apply cleanly to the current " + fp
-			continue
+		name := f.CheckID
+		if r.Check != nil && r.Check.Name != "" {
+			name = r.Check.Name
+		} else if f.Title != "" {
+			name = f.Title
 		}
-		name := firstNonEmpty(r.Check.Name, f.CheckID)
 		msg := fmt.Sprintf("fix: %s in %s\n\n%s\n\n%s-Fix: %s v%d (finding %s)",
 			name, firstNonEmpty(f.Location.Symbol, fp), f.Risk, brand.DisplayName, f.CheckID, f.CheckVersion, f.ID)
 		if err := cl.API(ctx, "PUT", "/repos/"+repo+"/contents/"+escapePath(fp), r.Token, map[string]string{

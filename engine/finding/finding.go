@@ -157,6 +157,12 @@ func (f Finding) AISuggested() bool { return strings.HasPrefix(f.CheckID, AIChec
 // DropIn reports whether the fix carries a code change.
 func (f *Fix) DropIn() bool { return f != nil && f.Kind == FixTemplate && f.Patch != "" }
 
+// HasChange reports whether accepting the fix changes code: a rule's
+// drop-in fix, or a fix drafted by the agent.
+func (f *Fix) HasChange() bool {
+	return f.DropIn() || (f != nil && f.Kind == FixAIDraft && f.Patch != "")
+}
+
 // Finding is one recommendation.
 type Finding struct {
 	ID      string `json:"id"`

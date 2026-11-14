@@ -3,13 +3,17 @@ package ui
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"github.com/tomosuai/tomosu/engine/accesskeys"
+	"github.com/tomosuai/tomosu/engine/finding"
+	"github.com/tomosuai/tomosu/engine/fixes"
 	"io"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -253,7 +257,7 @@ type testPRs struct {
 
 func (p *testPRs) Open(ctx context.Context, it *book.Item, token, login, link string) (*fixpr.Record, error) {
 	ev, _ := rules.NewEvaluator(rules.DefaultLimits)
-	rec, err := fixpr.Open(ctx, fixpr.Request{Finding: it.Finding, Check: p.checks[it.CheckID], Eval: ev, Hosts: p.gh.Hosts(), Token: token, Login: login, Link: link})
+	rec, err := fixpr.Open(ctx, fixpr.Request{Finding: it.Finding, Check: p.checks[it.CheckID], Eval: ev, Hosts: p.gh.Hosts(), Token: token, Login: login, Link: link, OpenPRs: p.store.OpenPulls()})
 	if err == nil {
 		_, err = p.store.Put(*rec)
 	}
@@ -315,10 +319,13 @@ func TestAcceptOpensAFixPullRequestAsTheUser(t *testing.T) {
 	rig := &authRig{srv: srv, gh: gh, store: store}
 	id := findingID(t, srv, "01.retry-backoff", "checkout")
 
-	// Every open card in the list carries Accept and Reject.
+	// Every open place in the list carries Accept and Reject, done in place.
 	list := get(t, srv.URL+"/findings")
-	if a, c := strings.Count(list, `aria-label="Accept"`), strings.Count(list, `<div class="row">`); a == 0 || a != c || strings.Count(list, `aria-label="Reject"`) != c {
-		t.Fatalf("accept forms %d for %d cards", a, c)
+	if a, c := strings.Count(list, `aria-label="Accept"`), strings.Count(list, `<div class="loc" data-finding=`); a == 0 || a != c || strings.Count(list, `aria-label="Reject"`) != c {
+		t.Fatalf("accept forms %d for %d places", a, c)
+	}
+	if !strings.Contains(list, `<section class="rcard sev-`) || !strings.Contains(list, `data-ajax`) {
+		t.Fatal("findings are listed as rule cards, accepted in place")
 	}
 
 	rig.connect(t)
@@ -351,29 +358,31 @@ func TestAcceptOpensAFixPullRequestAsTheUser(t *testing.T) {
 	}
 }
 
-func TestPersonalAppSaysItCannotReachOrganisations(t *testing.T) {
+func TestPersonalAppShowsNoBanner(t *testing.T) {
+	// A personal app is a fine setup: the box says where it is connected,
+	// in one quiet line, and carries no banner about organisations.
 	rig := newAuthRig(t)
+	rig.gh.OwnerType = "User"
 	rig.connect(t)
-	page := get(t, rig.srv.URL+"/connect/github")
-	if strings.Contains(page, "belongs to the personal account") || !strings.Contains(page, "Add or remove repositories") {
-		t.Fatal("an organisation's app needs no warning")
-	}
-	rig2 := newAuthRig(t)
-	rig2.gh.OwnerType = "User"
-	rig2.connect(t)
-	if a := rig2.store.App(); a == nil || !a.PersonalOwner() {
+	if a := rig.store.App(); a == nil || !a.PersonalOwner() {
 		t.Fatalf("owner type not kept: %+v", a)
 	}
-	// A personal app is a fine setup, so the note says what it can do
-	// before what it cannot, and is not dressed as an error.
-	page = get(t, rig2.srv.URL+"/connect/github")
-	for _, want := range []string{"belongs to your personal account", "private ones included", "move the app to that organisation"} {
-		if !strings.Contains(page, want) {
-			t.Errorf("the note about a personal app must contain %q", want)
+	// Someone not signed in sees one thing to do: sign in. Nothing about
+	// the connection or its repositories, and no banner.
+	page := get(t, rig.srv.URL+"/connect/github")
+	for _, gone := range []string{"belongs to your personal account", `class="banner`, "Connected to", "Add or remove repositories", "Disconnect"} {
+		if strings.Contains(page, gone) {
+			t.Fatalf("a visitor must not see %q", gone)
 		}
 	}
-	if strings.Contains(page, `class="banner bad"`) {
-		t.Error("a personal app is not an error, so it must not be shown as one")
+	if !strings.Contains(page, "Sign in with GitHub</a>") {
+		t.Fatal("a visitor is offered sign-in")
+	}
+	// Signed in, the box says where GitHub is connected.
+	c := rig.signIn(t)
+	page = readAll(func() *http.Response { r, _ := c.Get(rig.srv.URL + "/connect/github"); return r }().Body)
+	if !strings.Contains(page, "Connected to <strong>acme</strong> (personal account)") || !strings.Contains(page, "Add or remove repositories") {
+		t.Fatal("signed in, the box says where GitHub is connected")
 	}
 }
 
@@ -486,25 +495,241 @@ func TestAppCreatedElsewhereIsReported(t *testing.T) {
 	}
 }
 
-func TestReconnectToAnotherAccount(t *testing.T) {
+func TestDisconnectAndReconnectReusesTheApp(t *testing.T) {
 	rig := newAuthRig(t)
 	rig.connect(t)
+	conversions := func() int { return rig.gh.Calls["/api/v3/app-manifests/manifest-code/conversions"] }
+	if conversions() != 1 {
+		t.Fatalf("connecting creates one app: %d", conversions())
+	}
 	c := rig.signIn(t)
 	page := readAll(func() *http.Response { r, _ := c.Get(rig.srv.URL + "/connect/github"); return r }().Body)
-	for _, want := range []string{"Change account or disconnect", "Reconnect to an organisation", "Reconnect to my personal account", "Disconnect only"} {
-		if !strings.Contains(page, want) {
-			t.Fatalf("missing %q", want)
+	if !strings.Contains(page, `action="/connect/github/disconnect"`) || !strings.Contains(page, "Connected to <strong>acme</strong> (organisation)") {
+		t.Fatal("an admin can disconnect from the box")
+	}
+	if strings.Contains(get(t, rig.srv.URL+"/connect/github"), `action="/connect/github/disconnect"`) {
+		t.Fatal("visitors must not see Disconnect")
+	}
+	// Disconnect: back on the same page, with nothing GitHub-specific left
+	// but the choice to sign in again.
+	r, _ := c.PostForm(rig.srv.URL+"/connect/github/disconnect", url.Values{"back": {"/connect/github"}, "csrf": {csrfOf(c, rig.srv.URL)}})
+	page = readAll(r.Body)
+	if rig.store.App() != nil || r.Request.URL.Path != "/connect/github" || !strings.Contains(r.Request.URL.Query().Get("done"), "reuses the same app") {
+		t.Fatalf("disconnect: %s", r.Request.URL)
+	}
+	for _, gone := range []string{"Connected to", "Add or remove repositories", "personal account <strong>"} {
+		if strings.Contains(page, gone) {
+			t.Fatalf("after disconnecting the page must not show %q", gone)
 		}
 	}
-	if strings.Contains(get(t, rig.srv.URL+"/connect/github"), "Change account or disconnect") {
-		t.Fatal("visitors must not see the disconnect controls")
-	}
-	r, _ := c.PostForm(rig.srv.URL+"/connect/github/disconnect", url.Values{"where": {"personal"}, "csrf": {csrfOf(c, rig.srv.URL)}})
-	page = readAll(r.Body)
-	if rig.store.App() != nil || !strings.Contains(page, `value="personal" checked`) || !strings.Contains(page, "create the app in your personal account") {
-		t.Fatalf("reconnect to personal: %s", r.Request.URL)
+	if !strings.Contains(page, "Continue with acme") || !strings.Contains(page, "Connect my personal account") {
+		t.Fatal("after disconnecting: one click to reconnect, or another account")
 	}
 	if me := meOf(t, c, rig.srv.URL); me["can_change"] != true {
 		t.Fatalf("the browser must stay able to connect again: %v", me)
+	}
+	// Connecting the same organisation again reuses the app and signs in;
+	// nothing is created on GitHub.
+	r, err := c.PostForm(rig.srv.URL+"/connect/github/start", url.Values{"where": {"org"}, "org": {"acme"}, "back": {"/scan"}, "csrf": {csrfOf(c, rig.srv.URL)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	page = readAll(r.Body)
+	if conversions() != 1 || rig.store.App() == nil {
+		t.Fatalf("reconnecting must reuse the app, not create another (%d created)", conversions())
+	}
+	if r.Request.URL.Path != "/scan" || !strings.Contains(strings.ToLower(r.Request.URL.Query().Get("done")), "signed in as octo") || !strings.Contains(strings.ToLower(page), "signed in as octo") {
+		t.Fatalf("reconnecting ends signed in, on the page it started from: %s", r.Request.URL)
+	}
+	// Same through the one-click button.
+	c.PostForm(rig.srv.URL+"/connect/github/disconnect", url.Values{"csrf": {csrfOf(c, rig.srv.URL)}})
+	id := fmt.Sprint(rig.store.Known()[0].ID)
+	r, _ = c.PostForm(rig.srv.URL+"/connect/github/start", url.Values{"app": {id}, "csrf": {csrfOf(c, rig.srv.URL)}})
+	if conversions() != 1 || rig.store.App() == nil || !strings.Contains(readAll(r.Body), "Signed in as <strong>octo</strong>") {
+		t.Fatal("one-click reconnect must reuse the app and sign in")
+	}
+	// Asking for the account that is already connected creates nothing.
+	c.PostForm(rig.srv.URL+"/connect/github/start", url.Values{"where": {"org"}, "org": {"acme"}, "csrf": {csrfOf(c, rig.srv.URL)}})
+	if conversions() != 1 {
+		t.Fatal("connecting the connected account again must not create an app")
+	}
+	// An app deleted on GitHub is forgotten and a new one is created.
+	c.PostForm(rig.srv.URL+"/connect/github/disconnect", url.Values{"csrf": {csrfOf(c, rig.srv.URL)}})
+	rig.gh.AppGone = true
+	r, _ = c.PostForm(rig.srv.URL+"/connect/github/start", url.Values{"where": {"org"}, "org": {"acme"}, "csrf": {csrfOf(c, rig.srv.URL)}})
+	if page := readAll(r.Body); !strings.Contains(page, "/organizations/acme/settings/apps/new") || len(rig.store.Known()) != 0 {
+		t.Fatalf("a deleted app must be forgotten and a new one offered: %d known", len(rig.store.Known()))
+	}
+}
+
+func TestSessionsSurviveARestart(t *testing.T) {
+	rig := newAuthRig(t)
+	rig.gh.Repos = []ghtest.Repo{{FullName: "acme/shop", Push: true}}
+	rig.connect(t)
+	c := rig.signIn(t)
+	// The same data folder, a new engine.
+	b, _, _ := booktest.Setup(t, "../..", true)
+	h, err := Handler(Config{Recs: b, Runtime: stubRuntime{}, Token: testToken, GitHub: &GitHub{Store: rig.store, Hosts: rig.gh.Hosts, Admins: func() []string { return nil }}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv2 := httptest.NewServer(h)
+	defer srv2.Close()
+	// Cookies are per host, so carry them over to the new address.
+	u1, _ := url.Parse(rig.srv.URL)
+	u2, _ := url.Parse(srv2.URL)
+	c.Jar.SetCookies(u2, c.Jar.Cookies(u1))
+	if me := meOf(t, c, srv2.URL); me["signed_in"] != true || me["user"] != "octo" {
+		t.Fatalf("a restart must keep people signed in: %v", me)
+	}
+	// A key session from another start-up key is not kept.
+	k := browser()
+	k.PostForm(rig.srv.URL+"/unlock", url.Values{"key": {testToken}})
+	h3, _ := Handler(Config{Recs: b, Runtime: stubRuntime{}, Token: testToken + "-changed", GitHub: &GitHub{Store: rig.store, Hosts: rig.gh.Hosts}})
+	srv3 := httptest.NewServer(h3)
+	defer srv3.Close()
+	u3, _ := url.Parse(srv3.URL)
+	k.Jar.SetCookies(u3, k.Jar.Cookies(u1))
+	if me := meOf(t, k, srv3.URL); me["can_change"] == true {
+		t.Fatal("changing the start-up key must lock browsers unlocked with the old one")
+	}
+	if st, err := os.Stat(filepath.Join(rig.store.Dir(), "sessions.json")); err != nil || st.Mode().Perm() != 0o600 {
+		t.Fatalf("sessions must be readable by the engine only: %v %v", st, err)
+	}
+}
+
+func TestSignInSaysItWorked(t *testing.T) {
+	rig := newAuthRig(t)
+	rig.connect(t)
+	r, err := browser().Get(rig.srv.URL + "/auth/github/login?next=/scan")
+	if err != nil {
+		t.Fatal(err)
+	}
+	page := readAll(r.Body)
+	if r.Request.URL.Path != "/scan" || r.Request.URL.Query().Get("done") != "Signed in as octo." || !strings.Contains(page, `<div class="banner good">Signed in as octo.</div>`) {
+		t.Fatalf("after the round trip to GitHub the page says who signed in: %s", r.Request.URL)
+	}
+	if !strings.Contains(get(t, rig.srv.URL+"/connect/github"), `data-busy="Signing in with GitHub…"`) {
+		t.Fatal("the sign-in button shows progress while GitHub answers")
+	}
+}
+
+func TestReconnectSignsBackInWithoutGitHub(t *testing.T) {
+	rig := newAuthRig(t)
+	rig.gh.Repos = []ghtest.Repo{{FullName: "acme/shop", Push: true}}
+	rig.connect(t)
+	c := rig.signIn(t)
+	c.PostForm(rig.srv.URL+"/connect/github/disconnect", url.Values{"csrf": {csrfOf(c, rig.srv.URL)}})
+	if me := meOf(t, c, rig.srv.URL); me["signed_in"] == true {
+		t.Fatal("disconnected: not signed in with GitHub")
+	}
+	authorize := rig.gh.Calls["/login/oauth/authorize"]
+	id := fmt.Sprint(rig.store.Known()[0].ID)
+	r, _ := c.PostForm(rig.srv.URL+"/connect/github/start", url.Values{"app": {id}, "back": {"/scan"}, "csrf": {csrfOf(c, rig.srv.URL)}})
+	page := readAll(r.Body)
+	if rig.gh.Calls["/login/oauth/authorize"] != authorize {
+		t.Fatal("reconnecting the same app must sign back in without a trip to GitHub")
+	}
+	if me := meOf(t, c, rig.srv.URL); me["signed_in"] != true || me["user"] != "octo" {
+		t.Fatalf("signed in again after reconnecting: %v", me)
+	}
+	if r.Request.URL.Path != "/scan" || !strings.Contains(page, "You are signed in as octo") {
+		t.Fatalf("back on Pre-Merge with the repositories and Scan: %s", r.Request.URL)
+	}
+}
+
+func TestSignInStartsOnTheAppsAddress(t *testing.T) {
+	rig := newAuthRig(t)
+	rig.connect(t) // the app knows the console as 127.0.0.1:port
+	u, _ := url.Parse(rig.srv.URL)
+	other := "http://localhost:" + u.Port()
+	c := browser()
+	c.CheckRedirect = func(req *http.Request, via []*http.Request) error { return http.ErrUseLastResponse }
+	r, err := c.Get(other + "/auth/github/login?next=/scan")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if loc := r.Header.Get("Location"); !strings.HasPrefix(loc, rig.srv.URL+"/auth/github/login?") {
+		t.Fatalf("sign-in opened at another address must move to the app's address first: %s", loc)
+	}
+}
+
+func TestScanOffersRepositoriesWhenConnected(t *testing.T) {
+	rig := newAuthRig(t)
+	rig.connect(t)
+	page := get(t, rig.srv.URL+"/scan")
+	if !strings.Contains(page, "Show my repositories") || strings.Contains(page, "connect GitHub once") {
+		t.Fatal("connected but signed out, Pre-Merge offers the repositories in one click, not connecting again")
+	}
+}
+
+func TestAcceptsOnOneBranchShareOnePullRequest(t *testing.T) {
+	src, _ := os.ReadFile("../../demo/shop/app.py")
+	// A fix the agent drafted (no rule to recompute it from): its saved change.
+	lines := strings.SplitN(string(src), "\n", 2)
+	drafted := lines[0] + "  # checked by the agent\n" + lines[1]
+	ai := finding.Finding{ID: "f-agent-1", CheckID: finding.AICheckPrefix + "01", Title: "Agent finding", Category: "01", Origin: finding.OriginPreMerge,
+		Location: finding.Location{Repo: "demo/shop", File: "app.py", StartLine: 1},
+		Fix:      &finding.Fix{Kind: finding.FixAIDraft, Patch: fixes.LineDiff("app.py", src, []byte(drafted)), Safety: []string{"parses"}}}
+	b, _, checks := booktest.SetupWith(t, "../..", true, func(c *book.Config) { c.Branches = func() []finding.Finding { return []finding.Finding{ai} } })
+	gh := ghtest.New()
+	t.Cleanup(gh.Close)
+	gh.Repos = []ghtest.Repo{{FullName: "demo/shop", Push: true, Private: true}}
+	gh.AddFile("demo/shop", "app.py", string(src))
+	byID := map[string]*rules.Check{}
+	for _, c := range checks {
+		byID[c.ID] = c
+	}
+	prs := &testPRs{gh: gh, store: fixpr.OpenStore(t.TempDir()), checks: byID}
+	store := ghapp.OpenStore(t.TempDir())
+	h, err := Handler(Config{Recs: b, Runtime: stubRuntime{}, Token: testToken, FixPRs: prs,
+		GitHub: &GitHub{Store: store, Hosts: gh.Hosts, Admins: func() []string { return nil }}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(h)
+	t.Cleanup(srv.Close)
+	rig := &authRig{srv: srv, gh: gh, store: store}
+	rig.connect(t)
+	c := rig.signIn(t)
+	accept := func(id string) map[string]any {
+		t.Helper()
+		req, _ := http.NewRequest("POST", srv.URL+"/api/findings/"+id+"/accept", strings.NewReader(url.Values{"format": {"json"}}.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.Header.Set("Accept", "application/json")
+		req.Header.Set("X-CSRF-Token", csrfOf(c, srv.URL))
+		r, err := c.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out map[string]any
+		json.NewDecoder(r.Body).Decode(&out)
+		r.Body.Close()
+		if r.StatusCode != 200 {
+			t.Fatalf("accept %s: %d %v", id, r.StatusCode, out)
+		}
+		return out
+	}
+	first := accept(findingID(t, srv, "01.retry-backoff", "checkout"))
+	if msg, _ := first["message"].(string); !strings.Contains(msg, "Opened pull request #1") {
+		t.Fatalf("the first accept opens a pull request: %v", first["message"])
+	}
+	// The agent's fix on the same repository and branch joins it.
+	second := accept("f-agent-1")
+	if msg, _ := second["message"].(string); !strings.Contains(msg, "Added to pull request #1") {
+		t.Fatalf("a second fix for the branch joins the open pull request: %v", second["message"])
+	}
+	ps := gh.Pulls("demo/shop")
+	if len(ps) != 1 || !strings.Contains(ps[0].Body, "Agent finding") {
+		t.Fatalf("one pull request listing both fixes: %+v", ps)
+	}
+	if got, ok := gh.File("demo/shop", ps[0].Head, "app.py"); !ok || !strings.Contains(got, "# checked by the agent") {
+		t.Fatal("the agent's fix is committed to the pull request's branch")
+	}
+	// The Code page shows the pull request on each fixed row, and offers
+	// nothing more to open.
+	page := readAll(func() *http.Response { r, _ := c.Get(srv.URL + "/findings?view=accepted"); return r }().Body)
+	if strings.Count(page, "/demo/shop/pull/1\"") < 2 || strings.Contains(page, "not in a pull request yet") {
+		t.Fatal("both rows link the one pull request; nothing is left without one")
 	}
 }

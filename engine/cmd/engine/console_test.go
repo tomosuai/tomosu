@@ -3,7 +3,10 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"github.com/tomosuai/tomosu/engine/agentmem"
+	"github.com/tomosuai/tomosu/engine/finding"
 	"io"
 	"net/http"
 	"net/http/cookiejar"
@@ -11,7 +14,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/tomosuai/tomosu/engine/internal/brand"
 )
@@ -19,6 +24,8 @@ import (
 type consoleEnv struct {
 	ui, data, cfg, rules, src string
 	stop                      func()
+	// wait returns what the engine run returned, once it has ended.
+	wait func() error
 }
 
 const consoleToken = "console-test-token-123456"
@@ -43,7 +50,10 @@ func startConsole(t *testing.T, extraCfg string) *consoleEnv {
 			"--otlp-http-port", hp, "--otlp-grpc-port", gp, "--ui", "127.0.0.1:" + up, "--trust", "/nonexistent"}, &syncBuf{}, io.Discard)
 	}()
 	e := &consoleEnv{ui: "http://127.0.0.1:" + up, data: data, cfg: cfg, rules: rulesDir, src: src}
-	e.stop = func() { cancel(); <-done }
+	var once sync.Once
+	var res error
+	e.wait = func() error { once.Do(func() { res = <-done }); return res }
+	e.stop = func() { cancel(); e.wait() }
 	t.Cleanup(e.stop)
 	waitFor(t, func() bool {
 		r, err := http.Get(e.ui + "/api/runtime/status")
@@ -263,7 +273,7 @@ func TestConsoleIntegrationsAndContributions(t *testing.T) {
 	srv := f.serve(t, "github")
 	e := startConsole(t, fmt.Sprintf("integrations:\n  github:\n    api: %s\n    repo: acme/svc\n    token: t\ncontrib:\n  api: %s\n  repo: acme/rules\n  token: t\n", srv.URL, srv.URL))
 	page := e.get(t, "/integrations")
-	for _, want := range []string{"Connect GitHub", "Production: OpenTelemetry", "sending_queue", "OTLP/gRPC"} {
+	for _, want := range []string{"Connect my personal account", "Production: OpenTelemetry", "sending_queue", "OTLP/gRPC"} {
 		if !strings.Contains(page, want) {
 			t.Errorf("integrations page lacks %q", want)
 		}
@@ -302,12 +312,33 @@ func TestConsoleIntegrationsAndContributions(t *testing.T) {
 	if code != 400 || !strings.Contains(fmt.Sprint(out), "public") {
 		t.Fatalf("a public repository must be refused while tiers are unassigned: %d %v", code, out)
 	}
-	if list := e.get(t, "/contributions"); !strings.Contains(list, "saved as a bundle") || !strings.Contains(list, "pull request open") {
+	if list := e.get(t, "/contributions"); !strings.Contains(list, "Saved as a file") || !strings.Contains(list, "Pull request open") || !strings.Contains(list, "/download\">Download</a>") {
 		t.Errorf("contributions list:\n%s", list)
 	}
 	draft := e.get(t, "/contributions/new?from=rule:01.marker.custom")
 	if !strings.Contains(draft, "contributions/01.marker.custom/check.yaml") || !strings.Contains(draft, "Developer Certificate of Origin") {
 		t.Errorf("review page:\n%s", draft)
+	}
+	// Open a pull request on GitHub: a prefilled link to the rules
+	// repository, in the contributor's own account; recorded here.
+	if !strings.Contains(draft, "Open a pull request on GitHub") || !strings.Contains(draft, "tomosuai/tomosu") {
+		t.Fatal("the review page offers a pull request on GitHub")
+	}
+	nr := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	r, err := nr.PostForm(e.ui+"/api/contributions", url.Values{"format": {"html"}, "how": {"github"}, "source": {"rule:01.marker.custom"}, "kind": {"rule"}, "title": {"New rule"},
+		"body": {"Why it matters"}, "dco": {"1"}, "file.contributions/x/check.yaml": {"checks: []"}, "signoff": {"Ana B <ana@example.com>"}, "token": {consoleToken}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	loc, _ := url.Parse(r.Header.Get("Location"))
+	if r.StatusCode != 303 || loc == nil || loc.Host != "github.com" || loc.Path != "/tomosuai/tomosu/new/main" ||
+		!strings.HasPrefix(loc.Query().Get("filename"), "contributions/01.") || strings.Contains(loc.Query().Get("filename"), "custom") ||
+		!strings.Contains(loc.Query().Get("value"), "### `rules/v1/relpatterndetectors/01.") || !strings.Contains(loc.Query().Get("value"), "/check.yaml`") ||
+		!strings.Contains(loc.Query().Get("value"), "Signed-off-by: Ana B <ana@example.com>") {
+		t.Fatalf("proposal link: %d %s", r.StatusCode, r.Header.Get("Location"))
+	}
+	if list := e.get(t, "/contributions"); !strings.Contains(list, "Proposed on GitHub") || !strings.Contains(list, "Finish on GitHub") {
+		t.Error("the proposal is recorded under Sent and saved")
 	}
 }
 
@@ -387,5 +418,183 @@ func TestRulesPageTrackRecordAndReportCard(t *testing.T) {
 	}
 	if strings.Contains(page, `<option>01</option>`) {
 		t.Error("categories must be shown by name, not a bare number")
+	}
+}
+
+func TestDashboardRecommendsWhatIsLeftAndConnectShowsStatus(t *testing.T) {
+	e := startConsole(t, "")
+	page := e.get(t, "/dashboard")
+	for _, want := range []string{"Get started · recommended actions", `data-step="github"`, `href="/integrations#github">Connect</a>`, "of 4 done"} {
+		if !strings.Contains(page, want) {
+			t.Errorf("dashboard lacks %q", want)
+		}
+	}
+	conn := e.get(t, "/integrations")
+	for _, want := range []string{`<span class="pill">Not connected</span>`, "Production: OpenTelemetry", `id="otel"`, "Connect my personal account"} {
+		if !strings.Contains(conn, want) {
+			t.Errorf("connect page lacks %q", want)
+		}
+	}
+}
+
+func TestSettingsModelFollowsTheProvider(t *testing.T) {
+	e := startConsole(t, "")
+	jar, _ := cookiejar.New(nil)
+	c := &http.Client{Jar: jar}
+	c.PostForm(e.ui+"/unlock", url.Values{"key": {consoleToken}, "next": {"/settings"}})
+	u, _ := url.Parse(e.ui)
+	csrf := ""
+	for _, ck := range jar.Cookies(u) {
+		if ck.Name == "eng_csrf" {
+			csrf = ck.Value
+		}
+	}
+	page := e.get(t, "/settings")
+	for _, want := range []string{`id="llm-provider"`, `data-models="`, `<select name="set.llm.model" id="llm-model" class="fixedsel">`, "<option>anthropic</option>", "gpt-5.6-sol"} {
+		if !strings.Contains(page, want) {
+			t.Errorf("settings lacks %q", want)
+		}
+	}
+	// Only Anthropic and OpenAI are offered for now.
+	for _, gone := range []string{"<option>gemini</option>", "<option>openai-compatible</option>", "llm.base_url"} {
+		if strings.Contains(page, gone) {
+			t.Errorf("settings must not offer %q", gone)
+		}
+	}
+	// A model of another provider is refused before anything is saved.
+	r, _ := c.PostForm(e.ui+"/api/settings", url.Values{"format": {"html"}, "csrf": {csrf}, "set.llm.provider": {"openai"}, "set.llm.model": {"claude-opus-5-5"}})
+	if p := r.Request.URL.Query().Get("problem"); !strings.Contains(p, "belongs to anthropic, but the provider is openai") {
+		t.Fatalf("mismatch must be refused: %q", p)
+	}
+	r, _ = c.PostForm(e.ui+"/api/settings", url.Values{"format": {"html"}, "csrf": {csrf}, "set.llm.provider": {"anthropic"}, "set.llm.model": {"claude-opus-5-5"}})
+	if p := r.Request.URL.Query().Get("problem"); p != "" {
+		t.Fatalf("a matching model saves: %q", p)
+	}
+}
+
+func TestSettingsKeysPerProviderAndRestartFromTheConsole(t *testing.T) {
+	// Saving a secret also sets it in this process; restore it afterwards.
+	t.Setenv(envName("LLM_OPENAI_API_KEY"), "")
+	e := startConsole(t, "")
+	jar, _ := cookiejar.New(nil)
+	c := &http.Client{Jar: jar}
+	c.PostForm(e.ui+"/unlock", url.Values{"key": {consoleToken}, "next": {"/settings"}})
+	u, _ := url.Parse(e.ui)
+	csrf := ""
+	for _, ck := range jar.Cookies(u) {
+		if ck.Name == "eng_csrf" {
+			csrf = ck.Value
+		}
+	}
+	page := e.get(t, "/settings")
+	for _, want := range []string{`name="set.llm.anthropic_api_key"`, `name="set.llm.openai_api_key"`} {
+		if !strings.Contains(page, want) {
+			t.Errorf("settings lacks %s", want)
+		}
+	}
+	if strings.Contains(page, `name="set.llm.api_key"`) {
+		t.Error("the single key is replaced by one per provider")
+	}
+	me := func() map[string]any {
+		r, _ := c.Get(e.ui + "/api/auth/me")
+		var m map[string]any
+		json.NewDecoder(r.Body).Decode(&m)
+		r.Body.Close()
+		return m
+	}
+	if m := me(); m["restart_needed"] != false || m["can_restart"] != true {
+		t.Fatalf("nothing pending yet, and an admin may restart: %v", m)
+	}
+	r, _ := c.PostForm(e.ui+"/api/settings", url.Values{"format": {"html"}, "csrf": {csrf}, "set.llm.openai_api_key": {"sk-test-openai"}, "secret.llm.openai_api_key": {"1"}})
+	if p := r.Request.URL.Query().Get("problem"); p != "" {
+		t.Fatalf("saving the OpenAI key: %s", p)
+	}
+	if m := me(); m["restart_needed"] != true {
+		t.Fatalf("a saved setting waits for a restart: %v", m)
+	}
+	// Restart: the page answers, then the engine shuts down cleanly and
+	// asks to be started again.
+	r, err := c.PostForm(e.ui+"/api/engine/restart", url.Values{"format": {"html"}, "csrf": {csrf}, "back": {"/settings"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if page := readBody(r); !strings.Contains(page, "data-restart-wait=\"/settings\"") {
+		t.Fatalf("the restarting page waits and goes back: %.300s", page)
+	}
+	ch := make(chan error, 1)
+	go func() { ch <- e.wait() }()
+	select {
+	case err := <-ch:
+		if !errors.Is(err, errRestart) {
+			t.Fatalf("the run must end asking for a restart, got %v", err)
+		}
+	case <-time.After(15 * time.Second):
+		t.Fatal("the engine did not shut down to restart")
+	}
+}
+
+func readBody(r *http.Response) string {
+	b, _ := io.ReadAll(r.Body)
+	r.Body.Close()
+	return string(b)
+}
+
+func TestAcceptedAgentPatternBecomesARuleFromContributions(t *testing.T) {
+	e := startConsole(t, "")
+	seedPattern(t, e.data, 1)
+	page := e.get(t, "/contributions")
+	if !strings.Contains(page, "Accepted patterns → your rules") || !strings.Contains(page, "File handle leaks on error") || !strings.Contains(page, "Make a rule") {
+		t.Fatalf("an accepted pattern is offered as a rule:\n%s", between(page, "Accepted patterns", "</table>"))
+	}
+	key := agentmem.PatternKey("23", "File handle leaks on error")
+	r, err := http.PostForm(e.ui+"/api/contributions/propose", url.Values{"format": {"html"}, "pattern": {key}, "token": {consoleToken}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rule := readBody(r)
+	if !strings.HasPrefix(r.Request.URL.Path, "/rules/catalog/23.proposed-") || !strings.Contains(rule, "Made from accepted findings") || !strings.Contains(rule, ">flags</span>") {
+		t.Fatalf("making the rule opens it with its examples: %s\n%.400s", r.Request.URL, between(rule, "<h1>", "Edit"))
+	}
+	if p := e.get(t, "/contributions"); !strings.Contains(p, "View rule") {
+		t.Fatal("once made, the pattern links to its rule")
+	}
+}
+
+func TestCorrectTheRuleFromARejectedFinding(t *testing.T) {
+	e := startConsole(t, "")
+	var fs struct {
+		Findings []struct {
+			ID string `json:"id"`
+		} `json:"findings"`
+	}
+	waitFor(t, func() bool {
+		json.Unmarshal([]byte(e.get(t, "/api/findings?view=pre-merge")), &fs)
+		return len(fs.Findings) > 0
+	})
+	id := fs.Findings[0].ID
+	if code, out := e.post(t, "/api/findings/"+id+"/reject", url.Values{"reason": {"false-positive"}}); code != 200 {
+		t.Fatalf("reject: %d %v", code, out)
+	}
+	page := e.get(t, "/contributions")
+	if !strings.Contains(page, "Rejected findings → your rules (1)") || !strings.Contains(page, "Correct the rule") || strings.Contains(page, "Waiting for your decision") {
+		t.Fatalf("rejected findings offer Correct the rule:\n%s", between(page, "<h2>", "</table>"))
+	}
+	r, err := http.PostForm(e.ui+"/api/contributions/correct", url.Values{"format": {"html"}, "finding": {id}, "token": {consoleToken}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rule := readBody(r)
+	if !strings.HasSuffix(r.Request.URL.Path, ".custom") || !strings.Contains(rule, "rejected-") || !strings.Contains(rule, ">passes</span>") {
+		t.Fatalf("the copy opens with the rejected code as an example it passes: %s\n%.400s", r.Request.URL, between(rule, "Examples", "Edit"))
+	}
+}
+
+func TestHealthCoversTheNewerFeatures(t *testing.T) {
+	e := startConsole(t, "")
+	page := e.get(t, "/health")
+	for _, want := range []string{"GitHub", "not connected", finding.Agent(), "off: nothing is sent", "Pre-Merge scans", "Your rules", "Sign-in", "Contributions", "tomosuai/tomosu"} {
+		if !strings.Contains(page, want) {
+			t.Errorf("health lacks %q", want)
+		}
 	}
 }

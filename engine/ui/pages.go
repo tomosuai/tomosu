@@ -1,9 +1,12 @@
 package ui
 
 import (
+	"encoding/json"
 	"fmt"
+	"github.com/tomosuai/tomosu/engine/finding"
 	"github.com/tomosuai/tomosu/engine/ghapp"
 	"github.com/tomosuai/tomosu/engine/internal/brand"
+	"github.com/tomosuai/tomosu/engine/models"
 	"html/template"
 	"net"
 	"net/http"
@@ -39,6 +42,15 @@ func redirectOr(w http.ResponseWriter, r *http.Request, to string, code int, msg
 
 // --- settings ---
 
+// hiddenSettings are not offered on the Settings page for now (still
+// settable in config.yaml or the environment): only Anthropic and OpenAI
+// are offered as providers, so the endpoint for OpenAI-compatible servers
+// is not shown.
+var hiddenSettings = map[string]bool{"llm.base_url": true, "llm.api_key": true}
+
+// settingsProviders are the providers offered on the Settings page.
+var settingsProviders = []string{models.Anthropic, models.OpenAI}
+
 func (s *server) settingsPage(w http.ResponseWriter, r *http.Request) {
 	if s.consoleOff(w, "settings", "Settings") {
 		return
@@ -47,6 +59,9 @@ func (s *server) settingsPage(w http.ResponseWriter, r *http.Request) {
 	groups := map[string][]Setting{}
 	var order []string
 	for _, st := range s.cfg.Console.Settings() {
+		if hiddenSettings[st.Key] {
+			continue
+		}
 		if !all {
 			e, ok := essentialSettings[st.Key]
 			if !ok {
@@ -79,7 +94,8 @@ func (s *server) settingsPage(w http.ResponseWriter, r *http.Request) {
 	}
 	recordedAs, person, canName := s.auditIdentity(r)
 	_ = pagesTmpl.ExecuteTemplate(w, "settings", map[string]any{"Groups": gs, "All": all, "Done": r.URL.Query().Get("done"), "Problem": r.URL.Query().Get("problem"),
-		"RecordedAs": recordedAs, "Person": person, "CanName": canName})
+		"RecordedAs": recordedAs, "Person": person, "CanName": canName, "ModelSuggestions": modelSuggestionsJSON(), "ModelLists": settingsModels(), "Providers": settingsProviders, "CurrentProvider": s.currentProvider(),
+		"LegacyKey": s.settingValue("llm.api_key") != "", "LegacyFor": "llm." + s.currentProvider() + "_api_key"})
 }
 
 // essentialSettings are the settings the Settings page shows by default;
@@ -89,17 +105,20 @@ var essentialSettings = map[string]struct {
 	group, about string
 	order        int
 }{
-	"llm.enabled":  {"Your own AI model (optional)", "Turn model assist on. Off by default; nothing is sent to any model while it is off.", 1},
-	"llm.provider": {"Your own AI model (optional)", "openai, anthropic, gemini or openai-compatible.", 2},
-	"llm.model":    {"Your own AI model (optional)", "The model name, for example the provider's current default.", 3},
-	"llm.api_key":  {"Your own AI model (optional)", "Your provider key. Saved to .env and never shown again.", 4},
-	"llm.base_url": {"Your own AI model (optional)", "Only for openai-compatible endpoints (self-hosted models, gateways).", 5},
-	"run.admins":   {"People", "GitHub logins allowed to change settings (comma-separated). Empty: repository admins.", 1},
-	"contrib.repo": {"Contributions", "Where contributions go: the rules repository (owner/name), or empty to save them as files.", 1},
-	"events_days":  {"History", "How many days the activity log and audit reports keep.", 1},
+	"llm.enabled":           {agentGroup, "Turn " + finding.Agent() + " on. Off by default; nothing is sent to any model while it is off.", 1},
+	"llm.provider":          {agentGroup, "anthropic or openai.", 2},
+	"llm.model":             {agentGroup, "The provider's model. Choosing a provider selects its recommended model.", 3},
+	"llm.anthropic_api_key": {agentGroup, "Used when the provider is anthropic. Saved to .env and never shown again.", 4},
+	"llm.openai_api_key":    {agentGroup, "Used when the provider is openai. Saved to .env and never shown again.", 5},
+	"run.admins":            {"People", "GitHub logins allowed to change settings (comma-separated). Empty: repository admins.", 1},
+	"contrib.repo":          {"Contributions", "Where contributions go: the rules repository (owner/name), or empty to save them as files.", 1},
+	"events_days":           {"History", "How many days the activity log and audit reports keep.", 1},
 }
 
-var groupRank = map[string]int{"People": 1, "Your own AI model (optional)": 2, "Contributions": 3, "History": 4}
+// agentGroup is the Settings section for the agent's own model.
+var agentGroup = finding.Agent() + " · your own model (optional)"
+
+var groupRank = map[string]int{"People": 1, agentGroup: 2, "Contributions": 3, "History": 4}
 
 func (s *server) apiSettings(w http.ResponseWriter, r *http.Request) {
 	if s.cfg.Console == nil {
@@ -107,6 +126,43 @@ func (s *server) apiSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"settings": s.cfg.Console.Settings()})
+}
+
+// modelSuggestionsJSON is the models offered for each provider, for the
+// Settings page's model field.
+func modelSuggestionsJSON() string {
+	b, _ := json.Marshal(settingsModels())
+	return string(b)
+}
+
+// settingsModels are the models offered per provider on the Settings page.
+func settingsModels() map[string][]string {
+	out := map[string][]string{}
+	for _, p := range settingsProviders {
+		out[p] = models.Suggested[p]
+	}
+	return out
+}
+
+// settingValue is a setting's current value as the Settings page shows it.
+func (s *server) settingValue(key string) string {
+	for _, st := range s.cfg.Console.Settings() {
+		if st.Key == key {
+			return st.Value
+		}
+	}
+	return ""
+}
+
+// currentProvider is the configured provider (openai when unset, as the
+// engine assumes).
+func (s *server) currentProvider() string {
+	for _, st := range s.cfg.Console.Settings() {
+		if st.Key == "llm.provider" && st.Value != "" {
+			return st.Value
+		}
+	}
+	return models.OpenAI
 }
 
 func (s *server) saveSettings(w http.ResponseWriter, r *http.Request) {
@@ -135,6 +191,14 @@ func (s *server) saveSettings(w http.ResponseWriter, r *http.Request) {
 		}
 		changes[key] = v[0]
 	}
+	// A model that belongs to another provider (a Claude model with
+	// OpenAI) would only fail at the first request: refuse it now.
+	if p, ok := changes["llm.provider"]; ok {
+		if msg := models.ModelMismatch(p, changes["llm.model"]); msg != "" {
+			redirectOr(w, r, "/settings", http.StatusBadRequest, "Nothing saved: "+msg+".", nil)
+			return
+		}
+	}
 	res, err := s.cfg.Console.SaveSettings(changes, s.actor(r))
 	if err != nil {
 		redirectOr(w, r, "/settings", http.StatusBadRequest, err.Error(), nil)
@@ -153,7 +217,8 @@ func (s *server) saveSettings(w http.ResponseWriter, r *http.Request) {
 		}
 		msg += "."
 		if res.Restart {
-			msg += " Restart the engine to apply."
+			s.restart.needed.Store(true)
+			msg += " Restart the engine to apply it."
 		}
 	}
 	redirectOr(w, r, "/settings", http.StatusOK, msg, res)
@@ -357,6 +422,15 @@ func (s *server) githubApp() *ghapp.App {
 	return s.cfg.GitHub.Store.App()
 }
 
+// connectNext is where connecting or signing in on Connect comes back to:
+// the page that sent the person here (Pre-Merge, for example), or Connect.
+func connectNext(r *http.Request) string {
+	if n := r.URL.Query().Get("next"); n != "" && safeNext(n) == n {
+		return n
+	}
+	return "/integrations"
+}
+
 func (s *server) integrationsPage(w http.ResponseWriter, r *http.Request) {
 	if s.consoleOff(w, "integrations", "Integrations") {
 		return
@@ -370,7 +444,7 @@ func (s *server) integrationsPage(w http.ResponseWriter, r *http.Request) {
 			hosts = append(hosts, h)
 		}
 	}
-	data := map[string]any{"Hosts": hosts, "GitHubApp": s.githubApp(), "GH": s.ghStatus(r, "/integrations"), "Done": r.URL.Query().Get("done"), "Problem": r.URL.Query().Get("problem")}
+	data := map[string]any{"Hosts": hosts, "GitHubApp": s.githubApp(), "GH": s.ghStatus(r, connectNext(r)), "Done": r.URL.Query().Get("done"), "Problem": r.URL.Query().Get("problem")}
 	if s.cfg.Runtime != nil {
 		st := s.cfg.Runtime.Status()
 		data["RT"] = st
@@ -419,11 +493,105 @@ func (s *server) contributionsPage(w http.ResponseWriter, r *http.Request) {
 	mp := paginate(q, "mpage", len(model), 15)
 	pending := s.modelPending(r)
 	pp := paginate(q, "ppage", len(pending), 15)
-	_ = pagesTmpl.ExecuteTemplate(w, "contributions", map[string]any{"List": pageOf(list, lp), "ListPager": lp,
+	_ = pagesTmpl.ExecuteTemplate(w, "contributions", map[string]any{"List": pageOf(list, lp), "ListPager": lp, "ListTotal": len(list),
 		"Queue": pageOf(queue, qp), "QueuePager": qp, "QueueTotal": len(queue),
 		"Model": pageOf(model, mp), "ModelPager": mp, "ModelTotal": len(model),
-		"Pending": pageOf(pending, pp), "PendingPager": pp, "PendingTotal": len(pending),
+		"Pending": pageOf(pending, pp), "PendingPager": pp, "PendingTotal": len(pending), "Patterns": s.agentPatterns(), "AgentOn": s.settingValue("llm.enabled") == "true",
 		"Done": r.URL.Query().Get("done"), "Problem": r.URL.Query().Get("problem")})
+}
+
+// agentPatterns are accepted agent findings by pattern, when the console
+// can turn them into rules.
+func (s *server) agentPatterns() []PatternRow {
+	if p, ok := s.cfg.Console.(RuleProposer); ok {
+		return p.AgentPatterns()
+	}
+	return nil
+}
+
+// proposeRule makes a rule from one accepted pattern and opens it.
+func (s *server) proposeRule(w http.ResponseWriter, r *http.Request) {
+	p, ok := s.cfg.Console.(RuleProposer)
+	if !ok {
+		redirectOr(w, r, "/contributions", http.StatusNotFound, "making rules needs the running engine", nil)
+		return
+	}
+	actor, msg, ok := s.allow(r, scopeWrite, "")
+	if !ok {
+		redirectOr(w, r, "/contributions", http.StatusUnauthorized, msg, nil)
+		return
+	}
+	id, status, err := p.ProposeRule(r.FormValue("pattern"), actor)
+	if err != nil {
+		redirectOr(w, r, "/contributions", http.StatusBadRequest, "No rule was made: "+err.Error(), nil)
+		return
+	}
+	note := "Rule " + id + " saved in shadow: its tests pass; it is checked but not shown until you make it active."
+	if status != "shadow" {
+		note = "Rule " + id + " saved as a candidate: its examples are in place, and its condition needs finishing below (" + finding.Agent() + " writes one when it is on)."
+	}
+	redirectOr(w, r, "/rules/catalog/"+url.PathEscape(id), http.StatusOK, note, map[string]string{"id": id, "status": status})
+}
+
+// correctRule copies a rejected finding's rule into the user's rules with
+// the rejected code as a negative example, and opens it to edit.
+func (s *server) correctRule(w http.ResponseWriter, r *http.Request) {
+	c, ok := s.cfg.Console.(RuleCorrector)
+	if !ok {
+		redirectOr(w, r, "/contributions", http.StatusNotFound, "correcting rules needs the running engine", nil)
+		return
+	}
+	actor, msg, ok := s.allow(r, scopeWrite, "")
+	if !ok {
+		redirectOr(w, r, "/contributions", http.StatusUnauthorized, msg, nil)
+		return
+	}
+	id, note, err := c.CorrectRule(r.FormValue("finding"), actor)
+	if err != nil {
+		redirectOr(w, r, "/contributions", http.StatusBadRequest, "The rule was not copied: "+err.Error(), nil)
+		return
+	}
+	redirectOr(w, r, "/rules/catalog/"+url.PathEscape(id), http.StatusOK, note, map[string]string{"id": id, "note": note})
+}
+
+// contribKind names a contribution's kind for people.
+func contribKind(k string) string {
+	switch k {
+	case "negative-example":
+		return "False positive"
+	case "precision-report":
+		return "Wrong fix"
+	case "candidate-rule":
+		return "New rule"
+	case "fix-template":
+		return "Fix template"
+	case "rule":
+		return "Rule"
+	}
+	return k
+}
+
+// downloadContribution serves a contribution saved as a file (a bundle).
+func (s *server) downloadContribution(w http.ResponseWriter, r *http.Request) {
+	if s.cfg.Console == nil {
+		http.NotFound(w, r)
+		return
+	}
+	// The file holds code examples: only for people who may make changes.
+	if s.session(r) == nil && !s.machineKey(r) {
+		http.Redirect(w, r, "/unlock?next=/contributions", http.StatusSeeOther)
+		return
+	}
+	id := r.PathValue("id")
+	for _, c := range s.cfg.Console.Contributions() {
+		if c.ID == id && strings.HasSuffix(c.Target, ".tar.gz") {
+			w.Header().Set("Content-Type", "application/gzip")
+			w.Header().Set("Content-Disposition", `attachment; filename="`+c.ID+`.tar.gz"`)
+			http.ServeFile(w, r, c.Target)
+			return
+		}
+	}
+	http.NotFound(w, r)
 }
 
 func (s *server) apiContributions(w http.ResponseWriter, r *http.Request) {
@@ -447,7 +615,13 @@ func (s *server) newContributionPage(w http.ResponseWriter, r *http.Request) {
 		sort.Slice(files, func(i, j int) bool { return files[i].Path < files[j].Path })
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	_ = pagesTmpl.ExecuteTemplate(w, "newcontribution", map[string]any{"Draft": d, "Files": files, "Error": errString(err), "From": r.URL.Query().Get("from")})
+	ghRepo := ""
+	if p, ok := s.cfg.Console.(GitHubProposer); ok {
+		ghRepo = p.ContribGitHubRepo()
+	}
+	q := r.URL.Query()
+	_ = pagesTmpl.ExecuteTemplate(w, "newcontribution", map[string]any{"Draft": d, "Files": files, "Error": errString(err), "From": q.Get("from"),
+		"GitHubRepo": ghRepo, "Problem": q.Get("problem")})
 }
 
 func (s *server) submitContribution(w http.ResponseWriter, r *http.Request) {
@@ -471,6 +645,24 @@ func (s *server) submitContribution(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.FormValue("dco") != "1" || d.SignOff == "" {
 		redirectOr(w, r, back, http.StatusBadRequest, "tick the DCO box and give your sign-off (Name <email>) to send a contribution", nil)
+		return
+	}
+	if r.FormValue("how") == "github" {
+		p, ok := s.cfg.Console.(GitHubProposer)
+		if !ok {
+			redirectOr(w, r, back, http.StatusNotFound, "proposing on GitHub needs the running engine", nil)
+			return
+		}
+		link, c, err := p.ProposeOnGitHub(d, s.actor(r))
+		if err != nil {
+			redirectOr(w, r, back, http.StatusBadRequest, err.Error(), nil)
+			return
+		}
+		if wantsHTML(r) {
+			http.Redirect(w, r, link, http.StatusSeeOther)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"contribution": c, "url": link})
 		return
 	}
 	c, err := s.cfg.Console.SubmitContribution(d, s.actor(r))
@@ -499,9 +691,10 @@ var pagesTmpl = template.Must(template.Must(pageTmpl.Clone()).Parse(`
 {{range .Groups}}<h2>{{.Name}}</h2><div class="card table"><table><tr><th>Setting</th><th>Value</th>{{if $.All}}<th>From</th>{{end}}</tr>
 {{range .Settings}}<tr><td><strong>{{.Key}}</strong><div class="muted" style="font-size:12px">{{.About}}</div>{{if $.All}}<div class="code muted">{{.Variable}}</div>{{end}}</td>
 <td>{{if .FromEnv}}<span class="code">{{.Value}}</span><div class="chip" title="Set by an environment variable; change it where the engine is started">environment override</div>
-{{else if .Secret}}<input type="password" name="set.{{.Key}}" placeholder="{{if .Value}}{{.Value}} (leave empty to keep){{else}}not set{{end}}" autocomplete="off"><input type="hidden" name="secret.{{.Key}}" value="1">
+{{else if .Secret}}<input type="password" name="set.{{.Key}}" placeholder="{{if .Value}}{{.Value}} (leave empty to keep){{else if and $.LegacyKey (eq .Key $.LegacyFor)}}using the key saved before (leave empty to keep){{else}}not set{{end}}" autocomplete="off"><input type="hidden" name="secret.{{.Key}}" value="1">
 {{else if eq .Key "llm.enabled"}}<select name="set.{{.Key}}"><option value="false"{{if ne .Value "true"}} selected{{end}}>Off</option><option value="true"{{if eq .Value "true"}} selected{{end}}>On</option></select>
-{{else if eq .Key "llm.provider"}}<select name="set.{{.Key}}"><option value=""{{if eq .Value ""}} selected{{end}}>—</option>{{$v := .Value}}{{range $p := list "openai" "anthropic" "gemini" "openai-compatible"}}<option{{if eq $p $v}} selected{{end}}>{{$p}}</option>{{end}}</select>
+{{else if eq .Key "llm.provider"}}<select name="set.{{.Key}}" id="llm-provider" class="fixedsel" data-models="{{$.ModelSuggestions}}">{{$v := $.CurrentProvider}}{{$known := false}}{{range $p := $.Providers}}<option{{if eq $p $v}} selected{{$known = true}}{{end}}>{{$p}}</option>{{end}}{{if and $v (not $known)}}<option selected>{{$v}}</option>{{end}}</select>
+{{else if eq .Key "llm.model"}}<select name="set.{{.Key}}" id="llm-model" class="fixedsel">{{$v := .Value}}{{$known := false}}{{range index $.ModelLists $.CurrentProvider}}<option{{if eq . $v}} selected{{$known = true}}{{end}}>{{.}}</option>{{end}}{{if and $v (not $known)}}<option selected>{{$v}}</option>{{end}}</select>
 {{else}}<input type="text" name="set.{{.Key}}" value="{{.Value}}">{{end}}</td>
 {{if $.All}}<td class="muted">{{.Source}}</td>{{end}}</tr>{{end}}</table></div>{{end}}
 <div class="card" style="margin-top:12px">
@@ -511,7 +704,7 @@ var pagesTmpl = template.Must(template.Must(pageTmpl.Clone()).Parse(`
 </form></main></body></html>{{end}}
 
 {{define "catalog"}}` + head + `<title>Rules</title>{{template "style"}}</head><body><main class="wide">
-{{template "nav" "rules"}}<div class="pagehead"><div><h1>Rules</h1><div class="sub">Shipped rules, your own rules and rules proposed from accepted AI suggestions.</div></div><div><a class="btn" href="/rules/new">+ New rule</a></div></div>
+{{template "nav" "rules"}}<div class="pagehead"><div><h1>Rules</h1><div class="sub">Shipped rules, your own rules and rules made from accepted {{product}} Agent findings.</div></div><div><a class="btn" href="/rules/new">+ New rule</a></div></div>
 {{template "msgs" .}}
 <form class="chips" method="get"><select name="origin" data-autosubmit><option value="">All origins</option>{{range $o := list "shipped" "custom" "proposed"}}<option{{if eq $o $.Origin}} selected{{end}}>{{$o}}</option>{{end}}</select>
 <select name="category" data-autosubmit><option value="">All categories</option>{{range .Categories}}<option value="{{.ID}}"{{if eq .ID $.Category}} selected{{end}}>{{.ID}} · {{or .Name .ID}}</option>{{end}}</select>
@@ -547,7 +740,9 @@ var pagesTmpl = template.Must(template.Must(pageTmpl.Clone()).Parse(`
 <h1>{{.Name}}</h1><div class="code muted">{{.ID}}</div>
 <div class="card" style="margin-top:12px"><dl><dt>Risk</dt><dd>{{.Risk}}</dd><dt>Prevents</dt><dd>{{.Prevents}}</dd><dt>Fix</dt><dd>{{.Fix}}</dd><dt>Track record</dt><dd>shown {{.Shown}}, accepted {{.Accepted}}, rejected {{.Rejected}}</dd></dl></div>
 {{if .Pro}}<div class="banner">This is a Pro rule: its detection logic is never shown. You can still see its findings and their fixes.</div>
-{{else if .Editable}}<h2>Edit (saved in shadow; making it active is your decision)</h2>
+{{else if .Editable}}{{with .Examples}}<h2>Examples</h2><div class="muted" style="margin-bottom:8px">{{if eq $.Rule.Origin "proposed"}}Made from accepted findings: the code people accepted is what it flags; the checked fix is what passes.{{else}}The rule's test examples.{{end}}</div>
+<div class="grid2">{{range .}}<div class="card"><span class="chip">{{if eq .Kind "flags"}}flags{{else}}passes{{end}}</span> <span class="code muted">{{.File}}</span><pre class="diff"><span>{{.Code}}</span></pre></div>{{end}}</div>{{end}}
+<h2>Edit (saved in shadow; making it active is your decision)</h2>
 <form method="post" action="/api/rules/catalog/{{.ID}}/test"><input type="hidden" name="format" value="html">
 <textarea name="yaml" rows="24" style="width:100%;font:12px/1.5 ui-monospace,Menlo,monospace">{{.YAML}}</textarea>
 
@@ -558,69 +753,76 @@ var pagesTmpl = template.Must(template.Must(pageTmpl.Clone()).Parse(`
 <form method="post" action="/api/rules/catalog/{{.ID}}/customize"><input type="hidden" name="format" value="html"><button type="submit">Customize (copy to my rules)</button></form>{{end}}
 {{end}}</main></body></html>{{end}}
 
-{{define "integrations"}}` + head + `<title>Integrations</title>{{template "style"}}</head><body data-autorefresh="15"><main class="wide">
-{{template "nav" "integrations"}}<h1>Integrations</h1>
-<div class="muted">Connect your code and your production data. GitHub gives pre-merge findings, branch scans and fix pull requests; OpenTelemetry gives runtime findings, and both together show which problems are seen in production. Runtime evidence is never posted to a public repository.</div>
+{{define "integrations"}}` + head + `<title>Connect</title>{{template "style"}}</head><body data-autorefresh="15"><main class="wide">
+{{template "nav" "integrations"}}<div class="pagehead"><div><h1>Connect</h1>
+<div class="sub">Your code (GitHub) and your production data (OpenTelemetry). Together they show which problems happen in production.</div></div></div>
 {{template "msgs" .}}
-<h2>Code: GitHub <span class="muted" style="font-weight:400">· pre-merge</span></h2>{{template "ghstatus" .GH}}{{with .GitHubApp}}<p class="muted">Your own app <a href="/connect/github">{{.Slug}}</a>, owned by {{.Owner}}; its keys stay on this engine. <a href="/connect/github">Manage</a></p>{{end}}
-<h2>Production: OpenTelemetry <span class="muted" style="font-weight:400">· runtime</span></h2>
-{{with .RT}}{{$o := .OTLP}}<div class="card ghstatus">
+{{template "ghstatus" .GH}}
+{{with .RT}}{{$o := .OTLP}}<div class="card ghstatus panel" id="otel">
+<div class="panel-head"><span class="picon"><svg viewBox="0 0 24 24"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg></span><div><h2>Production: OpenTelemetry <span class="muted" style="font-weight:400">· runtime</span></h2><div class="muted">Runtime findings from your traces, metrics and logs, linked to the code that runs.</div></div>
+{{if .LastReceived}}<span class="pill ok">Receiving</span>{{else}}<span class="pill wait">Waiting for data</span>{{end}}</div>
 <div class="ghrow"><span class="ghstep {{if .LastReceived}}ok{{end}}">1</span><div>{{if .LastReceived}}<strong>Receiving data</strong>, last {{.LastReceived}}{{with $o}}: {{.Spans}} spans, {{.Points}} metric points, {{.Logs}} log records from {{.Services}} service{{if ne .Services 1}}s{{end}}{{end}}.{{else}}<strong>Waiting for data.</strong> Point your OpenTelemetry Collector at this engine (below); this page updates by itself when data arrives.{{end}}</div><a class="btn secondary" href="/runtime">Services</a></div>
 <div class="ghrow"><span class="ghstep {{if .Indexes}}ok{{end}}">2</span><div>{{if .Indexes}}<strong>{{.Indexes}} code index{{if ne .Indexes 1}}es{{end}}</strong> link production data to the code that runs.{{else}}<strong>No code index yet.</strong> Build one in CI per commit so production data is linked to the exact code that runs.{{end}}</div><a class="btn secondary" href="/indexes">Code indexes</a></div>
 <div class="ghrow"><span class="ghstep">3</span><div>Check the setup: missing <span class="code">service.version</span> or environment labels, trace IDs in logs, collector settings.</div><a class="btn secondary" href="/health">Setup health</a></div>
 </div>
-{{with $o}}<div class="card" style="margin-top:12px"><strong>Send data here</strong>
+{{with $o}}<div class="card panel"><div class="panel-head"><span class="picon"><svg viewBox="0 0 24 24"><path d="M4 12h12M12 6l6 6-6 6M20 4v16"/></svg></span><div><h2>Send data here</h2><div class="muted">Add the engine as one more exporter in your OpenTelemetry Collector.</div></div></div>
 <dl style="margin-top:8px">{{with .GRPCPort}}<dt>OTLP/gRPC</dt><dd class="code">{{$.OTLPHost}}:{{.}}</dd>{{end}}{{with .HTTPPort}}<dt>OTLP/HTTP</dt><dd class="code">http://{{$.OTLPHost}}:{{.}}</dd>{{end}}
 <dt>Access</dt><dd>{{if .TokenRequired}}a token is required (<span class="code">Authorization: Bearer …</span>; the engine's <span class="code">--ingest-token-file</span>){{else}}no token: keep these ports private (network policy){{end}}</dd></dl>
 {{if $.LocalOnly}}<div class="banner bad">The engine only accepts data from this computer (it listens on {{.Listen}}). For a collector elsewhere, start it with <span class="code">--listen 0.0.0.0</span> and protect the ports.</div>{{end}}
 <p class="muted" style="margin-bottom:4px">Add this to your OpenTelemetry Collector, next to the exporters you already have. It sends the engine a copy with safe settings, so a stopped or slow engine never backs up your pipeline or your existing backends. Use the address your collector reaches this engine at (in Kubernetes, the engine's service name).</p>
 <pre class="diff"><span>{{$.Snippet}}</span></pre>
 <p class="muted">Only OpenTelemetry (OTLP) goes into the engine; the collector converts other sources (log files, Fluent Bit, syslog, Prometheus). Datadog, Grafana, Sentry and others keep working as they are.</p></div>{{end}}
-{{else}}<div class="card">Runtime data needs the running engine (<span class="code">run</span>).</div>{{end}}
+{{else}}<div class="card panel"><div class="panel-head"><span class="picon"><svg viewBox="0 0 24 24"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg></span><div><h2>Production: OpenTelemetry <span class="muted" style="font-weight:400">· runtime</span></h2><div class="muted">Runtime data needs the running engine (<span class="code">run</span>).</div></div><span class="pill">Not running</span></div></div>{{end}}
 </main></body></html>{{end}}
 
 {{define "contributions"}}` + head + `<title>Contributions</title>{{template "style"}}</head><body><main class="wide">
 {{template "nav" "contributions"}}<h1>Contributions</h1>
-<div class="muted">Turn a rejected finding (a false positive, or a wrong fix) or one of your rules into a contribution to the rules matrix. You review exactly what is sent, edit the examples, and sign off (DCO). Nothing is sent automatically, and nothing goes to a public repository while rule tiers are unassigned.</div>
+<div class="muted">Turn rejected findings, accepted {{product}} Agent work and your own rules into rules. You review exactly what is sent; nothing is sent automatically.</div>
 {{template "msgs" .}}
-<h2>Ready to contribute{{with .QueueTotal}} ({{.}}){{end}}</h2>
-<div class="muted">Findings rejected as a false positive, not applicable, handled elsewhere or with a wrong fix. Each one can make its rule more precise for everyone. Open it to review exactly what would be sent.</div>
+<h2>Rejected findings → your rules{{with .QueueTotal}} ({{.}}){{end}}</h2>
+<div class="muted">Each one can make its rule more precise. <strong>Correct the rule</strong> copies it into your rules with this code as an example it must not flag{{if .AgentOn}}, and {{product}} Agent rewrites and tests its condition{{end}}. Contribute it from the rule's page; whether it becomes active is up to you.</div>
 <div class="card table"><table><tr><th>Rejected</th><th>Finding</th><th>Why</th><th>Becomes</th><th></th></tr>
-{{range .Queue}}<tr><td style="white-space:nowrap">{{when .At}}{{with .By}}<div class="muted">{{.}}</div>{{end}}</td><td><a href="/findings/{{.FindingID}}">{{or .Name .CheckID}}</a><div class="muted code">{{.CheckID}}{{with .File}} · {{.}}{{end}}{{if .Line}}:{{.Line}}{{end}}</div></td><td>{{reasonlabel .Reason}}{{with .Note}}<div class="muted">{{.}}</div>{{end}}</td><td>{{if eq .Kind "precision-report"}}a wrong-fix report{{else}}a negative example{{end}}</td><td><a href="/contributions/new?from=finding:{{.FindingID}}">Review and send →</a></td></tr>
+{{range .Queue}}<tr><td style="white-space:nowrap">{{when .At}}{{with .By}}<div class="muted">{{.}}</div>{{end}}</td><td><a href="/findings/{{.FindingID}}">{{or .Name .CheckID}}</a><div class="muted code">{{.CheckID}}{{with .File}} · {{.}}{{end}}{{if .Line}}:{{.Line}}{{end}}</div></td><td>{{reasonlabel .Reason}}{{with .Note}}<div class="muted">{{.}}</div>{{end}}</td><td>{{if eq .Kind "precision-report"}}a wrong-fix report{{else}}a negative example{{end}}</td><td><div class="icons" style="gap:8px;justify-content:flex-end">{{if not (hasprefix .CheckID "ai.")}}<form method="post" action="/api/contributions/correct" class="inline"><input type="hidden" name="format" value="html"><input type="hidden" name="finding" value="{{.FindingID}}"><button type="submit" class="compact" data-busy="{{if $.AgentOn}}Correcting and testing…{{else}}Copying the rule…{{end}}">{{if $.AgentOn}}Correct with {{product}} Agent{{else}}Correct the rule{{end}}</button></form>{{end}}</div></td></tr>
 {{else}}<tr><td colspan="5" class="muted">Nothing waiting. Reject a finding as a false positive or with a wrong fix and it appears here.</td></tr>{{end}}</table></div>
 {{template "pager" .QueuePager}}
-<h2>Found or written by the model{{with .ModelTotal}} ({{.}}){{end}}</h2>
-<div class="muted">What model assist produced and a person then accepted: a pattern no rule matched (case 3), which can become a candidate rule, and a fix the model wrote where the check had none (case 2), which is the evidence for writing that template. Accepting is the filter — a draft nobody took is not worth sending anyone. Nothing here has been sent.</div>
+<h2>From {{product}} Agent{{with .ModelTotal}} ({{.}}){{end}}</h2>
+<div class="muted">{{product}} Agent's findings and fixes that someone accepted. Nothing here has been sent.</div>
 <div class="card table"><table><tr><th>Accepted</th><th>Finding</th><th>How it was found</th><th>Becomes</th><th></th></tr>
 {{range .Model}}<tr><td style="white-space:nowrap">{{when .At}}{{with .By}}<div class="muted">{{.}}</div>{{end}}</td><td><a href="/findings/{{.FindingID}}">{{or .Name .CheckID}}</a><div class="muted code">{{.CheckID}}{{with .File}} · {{.}}{{end}}{{if .Line}}:{{.Line}}{{end}}</div></td><td>{{if eq .Kind "candidate-rule"}}no rule matched; the model named the pattern{{else}}a rule matched, the model wrote the fix{{end}}</td><td>{{if eq .Kind "candidate-rule"}}a candidate rule{{else}}a fix template{{end}}</td><td><a href="/contributions/new?from=finding:{{.FindingID}}">Review and send →</a></td></tr>
-{{else}}<tr><td colspan="5" class="muted">{{if .PendingTotal}}None accepted yet. Accept one of the {{.PendingTotal}} below and it appears here, ready to send.{{else}}Nothing waiting. Accept a finding the model found, or one whose fix the model wrote, and it appears here.{{end}}</td></tr>{{end}}</table></div>
+{{else}}<tr><td colspan="5" class="muted">{{if .PendingTotal}}None accepted yet: {{.PendingTotal}} wait for a decision on the <a href="/findings">Findings</a> page.{{else}}Nothing yet. Accept a finding or fix from {{product}} Agent and it appears here.{{end}}</td></tr>{{end}}</table></div>
 {{template "pager" .ModelPager}}
-{{if .PendingTotal}}<h3>Waiting for your decision ({{.PendingTotal}})</h3>
-<div class="muted">The model's work from your scans that nobody has accepted or rejected yet. Open one, check it, and Accept or Reject it: accepted ones move up to the list above.</div>
-<div class="card table"><table><tr><th>Found</th><th>Finding</th><th>What the model did</th><th></th></tr>
-{{range .Pending}}<tr><td style="white-space:nowrap">{{when .At}}<div class="muted">{{.Repo}}</div></td><td><a href="/findings/{{.FindingID}}">{{or .Name .CheckID}}</a><div class="muted code">{{.CheckID}}{{with .File}} · {{.}}{{end}}{{if .Line}}:{{.Line}}{{end}}</div></td><td>{{if eq .Kind "candidate-rule"}}found it where no rule matched{{else}}wrote the fix the rule lacked{{end}}</td><td><a href="/findings/{{.FindingID}}">Review →</a></td></tr>{{end}}</table></div>
-{{template "pager" .PendingPager}}{{end}}
-<h2>Sent and saved</h2>
-<p>You can also start from a <a href="/rules/catalog?origin=custom">custom</a> or <a href="/rules/catalog?origin=proposed">proposed</a> rule.</p>
-<div class="card table"><table><tr><th>When</th><th>What</th><th>Status</th><th>Where</th></tr>
-{{range .List}}<tr><td>{{when .At}}</td><td>{{.Kind}}: {{.Title}}<div class="muted">{{.Actor}}</div></td><td>{{.Status}}</td><td>{{if .URL}}<a href="{{.URL}}">{{.Target}}</a>{{else}}{{.Target}}{{end}}</td></tr>{{else}}<tr><td colspan="4" class="muted">None yet.</td></tr>{{end}}</table></div>
+{{with .Patterns}}<h3>Accepted patterns → your rules</h3>
+<div class="muted">Accepted {{product}} Agent findings become rules of your own: the accepted code is what the rule flags, the checked fix what passes. New rules start in shadow (checked, not shown).</div>
+<div class="card table"><table><tr><th>Pattern</th><th class="num">Accepted</th><th>Rule</th><th></th></tr>
+{{range .}}<tr><td>{{.Title}}<div class="muted">{{.Category}}{{with .CategoryName}} · {{.}}{{end}}</div></td><td class="num">{{.Accepted}}{{if .Rejected}} <span class="muted">({{.Rejected}} rejected)</span>{{end}}</td>
+<td>{{if .RuleID}}<a href="/rules/catalog/{{.RuleID}}" class="code">{{.RuleID}}</a> <span class="chip">{{.RuleStatus}}</span>{{else}}<span class="muted">none yet</span>{{end}}</td>
+<td>{{if .RuleID}}<a class="btn secondary compact" href="/rules/catalog/{{.RuleID}}">View rule</a>{{else}}<form method="post" action="/api/contributions/propose" class="inline"><input type="hidden" name="format" value="html"><input type="hidden" name="pattern" value="{{.Key}}"><button type="submit" class="compact" data-busy="Making the rule…">Make a rule</button></form>{{end}}</td></tr>{{end}}</table></div>{{end}}
+
+<h2>Sent and saved{{with .ListTotal}} ({{.}}){{end}}</h2>
+<div class="muted">Contributions you proposed or saved. To start one from your own rules, open a <a href="/rules/catalog?origin=custom">custom</a> or <a href="/rules/catalog?origin=proposed">proposed</a> rule and choose Contribute this rule.</div>
+<div class="card table"><table><tr><th>When</th><th>Contribution</th><th>Status</th><th></th></tr>
+{{range .List}}<tr><td style="white-space:nowrap">{{when .At}}<div class="muted">{{.Actor}}</div></td><td><span class="chip">{{contribkind .Kind}}</span> {{.Title}}</td>
+<td>{{if hasprefix .Status "pull request open"}}<span class="pill ok">Pull request open</span>{{else if hasprefix .Status "pull request started"}}<span class="pill open">Proposed on GitHub</span>{{else if hasprefix .Status "saved"}}<span class="pill">Saved as a file</span>{{else}}<span class="pill">{{.Status}}</span>{{end}}</td>
+<td style="text-align:right">{{if .URL}}<a class="btn secondary compact" href="{{.URL}}" target="_blank" rel="noopener">{{if hasprefix .Status "pull request started"}}Finish on GitHub ↗{{else}}Open on GitHub ↗{{end}}</a>{{else if hassuffix .Target ".tar.gz"}}<a class="btn secondary compact" href="/contributions/{{.ID}}/download">Download</a>{{else}}<span class="muted code">{{.Target}}</span>{{end}}</td></tr>
+{{else}}<tr><td colspan="4" class="muted">None yet.</td></tr>{{end}}</table></div>
 {{template "pager" .ListPager}}
 </main></body></html>{{end}}
 
 {{define "newcontribution"}}` + head + `<title>New contribution</title>{{template "style"}}</head><body><main class="wide">
 {{template "nav" "contributions"}}<p><a href="/contributions">← Contributions</a></p><h1>Review what will be sent</h1>
-{{with .Error}}<div class="banner bad">{{.}}</div>{{end}}
+{{with .Error}}<div class="banner bad">{{.}}</div>{{end}}{{with .Problem}}<div class="banner bad">{{.}}</div>{{end}}
 {{with .Draft}}<form method="post" action="/api/contributions"><input type="hidden" name="format" value="html"><input type="hidden" name="source" value="{{.Source}}"><input type="hidden" name="kind" value="{{.Kind}}">
 <div class="banner">Check every file below: replace names, URLs, secrets and anything else from your own code with neutral examples. Only what is in these boxes is sent.</div>
 <label>Title<input type="text" name="title" value="{{.Title}}"></label>
 <label>Description<textarea name="body" rows="6" style="width:100%">{{.Body}}</textarea></label>
 {{range $.Files}}<label>{{.Path}}<textarea name="file.{{.Path}}" rows="10" style="width:100%;font:12px/1.5 ui-monospace,Menlo,monospace">{{.Content}}</textarea></label>{{end}}
-<label>Send to<input type="text" name="target" value="{{.Target}}"><span class="muted">the rules repository (owner/name), or "bundle" to download a file you send yourself</span></label>
+<details><summary class="muted">Other ways to send</summary><label>Send to<input type="text" name="target" value="{{.Target}}"><span class="muted">a private rules repository you have a token for (owner/name), or "bundle" to save a file you send yourself</span></label></details>
 <label>Credit (name shown as contributor)<input type="text" name="credit" value="{{.Credit}}"></label>
 <label>Sign-off (Name &lt;email&gt;)<input type="text" name="signoff" value="{{.SignOff}}" required></label>
 <label style="display:flex;gap:8px;align-items:center;color:var(--fg)"><input type="checkbox" name="dco" value="1" required> I certify the Developer Certificate of Origin (developercertificate.org) for this contribution.</label>
 
-<button type="submit">Send contribution</button></form>{{end}}
+<div class="chips">{{with $.GitHubRepo}}<button type="submit" name="how" value="github" formtarget="_blank">Open a pull request on GitHub ↗</button>{{end}}<button type="submit" class="secondary" name="how" value="send">Save or send as above</button></div>
+{{with $.GitHubRepo}}<div class="muted" style="margin-top:6px">Opens GitHub in a new tab with a proposal for <strong>{{.}}</strong> filled in. Press <strong>Propose new file</strong>, then <strong>Create pull request</strong>: GitHub forks the repository and opens it from your own account. No token is needed; it is recorded here under Sent and saved.</div>{{end}}</form>{{end}}
 </main></body></html>{{end}}`))
 
 // collectorSnippet is the exporter to add to an OpenTelemetry Collector,

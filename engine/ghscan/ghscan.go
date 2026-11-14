@@ -15,6 +15,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/tomosuai/tomosu/engine/codestore"
 	"io"
 	"math"
 	"net/http"
@@ -221,6 +222,12 @@ type Scan struct {
 	// rules only. The page shows it, so a scan that quietly ran without the
 	// model cannot be mistaken for one that ran with it.
 	Model string `json:"model,omitempty"`
+	// Indexed is what the scan's index held, file by file - languages,
+	// lines and the kinds of code the checks run against, never the code -
+	// kept because the code itself is deleted when the scan ends.
+	Indexed   []codestore.FileInfo `json:"indexed,omitempty"`
+	Languages []string             `json:"languages,omitempty"`
+	Lines     int                  `json:"lines,omitempty"`
 }
 
 // ID makes a branch finding's id distinct from the same finding on another
@@ -340,6 +347,11 @@ func Run(ctx context.Context, r Request) (*Scan, error) {
 	}
 	step("Saving the findings", 97)
 	out := &Scan{Repo: r.Repo, Branch: r.Branch, Commit: sha, At: time.Now().UTC(), By: r.By, Files: len(idx.Files), Rules: r.RulesVersion, Model: modelLine, Visibility: r.Visibility}
+	langs, lines, _, _, contents := codestore.Describe(idx)
+	if len(contents) > maxIndexedFiles {
+		contents = contents[:maxIndexedFiles]
+	}
+	out.Languages, out.Lines, out.Indexed = langs, lines, contents
 	for _, f := range fs {
 		f.ID = ID(f.ID, r.Branch)
 		f.Location.Branch = r.Branch
@@ -348,6 +360,9 @@ func Run(ctx context.Context, r Request) (*Scan, error) {
 	finding.SetSeverity(out.Findings)
 	return out, nil
 }
+
+// maxIndexedFiles caps how many files a scan's index summary keeps.
+const maxIndexedFiles = 2000
 
 // Store keeps the latest scan of each repository and branch in the data
 // folder (github/branch-scans.json).

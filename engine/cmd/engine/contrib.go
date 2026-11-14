@@ -21,7 +21,9 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -609,4 +611,154 @@ func fixGuidance(f finding.Finding) string {
 		return f.Fix.Guidance
 	}
 	return "TODO: what to do about it."
+}
+
+// maxProposeURL is the longest prefilled GitHub link built; a bigger
+// contribution is saved as a bundle instead.
+const maxProposeURL = 60000
+
+// ProposeOnGitHub turns a reviewed draft into a link to GitHub's "propose a
+// new file" page on the rules repository (contrib.github_repo), prefilled
+// with one file that holds the description, the sign-off and every file of
+// the contribution. GitHub then forks the repository and opens the pull
+// request in the contributor's own account; no token is involved. The
+// contribution is recorded here with that link.
+func (c *console) ProposeOnGitHub(d ui.ContributionDraft, actor string) (string, *ui.Contribution, error) {
+	cfg := c.current()
+	link, err := proposeLink(cfg.ContribGitHubRepo(), d, c.contribRuleDir(d.Source))
+	if err != nil {
+		return "", nil, err
+	}
+	rec := contribRecord{Contribution: ui.Contribution{ID: newContribID(), Kind: d.Kind, Title: d.Title, Source: d.Source,
+		Actor: firstNonEmpty(d.Credit, actor), At: time.Now().UTC(), Status: "pull request started on GitHub", Target: cfg.ContribGitHubRepo(), URL: link}, Files: len(d.Files)}
+	if err := saveContrib(c.dataDir, rec); err != nil {
+		return "", nil, err
+	}
+	logEvents(c.dataDir, cfg, events.Event{Kind: events.KindContribution, Source: "ui", Actor: actor, Label: rec.Kind, Detail: rec.Status + " " + rec.Target})
+	return link, &rec.Contribution, nil
+}
+
+// proposeLink builds the prefilled GitHub link for a draft.
+func proposeLink(repo string, d ui.ContributionDraft, ruleDir string) (string, error) {
+	d.SignOff = strings.TrimSpace(d.SignOff)
+	if !signOffRe.MatchString(d.SignOff) {
+		return "", errors.New("the sign-off must look like: Your Name <you@example.com>")
+	}
+	if len(d.Files) == 0 {
+		return "", errors.New("nothing to send")
+	}
+	if !regexp.MustCompile(`^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$`).MatchString(repo) {
+		return "", fmt.Errorf("contrib.github_repo %q is not owner/name", repo)
+	}
+	for p, content := range d.Files {
+		if strings.Contains(p, "..") || strings.HasPrefix(p, "/") {
+			return "", fmt.Errorf("bad file path %q", p)
+		}
+		if strings.Contains(p, "check.yaml") && regexp.MustCompile(`(?m)^\s*tier:\s*(pro|community)\b`).MatchString(content) {
+			return "", errors.New("contributed rules keep tier: unassigned; the maintainers assign tiers")
+		}
+	}
+	if ruleDir == "" {
+		ruleDir = slug(firstNonEmpty(strings.TrimPrefix(strings.TrimPrefix(d.Source, "rule:"), "finding:"), d.Kind))
+	}
+	d = inRulesLayout(d, ruleDir)
+	md := proposalMarkdown(d)
+	path := "contributions/" + ruleDir + "/" + firstNonEmpty(d.Kind, "contribution") + "-" + newContribID() + ".md"
+	q := url.Values{"filename": {path}, "value": {md}, "message": {d.Title + "\n\nSigned-off-by: " + d.SignOff}}
+	link := "https://github.com/" + repo + "/new/main?" + q.Encode()
+	if len(link) > maxProposeURL {
+		return "", errors.New("this contribution is too big for a GitHub link; save it as a file (bundle) instead")
+	}
+	return link, nil
+}
+
+// proposalMarkdown is the one file a GitHub proposal carries: what it is,
+// the sign-off, and each file under its path, for the maintainers to put
+// in place.
+func proposalMarkdown(d ui.ContributionDraft) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "# %s\n\n%s\n\n", d.Title, strings.TrimSpace(d.Body))
+	if d.Credit != "" {
+		fmt.Fprintf(&b, "Contributed by %s.\n\n", d.Credit)
+	}
+	fmt.Fprintf(&b, "Kind: `%s` · Source: `%s` · Tier: `unassigned`\n\nSigned-off-by: %s\n\n## Files\n", d.Kind, d.Source, d.SignOff)
+	paths := make([]string, 0, len(d.Files))
+	for p := range d.Files {
+		paths = append(paths, p)
+	}
+	sort.Strings(paths)
+	for _, p := range paths {
+		lang := strings.TrimPrefix(filepath.Ext(p), ".")
+		if lang == "yml" {
+			lang = "yaml"
+		}
+		fmt.Fprintf(&b, "\n### `%s`\n\n````%s\n%s\n````\n", p, lang, strings.TrimRight(d.Files[p], "\n"))
+	}
+	return b.String()
+}
+
+// ContribGitHubRepo is where "Open a pull request on GitHub" proposes to.
+func (c *console) ContribGitHubRepo() string { return c.current().ContribGitHubRepo() }
+
+// ruleFolder is a rule's folder name in the rules repository:
+// <category>.<name in kebab case>, as rules/v1/relpatterndetectors uses.
+func ruleFolder(category, name string) string {
+	if category == "" || name == "" {
+		return ""
+	}
+	return category + "." + slug(name)
+}
+
+// contribRuleDir names the rule a contribution is about, in the rules
+// repository's folder format.
+func (c *console) contribRuleDir(source string) string {
+	kind, id, _ := strings.Cut(source, ":")
+	switch kind {
+	case "rule":
+		if ch, _ := c.find(id); ch != nil {
+			return ruleFolder(ch.Category, ch.Name)
+		}
+	case "finding":
+		it, err := c.recs.Get(context.Background(), id)
+		if err != nil || it == nil {
+			return ""
+		}
+		if it.AISuggested() {
+			return ruleFolder(it.Category, firstNonEmpty(it.Title, it.Name))
+		}
+		checks, _ := c.live.Current()
+		for _, ch := range checks {
+			if ch.ID == it.CheckID {
+				return ruleFolder(ch.Category, ch.Name)
+			}
+		}
+		return ruleFolder(it.Category, it.Name)
+	}
+	return ""
+}
+
+var checkIDLine = regexp.MustCompile(`(?m)^(\s*-?\s*id:\s*)\S+\s*$`)
+
+// inRulesLayout puts a contribution's files where they go in the rules
+// repository (rules/v1/relpatterndetectors/<folder>/...) and gives a
+// contributed rule the folder's name as its id, instead of the local one
+// (01.x.custom, 23.proposed-...).
+func inRulesLayout(d ui.ContributionDraft, folder string) ui.ContributionDraft {
+	out := d
+	out.Files = map[string]string{}
+	base := "rules/v1/relpatterndetectors/" + folder + "/"
+	for p, content := range d.Files {
+		rel := p
+		if strings.HasPrefix(rel, "contributions/") {
+			parts := strings.SplitN(rel, "/", 3)
+			if len(parts) == 3 {
+				rel = parts[2]
+			}
+		}
+		if path.Base(rel) == "check.yaml" {
+			content = checkIDLine.ReplaceAllString(content, "${1}"+folder)
+		}
+		out.Files[base+rel] = content
+	}
+	return out
 }

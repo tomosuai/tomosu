@@ -144,7 +144,7 @@ func CheckDraft(ctx context.Context, ev *rules.Evaluator, c *rules.Check, f *ind
 	if c == nil {
 		// An AI-suggested finding has no rule to re-run; the draft must still
 		// parse and keep every signature, and is labeled accordingly.
-		resolved = "no rule raised this finding, so resolution was judged by the model only"
+		resolved = "no rule raised this finding, so resolution was judged by the agent only"
 	} else if n, m := matches(ctx, ev, c, &before, site.Symbol), matches(ctx, ev, c, &after, site.Symbol); m >= n {
 		return nil, fmt.Errorf("%w: the draft does not resolve the finding", errUnsafe)
 	}

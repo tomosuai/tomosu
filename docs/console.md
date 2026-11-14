@@ -2,7 +2,7 @@
 
 `tomosu run` serves a web console at `http://localhost:7600` (`--ui`). It needs no account and no cloud connection, and it is bound to localhost by default. Looking needs nothing. **To make changes, unlock the browser once** or **sign in with GitHub** (once GitHub is connected, see [github.md](github.md)):
 
-- **Unlock:** click *Unlock to make changes*, type the start-up key (printed when the engine starts, or set with `TOMOSU_UI_TOKEN` / `--ui-token-file`), and the browser stays unlocked for 12 hours or until you lock it. No form asks for the key again.
+- **Unlock:** click *Unlock to make changes*, type the start-up key (printed when the engine starts, or set with `TOMOSU_UI_TOKEN` / `--ui-token-file`), and the browser stays unlocked until you lock it (7 days from its last use, 30 at most; restarting the engine keeps it). No form asks for the key again.
 - **One-click link:** the engine prints `unlock http://127.0.0.1:7600/unlock/…` when it starts (one use, 15 minutes); `tomosu run --open` opens it for you, and `tomosu unlock-link` makes a new one.
 - **First-time setup, no key:** before anyone can sign in (GitHub not connected, no access key yet), opening the console on the computer that runs the engine shows **Set up tomosu**; one click unlocks the browser and goes to *Connect GitHub*. From any other computer this is not offered. If the console runs in a container published only on this computer (as in the demo), start the engine with `--local-console` (or `TOMOSU_LOCAL_CONSOLE=true`) so the visit counts as local.
 - **Access keys:** *Settings → Access keys* (or `tomosu keys create --name CI`, `keys list`, `keys revoke <id>` on the engine's computer) makes named keys for scripts, CI and installs. A key is shown once, only a scrambled copy (SHA-256) is kept in `<data-dir>/access-keys.json`, and revoking it stops it at once, including in browsers it unlocked.
@@ -14,15 +14,16 @@ A menu on the left shows icons only and opens when you point at it. **Keep open*
 
 | Page | What it shows |
 |---|---|
-| Dashboard | What the engine and your scans did, from the operations log |
-| Findings | Every open recommendation with its severity (Critical, High, Low), label, reasoning and fix; small ✓ / ✗ buttons accept or reject straight from the list; filter by severity; 20 per page |
+| Docs | Opens tomosu.ai/docs in a new tab. |
+| Dashboard | Recommended actions until setup is done (connect GitHub, scan a branch, send production data, model assist), then what the engine and your scans did, from the operations log |
+| Findings | Grouped by rule: one card per rule with its severity and count, and a row for each place it was found (file and line, repository, branch, and its pull request). Accept and Reject happen in place, with a pop-up. Accepted fixes go into one pull request per repository and branch: the first opens it, later ones are added to it, agent-drafted fixes included. 15 rules per page. |
 | Agent memory | What model assist remembers locally, why, statistics, and a reset |
 | Audit reports | Repositories, files, when they were checked, agents run, decisions and changes, and the reliability weakness rate; JSON, text and CSV downloads |
 | Runtime | Services, endpoints and their links to code |
 | Rules | The rules catalogue, your own rules and their editor, and **+ New rule**: a rule made from a few answers (see below) |
 | Agent | Model assist's recent work and the week's digest (see [model-assist.md](model-assist.md)) |
 | Contributions | *Ready to contribute* (rejected findings waiting to become contributions), and the contributions you sent and their status |
-| Integrations | GitHub, GitLab and Bitbucket (see [integrations.md](integrations.md)) |
+| Connect | GitHub sign-in, OpenTelemetry, and GitLab and Bitbucket (see [integrations.md](integrations.md)) |
 | Indexes & storage | Loaded code indexes and where they are pulled from |
 | Settings | Every setting, its value and where it came from |
 | Setup health | What the engine checked about its setup, with the fix for each gap |
@@ -34,12 +35,12 @@ Every finding carries a label saying which of model assist's three cases produce
 | Label | What it means |
 |---|---|
 | **Rule fix** | A rule matched and the fix comes from its check's own template. No model needed. With model assist on it also says whether the model agreed, doubted it, or offered an alternative |
-| **Agent validated fix** | A rule matched but its check has no drop-in fix, so the model drafted one, and the draft passed the same verification a template fix gets |
+| **Fix drafted by Tomosu Agent** | A rule matched but its check has no drop-in fix, so the model drafted one, and the draft passed the same verification a template fix gets |
 | **Guidance only** | A rule matched and no change could be made safely. It says whether the model tried and failed, or was never asked |
-| **Model found this** | No rule matched. The model named the pattern, the engine checked the claim against the indexed facts, and the fix was drafted and verified |
+| **Found by Tomosu Agent** | No rule matched. The model named the pattern, the engine checked the claim against the indexed facts, and the fix was drafted and verified |
 | **Runtime signal** | Seen in production and traced to this code; there is no code change to offer |
 
-The Contributions page has a second queue, **Found or written by the model**: a pattern no rule matched (case 3) that someone accepted can be offered upstream as a candidate rule, and a fix the model wrote where the check had none (case 2) is the evidence for writing that template. Accepting is the filter, and nothing is sent without the usual review and sign-off. Below it, **Waiting for your decision** lists the model's work from your scans that nobody has accepted or rejected yet, each linking to the finding; accept one and it moves up into the queue.
+The Contributions page has a second queue, **From Tomosu Agent**: a pattern no rule matched (case 3) that someone accepted can be offered upstream as a candidate rule, and a fix the model wrote where the check had none (case 2) is the evidence for writing that template. Accepting is the filter, and nothing is sent without the usual review and sign-off. Below it, **Waiting for your decision** lists the model's work from your scans that nobody has accepted or rejected yet, each linking to the finding; accept one and it moves up into the queue.
 
 The Findings page counts them under **How it was found**, and each count filters the list. The same counts appear per scan on **Pre-Merge**, in the **Audit report** (and its JSON, as `by_route`), and the **Agent** page groups this week's work by the three cases.
 

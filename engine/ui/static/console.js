@@ -4,7 +4,11 @@
 (function () {
   "use strict";
   var h = document.documentElement;
-  try { if (localStorage.getItem("nav-pinned") === "1") h.classList.add("pinned"); } catch (e) {}
+  // The menu stays open on wide screens unless someone closed it.
+  try {
+    var pinned = localStorage.getItem("nav-pinned");
+    if (pinned === "1" || (pinned === null && window.innerWidth >= 1280)) h.classList.add("pinned");
+  } catch (e) { if (window.innerWidth >= 1280) h.classList.add("pinned"); }
   function ready(f) { if (document.readyState !== "loading") f(); else document.addEventListener("DOMContentLoaded", f); }
   ready(function () {
     var pin = document.querySelector(".side .pin");
@@ -20,6 +24,159 @@
       i.type = "hidden"; i.name = "csrf"; i.value = decodeURIComponent(csrf);
       f.appendChild(i);
     });
+    // Buttons that leave for GitHub (or wait on it) say so at once, with a
+    // spinner, instead of looking idle until the next page loads.
+    function busy(el) {
+      if (!el || el.classList.contains("busy")) return;
+      el.classList.add("busy");
+      el.setAttribute("aria-busy", "true");
+      el.dataset.idle = el.textContent;
+      el.textContent = el.getAttribute("data-busy");
+    }
+    document.addEventListener("click", function (ev) {
+      var a = ev.target.closest && ev.target.closest("a[data-busy], .lockbar a[href^='/auth/github/login'], .side .who a[href^='/auth/github/login']");
+      if (!a || ev.defaultPrevented || ev.button !== 0 || ev.metaKey || ev.ctrlKey || ev.shiftKey) return;
+      if (!a.hasAttribute("data-busy")) a.setAttribute("data-busy", "Signing in…");
+      busy(a);
+    });
+    document.addEventListener("submit", function (ev) {
+      if (ev.defaultPrevented) return;
+      var b = ev.submitter && ev.submitter.hasAttribute("data-busy") ? ev.submitter : ev.target.querySelector("button[data-busy]");
+      if (b) setTimeout(function () { busy(b); b.disabled = true; }, 0);
+    });
+    // Coming back with the Back button shows the buttons as they were.
+    window.addEventListener("pageshow", function (ev) {
+      if (!ev.persisted) return;
+      document.querySelectorAll(".busy").forEach(function (el) {
+        el.classList.remove("busy"); el.removeAttribute("aria-busy"); el.textContent = el.dataset.idle || el.textContent; el.disabled = false;
+      });
+    });
+    // Copy buttons (inline handlers are blocked by the page's security
+    // policy): the clipboard API where the browser allows it, otherwise the
+    // older copy command on the selected text.
+    // A box showing a secret once: copying (or Done) folds it to a short
+    // note and takes the secret off the page.
+    function settle(box) {
+      var say = box.getAttribute("data-after-copy");
+      if (say) { box.textContent = say; box.classList.add("settled"); } else box.remove();
+    }
+    document.querySelectorAll("button[data-dismiss]").forEach(function (b) {
+      b.addEventListener("click", function () { var box = document.getElementById(b.getAttribute("data-dismiss")); if (box) settle(box); });
+    });
+    // A page drawn by a form post that created something: reloading must
+    // not post again (and create a second one), so the address becomes the
+    // plain page.
+    document.querySelectorAll("[data-once]").forEach(function (el) {
+      try { history.replaceState(null, "", el.getAttribute("data-once")); } catch (e) {}
+    });
+    document.querySelectorAll("button[data-copy]").forEach(function (b) {
+      b.addEventListener("click", function () {
+        var el = document.getElementById(b.getAttribute("data-copy"));
+        if (!el) return;
+        var text = el.value !== undefined ? el.value : el.textContent;
+        var done = function () {
+          b.textContent = "Copied ✓";
+          var box = b.getAttribute("data-then") && document.getElementById(b.getAttribute("data-then"));
+          if (box) setTimeout(function () { settle(box); }, 900);
+          else setTimeout(function () { b.textContent = "Copy"; }, 2000);
+        };
+        var fallback = function () {
+          try { el.focus(); el.select && el.select(); if (document.execCommand("copy")) return done(); } catch (e) {}
+          b.textContent = "Press ⌘C / Ctrl+C";
+        };
+        if (navigator.clipboard && window.isSecureContext) navigator.clipboard.writeText(text).then(done, fallback);
+        else fallback();
+      });
+    });
+    // Settings: the model follows the provider. Choosing a provider lists
+    // its models and selects the recommended one (the first), keeping the
+    // current model if it is one of them. Both are fixed-width selects, so
+    // nothing on the page moves.
+    var prov = document.getElementById("llm-provider"), model = document.getElementById("llm-model");
+    if (prov && model && model.tagName === "SELECT") {
+      var sugg = {};
+      try { sugg = JSON.parse(prov.getAttribute("data-models") || "{}"); } catch (e) {}
+      prov.addEventListener("change", function () {
+        var ms = sugg[prov.value] || [], cur = model.value;
+        if (!ms.length) return;
+        model.innerHTML = "";
+        ms.forEach(function (m) { var o = document.createElement("option"); o.textContent = m; o.value = m; model.appendChild(o); });
+        model.value = ms.indexOf(cur) >= 0 ? cur : ms[0];
+      });
+    }
+    // The restarting page waits for the engine to answer again (a new
+    // process, so nothing is pending any more), then goes back.
+    var wait = document.querySelector("[data-restart-wait]");
+    if (wait) {
+      var back = wait.getAttribute("data-restart-wait") || "/settings", tries = 0, down = false;
+      var poll = function () {
+        tries++;
+        fetch("/api/auth/me", { credentials: "same-origin", cache: "no-store" }).then(function (r) { return r.json(); }).then(function (me) {
+          if (down || !me.restart_needed) {
+            location.href = back + (back.indexOf("?") >= 0 ? "&" : "?") + "done=" + encodeURIComponent("The engine restarted with the saved settings.");
+          } else if (tries < 90) setTimeout(poll, 1000);
+        }).catch(function () {
+          down = true;
+          if (tries < 90) setTimeout(poll, 1000);
+          else wait.textContent = "The engine has not come back after 90 seconds. Check where it runs (for example its container logs).";
+        });
+      };
+      setTimeout(poll, 1200);
+    }
+    // Pop-ups: a short message that goes away by itself.
+    function toast(msg, link, bad) {
+      var box = document.querySelector(".toasts");
+      if (!box) { box = document.createElement("div"); box.className = "toasts"; box.setAttribute("role", "status"); document.body.appendChild(box); }
+      var t = document.createElement("div");
+      t.className = "toast" + (bad ? " bad" : "");
+      var span = document.createElement("span"); span.textContent = msg; t.appendChild(span);
+      if (link) { var a = document.createElement("a"); a.href = link.url; a.target = "_blank"; a.rel = "noopener"; a.textContent = " " + link.text; span.appendChild(a); }
+      var x = document.createElement("button"); x.type = "button"; x.setAttribute("aria-label", "Close"); x.textContent = "×";
+      x.addEventListener("click", function () { t.remove(); }); t.appendChild(x);
+      box.appendChild(t);
+      setTimeout(function () { t.remove(); }, bad ? 12000 : 8000);
+    }
+    // Accept and Reject on the Code page: done in place, with a pop-up,
+    // instead of reloading the page.
+    document.addEventListener("submit", function (ev) {
+      var f = ev.target;
+      if (ev.defaultPrevented || !f.hasAttribute || !f.hasAttribute("data-ajax") || !window.fetch) return;
+      ev.preventDefault();
+      var fd = new FormData(f, ev.submitter || undefined);
+      fd.set("format", "json");
+      var row = f.closest(".loc"), icons = f.closest(".icons");
+      if (icons) icons.style.opacity = ".5";
+      fetch(f.action, { method: "POST", body: fd, credentials: "same-origin", headers: { "Accept": "application/json", "X-CSRF-Token": decodeURIComponent(csrf || "") } })
+        .then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j }; }); })
+        .then(function (res) {
+          if (icons) icons.style.opacity = "";
+          if (!res.ok) { toast(res.j.error || "That did not work.", null, true); return; }
+          var pr = res.j.pull_request;
+          toast(res.j.message || "Done.", pr && pr.url ? { url: pr.url, text: "Open #" + pr.number + " ↗" } : null);
+          if (row) {
+            row.classList.add("done");
+            var st = row.querySelector(".lstate");
+            if (st) {
+              st.innerHTML = "";
+              var el;
+              if (pr && pr.url) { el = document.createElement("a"); el.className = "prlink open"; el.href = pr.url; el.target = "_blank"; el.rel = "noopener"; el.textContent = "#" + pr.number; }
+              else { el = document.createElement("span"); el.className = "pill" + (/accept/.test(f.action) ? " ok" : ""); el.textContent = /accept/.test(f.action) ? "accepted" : "rejected"; }
+              st.appendChild(el);
+            }
+            row.querySelectorAll("form[data-ajax], details.pop").forEach(function (n) { n.remove(); });
+          }
+        })
+        .catch(function () { if (icons) icons.style.opacity = ""; toast("Could not reach the engine. Try again.", null, true); });
+    });
+    // Long rule descriptions: two lines, with Show more.
+    document.querySelectorAll("[data-clamp]").forEach(function (d) {
+      if (d.scrollHeight <= d.clientHeight + 2) return;
+      var b = document.createElement("button"); b.type = "button"; b.className = "rmoretext"; b.textContent = "Show more";
+      b.addEventListener("click", function () { var o = d.classList.toggle("open"); b.textContent = o ? "Hide" : "Show more"; });
+      d.insertAdjacentElement("afterend", b);
+    });
+    // A page that only hands over to GitHub goes there by itself.
+    document.querySelectorAll("form[data-submit-now]").forEach(function (f) { busy(f.querySelector("button[data-busy]")); f.submit(); });
     fetch("/api/auth/me", { credentials: "same-origin" }).then(function (r) { return r.json(); }).then(function (me) {
       var next = encodeURIComponent(location.pathname + location.search);
       var who = document.querySelector(".side .who");
@@ -30,21 +187,43 @@
           who.querySelector(".dot").textContent = me.signed_in ? (me.user || "?").slice(0, 1).toUpperCase() : "🔓";
           who.querySelector(".u").textContent = me.signed_in ? me.user : "Unlocked";
         } else {
-          who.innerHTML = '<span class="dot">🔒</span><span class="label"><a href="/unlock?next=' + next + '">Unlock</a>' + (me.github_connected ? ' · <a href="/auth/github/login?next=' + next + '">Sign in</a>' : "") + '</span>';
+          who.innerHTML = '<span class="dot">🔒</span><span class="label"><a href="/unlock?next=' + next + '">Unlock</a>' + ' · <a href="' + (me.github_connected ? '/auth/github/login?next=' + next : '/connect/github') + '">Sign in</a>' + '</span>';
         }
+      }
+      // A saved change waits for a restart: say so on every page, with the
+      // button for those who may restart.
+      if (me.restart_needed && !document.querySelector("[data-restart-wait]")) {
+        var rb = document.createElement("div");
+        rb.className = "restartbar";
+        rb.innerHTML = '<span><strong>Settings changed.</strong> Restart the engine to apply them.</span>';
+        if (me.can_restart) {
+          var f = document.createElement("form");
+          f.method = "post"; f.action = "/api/engine/restart"; f.className = "inline";
+          f.innerHTML = '<input type="hidden" name="format" value="html"><input type="hidden" name="back"><button type="submit" class="compact" data-busy="Restarting…">Restart now</button>';
+          f.querySelector('[name="back"]').value = location.pathname + location.search.replace(/[?&](done|problem)=[^&]*/g, "").replace(/^&/, "?");
+          if (csrf) { var ci = document.createElement("input"); ci.type = "hidden"; ci.name = "csrf"; ci.value = decodeURIComponent(csrf); f.appendChild(ci); }
+          rb.appendChild(f);
+        } else {
+          rb.insertAdjacentHTML("beforeend", '<span class="muted">An admin can restart it from this bar.</span>');
+        }
+        document.body.insertBefore(rb, document.body.firstChild);
       }
       if (me.can_change || /^\/unlock/.test(location.pathname)) return;
       // View only: say so once at the top, and send any change to the unlock page.
       var bar = document.createElement("div");
       bar.className = "lockbar";
       if (me.setup_open) {
-        bar.innerHTML = '<span>View only.</span><a href="/unlock?next=' + next + '">Set up ' + document.title.split(" · ").pop() + '</a><span class="muted">(no key needed on this computer) or</span><a href="/unlock?next=' + next + '">Unlock to make changes</a>';
-      } else bar.innerHTML = '<span>View only.</span>' + (me.github_connected ? '<a href="/auth/github/login?next=' + next + '">Sign in with GitHub</a><span class="muted">or</span>' : "") + '<a href="/unlock?next=' + next + '">Unlock to make changes</a>';
+        bar.innerHTML = '<span>View only.</span><a href="/unlock?next=' + next + '">Set up ' + ((document.querySelector(".side .brand .label") || {}).textContent || "the console") + '</a><span class="muted">(no key needed on this computer) or</span><a href="/unlock?next=' + next + '">Unlock to make changes</a>';
+      } else bar.innerHTML = '<span>View only.</span><a href="' + (me.github_connected ? '/auth/github/login?next=' + next : '/connect/github') + '">Sign in with GitHub</a><span class="muted">or</span><a href="/unlock?next=' + next + '">Unlock to make changes</a>';
+      // With GitHub connected, a change made while signed out signs in
+      // first and comes back to this page: GitHub does not ask again
+      // someone who signed in before.
+      var signIn = me.github_connected ? "/auth/github/login?next=" + next : "/unlock?next=" + next;
       document.body.insertBefore(bar, document.body.firstChild);
       document.querySelectorAll('form[method="post"]').forEach(function (f) {
         var a = f.getAttribute("action") || "";
-        if (/^\/(unlock|auth\/)/.test(a) || f.action.indexOf(location.origin) !== 0) return;
-        f.addEventListener("submit", function (ev) { ev.preventDefault(); location.href = "/unlock?next=" + next; });
+        if (/^\/(unlock|auth\/|connect\/github\/start)/.test(a) || f.action.indexOf(location.origin) !== 0) return;
+        f.addEventListener("submit", function (ev) { ev.preventDefault(); location.href = signIn; });
       });
     }).catch(function () {});
     // List actions come back to the same list (tab and filters kept).
@@ -66,6 +245,11 @@
     document.querySelectorAll("select[data-toggle]").forEach(function (sel) {
       function apply() { document.querySelectorAll("[data-show]").forEach(function (el) { el.hidden = el.getAttribute("data-show") !== sel.value; }); }
       sel.addEventListener("change", apply); apply();
+    });
+    // Choosing a repository loads its branches (Scan works before that too:
+    // it takes the default branch).
+    document.querySelectorAll("select[data-reload-repo]").forEach(function (s) {
+      s.addEventListener("change", function () { if (s.value) location.href = "/scan?repo=" + encodeURIComponent(s.value) + "#mine"; });
     });
     document.querySelectorAll("select[data-autosubmit]").forEach(function (s) {
       s.addEventListener("change", function () { s.form.submit(); });

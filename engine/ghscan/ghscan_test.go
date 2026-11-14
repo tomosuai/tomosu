@@ -38,6 +38,9 @@ func TestScanABranchAndFixIt(t *testing.T) {
 		t.Fatal(err)
 	}
 	ev, _ := rules.NewEvaluator(rules.DefaultLimits)
+	// A temporary folder of its own: other packages' tests scan branches
+	// at the same time and would otherwise show up in the count.
+	t.Setenv("TMPDIR", t.TempDir())
 	tmpBefore, _ := filepath.Glob(filepath.Join(os.TempDir(), "branch-scan-*"))
 	sc, err := ghscan.Run(ctx, ghscan.Request{Hosts: gh.Hosts(), Token: tok.Access, Repo: "acme/shop", Branch: "feature/pay", By: "octo",
 		Checks: set.Sorted(), RulesVersion: "test", Eval: ev})
@@ -46,6 +49,9 @@ func TestScanABranchAndFixIt(t *testing.T) {
 	}
 	if sc.Files != 1 || sc.Commit != "head-feature/pay" || len(sc.Findings) == 0 {
 		t.Fatalf("scan: files %d commit %s findings %d", sc.Files, sc.Commit, len(sc.Findings))
+	}
+	if len(sc.Indexed) != 1 || sc.Indexed[0].Lines == 0 || sc.Lines == 0 || len(sc.Languages) != 1 {
+		t.Fatalf("the scan keeps what it indexed, file by file: %+v", sc.Indexed)
 	}
 	tmpAfter, _ := filepath.Glob(filepath.Join(os.TempDir(), "branch-scan-*"))
 	if len(tmpAfter) > len(tmpBefore) {

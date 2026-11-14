@@ -43,7 +43,7 @@ With `llm.runtime` on (the default when model assist is on), `tomosu run` does t
 
 ## On a branch scan
 
-**Pre-Merge** in the console asks per scan: tick **Ask the model about these findings** before scanning. It runs the same three cases over that branch's findings, under the same budget, while the downloaded code is still on the engine's machine; the code is deleted when the scan ends, as it is for a scan without the model. The box appears only when a model is configured — otherwise the page says model assist is off and links to Settings. A branch scan is a whole repository rather than a diff, which is why it is a choice each time rather than always on. From the terminal, `tomosu scan --github owner/name --branch x` has had model assist all along, since it runs the ordinary scan over the downloaded branch.
+**Pre-Merge** in the console asks per scan: tick **Ask Tomosu Agent about these findings** before scanning. It runs the same three cases over that branch's findings, under the same budget, while the downloaded code is still on the engine's machine; the code is deleted when the scan ends, as it is for a scan without the model. The box appears only when a model is configured — otherwise the page says model assist is off and links to Settings. A branch scan is a whole repository rather than a diff, which is why it is a choice each time rather than always on. From the terminal, `tomosu scan --github owner/name --branch x` has had model assist all along, since it runs the ordinary scan over the downloaded branch.
 
 ## Memory and digest
 
@@ -56,7 +56,13 @@ Verdicts, drafts and suggestions are kept locally in the data folder (`agent/mem
 
 ## From suggestions to rules
 
-When people accept the same AI-suggested pattern at least twice, `tomosu rules propose` turns it into a candidate deterministic rule:
+**In the console:** accept a finding from Tomosu Agent and it appears under **Contributions → Accepted patterns → your rules**. **Make a rule** writes it to `<data-dir>/proposed-rules/<category>.proposed-<name>/` (its `check.yaml` plus `tests/positive` with the accepted code and `tests/negative` with the checked fix) and opens it on **Rules**, where its examples are shown and it can be edited, tested, made active or contributed.
+
+**Rejected findings:** under **Contributions → Rejected findings → your rules**, **Correct the rule** copies the finding's rule into your rules (`<data-dir>/custom-rules/<rule>.custom/`) with the rejected code as a negative example, and opens it to edit and test. It stays in shadow until you make it active. **Contribute** prepares the same as a contribution to the shared rules.
+
+**Sending a contribution:** on its review page, **Open a pull request on GitHub** opens GitHub in a new tab with a proposal for the rules repository (`contrib.github_repo`, default `tomosuai/tomosu` for now) filled in: one file under `contributions/` holding the description, your sign-off and each file. Press **Propose new file** and **Create pull request**; GitHub forks the repository and opens it from your own account, with no token. **Other ways to send** keeps the previous options: a private rules repository you have a token for, or a file saved in `<data-dir>/contributions/`.
+
+**From the terminal:** when people accept the same pattern at least twice, `tomosu rules propose` does the same for every such pattern:
 
 1. It writes a rule folder with the flagged code as positive examples and the verified AI drafts as negative examples (all taken from local memory).
 2. With model assist on, your model writes the rule's condition from the index facts of those examples. The engine runs `rules test`, sends failures back, and tries again (`--attempts`, default 3).
@@ -64,14 +70,24 @@ When people accept the same AI-suggested pattern at least twice, `tomosu rules p
 
 Making a proposed rule active is always a person's decision.
 
+**Severity.** Tomosu Agent rates each finding critical, high or low (outage or data loss; fails under real load or a dependency failure; rare or minor). Without a rating, the finding is weighted like the rules of its category. It sits one step lower until a fix is drafted and checked, and only its own critical rating with a checked fix, or production evidence, makes it Critical.
+
 ## Settings
+
+Each provider keeps its own key, so switching provider in Settings needs no new key: the chosen provider's key is used, and `llm.api_key` only when that provider has none.
+
+Model settings are read when the engine starts. After saving one, every page shows **Settings changed. Restart the engine to apply them.** with a **Restart now** button for admins: the engine shuts down cleanly and starts again in place, with the same command and environment, and nobody is signed out. Where the engine runs under a supervisor that you prefer to use, restart it there instead.
+
+Every setting can also be an environment variable; `engine/.env.example` lists them all with a comment each (copy it to `.env`, which git ignores).
 
 | Key (`config.yaml`) | Variable | Default | What it does |
 |---|---|---|---|
 | `llm.enabled` | `TOMOSU_LLM_ENABLED` | `false` | Turns model assist on |
 | `llm.provider` | `TOMOSU_LLM_PROVIDER` | `openai` | `openai`, `anthropic`, `gemini` or `openai-compatible` |
-| `llm.model` | `TOMOSU_LLM_MODEL` | (required) | Model name |
-| `llm.api_key` | `TOMOSU_LLM_API_KEY` | the provider's usual variable | The key (write `${VAR}` in `config.yaml`) |
+| `llm.model` | `TOMOSU_LLM_MODEL` | (required) | Model name, matching the provider. Settings offers Anthropic and OpenAI for now: choosing one lists its models and selects the recommended one (`claude-opus-5-5` or `gpt-5.6-sol`). Gemini, OpenAI-compatible endpoints and `llm.base_url` still work from `config.yaml` or the environment. A model that clearly belongs to another provider (a Claude model with `openai`) is refused when saving. |
+| `llm.anthropic_api_key` | `TOMOSU_LLM_ANTHROPIC_API_KEY` | | Anthropic's key, used when the provider is `anthropic` |
+| `llm.openai_api_key` | `TOMOSU_LLM_OPENAI_API_KEY` | | OpenAI's key, used when the provider is `openai` |
+| `llm.api_key` | `TOMOSU_LLM_API_KEY` | the provider's usual variable | A key for any provider, used when the chosen provider has no key of its own (write `${VAR}` in `config.yaml`) |
 | `llm.base_url` | `TOMOSU_LLM_BASE_URL` | the provider's | Gateway or self-hosted endpoint |
 | `llm.validate` | `TOMOSU_LLM_VALIDATE` | `true` | Case 1 |
 | `llm.draft` | `TOMOSU_LLM_DRAFT` | `true` | Drafted fixes (cases 2 and 3) |

@@ -16,6 +16,8 @@ import (
 	"html/template"
 	"mime/multipart"
 	"net/http"
+	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
@@ -69,6 +71,10 @@ type Config struct {
 	// (for example a container published on 127.0.0.1). Like a visit from
 	// 127.0.0.1, it allows first-time setup without a key.
 	LocalConsole bool
+	// Restart, when set (by `run`), restarts the engine in place: a clean
+	// shutdown, then the same command again. Settings that need a restart
+	// offer it in the console.
+	Restart func()
 }
 
 // Agent supplies model assist's recent work and digest.
@@ -96,6 +102,10 @@ func Handler(cfg Config) (http.Handler, error) {
 		return nil, errors.New("ui: token must be at least 16 characters")
 	}
 	s := &server{cfg: cfg, sess: &sessions{m: map[string]*session{}}, conn: &connecting{m: map[string]time.Time{}}, unlock: &unlockCodes{m: map[string]time.Time{}}}
+	if cfg.GitHub != nil && cfg.GitHub.Store != nil {
+		s.sess.file = filepath.Join(cfg.GitHub.Store.Dir(), "sessions.json")
+		s.sess.load(cfg.Token)
+	}
 	if cfg.UnlockCode != "" {
 		s.unlock.add(cfg.UnlockCode)
 	}
@@ -127,6 +137,7 @@ func Handler(cfg Config) (http.Handler, error) {
 	s.authRoutes(mux)
 	s.unlockRoutes(mux)
 	s.ruleNewRoutes(mux)
+	s.restartRoutes(mux)
 	s.scanRoutes(mux)
 	s.fixPRRoutes(mux)
 	s.memoryRoutes(mux)
@@ -145,6 +156,8 @@ type server struct {
 	sess   *sessions
 	conn   *connecting
 	unlock *unlockCodes
+	// restart says a saved change needs a restart to take effect.
+	restart pendingRestart
 }
 
 func secure(h http.Handler) http.Handler {
@@ -336,13 +349,19 @@ var pageTmpl = template.Must(template.New("page").Funcs(template.FuncMap{
 	"icon":          func(s string) template.HTML { return template.HTML(s) },
 	"logo":          func() template.HTML { return template.HTML(logoSVG()) },
 	"product":       func() string { return brand.DisplayName },
+	"asset":         assetURL,
+	"hasprefix":     strings.HasPrefix,
+	"hassuffix":     strings.HasSuffix,
+	"contribkind":   contribKind,
+	"agentline":     agentLine,
+	"agentshort":    agentShort,
 	"list":          func(v ...string) []string { return v },
 	"lower":         strings.ToLower,
 	"json": func(v any) string {
 		b, _ := json.Marshal(v)
 		return string(b)
 	},
-}).Parse(navHTML + pagerHTML + repoPickerHTML + ghStatusHTML + pageHTML + styleHTML + servicesHTML + serviceHTML + findingsHTML + recsHTML))
+}).Parse(navHTML + pagerHTML + repoPickerHTML + ghStatusHTML + pageHTML + styleHTML + servicesHTML + serviceHTML + findingsHTML + recsHTML + restartingHTML + codeCardsHTML))
 
 const pageHTML = `{{define "rules"}}<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -389,7 +408,7 @@ const pageHTML = `{{define "rules"}}<!doctype html>
 {{else}}<span class="muted">None yet.</span>{{end}}</div>
 </main></body></html>{{end}}`
 
-const styleHTML = `{{define "style"}}<script src="/static/theme.js"></script><style>
+const styleHTML = `{{define "style"}}<script src="{{asset "theme.js"}}"></script><style>
 :root{--bg:#fafaf8;--fg:#1d1d1b;--muted:#6b6b66;--line:#e2e1dc;--card:#fff;--ok:#1f7a4d;--bad:#b3261e;--accent:#2f5bd3;--on-accent:#fff}
 @media (prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#161615;--fg:#ecebe7;--muted:#a3a29c;--line:#33322f;--card:#1f1f1d;--ok:#5cc28f;--bad:#f2867d;--accent:#8aa8ff;--on-accent:#10162b;color-scheme:dark}}
 :root[data-theme=dark]{--bg:#161615;--fg:#ecebe7;--muted:#a3a29c;--line:#33322f;--card:#1f1f1d;--ok:#5cc28f;--bad:#f2867d;--accent:#8aa8ff;--on-accent:#10162b;color-scheme:dark}:root[data-theme=light]{color-scheme:light}
@@ -477,7 +496,10 @@ table.inner{width:100%;margin-top:8px;font-size:13px}table.inner th{font-weight:
 .tag.both{color:var(--bad);border-color:var(--bad)}.tag.rt{color:var(--accent);border-color:var(--accent)}.tag.state{color:var(--fg)}
 .tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin:12px 0}
 .tile{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px 14px}.tile b{display:block;font-size:24px;font-variant-numeric:tabular-nums}.tile span{color:var(--muted);font-size:13px}
-.icons{display:flex;gap:4px;align-items:center}.icons form{display:inline;margin:0}.btn.compact{padding:4px 10px;font-size:13px;line-height:20px;white-space:nowrap}
+.icons{display:flex;gap:4px;align-items:center}.icons form{display:inline;margin:0}.busy{pointer-events:none;opacity:.85;cursor:progress}.busy::before{content:"";display:inline-block;width:12px;height:12px;margin-right:8px;vertical-align:-1px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:spin .7s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}@media (prefers-reduced-motion:reduce){.busy::before{animation:none;border-right-color:currentColor;opacity:.5}}
+.pagertop .pager{margin:0 0 8px}
+.btn.compact{padding:4px 10px;font-size:13px;line-height:20px;white-space:nowrap}
 .ib{display:inline-grid;place-items:center;width:30px;height:30px;padding:0;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--muted);cursor:pointer}
 .ib svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}
 .ib.ok:hover{color:var(--ok);border-color:var(--ok)}.ib.no:hover{color:var(--bad);border-color:var(--bad)}.ib:focus-visible{outline:2px solid var(--accent)}
@@ -493,5 +515,30 @@ details.pop .menu .h{font-size:12px;color:var(--muted);padding:4px 10px}
 .lockbar a{font-weight:600}.btn{display:inline-block;border:1px solid var(--accent);padding:8px 14px;border-radius:6px;background:var(--accent);color:var(--on-accent);text-decoration:none}.btn.secondary{background:transparent;color:var(--accent)}
 form.rulenew{gap:12px}form.rulenew textarea,form.rulenew input[type=text]{width:100%}textarea{font:13px/1.5 ui-monospace,Menlo,monospace;padding:8px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--fg)}
 .empty{padding:28px;text-align:center;color:var(--muted)}
-` + layoutCSS + `</style><link rel="icon" href="/favicon.svg" type="image/svg+xml">{{end}}
+` + layoutCSS + modernCSS + `</style><link rel="icon" href="/favicon.svg" type="image/svg+xml">{{end}}
 `
+
+// agentLine names a stored run summary ("model (anthropic x): ...") the way
+// the console names model assist.
+func agentLine(s string) string {
+	if strings.HasPrefix(s, "model (") {
+		return finding.Agent() + s[len("model"):]
+	}
+	return s
+}
+
+var agentCounts = regexp.MustCompile(`(\d+) confirmed, (\d+) doubted, (\d+) fix(?:es)? drafted, (\d+) new patterns?`)
+
+// agentShort is a run summary in a few words: what it verified, drafted
+// and found, and whether it stopped early. The full line is the tooltip.
+func agentShort(s string) string {
+	m := agentCounts.FindStringSubmatch(s)
+	if m == nil {
+		return agentLine(s)
+	}
+	out := m[1] + " verified · " + m[3] + " fixes drafted · " + m[4] + " found"
+	if strings.Contains(s, "stopped early") {
+		out += " · stopped early"
+	}
+	return out
+}

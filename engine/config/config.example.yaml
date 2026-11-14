@@ -26,6 +26,10 @@ llm:
   # than pasting the key here. If empty, the provider's usual variable
   # (for example OPENAI_API_KEY) is used.
   api_key: ${OPENAI_API_KEY}
+  # Each provider's own key (optional): the chosen provider's key wins over
+  # api_key, so switching provider needs no new key. Settings saves these.
+  # anthropic_api_key: ${ANTHROPIC_API_KEY}
+  # openai_api_key: ${OPENAI_API_KEY}
   base_url: ""              # optional gateway or self-hosted endpoint
   timeout: 60s              # per request
   max_functions: 20         # most functions reviewed when the rules find nothing

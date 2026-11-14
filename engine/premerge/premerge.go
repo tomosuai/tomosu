@@ -172,6 +172,22 @@ func langFor(ext string) (string, bool) {
 	return l, ok
 }
 
+// toolDirs are hidden folders that hold tools, caches and environments,
+// never the project's own code. Other hidden folders (.claude, .github and
+// the like) can hold real scripts, so they are scanned.
+var toolDirs = map[string]bool{
+	".git": true, ".hg": true, ".svn": true, ".venv": true, ".env": true, ".tox": true, ".nox": true, ".eggs": true,
+	".mypy_cache": true, ".pytest_cache": true, ".ruff_cache": true, ".cache": true, ".idea": true, ".vscode": true,
+	".next": true, ".nuxt": true, ".svelte-kit": true, ".turbo": true, ".parcel-cache": true, ".yarn": true, ".pnpm-store": true,
+	".npm": true, ".gradle": true, ".terraform": true, ".serverless": true, ".direnv": true, ".ipynb_checkpoints": true,
+	".angular": true, ".expo": true, ".docusaurus": true, ".vercel": true, ".netlify": true, ".aws-sam": true,
+}
+
+// skipHidden says a hidden folder is a tool's, not the project's code.
+func skipHidden(name string) bool {
+	return strings.HasPrefix(name, ".") && (toolDirs[name] || strings.HasSuffix(name, "_cache") || strings.HasPrefix(name, ".venv"))
+}
+
 func listFiles(root string, excludes []string) ([]string, error) {
 	ex := map[string]bool{}
 	for _, e := range excludes {
@@ -183,7 +199,7 @@ func listFiles(root string, excludes []string) ([]string, error) {
 			return err
 		}
 		if d.IsDir() {
-			if p != root && (ex[d.Name()] || strings.HasPrefix(d.Name(), ".")) {
+			if p != root && (ex[d.Name()] || skipHidden(d.Name())) {
 				return filepath.SkipDir
 			}
 			return nil

@@ -283,11 +283,11 @@ func TestFindingsRepositoryPicker(t *testing.T) {
 	// Filters already chosen are carried as hidden fields, and the
 	// repository itself is not, because it is the control.
 	withFilters := get(t, srv.URL+"/findings?sev=high&how="+finding.RouteRuleFix)
-	if !strings.Contains(withFilters, `<input type="hidden" name="sev" value="high">`) {
-		t.Error("the picker must carry the chosen severity")
+	if !strings.Contains(withFilters, `<option value="high" selected>`) {
+		t.Error("the severity control shows the chosen severity")
 	}
-	if !strings.Contains(withFilters, `<input type="hidden" name="how" value="rule-fix">`) {
-		t.Error("the picker must carry the chosen route")
+	if !strings.Contains(withFilters, `<option value="rule-fix" selected>`) {
+		t.Error("the found-by control shows the chosen route")
 	}
 	if strings.Contains(withFilters, `<input type="hidden" name="repo"`) {
 		t.Error("the repository is the control itself, not a hidden field")
@@ -334,5 +334,44 @@ func TestFindingsOriginFilter(t *testing.T) {
 	both := get(t, srv.URL+"/findings?origin=runtime&sev=critical")
 	if !strings.Contains(both, `<option value="runtime" selected>`) {
 		t.Error("the origin must survive choosing a severity")
+	}
+}
+
+func TestFindingsShowFifteenRulesAPage(t *testing.T) {
+	// 20 rules in one repository, one of them found in 8 places.
+	var many []finding.Finding
+	for i := 0; i < 20; i++ {
+		many = append(many, finding.Finding{ID: fmt.Sprintf("fb-many-%02d", i), CheckID: fmt.Sprintf("01.rule-%02d", i), Origin: finding.OriginPreMerge,
+			Location: finding.Location{Repo: "acme/many", File: fmt.Sprintf("svc%02d.py", i), StartLine: 3, Symbol: "call"},
+			Fix:      &finding.Fix{Kind: finding.FixTemplate, Patch: "--- a\n+++ b\n"}})
+	}
+	for i := 0; i < 7; i++ {
+		many = append(many, finding.Finding{ID: fmt.Sprintf("fb-more-%02d", i), CheckID: "01.rule-00", Origin: finding.OriginPreMerge,
+			Location: finding.Location{Repo: "acme/many", File: fmt.Sprintf("extra%02d.py", i), StartLine: 9},
+			Fix:      &finding.Fix{Kind: finding.FixTemplate, Patch: "--- a\n+++ b\n"}})
+	}
+	b, _, _ := booktest.SetupWith(t, "../..", true, func(c *book.Config) {
+		c.Branches = func() []finding.Finding { return many }
+	})
+	h, err := Handler(Config{Recs: b, Runtime: stubRuntime{}, Token: testToken})
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(h)
+	t.Cleanup(srv.Close)
+	page := get(t, srv.URL+"/findings?repo=acme%2Fmany")
+	if !strings.Contains(page, "27 matching findings") || !strings.Contains(page, "1–15 of 20") {
+		t.Fatalf("15 rule cards a page, all findings counted:\n%.800s", between(page, "cardshead", "rcards"))
+	}
+	if strings.Count(page, `<section class="rcard`) != 15 || strings.Count(page, `class="pager"`) != 2 {
+		t.Fatal("15 cards, with the pager above and below")
+	}
+	// The rule found in 8 places shows 5 and folds 3.
+	if !strings.Contains(page, "Show 3 more") {
+		t.Fatal("a card shows five places and folds the rest")
+	}
+	next := get(t, srv.URL+"/findings?repo=acme%2Fmany&page=2")
+	if !strings.Contains(next, "16–20 of 20") || !strings.Contains(next, "repo=acme%2Fmany") {
+		t.Fatal("page 2 holds the rest, keeping the filters in its links")
 	}
 }

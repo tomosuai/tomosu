@@ -201,8 +201,17 @@ func runEngine(args []string, out, errw io.Writer) error {
 	return runEngineCtx(ctx, args, out, errw)
 }
 
-// runEngineCtx runs until ctx ends (a signal in normal use, cancellation in tests).
+// errRestart asks main to start the engine again in place (the console's
+// Restart button), after a clean shutdown.
+var errRestart = errors.New("restart requested")
+
+// runEngineCtx runs until ctx ends (a signal in normal use, cancellation in
+// tests), or until the console asks for a restart, when it returns
+// errRestart after shutting down cleanly.
 func runEngineCtx(ctx context.Context, args []string, out, errw io.Writer) error {
+	ctx, cancelRun := context.WithCancel(ctx)
+	defer cancelRun()
+	var restart atomic.Bool
 	fs := flag.NewFlagSet("run", flag.ContinueOnError)
 	ef := addEngineFlags(fs)
 	listen := fs.String("listen", "127.0.0.1", "address the OTLP ports listen on (0.0.0.0 in containers)")
@@ -444,7 +453,7 @@ func runEngineCtx(ctx context.Context, args []string, out, errw io.Writer) error
 	view := &runtimeView{store: store, code: code, rcv: rcv, writer: writer, started: time.Now(), window: *window, eval: evaluator, rules: live, puller: puller,
 		otlp: ui.OTLPInfo{Listen: *listen, GRPCPort: *grpcPort, HTTPPort: *httpPort, TokenRequired: ingestToken != ""}}
 	branchScans := ghscan.OpenStore(dataDir)
-	bookCfg := book.Config{Code: code, Rules: live, Eval: ev, Store: store, Sources: sources, Branches: branchScans.Findings,
+	bookCfg := book.Config{Code: code, Rules: live, Eval: ev, Store: store, Sources: sources, Branches: func() []finding.Finding { return reweighAgent(branchScans.Findings(), live) },
 		Runtime: func(status string) ([]finding.Finding, error) { return evaluator.Findings(rt.Filter{Status: status}) }}
 	var mem *agentmem.Memory
 	if cfg != nil && cfg.LLM.Enabled {
@@ -552,6 +561,10 @@ func runEngineCtx(ctx context.Context, args []string, out, errw io.Writer) error
 		cfg.Audit = auditView{code: code, recs: recs, evlog: evlog, prs: prs.store}
 		go prs.watch(ctx, 5*time.Minute)
 		cfg.UnlockCode = ui.NewUnlockCode()
+		cfg.Restart = func() {
+			restart.Store(true)
+			cancelRun()
+		}
 		bs := branchScanner{store: branchScans, gh: ghapp.OpenStore(dataDir), eval: ev, rules: live.Current, evlog: evlog, running: newRunningScans()}
 		if econf != nil && econf.LLM.Enabled {
 			bs.modelName = econf.ModelsConfig().Name()
@@ -623,7 +636,11 @@ func runEngineCtx(ctx context.Context, args []string, out, errw io.Writer) error
 	}
 
 	<-ctx.Done()
-	fmt.Fprintln(out, "shutting down")
+	if restart.Load() {
+		fmt.Fprintln(out, "restarting (asked for in the console)")
+	} else {
+		fmt.Fprintln(out, "shutting down")
+	}
 	sctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	for _, s := range servers {
@@ -631,6 +648,9 @@ func runEngineCtx(ctx context.Context, args []string, out, errw io.Writer) error
 	}
 	wcancel()
 	wg.Wait() // the writer flushes what it holds before exiting
+	if restart.Load() {
+		return errRestart
+	}
 	return nil
 }
 

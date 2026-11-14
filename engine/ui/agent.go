@@ -50,7 +50,7 @@ var agentTmpl = template.Must(template.Must(pageTmpl.Clone()).Funcs(template.Fun
 <title>{{.Product}} agent</title>{{template "style"}}</head><body><main style="max-width:1100px">
 {{template "nav" "agent"}}
 <h1>Agent</h1>
-{{if not .On}}<div class="banner">Model assist is off. Turn it on with <span class="code">llm.enabled: true</span> and your own provider key (see <span class="code">{{.Binary}} config check</span>); nothing is sent anywhere while it is off.</div>
+{{if not .On}}<div class="banner">{{product}} Agent is off. Turn it on with <span class="code">llm.enabled: true</span> and your own provider key (see <span class="code">{{.Binary}} config check</span>); nothing is sent anywhere while it is off.</div>
 {{else}}{{with .Digest}}<h2>This week</h2><div class="card">
 <div>{{.Runs}} run(s), {{.Requests}} request(s), about {{.Tokens}} tokens{{with .Provider}} · {{.}}{{end}}</div>
 <div><strong>Case 1 — a rule matched and its check has a fix:</strong> {{.Confirmed}} confirmed, {{.Doubted}} doubted, {{.FixUnsuitable}} with an unsuitable template fix, {{.Reused}} verdicts reused from memory</div>

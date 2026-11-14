@@ -76,7 +76,7 @@ Click **Retry policy with backoff** (the one in `checkout`). Its page shows:
 demo-token-change-me
 ```
 
-The browser stays unlocked for 12 hours, so you never type it again. (A real engine also prints a one-click unlock link when it starts.)
+The browser stays unlocked (7 days from its last use, also across engine restarts), so you never type it again. (A real engine also prints a one-click unlock link when it starts.)
 
 **Accept:** on the same page, under **Your decision**, click **Accept**. A green message confirms it. The finding now shows an **accepted** tag and appears under the **Accepted** tab. Accepting records your decision and gives you the change. With GitHub connected it opens a pull request instead ([guide 8](08-accept-opens-a-pull-request.md)).
 

@@ -303,6 +303,12 @@ func describe(ix *indexer.Index) (langs []string, lines, sites int, byKind map[s
 	return langs, lines, sites, byKind, contents
 }
 
+// Describe is describe for callers outside this package: what an index
+// holds, file by file (the branch scans keep it after their code is gone).
+func Describe(ix *indexer.Index) (langs []string, lines, sites int, byKind map[string]int, contents []FileInfo) {
+	return describe(ix)
+}
+
 // Summary lists loaded indexes.
 func (s *Store) Summary() Summary {
 	s.mu.RLock()

@@ -222,3 +222,29 @@ func TestDraftNeverLetsAPlaceholderReachTheFile(t *testing.T) {
 		}
 	}
 }
+
+func TestModelMismatch(t *testing.T) {
+	for _, c := range []struct {
+		provider, model string
+		bad             bool
+	}{
+		{"anthropic", "claude-opus-5-5", false},
+		{"openai", "claude-opus-5-5", true},
+		{"gemini", "gpt-5.6-sol", true},
+		{"anthropic", "gemini-3.8-flash", true},
+		{"openai", "gpt-5.6-sol", false},
+		{"openai", "my-fine-tune", false},
+		{"openai-compatible", "claude-opus-5-5", false},
+	} {
+		if got := ModelMismatch(c.provider, c.model) != ""; got != c.bad {
+			t.Errorf("%s/%s: mismatch %v, want %v", c.provider, c.model, got, c.bad)
+		}
+	}
+	for p, ms := range Suggested {
+		for _, m := range ms {
+			if msg := ModelMismatch(p, m); msg != "" {
+				t.Errorf("a suggestion must fit its own provider: %s", msg)
+			}
+		}
+	}
+}

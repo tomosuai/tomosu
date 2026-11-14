@@ -5,8 +5,14 @@ package main
 // by the config file, .env, the data folder and the operations log.
 
 import (
+	"bufio"
 	"context"
+	"encoding/json"
 	"fmt"
+	"github.com/tomosuai/tomosu/engine/accesskeys"
+	"github.com/tomosuai/tomosu/engine/finding"
+	"github.com/tomosuai/tomosu/engine/fixpr"
+	"github.com/tomosuai/tomosu/engine/ghscan"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -26,6 +32,7 @@ import (
 	"github.com/tomosuai/tomosu/engine/graph"
 	"github.com/tomosuai/tomosu/engine/indexsync"
 	"github.com/tomosuai/tomosu/engine/internal/brand"
+	"github.com/tomosuai/tomosu/engine/models"
 	"github.com/tomosuai/tomosu/engine/premerge"
 	"github.com/tomosuai/tomosu/engine/rules"
 	"github.com/tomosuai/tomosu/engine/ruletest"
@@ -102,7 +109,7 @@ func (c *console) Digest(since time.Time) *agentmem.Digest {
 
 // --- settings ---
 
-var settingGroups = map[string]string{"llm": "Model assist", "index": "Index", "run": "Runtime (run)", "integrations": "Code hosts", "contrib": "Contributions"}
+var settingGroups = map[string]string{"llm": finding.Agent(), "index": "Index", "run": "Runtime (run)", "integrations": "Code hosts", "contrib": "Contributions"}
 
 func (c *console) Settings() []ui.Setting {
 	var out []ui.Setting
@@ -331,6 +338,7 @@ func (c *console) Rule(id string) (*ui.RuleDetail, error) {
 		b, _ := os.ReadFile(filepath.Join(rf.dir, "check.yaml"))
 		d.YAML, d.Editable = string(b), true
 		d.Versions = versions(rf.dir)
+		d.Examples = ruleExamples(rf.dir)
 	default:
 		d.YAML = checkYAML(ch)
 	}
@@ -660,9 +668,65 @@ func (c *console) Health() []ui.HealthCheck {
 	add("Code index delivery", c.puller != nil, true, map[bool]string{true: "pulling from your bucket", false: "reading the index folder only"}[c.puller != nil],
 		"optional: set --index-source or "+brand.Env("INDEX_STORE")+" to pull indexes from your bucket")
 	cfg := c.current()
-	add("Model assist", true, false, map[bool]string{true: "on: " + cfg.ModelsConfig().Name(), false: "off (nothing is sent anywhere)"}[cfg.LLM.Enabled], "")
-	add("UI token", c.tokenSet, true, map[bool]string{true: "a fixed token is configured", false: "a one-time token printed at start-up"}[c.tokenSet],
-		"for a long-running engine set "+brand.Env("UI_TOKEN")+" or --ui-token-file")
+	gh := ghapp.OpenStore(c.dataDir).App()
+	if gh != nil {
+		kind := map[bool]string{true: "personal account", false: "organisation"}[gh.PersonalOwner()]
+		add("GitHub", true, false, "connected to "+gh.Owner+" ("+kind+") with app "+gh.Slug, "")
+	} else {
+		add("GitHub", false, true, "not connected: no sign-in with GitHub, private branch scans or fix pull requests",
+			"Connect → Sign in with GitHub, and choose an organisation or your personal account")
+	}
+	agent := finding.Agent()
+	switch m := cfg.ModelsConfig(); {
+	case !cfg.LLM.Enabled:
+		add(agent, true, false, "off: nothing is sent to any model", "")
+	case cfg.LLM.Key() == "" && m.Provider != models.OpenAICompatible:
+		add(agent, false, false, "on, but there is no API key for "+m.Provider, "Settings → "+agent+": add the "+m.Provider+" key, save, and restart")
+	case models.ModelMismatch(m.Provider, m.Model) != "":
+		add(agent, false, false, models.ModelMismatch(m.Provider, m.Model), "Settings → "+agent+": choose a "+m.Provider+" model")
+	default:
+		add(agent, true, false, "on: "+m.Name(), "")
+	}
+	if prs, err := fixpr.OpenStore(c.dataDir).List(); err == nil && len(prs) > 0 {
+		open, merged := 0, 0
+		for _, p := range fixpr.ByPull(prs) {
+			switch p.State {
+			case fixpr.StateOpen:
+				open++
+			case fixpr.StateMerged:
+				merged++
+			}
+		}
+		add("Fix pull requests", true, false, fmt.Sprintf("%d open, %d merged (one per repository and branch)", open, merged), "")
+	} else if gh != nil {
+		add("Fix pull requests", true, false, "none yet: Accept a finding with a fix while signed in with GitHub", "")
+	}
+	if scans := ghscan.OpenStore(c.dataDir).List(); len(scans) > 0 {
+		last := scans[0].At
+		for _, sc := range scans {
+			if sc.At.After(last) {
+				last = sc.At
+			}
+		}
+		add("Pre-Merge scans", true, false, fmt.Sprintf("%d branch scan(s) kept, last %s", len(scans), last.Local().Format("2006-01-02 15:04")), "")
+	} else {
+		add("Pre-Merge scans", true, true, "no branch scanned yet", "Pre-Merge: scan a public repository, or your own after connecting GitHub")
+	}
+	custom, proposed := 0, 0
+	for _, r := range c.localRules() {
+		if r.origin == "proposed" {
+			proposed++
+		} else {
+			custom++
+		}
+	}
+	add("Your rules", true, false, fmt.Sprintf("%d custom, %d proposed from accepted %s findings (all start in shadow)", custom, proposed, agent), "")
+	keys := accesskeys.Open(c.dataDir).List()
+	add("Sign-in", gh != nil || len(keys) > 0 || c.tokenSet, true,
+		fmt.Sprintf("GitHub %s · %d access key(s) · start-up key %s", map[bool]string{true: "connected", false: "not connected"}[gh != nil], len(keys),
+			map[bool]string{true: "fixed", false: "one-time (printed at start-up)"}[c.tokenSet]),
+		"connect GitHub so people sign in as themselves, or create an access key in Settings → Access keys")
+	add("Contributions", true, false, "proposed as pull requests to "+cfg.ContribGitHubRepo()+" from the contributor's own GitHub account, or saved as files", "")
 	add("Operations log", c.evlog != nil, true, map[bool]string{true: "recording (dashboard on)", false: "unavailable: the data folder is not writable"}[c.evlog != nil],
 		"make the data folder writable by the engine")
 	for _, h := range []struct{ name, host, repo string }{{"GitHub", "github", cfg.Integrations.GitHub.Repo}, {"GitLab", "gitlab", cfg.Integrations.GitLab.Repo}, {"Bitbucket", "bitbucket", cfg.Integrations.Bitbucket.Repo}} {
@@ -727,4 +791,223 @@ func humanBytes(n int64) string {
 		return fmt.Sprintf("%.0f kB", float64(n)/1024)
 	}
 	return fmt.Sprintf("%.1f MB", float64(n)/(1024*1024))
+}
+
+// ruleExamples reads a local rule's test examples.
+func ruleExamples(dir string) []ui.RuleExample {
+	var out []ui.RuleExample
+	for _, k := range []struct{ sub, kind string }{{"positive", "flags"}, {"negative", "passes"}} {
+		es, _ := os.ReadDir(filepath.Join(dir, "tests", k.sub))
+		for _, e := range es {
+			if e.IsDir() {
+				continue
+			}
+			b, err := os.ReadFile(filepath.Join(dir, "tests", k.sub, e.Name()))
+			if err != nil || len(b) > 64<<10 {
+				continue
+			}
+			out = append(out, ui.RuleExample{Kind: k.kind, File: e.Name(), Code: string(b)})
+		}
+	}
+	return out
+}
+
+// agentPatterns are the patterns in the agent's memory with people's
+// reactions to them.
+func (c *console) agentPatterns() []agentmem.Pattern {
+	cfg := c.current()
+	es, _ := agentmem.Open(c.dataDir, cfg.LLM.MemoryDays).Load()
+	// Reactions from the console (the engine's store) and from the
+	// terminal (reactions.jsonl), as `rules propose` reads them.
+	var rs []agentmem.Reaction
+	if f, err := os.Open(filepath.Join(c.dataDir, "reactions.jsonl")); err == nil {
+		sc := bufio.NewScanner(f)
+		for sc.Scan() {
+			var r graph.Reaction
+			if json.Unmarshal(sc.Bytes(), &r) == nil && r.FindingID != "" {
+				rs = append(rs, agentmem.Reaction{FindingID: r.FindingID, CheckID: r.CheckID, Reaction: r.Reaction, Reason: r.Reason, At: r.At})
+			}
+		}
+		f.Close()
+	}
+	if m, err := c.store.LatestReactions(); err == nil {
+		for _, r := range m {
+			rs = append(rs, agentmem.Reaction{FindingID: r.FindingID, CheckID: r.CheckID, Reaction: r.Reaction, Reason: r.Reason, At: r.At})
+		}
+	}
+	return agentmem.NewIndex(es).Patterns(rs)
+}
+
+var ruleStatusRe = regexp.MustCompile(`(?m)^\s*status:\s*([a-z-]+)`)
+
+// AgentPatterns lists accepted agent findings by pattern, with the rule
+// proposed from each, if any.
+func (c *console) AgentPatterns() []ui.PatternRow {
+	names := c.categoryNames()
+	var out []ui.PatternRow
+	for _, p := range c.agentPatterns() {
+		if p.Accepted == 0 {
+			continue
+		}
+		row := ui.PatternRow{Key: p.Key, Category: p.Category, CategoryName: names[p.Category], Title: p.Title,
+			Accepted: p.Accepted, Rejected: p.Rejected, Count: p.Count, Repos: p.Repos, FindingIDs: p.Findings}
+		id := p.Category + ".proposed-" + slug(p.Title)
+		if b, err := os.ReadFile(filepath.Join(c.proposedDir(), id, "check.yaml")); err == nil {
+			row.RuleID = id
+			if m := ruleStatusRe.FindSubmatch(b); m != nil {
+				row.RuleStatus = string(m[1])
+			}
+		}
+		out = append(out, row)
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].Accepted > out[j].Accepted })
+	return out
+}
+
+// ProposeRule writes a rule from one accepted pattern into proposed-rules:
+// its flagged code as positive examples, checked fixes as negative ones,
+// and (with model assist on) a condition the engine tests. A rule whose
+// tests pass is saved in shadow, otherwise as a candidate; neither is shown
+// to anyone until a person makes it active.
+func (c *console) ProposeRule(key, actor string) (string, string, error) {
+	var pat *agentmem.Pattern
+	for _, p := range c.agentPatterns() {
+		if p.Key == key {
+			p := p
+			pat = &p
+			break
+		}
+	}
+	if pat == nil {
+		return "", "", fmt.Errorf("no accepted pattern %q (it may have aged out of the agent's memory)", key)
+	}
+	var mc *models.Config
+	if cfg := c.current(); cfg != nil && cfg.LLM.Enabled {
+		m := cfg.ModelsConfig()
+		mc = &m
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+	res, err := proposeOne(ctx, c.eval, mc, *pat, c.proposedDir(), 3)
+	if err != nil {
+		return "", "", err
+	}
+	if c.evlog != nil {
+		_ = c.evlog.Add(events.Event{Kind: events.KindRuleChange, Source: "ui", Actor: actor, CheckID: res.ID, Category: pat.Category, Label: "proposed rule", Detail: "proposed from accepted agent findings (" + res.Status + ")"})
+	}
+	c.reloadCustom()
+	return res.ID, res.Status, nil
+}
+
+// CorrectRule copies the rule behind a rejected finding into the user's
+// rules (or uses the copy already there) and adds the rejected code as a
+// negative example. With Tomosu Agent on, the agent then rewrites the
+// copy's condition so it still flags the rule's positive examples but not
+// the rejected code, and the engine tests it (up to three attempts). note
+// says what happened.
+func (c *console) CorrectRule(findingID, actor string) (string, string, error) {
+	it, err := c.recs.Get(context.Background(), findingID)
+	if err != nil || it == nil {
+		return "", "", fmt.Errorf("no finding %s", findingID)
+	}
+	if it.AISuggested() {
+		return "", "", fmt.Errorf("this was found by %s, not by a rule: there is no rule to correct", finding.Agent())
+	}
+	id, err := c.CustomizeRule(it.CheckID, actor)
+	if err != nil {
+		return "", "", err
+	}
+	code := c.codeAround(it.Location.Repo, it.Location.File, it.Location.StartLine)
+	ext := filepath.Ext(it.Location.File)
+	if ext != ".py" {
+		code = strings.Replace(code, "# ", "// ", 2)
+	}
+	ch, rf := c.find(id)
+	if ch == nil || rf == nil {
+		return "", "", fmt.Errorf("the copy %s could not be read", id)
+	}
+	dir := filepath.Join(rf.dir, "tests", "negative")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return "", "", err
+	}
+	name := "rejected-" + slug(findingID) + ext
+	if err := os.WriteFile(filepath.Join(dir, name), []byte(code), 0o644); err != nil {
+		return "", "", err
+	}
+	c.logRule(id, "negative example from rejected finding "+findingID, actor)
+	note := "Your copy has the rejected code as an example it must not flag. Change its condition below and test it."
+	cfg := c.current()
+	if cfg != nil && cfg.LLM.Enabled {
+		note = c.agentCorrect(ch, rf.dir, actor)
+	}
+	c.reloadCustom()
+	return id, note, nil
+}
+
+// agentCorrect asks Tomosu Agent for a condition that passes every example
+// of the rule (the rejected code now among the negatives) and keeps the
+// first one that does; otherwise the rule is left as it was.
+func (c *console) agentCorrect(ch *rules.Check, dir, actor string) string {
+	if ch.Detect == nil || ch.Detect.Analyzer != "cel" {
+		return "This rule's detection is not a condition " + finding.Agent() + " can rewrite; edit it below."
+	}
+	if fails := testProposal(context.Background(), c.eval, dir); len(fails) == 0 {
+		return "Your copy already passes the rejected example; nothing to change."
+	}
+	examples := func(sub string, marked bool) []string {
+		var out []string
+		es, _ := os.ReadDir(filepath.Join(dir, "tests", sub))
+		for _, e := range es {
+			b, err := os.ReadFile(filepath.Join(dir, "tests", sub, e.Name()))
+			if err != nil || e.IsDir() {
+				continue
+			}
+			lang := "python"
+			if ext := filepath.Ext(e.Name()); ext != ".py" {
+				lang = map[string]string{".js": "javascript", ".ts": "javascript", ".go": "go", ".rs": "rust"}[ext]
+			}
+			if lang != "" {
+				out = append(out, siteFacts(lang, e.Name(), string(b), marked)...)
+			}
+		}
+		return out
+	}
+	in := models.ProposeInput{Category: ch.Category, Title: ch.Name, Risk: ch.Risk, Positive: examples("positive", true), Negative: examples("negative", false),
+		Previous: ch.Detect.Target + ": " + ch.Detect.Condition, Feedback: "it flags a negative example people rejected as a false positive; keep flagging every positive example"}
+	mc := c.current().ModelsConfig()
+	orig := *ch.Detect
+	write := func(d rules.Detect) error {
+		cp := *ch
+		cp.Detect = &d
+		return os.WriteFile(filepath.Join(dir, "check.yaml"), []byte(checkYAML(&cp)), 0o644)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
+	defer cancel()
+	last := ""
+	for attempt := 1; attempt <= 3; attempt++ {
+		prop, err := models.ProposeRule(ctx, mc, in, nil)
+		if err != nil {
+			last = err.Error()
+			break
+		}
+		if err := write(rules.Detect{Analyzer: "cel", Target: prop.Target, Condition: prop.Condition}); err != nil {
+			return "The rule could not be saved: " + err.Error()
+		}
+		fails := testProposal(ctx, c.eval, dir)
+		if len(fails) == 0 {
+			c.logRule(ch.ID, "condition corrected by "+finding.Agent(), actor)
+			return fmt.Sprintf("%s corrected the condition (attempt %d): it now passes all its examples, including the rejected code. It is in shadow; make it active, or contribute it.", finding.Agent(), attempt)
+		}
+		last = strings.Join(fails, "; ")
+		in.Previous, in.Feedback = prop.Target+": "+prop.Condition, last
+	}
+	_ = write(orig)
+	return finding.Agent() + " could not find a condition that passes every example (" + truncate(last, 200) + "). The rejected code is in place as an example; edit the condition below."
+}
+
+func truncate(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	return s[:n] + "…"
 }

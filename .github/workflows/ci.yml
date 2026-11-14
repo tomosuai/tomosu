@@ -135,9 +135,9 @@ jobs:
           out=$($COMPOSE run --rm assist scan /src/shop 2>&1); echo "$out"
           echo "$out" | grep -q "note: model assist is on"
           echo "$out" | grep -q "9 findings"
-          echo "$out" | grep -q "Model: confirmed"
-          echo "$out" | grep -q "Model: doubtful, ranked lower"
-          echo "$out" | grep -q "AI-drafted fix from your own model"
+          echo "$out" | grep -q "Tomosu Agent: verified"
+          echo "$out" | grep -q "Tomosu Agent: doubts it, ranked lower"
+          echo "$out" | grep -q "Fix drafted by Tomosu Agent"
           echo "$out" | grep -q "2 fixes drafted"
           echo "$out" | grep -q "Fix (drop-in, unverified until your tests run)"
       - name: A problem no rule covers (step 4)
@@ -150,7 +150,7 @@ jobs:
         run: |
           id=$($COMPOSE run --rm assist scan /src/shop --format json 2>/dev/null | python3 -c 'import json,sys; print(json.load(sys.stdin)["findings"][0]["id"])')
           out=$($COMPOSE run --rm assist explain "$id" /src/shop); echo "$out"
-          echo "$out" | grep -q "Model assist"
+          echo "$out" | grep -q "Tomosu Agent (your own model)"
       - name: digest (step 6)
         run: |
           out=$($COMPOSE run --rm assist digest); echo "$out"
@@ -250,7 +250,7 @@ jobs:
         run: |
           $COMPOSE up -d --build
           for i in $(seq 1 60); do curl -fsS $UI/api/runtime/status > /dev/null && curl -fsS http://127.0.0.1:7701/apps/x/installations/new > /dev/null && break; sleep 2; done
-          curl -fsS $UI/integrations | grep -q 'Not connected'
+          curl -fsS $UI/integrations | grep -q 'Connect my personal account'
       - name: Create the app (step 3)
         run: |
           code=$(curl -s -o /dev/null -w '%{http_code}' -X POST -d token=wrong-token-000000 $UI/connect/github/start)
@@ -435,7 +435,7 @@ jobs:
         run: |
           curl -fsS $UI/dashboard | grep -q 'critical · high · low'
           curl -fsS $UI/dashboard | grep -q 'Open and fixed, by rule'
-          curl -fsS $UI/settings | grep -q 'Your own AI model'
+          curl -fsS $UI/settings | grep -q 'Tomosu Agent · your own model'
           ! curl -fsS $UI/settings | grep -q 'otlp_grpc_port'
           curl -fsS "$UI/settings?all=1" | grep -q 'otlp_grpc_port'
           ! curl -fsS $UI/integrations | grep -q 'Bitbucket'

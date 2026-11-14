@@ -297,3 +297,30 @@ func TestCrossFunctionFacts(t *testing.T) {
 		t.Fatalf("findings = %+v", res.Findings)
 	}
 }
+
+func TestHiddenProjectFoldersAreScannedToolFoldersAreNot(t *testing.T) {
+	root := t.TempDir()
+	for _, f := range []string{".claude/skills/x/scripts/run.py", ".github/scripts/ci.py", ".git/hooks/x.py", ".venv/lib/y.py", ".mypy_cache/z.py", "app.py"} {
+		p := filepath.Join(root, filepath.FromSlash(f))
+		os.MkdirAll(filepath.Dir(p), 0o755)
+		os.WriteFile(p, []byte("x = 1\n"), 0o644)
+	}
+	got, err := listFiles(root, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	have := map[string]bool{}
+	for _, f := range got {
+		have[f] = true
+	}
+	for _, want := range []string{".claude/skills/x/scripts/run.py", ".github/scripts/ci.py", "app.py"} {
+		if !have[want] {
+			t.Errorf("%s must be scanned", want)
+		}
+	}
+	for _, skip := range []string{".git/hooks/x.py", ".venv/lib/y.py", ".mypy_cache/z.py"} {
+		if have[skip] {
+			t.Errorf("%s is a tool folder and must be skipped", skip)
+		}
+	}
+}

@@ -3,6 +3,8 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/tomosuai/tomosu/engine/finding"
+	"github.com/tomosuai/tomosu/engine/rules"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -346,7 +348,7 @@ func TestADropInFixIsValidatedButNeverChanged(t *testing.T) {
 	if rep.Findings[0].Model.Verdict != "doubtful" || rep.Model.Doubted != 1 || rep.Model.Requests != 1 {
 		t.Fatalf("the verdict must be recorded and counted:\n%s", out)
 	}
-	if !strings.Contains(out, "model (") || !strings.Contains(out, "1 doubted") {
+	if !strings.Contains(out, finding.Agent()+" (") || !strings.Contains(out, "1 doubted") {
 		t.Errorf("the closing summary line is missing:\n%s", out)
 	}
 
@@ -899,7 +901,7 @@ func TestManyFunctionsShareOneRequestUntilTheBudgetIsReached(t *testing.T) {
 	// A small budget: new requests are started, and every function is sent
 	// exactly once, in order.
 	p = fakeProvider(t, 200, "[]")
-	cfg = configFor(t, src, rulesDir, "", llmBatch(p.URL, "  max_functions: 10\n  max_batch_tokens: 1000\n"))
+	cfg = configFor(t, src, rulesDir, "", llmBatch(p.URL, "  max_functions: 10\n  max_batch_tokens: 1100\n"))
 	out, err = cli(t, "scan", "--config", cfg)
 	if err != nil {
 		t.Fatalf("%v\n%s", err, out)
@@ -929,7 +931,7 @@ func TestMaxCallsCountsRequestsNotFunctions(t *testing.T) {
 	rulesDir, _ := scanFixture(t)
 	src := bigFunctions(t, 4)
 	p := fakeProvider(t, 200, "[]")
-	cfg := configFor(t, src, rulesDir, "", llmBatch(p.URL, "  max_functions: 10\n  max_batch_tokens: 1000\n  max_calls: 1\n"))
+	cfg := configFor(t, src, rulesDir, "", llmBatch(p.URL, "  max_functions: 10\n  max_batch_tokens: 1100\n  max_calls: 1\n"))
 	out, err := cli(t, "scan", "--config", cfg)
 	if err != nil {
 		t.Fatalf("%v\n%s", err, out)
@@ -953,7 +955,7 @@ func TestAFunctionTooLargeForTheBudgetIsSkippedAndSaid(t *testing.T) {
 	b.WriteString("    return value_0\n")
 	os.WriteFile(filepath.Join(src, "mod.py"), []byte(b.String()), 0o644)
 	p := fakeProvider(t, 200, "[]")
-	cfg := configFor(t, src, rulesDir, "", llmBatch(p.URL, "  max_batch_tokens: 1000\n"))
+	cfg := configFor(t, src, rulesDir, "", llmBatch(p.URL, "  max_batch_tokens: 1100\n"))
 	out, err := cli(t, "scan", "--config", cfg)
 	if err != nil {
 		t.Fatalf("%v\n%s", err, out)
@@ -966,7 +968,7 @@ func TestAFunctionTooLargeForTheBudgetIsSkippedAndSaid(t *testing.T) {
 func TestAProviderFailureStopsTheRemainingBatches(t *testing.T) {
 	rulesDir, _ := scanFixture(t)
 	p := fakeProvider(t, 500, "")
-	cfg := configFor(t, bigFunctions(t, 4), rulesDir, "", llmBatch(p.URL, "  max_functions: 10\n  max_batch_tokens: 1000\n"))
+	cfg := configFor(t, bigFunctions(t, 4), rulesDir, "", llmBatch(p.URL, "  max_functions: 10\n  max_batch_tokens: 1100\n"))
 	out, err := cli(t, "scan", "--config", cfg)
 	if err != nil || !strings.Contains(out, "model fallback stopped") {
 		t.Fatalf("want one warning and a normal exit: %v\n%s", err, out)
@@ -1057,7 +1059,7 @@ func TestDraftsAreBatchedByTokenBudgetToo(t *testing.T) {
 	}
 	os.WriteFile(filepath.Join(src, "mod.py"), []byte(b.String()), 0o644)
 	p := fakeProvider(t, 200, "no usable blocks")
-	out, err := cli(t, "scan", "--config", configFor(t, src, rulesDir, "", llmBatch(p.URL, "  max_batch_tokens: 1000\n")))
+	out, err := cli(t, "scan", "--config", configFor(t, src, rulesDir, "", llmBatch(p.URL, "  max_batch_tokens: 1100\n")))
 	if err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
@@ -1114,7 +1116,7 @@ func TestMemoryReusesVerdictsAndFeedsExplainAndDigest(t *testing.T) {
 		t.Errorf("reuse must be visible:\n%s", out)
 	}
 	exp, err := cli(t, "explain", id, "--config", cfg)
-	if err != nil || !strings.Contains(exp, "Model assist") || !strings.Contains(exp, "Verdict: confirmed") {
+	if err != nil || !strings.Contains(exp, finding.Agent()) || !strings.Contains(exp, "Verified: "+finding.Agent()+" agrees") {
 		t.Fatalf("explain must show the agent steps: %v\n%s", err, exp)
 	}
 	dg, err := cli(t, "digest", "--config", cfg)
@@ -1148,4 +1150,51 @@ func mustCLI(t *testing.T, args ...string) string {
 		t.Fatalf("%v\n%s", err, out)
 	}
 	return out
+}
+
+func TestAgentFindingsAreWeightedByTheirCategory(t *testing.T) {
+	src := &ruleSource{checks: []*rules.Check{{ID: "22.a", Category: "22", Weight: 0.9}, {ID: "22.b", Category: "22", Weight: 0.6}, {ID: "14.a", Category: "14", Weight: 0.5}}}
+	for _, c := range []struct {
+		cat     string
+		checked bool
+		want    float64
+		sev     string
+	}{
+		{"22", true, 0.85, finding.SeverityHigh}, // capped below the riskiest rules
+		{"22", false, 0.8, finding.SeverityHigh},
+		{"14", true, 0.5, finding.SeverityLow},
+		{"99", false, 0.5, finding.SeverityLow}, // no weighted rules: the default, one step lower
+	} {
+		w := src.agentWeight(c.cat, c.checked)
+		if w != c.want {
+			t.Errorf("%s checked=%v: weight %.2f, want %.2f", c.cat, c.checked, w, c.want)
+		}
+		if s := finding.SeverityOf(finding.Finding{Weight: w, Origin: finding.OriginPreMerge}); s != c.sev {
+			t.Errorf("%s checked=%v: severity %s, want %s", c.cat, c.checked, s, c.sev)
+		}
+	}
+	// Production evidence can still make one Critical.
+	if s := finding.SeverityOf(finding.Finding{Weight: src.agentWeight("22", true), Origin: finding.OriginBoth}); s != finding.SeverityCritical {
+		t.Errorf("seen in production: %s", s)
+	}
+}
+
+func TestAgentSeverityRatingDecidesWhenGiven(t *testing.T) {
+	src := &ruleSource{} // no weighted rules for these categories
+	for _, c := range []struct {
+		sev     string
+		checked bool
+		want    string
+	}{
+		{"critical", true, finding.SeverityCritical},
+		{"critical", false, finding.SeverityHigh}, // one step lower until a fix is checked
+		{"high", true, finding.SeverityHigh},
+		{"low", true, finding.SeverityLow},
+		{"", true, finding.SeverityLow}, // no rating, no weighted rules: the default
+	} {
+		w := src.agentWeightRated("08", c.sev, c.checked)
+		if got := finding.SeverityOf(finding.Finding{Weight: w, Origin: finding.OriginPreMerge}); got != c.want {
+			t.Errorf("rated %q checked=%v: weight %.2f is %s, want %s", c.sev, c.checked, w, got, c.want)
+		}
+	}
 }

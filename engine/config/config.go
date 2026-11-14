@@ -76,16 +76,41 @@ type Config struct {
 	Sources map[string]string `yaml:"-"`
 }
 
+// Key is the key sent to the chosen provider: its own key, otherwise
+// api_key (which also falls back to the provider's usual variable).
+func (l LLM) Key() string {
+	if k := l.ProviderKey(l.Provider); k != "" {
+		return k
+	}
+	return l.APIKey
+}
+
+// ProviderKey is the provider's own key, or "".
+func (l LLM) ProviderKey(provider string) string {
+	switch strings.ToLower(strings.TrimSpace(provider)) {
+	case models.Anthropic:
+		return l.AnthropicAPIKey
+	case models.OpenAI:
+		return l.OpenAIAPIKey
+	}
+	return ""
+}
+
 // LLM is the optional model fallback for scan.
 type LLM struct {
-	Enabled      bool          `yaml:"enabled"`
-	Provider     string        `yaml:"provider"`
-	Model        string        `yaml:"model"`
-	APIKey       string        `yaml:"api_key"`
-	BaseURL      string        `yaml:"base_url"`
-	Timeout      time.Duration `yaml:"timeout"`
-	MaxFunctions int           `yaml:"max_functions"`
-	MaxCalls     int           `yaml:"max_calls"`
+	Enabled  bool   `yaml:"enabled"`
+	Provider string `yaml:"provider"`
+	Model    string `yaml:"model"`
+	APIKey   string `yaml:"api_key"`
+	// AnthropicAPIKey and OpenAIAPIKey are each provider's own key, so
+	// switching provider needs no new key. The chosen provider's own key
+	// wins; APIKey is the fallback for any provider.
+	AnthropicAPIKey string        `yaml:"anthropic_api_key"`
+	OpenAIAPIKey    string        `yaml:"openai_api_key"`
+	BaseURL         string        `yaml:"base_url"`
+	Timeout         time.Duration `yaml:"timeout"`
+	MaxFunctions    int           `yaml:"max_functions"`
+	MaxCalls        int           `yaml:"max_calls"`
 	// MaxBatchTokens is the most estimated tokens one request may carry. Many
 	// functions go to the model in one request; when the next one would not
 	// fit, a new request is started.
@@ -149,6 +174,22 @@ type Contrib struct {
 	Repo  string `yaml:"repo"`
 	API   string `yaml:"api"`
 	Token string `yaml:"token"`
+	// GitHubRepo is where "Open a pull request on GitHub" proposes a
+	// contribution, in the contributor's own account, through GitHub's
+	// web flow (owner/name; default DefaultContribGitHub).
+	GitHubRepo string `yaml:"github_repo"`
+}
+
+// DefaultContribGitHub is the rules repository contributions are proposed
+// to until a public one exists (owner, 2026-11-14).
+const DefaultContribGitHub = "tomosuai/tomosu"
+
+// ContribGitHubRepo is the repository contributions are proposed to.
+func (c *Config) ContribGitHubRepo() string {
+	if r := strings.TrimSpace(c.Contrib.GitHubRepo); r != "" {
+		return r
+	}
+	return DefaultContribGitHub
 }
 
 // Index holds the settings of `index`.
@@ -243,7 +284,11 @@ func Load(path string) (*Config, error) {
 	if err := c.resolve(); err != nil {
 		return nil, fmt.Errorf("config file %s: %w", path, err)
 	}
-	if st, err := os.Stat(path); err == nil && st.Mode().Perm()&0o077 != 0 && c.LLM.APIKey != "" && !isEnvRef(c.LLM.APIKey) {
+	plainKey := false
+	for _, k := range []string{c.LLM.APIKey, c.LLM.AnthropicAPIKey, c.LLM.OpenAIAPIKey} {
+		plainKey = plainKey || (k != "" && !isEnvRef(k))
+	}
+	if st, err := os.Stat(path); err == nil && st.Mode().Perm()&0o077 != 0 && plainKey {
 		c.Warnings = append(c.Warnings, fmt.Sprintf("%s holds an API key but can be read by other users; run `chmod 600 %s`", path, path))
 	}
 	return c, nil
@@ -350,6 +395,8 @@ func (c *Config) resolve() error {
 	c.LLM.Model = strings.TrimSpace(expand(c.LLM.Model))
 	c.LLM.BaseURL = strings.TrimSpace(expand(c.LLM.BaseURL))
 	c.LLM.APIKey = strings.TrimSpace(expand(c.LLM.APIKey))
+	c.LLM.AnthropicAPIKey = strings.TrimSpace(expand(c.LLM.AnthropicAPIKey))
+	c.LLM.OpenAIAPIKey = strings.TrimSpace(expand(c.LLM.OpenAIAPIKey))
 	for _, t := range []*string{&c.Integrations.GitHub.Token, &c.Integrations.GitLab.Token, &c.Integrations.Bitbucket.Token, &c.Contrib.Token} {
 		*t = strings.TrimSpace(expand(*t))
 	}
@@ -370,7 +417,7 @@ func (c *Config) resolve() error {
 		c.Run.Sources[i] = k + "=" + c.abs(v)
 	}
 	if c.LLM.Enabled {
-		if c.LLM.APIKey == "" && c.LLM.Provider != models.OpenAICompatible {
+		if c.LLM.Key() == "" && c.LLM.Provider != models.OpenAICompatible {
 			return fmt.Errorf("llm.enabled is true but there is no API key: set llm.api_key (for example ${%s}) and export that variable, or set llm.enabled to false", firstNonEmpty(models.KeyEnv(c.LLM.Provider), "API_KEY"))
 		}
 		if err := c.ModelsConfig().Validate(); err != nil {
@@ -420,7 +467,7 @@ func (c *Config) ModelsConfig() models.Config {
 		Provider: strings.ToLower(strings.TrimSpace(c.LLM.Provider)),
 		Model:    c.LLM.Model,
 		BaseURL:  c.LLM.BaseURL,
-		APIKey:   c.LLM.APIKey,
+		APIKey:   c.LLM.Key(),
 		Timeout:  c.LLM.Timeout,
 	}
 }

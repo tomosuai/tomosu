@@ -15,12 +15,17 @@ The app:
 
 ## Connect from the console
 
-1. Start the engine (`tomosu run`). Note the **start-up key** it prints (or the one you set with `TOMOSU_UI_TOKEN`).
-2. Open **Integrations → Connect GitHub** (or go to `/connect/github`).
-3. Optionally type the **organisation** to create the app in (leave it empty for your personal account) and check the **address of this console**. People's browsers come back to that address after signing in, so use the one they open, for example `https://tomosu.internal.example`.
-4. Enter the start-up key and press **Create the app on GitHub**. GitHub shows the app's name and permissions. Press **Create GitHub App**.
-5. GitHub then asks **which repositories** to install it on. Choose them and press **Install**.
-6. Back in the console, press **Sign in with GitHub**.
+1. Start the engine (`tomosu run`). Unlock the browser with the **start-up key** it prints (on the engine's own computer, first-time setup needs no key).
+2. Open **Connect** in the menu (on *Pre-Merge*, **Connect GitHub** takes you there and back), and press **Sign in with GitHub**. It offers two choices:
+   - **An organisation**: type its name (from `github.com/NAME`) and press **Connect organisation**.
+   - **My personal account**: press **Connect my personal account**.
+3. The first time, GitHub shows a new private app for that account. Press **Create GitHub App**.
+4. GitHub asks **which repositories** to install it on. Choose them and press **Install & Authorize**.
+5. You come back to the page you started from, signed in, with your repositories listed.
+
+People's browsers come back to the address you opened the console at, so open it at the address people use, for example `https://tomosu.internal.example`.
+
+**Each account gets one app, reused.** The engine remembers every app it has connected. Connecting the same organisation or personal account again, after a disconnect or a switch, reuses that app; nothing new is created on GitHub. If an app was deleted on GitHub, the engine notices, forgets it and creates a new one. An app is reused only while the console's address is the one it was created for.
 
 ## Connect from the terminal
 
@@ -91,9 +96,9 @@ The page lists the scanned branches, with buttons to scan again or remove a scan
 
 ## Security notes
 
-- Sign-in uses GitHub's OAuth web flow with a one-time `state` value. The session is a random value in an `HttpOnly`, `SameSite=Lax` cookie, valid for 12 hours or until you sign out or restart the engine. The engine keeps sessions in memory only.
+- Sign-in uses GitHub's OAuth web flow with a one-time `state` value. The session is a random value in an `HttpOnly`, `SameSite=Lax` cookie, it lasts 7 days from its last use (30 days at most), or until you sign out. Sessions are kept in `github/sessions.json` (readable by the engine's user only), so restarting or rebuilding the engine does not sign anyone out. A GitHub session belongs to the app it was signed in with, and a browser unlocked with the start-up key stays unlocked only while that key is the same.
 - Every change from a signed-in browser also needs a CSRF value that the page adds by itself.
-- Sign-in tokens stay in the engine's memory (the console) or in `github/user.json` (the terminal). The app's keys are in `github/app.json`. Both files are readable by the engine's user only.
+- Sign-in tokens are in `github/sessions.json` (the console) or in `github/user.json` (the terminal). The app's keys are in `github/app.json`, and those of apps connected before in `github/apps/`. All these files are readable by the engine's user only.
 - Serve the console over HTTPS when it is not on localhost. Cookies are marked `Secure` behind HTTPS, including behind a proxy that sets `X-Forwarded-Proto: https`.
 
 GitLab and Bitbucket keep using tokens for now (see [integrations](integrations.md)).
@@ -102,27 +107,19 @@ GitLab and Bitbucket keep using tokens for now (see [integrations](integrations.
 
 The app is **private**, and GitHub only lets a private app be installed on the account that created it:
 
-- **Created with an organisation name** (`connect github --org ORG`, or *In a GitHub organisation* in the console, which is the default): it can be installed on that organisation's repositories, including private ones. You need to be an owner of the organisation, or an owner approves the request.
-- **Created in your personal account** (*In my personal account only*): it can only be installed on your own repositories. Your organisations don't appear in the list.
+- **Created for an organisation** (`connect github --org ORG`, or *Connect organisation* in the console): it can be installed on that organisation's repositories, including private ones. You need to be an owner of the organisation, or an owner approves the request.
+- **Created in your personal account** (*Connect my personal account*): it can only be installed on your own repositories. Your organisations don't appear in the list.
 
-To move from a personal app to an organisation's app:
-1. Click **Disconnect** on *Connect GitHub* (or run `tomosu disconnect github`).
-2. Connect again with the organisation's name.
-3. Delete the old app on GitHub, under its settings → *Advanced* → *Delete GitHub App*.
+To use an organisation's repositories while a personal account is connected, press **Disconnect** in the GitHub box, then **Sign in with GitHub → Connect organisation**. Switching back later is one click (**Continue with** the account), with no new app.
 
-The console warns you when the connected app belongs to a personal account, and so do `connect github` and `auth status`.
-
-The same GitHub box appears on *Pre-Merge*, *Integrations* and *Connect GitHub*. It shows the account the app belongs to, who is signed in, and how many repositories (and how many private) they can use. The repository list is read again from GitHub while you're signed in, so repositories you add show up without signing in again. For a personal app, the box has a **move the app to the organisation** link that disconnects and starts again in an organisation; the browser stays able to make changes in between.
+The GitHub box is on *Connect* and *Connect GitHub*. *Pre-Merge* has no box of its own: signed out, it links to Connect, which brings you back; signed in, it lists your repositories with a **Scan** button (the default branch unless you choose another). It shows who is signed in, how many repositories (and how many private) they can use, and on one line which account is connected. The repository list is read again from GitHub while you're signed in, so repositories you add show up without signing in again.
 
 **Installing also signs you in.** The app asks GitHub to authorise the person who installs it, so choosing repositories and signing in to the console happen in one step. Apps created before 2026-11-13 don't do this yet. To turn it on, tick *Request user authorization (OAuth) during installation* in the app's settings on GitHub, or simply click **Sign in with GitHub** once.
 
-**Add or remove repositories** opens GitHub's own page in a new tab. When you come back to the console tab, it reloads by itself. Open it in a browser where you're signed in to GitHub; if you aren't, GitHub asks you to sign in first. Pick *Only select repositories* to tick private repositories one by one. Back in the console, **Sign in with GitHub** asks you to authorise the app only the first time.
+**Add or remove repositories** opens GitHub's own page, which sends you back to the page you came from. Open it in a browser where you're signed in to GitHub; if you aren't, GitHub asks you to sign in first. Pick *Only select repositories* to tick private repositories one by one. Back in the console, **Sign in with GitHub** asks you to authorise the app only the first time.
 
-**Coming back to the console.** After you install the app or change its repositories, GitHub sends you back to the console's `/connect/github` page. The console opens GitHub's page in a new tab, so the console stays open either way. Apps created before 2026-11-13 come back only after the first install, not after later changes. To fix that, tick *Redirect on update* in the app's settings on GitHub, or simply close GitHub's tab and reload the console.
+**Coming back to the console.** After you install the app or change its repositories, GitHub sends you back to the page you started from. Apps created before 2026-11-13 come back only after the first install, not after later changes. To fix that, tick *Redirect on update* in the app's settings on GitHub, or simply close GitHub's tab and reload the console.
 
-**Disconnecting or changing account.** In the GitHub box (on *Integrations*, *Connect GitHub* and *Pre-Merge*), admins have **Change account or disconnect** with three choices:
-- **Reconnect to an organisation**
-- **Reconnect to my personal account**
-- **Disconnect only**
+**Disconnecting.** In the GitHub box, admins have one **Disconnect** button. After it, the pages show nothing about the old connection, only **Sign in with GitHub**. That offers **Continue with** each account connected before, plus a new organisation or personal account. Disconnecting signs people out of GitHub on this engine and stops fix pull requests until an app is connected again. Findings, scans and settings are kept. Connecting the same app again signs people back in. The browser that disconnected stays able to make changes, so it can connect again at once. From a terminal: `tomosu disconnect github`, then `tomosu connect github [--org ORG]`.
 
-Reconnecting disconnects the current app and opens the connect form with that choice already selected. The browser stays able to make changes in between. Disconnecting signs everyone out of GitHub on this engine and stops fix pull requests until an app is connected again; findings, scans and settings are kept. From a terminal: `tomosu disconnect github`, then `tomosu connect github [--org ORG]`. Afterwards, delete the old app on GitHub (its settings → *Advanced* → *Delete GitHub App*).
+**Accept and reject while signed out.** With GitHub connected, pressing Accept or Reject while signed out takes you to GitHub's sign-in and back to the same page. GitHub doesn't ask again someone who has signed in before, so this is one quick round trip.

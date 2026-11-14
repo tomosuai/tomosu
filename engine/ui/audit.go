@@ -111,14 +111,14 @@ Download: <a href="/api/audit?since={{$.Since}}{{with $.Repo}}&repo={{.}}{{end}}
 <div class="tile"><b>{{.Accepted}} / {{.Rejected}}</b><span>accepted / rejected · {{.PRsOpened}} fix PRs, {{.PRsMerged}} merged</span></div>
 </div>{{end}}
 {{with $.OriginRoute}}<h2>Where findings came from, and how</h2>
-<div class="muted">Pre-merge and runtime findings alike can come from a rule or from the model. This is both at once.</div>
+<div class="muted">Pre-merge and runtime findings alike can come from a rule or from {{product}} Agent. This is both at once.</div>
 <div class="card table"><table><tr><th>Origin</th>{{range .Names}}<th class="num">{{.}}</th>{{end}}<th class="num">Total</th></tr>
 {{range .Rows}}<tr>{{range $i, $c := .}}{{if $i}}<td class="num">{{$c}}</td>{{else}}<td>{{$c}}</td>{{end}}{{end}}</tr>{{end}}
 </table></div>{{end}}
-{{with .Summary.Cases}}<h2>What the model did</h2>
+{{with .Summary.Cases}}<h2>What {{product}} Agent did</h2>
 <div class="card"><table>
 <tr><th>Case 1 — a rule matched and its check has a fix</th><td>{{.Confirmed}} confirmed, {{.Doubted}} doubted, {{.FixUnsuitable}} judged an unsuitable fix (handed to case 2), {{.Reused}} verdicts reused from memory with no request</td></tr>
-<tr><th>Cases 2 and 3 — the model writes the fix</th><td>{{.Drafted}} draft(s) passed verification, {{.DraftsFailed}} refused; a finding whose drafts were all refused keeps written guidance</td></tr>
+<tr><th>Cases 2 and 3 — {{product}} Agent drafts the fix</th><td>{{.Drafted}} draft(s) passed verification, {{.DraftsFailed}} refused; a finding whose drafts were all refused keeps written guidance</td></tr>
 <tr><th>Case 3 — no rule matched</th><td>{{.NewPatterns}} pattern(s) found, {{.Shadow}} kept in shadow, {{.Ungrounded}} dropped as ungrounded</td></tr>
 </table></div>{{end}}
 <h2>Repositories</h2>
@@ -127,7 +127,7 @@ Download: <a href="/api/audit?since={{$.Since}}{{with $.Repo}}&repo={{.}}{{end}}
 {{else}}<tr><td colspan="9" class="muted">No repositories yet: load a code index or run a scan.</td></tr>{{end}}</table></div>
 <h2>Files with open findings</h2>
 <div class="card table"><table><tr><th>Repository</th><th>File</th><th class="num">Findings</th><th>Functions</th><th>Checks</th></tr>
-{{range $.Files}}<tr><td>{{.Repo}}</td><td class="code">{{.File}}</td><td class="num">{{.Findings}}</td><td class="code">{{range $j, $s := .Functions}}{{if $j}}, {{end}}{{$s}}{{end}}</td><td class="code">{{range $j, $s := .Checks}}{{if $j}}, {{end}}{{$s}}{{end}}</td></tr>
+{{range $.Files}}<tr><td>{{.Repo}}</td><td class="code">{{.File}}</td><td class="num">{{.Findings}}</td><td class="code">{{range $j, $s := .Functions}}{{if $j}}, {{end}}{{$s}}{{end}}</td><td class="code">{{if gt (len .Checks) 1}}<details class="cellmore"><summary>{{len .Checks}} checks</summary>{{range .Checks}}<div>{{.}}</div>{{end}}</details>{{else}}{{range .Checks}}{{.}}{{end}}{{end}}</td></tr>
 {{else}}<tr><td colspan="5" class="muted">None.</td></tr>{{end}}</table></div>{{template "pager" $.FP}}
 <div class="grid2">
 <div><h2>Scans</h2><div class="card table"><table><tr><th>When</th><th>By</th><th>Repository</th><th class="num">Findings</th></tr>

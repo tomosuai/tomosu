@@ -76,7 +76,7 @@ func (s *server) resetMemory(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.event("memory", actor, "agent memory reset")
-	redirectOr(w, r, "/memory", http.StatusOK, "Agent memory deleted. Model assist starts again from nothing.", nil)
+	redirectOr(w, r, "/memory", http.StatusOK, "Agent memory deleted. "+brand.DisplayName+" Agent starts again from nothing.", nil)
 }
 
 func kb(n int64) string {
@@ -109,13 +109,13 @@ var memoryTmpl = template.Must(template.Must(pageTmpl.Clone()).Funcs(template.Fu
 <title>{{.Product}} agent memory</title>{{template "style"}}<style>.bars td.b{width:60%}.bars i{display:block;height:10px;border-radius:4px;background:var(--accent);min-width:2px}</style></head><body><main class="wide">
 {{template "nav" "memory"}}
 <h1>Agent memory</h1>
-<div class="muted">What model assist remembers on this machine, and why. It stays in the engine's data folder and is never sent anywhere; only the anonymized learning signals you can see with <span class="code">{{.Binary}} signals show</span> leave it.</div>
+<div class="muted">What {{product}} Agent remembers on this machine, and why. It stays in the engine's data folder and is never sent anywhere; only the anonymized learning signals you can see with <span class="code">{{.Binary}} signals show</span> leave it.</div>
 {{with .Problem}}<div class="banner bad">{{.}}</div>{{end}}{{with .Done}}<div class="banner good">{{.}}</div>{{end}}
-{{if not .On}}<div class="banner">Model assist is off, so nothing new is being remembered. What was kept before is shown below until it expires.</div>{{end}}
+{{if not .On}}<div class="banner">{{product}} Agent is off, so nothing new is being remembered. What was kept before is shown below until it expires.</div>{{end}}
 <h2>What it stores, and why</h2>
 <div class="card table"><table><tr><th>Kind</th><th>What</th><th>Why</th></tr>
 {{range .Explained}}<tr><td class="code">{{.Kind}}</td><td>{{.What}}</td><td>{{.Why}}</td></tr>{{end}}
-<tr><td class="code">reactions</td><td>Your Accept and Reject decisions and reasons (kept with the findings, not in this file).</td><td>Used to rank findings and, with model assist on, shown to the model as examples of what your team accepts.</td></tr></table></div>
+<tr><td class="code">reactions</td><td>Your Accept and Reject decisions and reasons (kept with the findings, not in this file).</td><td>Used to rank findings and, with {{product}} Agent on, shown to it as examples of what your team accepts.</td></tr></table></div>
 {{with .Stats}}
 <h2>How much</h2>
 <div class="tiles">
@@ -144,7 +144,7 @@ var memoryTmpl = template.Must(template.Must(pageTmpl.Clone()).Funcs(template.Fu
 {{with .Pager}}{{template "pager" .}}{{end}}
 <h2>Delete it</h2>
 <div class="card"><form method="post" action="/api/memory/reset"><input type="hidden" name="format" value="html">
-<div>Deletes everything above. Model assist then starts from nothing; your Accept and Reject decisions are not affected. Same as <span class="code">{{.Binary}} memory reset</span>.</div>
+<div>Deletes everything above. {{product}} Agent then starts from nothing; your Accept and Reject decisions are not affected. Same as <span class="code">{{.Binary}} memory reset</span>.</div>
 <label>Type <strong>reset</strong> to confirm<input type="text" name="confirm" autocomplete="off" required></label>
 
 <button class="secondary" type="submit">Delete agent memory</button></form></div>

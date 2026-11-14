@@ -30,6 +30,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -496,6 +497,36 @@ func (a *App) JWT(now time.Time) (string, error) {
 	return signing + "." + enc.EncodeToString(sig), nil
 }
 
+// ErrAppGone says GitHub no longer knows the app (it was deleted there, or
+// its key was replaced).
+var ErrAppGone = errors.New("the app no longer exists on GitHub")
+
+// AppInstalls checks that the app still exists on GitHub and returns how
+// many accounts it is installed on.
+func (c *Client) AppInstalls(ctx context.Context, a *App) (int, error) {
+	jwt, err := a.JWT(time.Now())
+	if err != nil {
+		return 0, ErrAppGone
+	}
+	var me struct {
+		ID int64 `json:"id"`
+	}
+	if err := c.send(ctx, "GET", c.Hosts.API+"/app", "Bearer "+jwt, nil, nil, &me); err != nil {
+		var e *Error
+		if errors.As(err, &e) && (e.Status == http.StatusUnauthorized || e.Status == http.StatusNotFound) {
+			return 0, ErrAppGone
+		}
+		return 0, err
+	}
+	var inst []struct {
+		ID int64 `json:"id"`
+	}
+	if err := c.send(ctx, "GET", c.Hosts.API+"/app/installations", "Bearer "+jwt, nil, nil, &inst); err != nil {
+		return 0, err
+	}
+	return len(inst), nil
+}
+
 // InstallationToken returns a token for the installation that covers repo.
 func (c *Client) InstallationToken(ctx context.Context, a *App, repo string) (string, error) {
 	jwt, err := a.JWT(time.Now())
@@ -533,7 +564,7 @@ func OpenStore(dataDir string) *Store { return &Store{dir: filepath.Join(dataDir
 func (s *Store) Dir() string { return s.dir }
 
 func (s *Store) write(name string, v any) error {
-	if err := os.MkdirAll(s.dir, 0o700); err != nil {
+	if err := os.MkdirAll(filepath.Dir(filepath.Join(s.dir, name)), 0o700); err != nil {
 		return err
 	}
 	b, err := json.MarshalIndent(v, "", "  ")
@@ -570,13 +601,84 @@ func (s *Store) App() *App {
 func (s *Store) SaveApp(a *App) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if err := s.remember(a); err != nil {
+		return err
+	}
 	return s.write("app.json", a)
 }
 
-// Disconnect forgets the app (it stays on GitHub until deleted there).
+// remember keeps the app among the known apps, so connecting the
+// same account again reuses it instead of creating another on GitHub.
+func (s *Store) remember(a *App) error {
+	if a == nil || a.ID == 0 {
+		return nil
+	}
+	return s.write(filepath.Join("apps", fmt.Sprintf("%d.json", a.ID)), a)
+}
+
+// Known returns the apps this engine has connected before (the connected
+// one included), newest first.
+func (s *Store) Known() []App {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	es, _ := os.ReadDir(filepath.Join(s.dir, "apps"))
+	var out []App
+	for _, e := range es {
+		if !strings.HasSuffix(e.Name(), ".json") {
+			continue
+		}
+		var a App
+		if s.read(filepath.Join("apps", e.Name()), &a) == nil && a.ClientID != "" {
+			out = append(out, a)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].CreatedAt.After(out[j].CreatedAt) })
+	return out
+}
+
+// KnownFor returns the known app owned by owner (any case), newest first.
+func (s *Store) KnownFor(owner string) *App {
+	for _, a := range s.Known() {
+		if strings.EqualFold(a.Owner, owner) {
+			return &a
+		}
+	}
+	return nil
+}
+
+// KnownByID returns the known app with this id.
+func (s *Store) KnownByID(id int64) *App {
+	for _, a := range s.Known() {
+		if a.ID == id {
+			return &a
+		}
+	}
+	return nil
+}
+
+// Forget drops a known app (for example one deleted on GitHub).
+func (s *Store) Forget(id int64) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	err := os.Remove(filepath.Join(s.dir, "apps", fmt.Sprintf("%d.json", id)))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	return err
+}
+
+// Disconnect forgets the connected app. It stays among the known apps (and
+// on GitHub), so connecting the same account again reuses it.
 func (s *Store) Disconnect() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	var a App
+	if s.read("app.json", &a) == nil && a.ClientID != "" {
+		// Apps connected before known apps were kept.
+		if err := s.remember(&a); err != nil {
+			return err
+		}
+	}
 	for _, f := range []string{"app.json", "user.json"} {
 		if err := os.Remove(filepath.Join(s.dir, f)); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err

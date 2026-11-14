@@ -54,7 +54,7 @@ func (s *fixPRService) Open(ctx context.Context, it *book.Item, token, login, li
 		src = "ai-drafted"
 	}
 	rec, err := fixpr.Open(ctx, fixpr.Request{Finding: it.Finding, Check: check, Eval: s.eval, RulesVersion: version,
-		Hosts: a.Hosts(), Token: token, Login: login, Link: link, FixSource: src})
+		Hosts: a.Hosts(), Token: token, Login: login, Link: link, FixSource: src, OpenPRs: s.store.OpenPulls()})
 	if err != nil {
 		return nil, err
 	}
