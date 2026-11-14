@@ -14,5 +14,6 @@ Step-by-step guides to see each part of the product working on your own computer
 | [Accept opens a fix pull request](08-accept-opens-a-pull-request.md) | Accept and Reject on every finding in the list; Accept opening a pull request as you with auto-merge; the dashboard counting fix pull requests | Fix pull requests |
 | [Ready to contribute, Agent memory and Audit reports](09-contribute-memory-audit.md) | Rejected findings waiting to become contributions; what the agent remembers, why, and statistics; audit reports by repository and file with the reliability weakness rate; the same from the terminal | Contributions queue, memory and audit |
 | [The easier console](10-easier-console.md) | Unlocking once instead of typing a key, severity on every finding, small accept/reject buttons, pages for long lists, rule names on the dashboard, essential settings, and making a rule from a few answers | Easier console |
+| [Scan any branch](11-scan-a-branch.md) | Picking a repository and branch, scanning it in seconds (code downloaded to a temporary folder and deleted), and a fix pull request into that branch | Scan a branch |
 
 Later milestones add guides here: the full demo, including applying a fix and watching the problem go away (6), and a real open-source project.

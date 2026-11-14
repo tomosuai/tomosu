@@ -14,6 +14,7 @@ import (
 	"github.com/tomosuai/tomosu/engine/events"
 	"github.com/tomosuai/tomosu/engine/fixpr"
 	"github.com/tomosuai/tomosu/engine/ghapp"
+	"github.com/tomosuai/tomosu/engine/ghscan"
 	"github.com/tomosuai/tomosu/engine/rules"
 	"github.com/tomosuai/tomosu/engine/ui"
 )
@@ -119,3 +120,49 @@ func (s *fixPRService) watch(ctx context.Context, every time.Duration) {
 		}
 	}
 }
+
+// branchScanner scans branches for the console (Scan a branch).
+type branchScanner struct {
+	store *ghscan.Store
+	gh    *ghapp.Store
+	eval  *rules.Evaluator
+	rules func() ([]*rules.Check, string)
+	evlog *events.Store
+}
+
+func (b branchScanner) hosts() (ghapp.Hosts, error) {
+	a := b.gh.App()
+	if a == nil {
+		return ghapp.Hosts{}, errors.New("GitHub is not connected")
+	}
+	return a.Hosts(), nil
+}
+
+func (b branchScanner) Branches(ctx context.Context, token, repo string) ([]ghscan.Branch, string, error) {
+	h, err := b.hosts()
+	if err != nil {
+		return nil, "", err
+	}
+	return ghscan.Branches(ctx, h, token, repo)
+}
+
+func (b branchScanner) Scan(ctx context.Context, token, repo, branch, by string) (*ghscan.Scan, error) {
+	h, err := b.hosts()
+	if err != nil {
+		return nil, err
+	}
+	checks, version := b.rules()
+	sc, err := ghscan.Run(ctx, ghscan.Request{Hosts: h, Token: token, Repo: repo, Branch: branch, By: by, Checks: checks, RulesVersion: version, Eval: b.eval})
+	if err != nil {
+		return nil, err
+	}
+	if b.evlog != nil {
+		d := snapshotOf(sc.Findings)
+		d["branch"], d["files"] = branch, sc.Files
+		_ = b.evlog.Add(events.Event{Kind: events.KindScan, Repo: repo, Source: "branch scan", Actor: by, Label: branch, Detail: "branch " + branch, Count: len(sc.Findings), Data: d})
+	}
+	return sc, b.store.Put(*sc)
+}
+
+func (b branchScanner) Scans() []ghscan.Scan             { return b.store.List() }
+func (b branchScanner) Remove(repo, branch string) error { return b.store.Remove(repo, branch) }

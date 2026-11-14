@@ -125,6 +125,9 @@ func Open(ctx context.Context, r Request) (*Record, error) {
 		return nil, fmt.Errorf("you have no write access to %s on GitHub", repo)
 	}
 	branch := Branch(f.ID)
+	// A finding from a branch scan is fixed on that branch; others on the
+	// default branch.
+	base := firstNonEmpty(f.Location.Branch, info.DefaultBranch)
 	owner := strings.SplitN(repo, "/", 2)[0]
 
 	// Already opened for this finding and still open: return it.
@@ -145,9 +148,9 @@ func Open(ctx context.Context, r Request) (*Record, error) {
 		SHA      string `json:"sha"`
 	}
 	fp := f.Location.File
-	if err := cl.API(ctx, "GET", "/repos/"+repo+"/contents/"+escapePath(fp)+"?ref="+url.QueryEscape(info.DefaultBranch), r.Token, nil, &file); err != nil {
+	if err := cl.API(ctx, "GET", "/repos/"+repo+"/contents/"+escapePath(fp)+"?ref="+url.QueryEscape(base), r.Token, nil, &file); err != nil {
 		if ghapp.IsStatus(err, 404) {
-			return nil, fmt.Errorf("%s is not on %s's default branch (%s) any more", fp, repo, info.DefaultBranch)
+			return nil, fmt.Errorf("%s is not on %s's branch %s any more", fp, repo, base)
 		}
 		return nil, err
 	}
@@ -170,7 +173,7 @@ func Open(ctx context.Context, r Request) (*Record, error) {
 			SHA string `json:"sha"`
 		} `json:"object"`
 	}
-	if err := cl.API(ctx, "GET", "/repos/"+repo+"/git/ref/heads/"+escapePath(info.DefaultBranch), r.Token, nil, &ref); err != nil {
+	if err := cl.API(ctx, "GET", "/repos/"+repo+"/git/ref/heads/"+escapePath(base), r.Token, nil, &ref); err != nil {
 		return nil, err
 	}
 	err = cl.API(ctx, "POST", "/repos/"+repo+"/git/refs", r.Token, map[string]string{"ref": "refs/heads/" + branch, "sha": ref.Object.SHA}, nil)
@@ -193,7 +196,7 @@ func Open(ctx context.Context, r Request) (*Record, error) {
 	var p pull
 	if err := cl.API(ctx, "POST", "/repos/"+repo+"/pulls", r.Token, map[string]any{
 		"title": fmt.Sprintf("%s: %s in %s", brand.DisplayName, name, firstNonEmpty(f.Location.Symbol, path.Base(fp))),
-		"head":  branch, "base": info.DefaultBranch, "body": Body(r, fresh, public), "maintainer_can_modify": true,
+		"head":  branch, "base": base, "body": Body(r, fresh, public), "maintainer_can_modify": true,
 	}, &p); err != nil {
 		return nil, fmt.Errorf("opening the pull request: %w", err)
 	}

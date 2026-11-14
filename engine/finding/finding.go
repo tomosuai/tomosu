@@ -61,6 +61,9 @@ type Location struct {
 	StartLine int    `json:"start_line"`
 	EndLine   int    `json:"end_line,omitempty"`
 	Symbol    string `json:"symbol,omitempty"`
+	// Branch is set for findings from a scan of a branch other than the
+	// one the code index follows (Scan a branch).
+	Branch string `json:"branch,omitempty"`
 }
 
 // Evidence is redacted runtime evidence (templates and aggregates, never raw lines).

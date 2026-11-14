@@ -48,6 +48,8 @@ type Config struct {
 	// GitHub, when set, offers Connect GitHub (the customer's own app) and
 	// sign-in with GitHub instead of the start-up key.
 	GitHub *GitHub
+	// Branches scans branches through the GitHub App (Scan a branch).
+	Branches BranchScanner
 	// Names returns category and rule display names by id.
 	Names func() (categories, checks map[string]string)
 	// UnlockCode is a one-time code for the unlock link printed at start.
@@ -115,6 +117,7 @@ func Handler(cfg Config) (http.Handler, error) {
 	s.authRoutes(mux)
 	s.unlockRoutes(mux)
 	s.ruleNewRoutes(mux)
+	s.scanRoutes(mux)
 	s.fixPRRoutes(mux)
 	s.memoryRoutes(mux)
 	s.auditRoutes(mux)

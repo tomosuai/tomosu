@@ -8,6 +8,7 @@ Commands that read a running engine take `--engine http://host:7600` (or `TOMOSU
 |---|---|---|---|
 | Findings and reasoning | `explain <finding-id>` | `/findings` | Every finding with its origin label, evidence, fix and step-by-step reasoning. |
 | Pre-merge scan | `scan` | `/findings?view=pre-merge` | Problems in the code, before it merges. |
+| Scan a branch on GitHub | `scan --github` | `/scan` | Any branch of a repository your GitHub App is installed on; downloaded to a temporary folder, scanned, deleted. |
 | Accept and Reject | `fix accept|reject` | `/findings` | On every finding, in the list and on its page. |
 | Fix pull request on Accept | `fix accept --pr` | `/findings` | Signed in with GitHub: a pull request with the fix, as you, with auto-merge. |
 | Fix pull requests and their status | `fix prs` | `/dashboard` | Opened, merged, open, closed; time to merge; by fix source. |

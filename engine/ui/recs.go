@@ -38,8 +38,18 @@ func (s *server) recsPage(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	view := firstOr(q.Get("view"), "open")
 	sev := q.Get("sev")
+	repo, branch := q.Get("repo"), q.Get("branch")
 	ctx := r.Context()
 	all, err := s.cfg.Recs.List(ctx, book.Filter{View: view})
+	if repo != "" || branch != "" {
+		var kept []book.Item
+		for _, it := range all {
+			if (repo == "" || it.Location.Repo == repo) && (branch == "" || it.Location.Branch == branch) {
+				kept = append(kept, it)
+			}
+		}
+		all = kept
+	}
 	counts, _ := s.cfg.Recs.Count(ctx)
 	bySev := map[string]int{}
 	var items []book.Item
@@ -56,7 +66,7 @@ func (s *server) recsPage(w http.ResponseWriter, r *http.Request) {
 	})
 	pg := paginate(q, "page", len(items), 20)
 	data := map[string]any{"Product": brand.DisplayName, "Items": pageOf(items, pg), "Pager": pg, "View": view, "Views": views, "Counts": counts,
-		"Sev": sev, "BySev": bySev, "All": len(all), "GitHubOn": s.app() != nil, "Reasons": graph.RejectReasons,
+		"Sev": sev, "BySev": bySev, "Repo": repo, "Branch": branch, "Scanned": q.Get("n"), "All": len(all), "GitHubOn": s.app() != nil, "Reasons": graph.RejectReasons,
 		"Checks": s.cfg.Recs.Checks(), "Error": errString(err), "Done": q.Get("done"), "DoneID": q.Get("id"),
 		"Problem": q.Get("problem"), "PR": safeURL(q.Get("pr")), "PRNote": q.Get("prnote")}
 	if s.cfg.Runtime != nil {
@@ -355,14 +365,16 @@ var recsHTML = `{{define "diff"}}<pre class="diff">{{range diffrows .}}<span cla
 {{with .Status}}{{template "statusbar" .}}{{end}}
 {{template "actionbanner" .}}
 <nav class="tabs">{{$v := .View}}{{$c := .Counts}}{{range .Views}}<a href="/findings?view={{.Key}}" {{if eq $v .Key}}class="on"{{end}}>{{.Label}}{{with count $c .Key}} ({{.}}){{end}}</a>{{end}}</nav>
-<div class="filterbar"><span class="muted" style="font-size:13px">Severity</span><a href="?view={{.View}}" {{if eq .Sev ""}}class="on"{{end}}>All {{.All}}</a>{{range $s := list "Critical" "High" "Low"}}<a href="?view={{$.View}}&sev={{lower $s}}" {{if eq (lower $s) (lower $.Sev)}}class="on"{{end}}>{{$s}} {{index $.BySev (lower $s)}}</a>{{end}}</div>
+{{if eq .Done "scanned"}}<div class="banner good"><strong>Scanned {{.Repo}} at {{.Branch}}:</strong> {{.Scanned}} finding(s). The code was deleted after the scan.</div>{{end}}
+{{if .Branch}}<div class="filterbar"><span class="tag state">branch {{.Branch}}{{with .Repo}} · {{.}}{{end}}</span><a href="/findings?view={{.View}}">Show all findings</a><a href="/scan">Scan another branch</a></div>{{end}}
+<div class="filterbar"><span class="muted" style="font-size:13px">Severity</span><a href="?view={{.View}}{{with .Repo}}&repo={{.}}{{end}}{{with .Branch}}&branch={{.}}{{end}}" {{if eq .Sev ""}}class="on"{{end}}>All {{.All}}</a>{{range $s := list "Critical" "High" "Low"}}<a href="?view={{$.View}}&sev={{lower $s}}{{with $.Repo}}&repo={{.}}{{end}}{{with $.Branch}}&branch={{.}}{{end}}" {{if eq (lower $s) (lower $.Sev)}}class="on"{{end}}>{{$s}} {{index $.BySev (lower $s)}}</a>{{end}}</div>
 {{with .Error}}<div class="banner bad">{{.}}</div>{{end}}
 <div class="rows">{{range .Items}}{{$e := ev0 .Finding}}<div class="row">
 <div><span class="sev {{lower .Severity}}">{{.Severity}}</span></div>
 <div><a class="t" href="/findings/{{.ID}}">{{.Name}}</a>
 <div class="meta">{{if .Location.File}}<span class="code">{{.Location.File}}:{{.Location.StartLine}}</span>{{with .Location.Symbol}} in <strong>{{.}}</strong>{{end}}{{else}}{{$e.LinkDetail}}{{end}}{{with .Location.Repo}} · {{.}}{{end}}</div>
 <div class="risk">{{.Risk}}</div>
-<div class="tags"><span class="tag {{originclass (print .Origin)}}">{{.Origin.Label}}</span>{{if .Fix.DropIn}}<span class="tag">fix ready</span>{{else if .Fix}}<span class="tag">guidance</span>{{end}}{{with .Reaction}}<span class="tag state">{{.Reaction}}{{with .Reason}} · {{reasonlabel .}}{{end}}</span>{{end}}{{with $e}}{{with .Summary}}<span class="tag">seen in production: {{.}}</span>{{end}}{{end}}</div></div>
+<div class="tags">{{with .Location.Branch}}<span class="tag state">branch {{.}}</span>{{end}}<span class="tag {{originclass (print .Origin)}}">{{.Origin.Label}}</span>{{if .Fix.DropIn}}<span class="tag">fix ready</span>{{else if .Fix}}<span class="tag">guidance</span>{{end}}{{with .Reaction}}<span class="tag state">{{.Reaction}}{{with .Reason}} · {{reasonlabel .}}{{end}}</span>{{end}}{{with $e}}{{with .Summary}}<span class="tag">seen in production: {{.}}</span>{{end}}{{end}}</div></div>
 <div class="icons">{{if not .Reaction}}<form method="post" action="/api/findings/{{.ID}}/accept"><input type="hidden" name="format" value="html"><input type="hidden" name="back" value="/findings">
 <button class="ib ok" type="submit" title="{{if and $.GitHubOn .Fix.DropIn}}Accept: opens a fix pull request as you{{else}}Accept{{end}}" aria-label="Accept"><svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></button></form>
 <details class="pop"><summary class="ib no" title="Reject" aria-label="Reject"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></summary>
@@ -388,7 +400,7 @@ var recsHTML = `{{define "diff"}}<pre class="diff">{{range diffrows .}}<span cla
 {{with .Reaction}}{{if eq .Reaction "rejected"}}{{if or (eq .Reason "false-positive") (eq .Reason "fix-wrong") (eq .Reason "not-applicable") (eq .Reason "handled-elsewhere")}}<div class="banner">You rejected this finding. Help make the rule more precise: <a href="/contributions/new?from=finding:{{$.Item.ID}}">contribute it as {{if eq .Reason "fix-wrong"}}a wrong-fix report{{else}}a negative example{{end}}</a>. You review and edit everything before anything is sent.</div>{{end}}{{end}}{{end}}
 <div class="chips"><span class="sev {{lower .Severity}}">{{.Severity}}</span>{{template "originchip" .Origin}}{{with .Reaction}}<span class="chip">{{.Reaction}}{{with .Reason}} · {{.}}{{end}}</span>{{end}}<span class="chip code">{{.ID}}</span></div>
 <h1>{{.Name}}</h1>
-<div class="muted">{{if .Location.File}}<span class="code">{{.Location.File}}:{{.Location.StartLine}}</span> in <strong>{{.Location.Symbol}}</strong>{{end}}{{if .Location.Repo}} · {{.Location.Repo}}{{end}}</div>
+<div class="muted">{{if .Location.File}}<span class="code">{{.Location.File}}:{{.Location.StartLine}}</span> in <strong>{{.Location.Symbol}}</strong>{{end}}{{if .Location.Repo}} · {{.Location.Repo}}{{end}}{{with .Location.Branch}} · branch <strong>{{.}}</strong>{{end}}</div>
 {{with $.Elsewhere}}<div class="banner">Seen elsewhere: the same check flags code in {{range $i, $n := .}}{{if $i}}, {{end}}<strong>{{$n}}</strong>{{end}}.</div>{{end}}
 {{with .Model}}<div class="chips">{{if .Verdict}}<span class="chip">model: {{.Verdict}}{{with .Reason}} · {{.}}{{end}}</span>{{end}}<span class="chip">AI-generated note</span></div>{{end}}
 {{if .Fix.DropIn}}<h2>The change</h2>{{template "diff" .Fix.Patch}}<p class="muted">Unverified until your build and tests run with it. <a href="/api/findings/{{.ID}}/patch">Download patch</a></p>{{end}}

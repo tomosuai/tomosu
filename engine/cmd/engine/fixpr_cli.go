@@ -7,12 +7,14 @@ import (
 	"fmt"
 	"io"
 	"net/url"
+	"os"
 	"strconv"
 	"time"
 
 	"github.com/tomosuai/tomosu/engine/finding"
 	"github.com/tomosuai/tomosu/engine/fixpr"
 	"github.com/tomosuai/tomosu/engine/ghapp"
+	"github.com/tomosuai/tomosu/engine/ghscan"
 	"github.com/tomosuai/tomosu/engine/graph"
 	"github.com/tomosuai/tomosu/engine/internal/brand"
 	"github.com/tomosuai/tomosu/engine/rules"
@@ -166,4 +168,47 @@ func runFixPRs(args []string, out, errw io.Writer) error {
 		fmt.Fprintf(out, "%-7s %s#%d%s  %s  %s  %s\n", r.State, r.Repo, r.Number, auto, r.CheckID, r.OpenedBy, r.URL)
 	}
 	return nil
+}
+
+// downloadBranch fetches a GitHub branch into a temporary folder with this
+// machine's GitHub sign-in. cleanup deletes it.
+func downloadBranch(ef engineFlags, repo, branch string, errw io.Writer) (string, func(), error) {
+	st := ghapp.OpenStore(ef.dir())
+	a := st.App()
+	if a == nil {
+		return "", nil, codeError{code: exitScanError, msg: fmt.Sprintf("GitHub is not connected here: run `%s connect github`, then `%s login github`", brand.BinaryName, brand.BinaryName)}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+	tok, _, err := st.UserToken(ctx)
+	if err != nil {
+		return "", nil, codeError{code: exitScanError, msg: err.Error()}
+	}
+	repo = ghapp.NormalizeRepo(repo, a.Hosts().Web)
+	if repo == "" {
+		return "", nil, usageError{"--github wants owner/name"}
+	}
+	if branch == "" {
+		_, def, err := ghscan.Branches(ctx, a.Hosts(), tok, repo)
+		if err != nil {
+			return "", nil, codeError{code: exitScanError, msg: err.Error()}
+		}
+		branch = def
+	}
+	dir, err := os.MkdirTemp("", "branch-scan-")
+	if err != nil {
+		return "", nil, err
+	}
+	cleanup := func() { os.RemoveAll(dir) }
+	sha, err := ghscan.Head(ctx, a.Hosts(), tok, repo, branch)
+	if err != nil {
+		cleanup()
+		return "", nil, codeError{code: exitScanError, msg: err.Error()}
+	}
+	if err := ghscan.Download(ctx, a.Hosts(), tok, repo, sha, dir); err != nil {
+		cleanup()
+		return "", nil, codeError{code: exitScanError, msg: fmt.Sprintf("downloading %s at %s: %v", repo, branch, err)}
+	}
+	fmt.Fprintf(errw, "scanning %s at %s (downloaded to a temporary folder, deleted afterwards)\n", repo, branch)
+	return dir, cleanup, nil
 }
