@@ -20,8 +20,35 @@
       i.type = "hidden"; i.name = "csrf"; i.value = decodeURIComponent(csrf);
       f.appendChild(i);
     });
+    // Buttons that leave for GitHub (or wait on it) say so at once, with a
+    // spinner, instead of looking idle until the next page loads.
+    function busy(el) {
+      if (!el || el.classList.contains("busy")) return;
+      el.classList.add("busy");
+      el.setAttribute("aria-busy", "true");
+      el.dataset.idle = el.textContent;
+      el.textContent = el.getAttribute("data-busy");
+    }
+    document.addEventListener("click", function (ev) {
+      var a = ev.target.closest && ev.target.closest("a[data-busy], .lockbar a[href^='/auth/github/login'], .side .who a[href^='/auth/github/login']");
+      if (!a || ev.defaultPrevented || ev.button !== 0 || ev.metaKey || ev.ctrlKey || ev.shiftKey) return;
+      if (!a.hasAttribute("data-busy")) a.setAttribute("data-busy", "Signing in…");
+      busy(a);
+    });
+    document.addEventListener("submit", function (ev) {
+      if (ev.defaultPrevented) return;
+      var b = ev.submitter && ev.submitter.hasAttribute("data-busy") ? ev.submitter : ev.target.querySelector("button[data-busy]");
+      if (b) setTimeout(function () { busy(b); b.disabled = true; }, 0);
+    });
+    // Coming back with the Back button shows the buttons as they were.
+    window.addEventListener("pageshow", function (ev) {
+      if (!ev.persisted) return;
+      document.querySelectorAll(".busy").forEach(function (el) {
+        el.classList.remove("busy"); el.removeAttribute("aria-busy"); el.textContent = el.dataset.idle || el.textContent; el.disabled = false;
+      });
+    });
     // A page that only hands over to GitHub goes there by itself.
-    document.querySelectorAll("form[data-submit-now]").forEach(function (f) { f.submit(); });
+    document.querySelectorAll("form[data-submit-now]").forEach(function (f) { busy(f.querySelector("button[data-busy]")); f.submit(); });
     fetch("/api/auth/me", { credentials: "same-origin" }).then(function (r) { return r.json(); }).then(function (me) {
       var next = encodeURIComponent(location.pathname + location.search);
       var who = document.querySelector(".side .who");

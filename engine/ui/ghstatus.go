@@ -134,21 +134,21 @@ func (s *server) ghStatus(r *http.Request, next string) GHStatus {
 const ghStatusHTML = `{{define "ghstatus"}}<div class="card ghstatus" id="github" data-ghstatus>
 {{if not .Connected}}<details class="ghconnect"{{if .Open}} open{{end}}><summary class="btn">Sign in with GitHub</summary>
 <div class="ghchoose">{{with .Known}}<div class="ghknown"><div class="muted">Connected here before; continue with it (nothing new is created on GitHub):</div>
-{{range .}}<form method="post" action="/connect/github/start"><input type="hidden" name="app" value="{{.ID}}"><input type="hidden" name="back" value="{{$.Next}}"><button type="submit">Continue with {{.Owner}}</button> <span class="muted">{{if .Personal}}personal account{{else}}organisation{{end}}</span></form>{{end}}
+{{range .}}<form method="post" action="/connect/github/start"><input type="hidden" name="app" value="{{.ID}}"><input type="hidden" name="back" value="{{$.Next}}"><button type="submit" data-busy="Connecting {{.Owner}}…">Continue with {{.Owner}}</button> <span class="muted">{{if .Personal}}personal account{{else}}organisation{{end}}</span></form>{{end}}
 <div class="muted" style="margin-top:6px">Or connect another account:</div></div>{{end}}
 <div class="ghchoices">
 <form method="post" action="/connect/github/start" class="ghchoice"><input type="hidden" name="where" value="org"><input type="hidden" name="back" value="{{.Next}}"><strong>An organisation</strong>
-<input type="text" name="org" placeholder="its name, from github.com/NAME" aria-label="Organisation name" required><button type="submit">Connect organisation</button></form>
+<input type="text" name="org" placeholder="its name, from github.com/NAME" aria-label="Organisation name" required><button type="submit" data-busy="Connecting…">Connect organisation</button></form>
 <form method="post" action="/connect/github/start" class="ghchoice"><input type="hidden" name="where" value="personal"><input type="hidden" name="back" value="{{.Next}}"><strong>My personal account</strong>
-<span class="muted">Repositories you own yourself.</span><button type="submit" class="secondary">Connect my personal account</button></form></div>
+<span class="muted">Repositories you own yourself.</span><button type="submit" class="secondary" data-busy="Connecting…">Connect my personal account</button></form></div>
 <div class="muted" style="margin-top:8px">GitHub asks you to confirm, then which repositories to allow (private ones included), and brings you back here signed in. For an organisation you need to be one of its owners.</div></div></details>
 {{else if not .SignedIn}}<div class="ghrow"><div><strong>Sign in with GitHub</strong> to scan your repositories and accept fixes. You only see repositories you can open on GitHub yourself.</div>
-<a class="btn" href="/auth/github/login?next={{.Next}}">Sign in with GitHub</a></div>
+<a class="btn" href="/auth/github/login?next={{.Next}}" data-busy="Signing in with GitHub…">Sign in with GitHub</a></div>
 {{if .CanManage}}<div class="ghfoot"><span class="muted">This console uses the GitHub App of <strong>{{.Owner}}</strong> ({{if .Personal}}personal account{{else}}organisation{{end}}).</span>
-<form method="post" action="/connect/github/disconnect" class="inline"><input type="hidden" name="back" value="{{.Next}}"><button type="submit" class="secondary compact">Disconnect</button></form></div>{{end}}
+<form method="post" action="/connect/github/disconnect" class="inline"><input type="hidden" name="back" value="{{.Next}}"><button type="submit" class="secondary compact" data-busy="Disconnecting…">Disconnect</button></form></div>{{end}}
 {{else}}<div class="ghrow"><span class="ghstep ok">1</span><div>Signed in as <strong>{{.User}}</strong>{{if .Admin}} (admin){{end}}.</div></div>
 <div class="ghrow"><span class="ghstep {{if .Repos}}ok{{end}}">2</span><div>{{with .Repos}}<strong>{{len .}} repositor{{if eq (len .) 1}}y{{else}}ies{{end}}</strong>{{if $.Private}} ({{$.Private}} private){{end}} available: {{range $i, $r := .}}{{if lt $i 6}}{{if $i}}, {{end}}<span class="code">{{$r.FullName}}</span>{{end}}{{end}}{{if gt (len .) 6}} and {{sub (len .) 6}} more{{end}}.{{else}}<strong>No repositories yet.</strong> Add the ones you want to scan; private ones too.{{end}}</div>
-<a class="btn {{if .Repos}}secondary{{end}}" href="{{.InstallURL}}" data-github-install>Add or remove repositories</a></div>
+<a class="btn {{if .Repos}}secondary{{end}}" href="{{.InstallURL}}" data-github-install data-busy="Opening GitHub…">Add or remove repositories</a></div>
 <div class="ghfoot"><span class="muted">Connected to <strong>{{.Owner}}</strong> ({{if .Personal}}personal account{{else}}organisation{{end}}).{{if not .CanManage}} An admin can change this.{{end}}</span>
-{{if .CanManage}}<form method="post" action="/connect/github/disconnect" class="inline"><input type="hidden" name="back" value="{{.Next}}"><button type="submit" class="secondary compact">Disconnect</button></form>{{end}}</div>{{end}}
+{{if .CanManage}}<form method="post" action="/connect/github/disconnect" class="inline"><input type="hidden" name="back" value="{{.Next}}"><button type="submit" class="secondary compact" data-busy="Disconnecting…">Disconnect</button></form>{{end}}</div>{{end}}
 </div>{{end}}`

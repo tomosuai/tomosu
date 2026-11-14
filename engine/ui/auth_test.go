@@ -592,3 +592,19 @@ func TestSessionsSurviveARestart(t *testing.T) {
 		t.Fatalf("sessions must be readable by the engine only: %v %v", st, err)
 	}
 }
+
+func TestSignInSaysItWorked(t *testing.T) {
+	rig := newAuthRig(t)
+	rig.connect(t)
+	r, err := browser().Get(rig.srv.URL + "/auth/github/login?next=/scan")
+	if err != nil {
+		t.Fatal(err)
+	}
+	page := readAll(r.Body)
+	if r.Request.URL.Path != "/scan" || r.Request.URL.Query().Get("done") != "Signed in as octo." || !strings.Contains(page, `<div class="banner good">Signed in as octo.</div>`) {
+		t.Fatalf("after the round trip to GitHub the page says who signed in: %s", r.Request.URL)
+	}
+	if !strings.Contains(get(t, rig.srv.URL+"/scan"), `data-busy="Signing in with GitHub…"`) {
+		t.Fatal("the sign-in button shows progress while GitHub answers")
+	}
+}

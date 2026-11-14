@@ -892,6 +892,16 @@ func (s *server) callback(w http.ResponseWriter, r *http.Request) {
 	if next == "" {
 		next = "/findings"
 	}
+	if !fromInstall && !strings.Contains(next, "done=") {
+		// Say it worked: the round trip to GitHub is otherwise invisible.
+		u, err := url.Parse(next)
+		if err == nil {
+			q := u.Query()
+			q.Set("done", "Signed in as "+user.Login+".")
+			u.RawQuery = q.Encode()
+			next = u.String()
+		}
+	}
 	http.Redirect(w, r, next, http.StatusSeeOther)
 }
 
@@ -966,6 +976,6 @@ var authTmpl = template.Must(template.Must(pageTmpl.Clone()).Parse(`
 <div class="card"><p>Taking you to GitHub. It takes two clicks there, once:</p>
 <ol><li><strong>Create GitHub App</strong>: a private app for {{if .Org}}<strong>{{.Org}}</strong>{{else}}your account{{end}}, reused whenever you connect it again.</li><li>Choose <strong>All repositories</strong> (recommended; private ones too) or <em>Only select repositories</em>, then <strong>Install &amp; Authorize</strong>.</li></ol>
 <p>You come back here signed in, with your repositories listed.</p>
-<form method="post" action="{{.Action}}" data-submit-now><input type="hidden" name="manifest" value="{{json .Manifest}}"><button type="submit">Continue on GitHub</button></form>
+<form method="post" action="{{.Action}}" data-submit-now><input type="hidden" name="manifest" value="{{json .Manifest}}"><button type="submit" data-busy="Opening GitHub…">Continue on GitHub</button></form>
 <details style="margin-top:12px"><summary class="muted">Permissions the app asks for</summary><ul>{{range $k, $v := .Perms}}<li>{{$k}}: {{$v}}</li>{{end}}</ul></details></div>
 </main></body></html>{{end}}`))
