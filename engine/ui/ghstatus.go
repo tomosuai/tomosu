@@ -131,19 +131,23 @@ func (s *server) ghStatus(r *http.Request, next string) GHStatus {
 // only choice there is: an organisation or your personal account (or, in
 // one click, an account connected here before). Connected, it shows who is
 // signed in and which repositories they can use, and one Disconnect.
-const ghStatusHTML = `{{define "ghstatus"}}<div class="card ghstatus" id="github" data-ghstatus>
-{{if not .Connected}}<details class="ghconnect"{{if .Open}} open{{end}}><summary class="btn">Sign in with GitHub</summary>
-<div class="ghchoose">{{with .Known}}<div class="ghknown"><div class="muted">Connected here before; continue with it (nothing new is created on GitHub):</div>
-{{range .}}<form method="post" action="/connect/github/start"><input type="hidden" name="app" value="{{.ID}}"><input type="hidden" name="back" value="{{$.Next}}"><button type="submit" data-busy="Connecting {{.Owner}}…">Continue with {{.Owner}}</button> <span class="muted">{{if .Personal}}personal account{{else}}organisation{{end}}</span></form>{{end}}
-<div class="muted" style="margin-top:6px">Or connect another account:</div></div>{{end}}
-<div class="ghchoices">
-<form method="post" action="/connect/github/start" class="ghchoice"><input type="hidden" name="where" value="org"><input type="hidden" name="back" value="{{.Next}}"><strong>An organisation</strong>
-<input type="text" name="org" placeholder="its name, from github.com/NAME" aria-label="Organisation name" required><button type="submit" data-busy="Connecting…">Connect organisation</button></form>
-<form method="post" action="/connect/github/start" class="ghchoice"><input type="hidden" name="where" value="personal"><input type="hidden" name="back" value="{{.Next}}"><strong>My personal account</strong>
-<span class="muted">Repositories you own yourself.</span><button type="submit" class="secondary" data-busy="Connecting…">Connect my personal account</button></form></div>
-<div class="muted" style="margin-top:8px">GitHub asks you to confirm, then which repositories to allow (private ones included), and brings you back here signed in. For an organisation you need to be one of its owners.</div></div></details>
-{{else if not .SignedIn}}<div class="ghrow"><div><strong>Sign in with GitHub</strong> to scan your repositories and accept fixes. You only see repositories you can open on GitHub yourself.</div>
-<a class="btn" href="/auth/github/login?next={{.Next}}" data-busy="Signing in with GitHub…">Sign in with GitHub</a></div>
+const ghStatusHTML = `{{define "ghicon"}}<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>{{end}}
+{{define "ghstatus"}}<div class="card ghstatus panel" id="github" data-ghstatus>
+<div class="panel-head"><span class="picon gh">{{template "ghicon"}}</span><div><h2>Code: GitHub <span class="muted" style="font-weight:400">· pre-merge</span></h2><div class="muted">Branch scans, pre-merge findings and fix pull requests, with your own private GitHub App.</div></div>
+{{if .SignedIn}}<span class="pill ok">Signed in</span>{{else if .Connected}}<span class="pill ok">Connected</span>{{else}}<span class="pill">Not connected</span>{{end}}</div>
+{{if not .Connected}}<div class="actrows">
+{{range .Known}}<form method="post" action="/connect/github/start" class="actrow"><input type="hidden" name="app" value="{{.ID}}"><input type="hidden" name="back" value="{{$.Next}}"><span class="picon gh">{{template "ghicon"}}</span>
+<div><strong>Continue with {{.Owner}}</strong><span class="muted">{{if .Personal}}Personal account{{else}}Organisation{{end}}, connected here before. Nothing new is created on GitHub.</span></div>
+<button type="submit" data-busy="Connecting {{.Owner}}…">Continue</button></form>{{end}}
+<form method="post" action="/connect/github/start" class="actrow"><input type="hidden" name="where" value="org"><input type="hidden" name="back" value="{{.Next}}"><span class="picon"><svg viewBox="0 0 24 24"><path d="M3 21h18M5 21V7l7-4 7 4v14M9 21v-4h6v4M9 10h.01M15 10h.01M9 14h.01M15 14h.01"/></svg></span>
+<div><strong>An organisation</strong><span class="muted">Its repositories, private ones too. You need to be one of its owners.</span><br><input type="text" name="org" placeholder="its name, from github.com/NAME" aria-label="Organisation name" required></div>
+<button type="submit"{{if .Known}} class="secondary"{{end}} data-busy="Connecting…">Connect organisation</button></form>
+<form method="post" action="/connect/github/start" class="actrow"><input type="hidden" name="where" value="personal"><input type="hidden" name="back" value="{{.Next}}"><span class="picon"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 4-6 8-6s8 2 8 6"/></svg></span>
+<div><strong>My personal account</strong><span class="muted">Repositories you own yourself.</span></div>
+<button type="submit" class="secondary" data-busy="Connecting…">Connect my personal account</button></form></div>
+<div class="actnote">Sign in with GitHub: GitHub asks you to confirm, then which repositories to allow (private ones included), and brings you back here signed in.</div>
+{{else if not .SignedIn}}<div class="actrows"><div class="actrow"><span class="picon gh">{{template "ghicon"}}</span><div><strong>Sign in with GitHub</strong><span class="muted">To scan your repositories and accept fixes. You only see repositories you can open on GitHub yourself.</span></div>
+<a class="btn" href="/auth/github/login?next={{.Next}}" data-busy="Signing in with GitHub…">Sign in with GitHub</a></div></div>
 {{if .CanManage}}<div class="ghfoot"><span class="muted">This console uses the GitHub App of <strong>{{.Owner}}</strong> ({{if .Personal}}personal account{{else}}organisation{{end}}).</span>
 <form method="post" action="/connect/github/disconnect" class="inline"><input type="hidden" name="back" value="{{.Next}}"><button type="submit" class="secondary compact" data-busy="Disconnecting…">Disconnect</button></form></div>{{end}}
 {{else}}<div class="ghrow"><span class="ghstep ok">1</span><div>Signed in as <strong>{{.User}}</strong>{{if .Admin}} (admin){{end}}.</div></div>

@@ -14,7 +14,7 @@ A menu on the left shows icons only and opens when you point at it. **Keep open*
 
 | Page | What it shows |
 |---|---|
-| Dashboard | What the engine and your scans did, from the operations log |
+| Dashboard | Recommended actions until setup is done (connect GitHub, scan a branch, send production data, model assist), then what the engine and your scans did, from the operations log |
 | Findings | Every open recommendation with its severity (Critical, High, Low), label, reasoning and fix; small ✓ / ✗ buttons accept or reject straight from the list; filter by severity; 15 per page, with the pages above and below the list |
 | Agent memory | What model assist remembers locally, why, statistics, and a reset |
 | Audit reports | Repositories, files, when they were checked, agents run, decisions and changes, and the reliability weakness rate; JSON, text and CSV downloads |

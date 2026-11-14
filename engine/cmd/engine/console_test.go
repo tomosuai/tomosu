@@ -389,3 +389,19 @@ func TestRulesPageTrackRecordAndReportCard(t *testing.T) {
 		t.Error("categories must be shown by name, not a bare number")
 	}
 }
+
+func TestDashboardRecommendsWhatIsLeftAndConnectShowsStatus(t *testing.T) {
+	e := startConsole(t, "")
+	page := e.get(t, "/dashboard")
+	for _, want := range []string{"Get started · recommended actions", `data-step="github"`, `href="/integrations#github">Connect</a>`, "of 4 done"} {
+		if !strings.Contains(page, want) {
+			t.Errorf("dashboard lacks %q", want)
+		}
+	}
+	conn := e.get(t, "/integrations")
+	for _, want := range []string{`<span class="pill">Not connected</span>`, "Production: OpenTelemetry", `id="otel"`, "Connect my personal account"} {
+		if !strings.Contains(conn, want) {
+			t.Errorf("connect page lacks %q", want)
+		}
+	}
+}

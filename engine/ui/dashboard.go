@@ -86,8 +86,52 @@ func (s *server) dashboardData(r *http.Request) (map[string]any, error) {
 		st := fixpr.Summarise(keep, since)
 		prs = st
 	}
-	return map[string]any{"PRs": prs, "GitHubOn": s.app() != nil, "Dashboard": d, "Digest": s.cfg.Console.Digest(until.AddDate(0, 0, -7)), "Range": rng, "Repo": f.Repo, "Service": f.Service, "Env": f.Env,
+	return map[string]any{"PRs": prs, "GitHubOn": s.app() != nil, "Start": s.recommended(r), "Dashboard": d, "Digest": s.cfg.Console.Digest(until.AddDate(0, 0, -7)), "Range": rng, "Repo": f.Repo, "Service": f.Service, "Env": f.Env,
 		"Repos": repos, "Services": services, "Envs": envs}, nil
+}
+
+// startStep is one recommended action on the dashboard.
+type startStep struct {
+	Key, Title, Why, Href, Button string
+	Done                          bool
+}
+
+// startSteps are the recommended actions and how many are done.
+type startSteps struct {
+	Steps    []startStep
+	Done     int
+	ViewOnly bool
+}
+
+// recommended lists what makes the console useful, ticking off what is
+// already done, so a new install knows what to do next and a finished one
+// shows nothing.
+func (s *server) recommended(r *http.Request) *startSteps {
+	gh := s.app() != nil
+	scanned, assist := false, false
+	if s.cfg.Branches != nil {
+		scanned = len(s.cfg.Branches.Scans()) > 0
+		assist = s.cfg.Branches.AssistAvailable()
+	}
+	otel := false
+	if s.cfg.Runtime != nil {
+		otel = s.cfg.Runtime.Status().LastReceived != ""
+	}
+	st := &startSteps{ViewOnly: s.session(r) == nil, Steps: []startStep{
+		{Key: "github", Title: "Connect GitHub", Why: "Your team signs in with GitHub, scans private repositories and gets fix pull requests when they accept a finding.", Href: "/integrations#github", Button: "Connect", Done: gh},
+		{Key: "scan", Title: "Scan a branch", Why: "Check any branch before it merges, of a public repository or of your own.", Href: "/scan", Button: "Scan a branch", Done: scanned},
+		{Key: "otel", Title: "Send production data", Why: "Point your OpenTelemetry Collector here to see which problems happen in production.", Href: "/integrations#otel", Button: "Set up", Done: otel},
+		{Key: "model", Title: "Turn on model assist", Why: "A model checks findings, drafts fixes where a rule has none and looks at code no rule matched.", Href: "/settings", Button: "Settings", Done: assist},
+	}}
+	for _, x := range st.Steps {
+		if x.Done {
+			st.Done++
+		}
+	}
+	if st.Done == len(st.Steps) {
+		return nil
+	}
+	return st
 }
 
 func (s *server) dashboardPage(w http.ResponseWriter, r *http.Request) {
@@ -170,8 +214,10 @@ var dashTmpl = template.Must(template.Must(pageTmpl.Clone()).Funcs(template.Func
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Dashboard</title>{{template "style"}}` + chartCSS + `</head><body><main class="wide viz">
 {{template "nav" "dashboard"}}
 <div class="pagehead"><div><h1>Dashboard</h1><div class="sub">What this engine and your scans found and did. Nothing here leaves this machine.</div></div></div>
-{{if not .GitHubOn}}<div class="card" style="margin:12px 0;display:flex;gap:16px;align-items:center;flex-wrap:wrap;justify-content:space-between"><div><strong>Get started.</strong> Connect GitHub so your team signs in with their GitHub account and Accept opens fix pull requests. Working alone? Just unlock this browser.</div>
-<div style="display:flex;gap:8px"><a class="btn" href="/connect/github">Connect GitHub</a><a class="btn secondary" href="/unlock?next=/dashboard">Unlock this browser</a></div></div>{{end}}
+{{with .Start}}<div class="card panel recommend"><div class="panel-head"><span class="picon"><svg viewBox="0 0 24 24"><path d="M5 3v18M5 4h11l-2 4 2 4H5"/></svg></span><div><h2>Get started · recommended actions</h2><div class="muted">What makes {{product}} most useful. Each one ticks off by itself once it is done.</div></div><span class="progress">{{.Done}} of {{len .Steps}} done</span></div>
+<div class="actrows">{{range .Steps}}<div class="actrow{{if .Done}} done{{end}}" data-step="{{.Key}}"><span class="picon">{{if .Done}}<svg viewBox="0 0 24 24"><path d="M5 12l5 5L20 7"/></svg>{{else if eq .Key "github"}}<svg viewBox="0 0 24 24"><circle cx="6" cy="6" r="2.5"/><circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="8" r="2.5"/><path d="M6 8.5v7M18 10.5c0 4-6 3-10 6"/></svg>{{else if eq .Key "scan"}}<svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>{{else if eq .Key "otel"}}<svg viewBox="0 0 24 24"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg>{{else}}<svg viewBox="0 0 24 24"><path d="M12 3l1.8 4.2L18 9l-4.2 1.8L12 15l-1.8-4.2L6 9l4.2-1.8zM19 15l.9 2.1L22 18l-2.1.9L19 21l-.9-2.1L16 18l2.1-.9z"/></svg>{{end}}</span>
+<div><strong>{{.Title}}</strong><span class="muted">{{if .Done}}Done.{{else}}{{.Why}}{{end}}</span></div>{{if not .Done}}<a class="btn" href="{{.Href}}">{{.Button}}</a>{{end}}</div>{{end}}</div>
+{{if .ViewOnly}}<div class="actnote">Working alone? <a href="/unlock?next=/dashboard">Unlock this browser</a> with the start-up key to make changes without GitHub.</div>{{end}}</div>{{end}}
 {{with .Error}}<div class="banner bad">{{.}}</div>{{end}}{{with .Problem}}<div class="banner bad">{{.}}</div>{{end}}{{with .Done}}<div class="banner good">{{.}}</div>{{end}}
 <form class="filters" method="get">
 <label>Period<select name="range" data-autosubmit>{{range $r := list "7d" "30d" "90d" "365d"}}<option{{if eq $r $.Range}} selected{{end}}>{{$r}}</option>{{end}}</select></label>
@@ -199,7 +245,7 @@ var dashTmpl = template.Must(template.Must(pageTmpl.Clone()).Funcs(template.Func
 <div class="dash">
 <div class="card table"><h3 style="font-size:14px;margin:0 0 8px">By fix source</h3><table><tr><th>Source</th><th class="num">Opened</th><th class="num">Merged</th><th class="num">Open</th><th class="num">Closed</th></tr>
 {{range $src, $m := .BySource}}<tr><td>{{$src}}</td><td class="num">{{index $m "opened"}}</td><td class="num">{{index $m "merged"}}</td><td class="num">{{index $m "open"}}</td><td class="num">{{index $m "closed"}}</td></tr>{{else}}<tr><td colspan="5" class="muted">None yet.</td></tr>{{end}}</table></div>
-<div class="card table"><h3 style="font-size:14px;margin:0 0 8px">Latest</h3><table>{{range .Recent}}<tr><td><a href="{{.URL}}">{{.Repo}}#{{.Number}}</a></td><td>{{.State}}{{if and (eq .State "open") .AutoMerge}} · auto-merge{{end}}</td><td><a href="/findings/{{.FindingID}}" class="code">{{.CheckID}}</a></td><td>{{.OpenedBy}}</td><td style="white-space:nowrap">{{stamp .OpenedAt}}</td></tr>{{else}}<tr><td class="muted">{{if $.GitHubOn}}None yet: accept a finding with a drop-in fix while signed in with GitHub.{{else}}Connect GitHub (Integrations) and Accept opens fix pull requests.{{end}}</td></tr>{{end}}</table>
+<div class="card table"><h3 style="font-size:14px;margin:0 0 8px">Latest</h3><table>{{range .Recent}}<tr><td><a href="{{.URL}}">{{.Repo}}#{{.Number}}</a></td><td>{{.State}}{{if and (eq .State "open") .AutoMerge}} · auto-merge{{end}}</td><td><a href="/findings/{{.FindingID}}" class="code">{{.CheckID}}</a></td><td>{{.OpenedBy}}</td><td style="white-space:nowrap">{{stamp .OpenedAt}}</td></tr>{{else}}<tr><td class="muted">{{if $.GitHubOn}}None yet: accept a finding with a drop-in fix while signed in with GitHub.{{else}}Connect GitHub (Connect) and Accept opens fix pull requests.{{end}}</td></tr>{{end}}</table>
 {{if $.GitHubOn}}<form method="post" action="/api/fix-prs/refresh" class="inline" style="margin-top:8px"><input type="hidden" name="format" value="html"><button class="secondary" type="submit">Check status on GitHub now</button></form>{{end}}</div>
 <div class="card chart" id="c-prs"><h3>Fix pull requests per day</h3></div>
 </div>{{end}}

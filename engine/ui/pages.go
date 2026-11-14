@@ -568,24 +568,25 @@ var pagesTmpl = template.Must(template.Must(pageTmpl.Clone()).Parse(`
 {{end}}</main></body></html>{{end}}
 
 {{define "integrations"}}` + head + `<title>Connect</title>{{template "style"}}</head><body data-autorefresh="15"><main class="wide">
-{{template "nav" "integrations"}}<h1>Connect</h1>
-<div class="muted">Connect your code and your production data. GitHub gives pre-merge findings, branch scans and fix pull requests; OpenTelemetry gives runtime findings, and both together show which problems are seen in production. Runtime evidence is never posted to a public repository.</div>
+{{template "nav" "integrations"}}<div class="pagehead"><div><h1>Connect</h1>
+<div class="sub">Connect your code and your production data. GitHub gives pre-merge findings, branch scans and fix pull requests; OpenTelemetry gives runtime findings, and both together show which problems are seen in production. Runtime evidence is never posted to a public repository.</div></div></div>
 {{template "msgs" .}}
-<h2>Code: GitHub <span class="muted" style="font-weight:400">· pre-merge</span></h2>{{template "ghstatus" .GH}}
-<h2>Production: OpenTelemetry <span class="muted" style="font-weight:400">· runtime</span></h2>
-{{with .RT}}{{$o := .OTLP}}<div class="card ghstatus">
+{{template "ghstatus" .GH}}
+{{with .RT}}{{$o := .OTLP}}<div class="card ghstatus panel" id="otel">
+<div class="panel-head"><span class="picon"><svg viewBox="0 0 24 24"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg></span><div><h2>Production: OpenTelemetry <span class="muted" style="font-weight:400">· runtime</span></h2><div class="muted">Runtime findings from your traces, metrics and logs, linked to the code that runs.</div></div>
+{{if .LastReceived}}<span class="pill ok">Receiving</span>{{else}}<span class="pill wait">Waiting for data</span>{{end}}</div>
 <div class="ghrow"><span class="ghstep {{if .LastReceived}}ok{{end}}">1</span><div>{{if .LastReceived}}<strong>Receiving data</strong>, last {{.LastReceived}}{{with $o}}: {{.Spans}} spans, {{.Points}} metric points, {{.Logs}} log records from {{.Services}} service{{if ne .Services 1}}s{{end}}{{end}}.{{else}}<strong>Waiting for data.</strong> Point your OpenTelemetry Collector at this engine (below); this page updates by itself when data arrives.{{end}}</div><a class="btn secondary" href="/runtime">Services</a></div>
 <div class="ghrow"><span class="ghstep {{if .Indexes}}ok{{end}}">2</span><div>{{if .Indexes}}<strong>{{.Indexes}} code index{{if ne .Indexes 1}}es{{end}}</strong> link production data to the code that runs.{{else}}<strong>No code index yet.</strong> Build one in CI per commit so production data is linked to the exact code that runs.{{end}}</div><a class="btn secondary" href="/indexes">Code indexes</a></div>
 <div class="ghrow"><span class="ghstep">3</span><div>Check the setup: missing <span class="code">service.version</span> or environment labels, trace IDs in logs, collector settings.</div><a class="btn secondary" href="/health">Setup health</a></div>
 </div>
-{{with $o}}<div class="card" style="margin-top:12px"><strong>Send data here</strong>
+{{with $o}}<div class="card panel"><div class="panel-head"><span class="picon"><svg viewBox="0 0 24 24"><path d="M4 12h12M12 6l6 6-6 6M20 4v16"/></svg></span><div><h2>Send data here</h2><div class="muted">Add the engine as one more exporter in your OpenTelemetry Collector.</div></div></div>
 <dl style="margin-top:8px">{{with .GRPCPort}}<dt>OTLP/gRPC</dt><dd class="code">{{$.OTLPHost}}:{{.}}</dd>{{end}}{{with .HTTPPort}}<dt>OTLP/HTTP</dt><dd class="code">http://{{$.OTLPHost}}:{{.}}</dd>{{end}}
 <dt>Access</dt><dd>{{if .TokenRequired}}a token is required (<span class="code">Authorization: Bearer …</span>; the engine's <span class="code">--ingest-token-file</span>){{else}}no token: keep these ports private (network policy){{end}}</dd></dl>
 {{if $.LocalOnly}}<div class="banner bad">The engine only accepts data from this computer (it listens on {{.Listen}}). For a collector elsewhere, start it with <span class="code">--listen 0.0.0.0</span> and protect the ports.</div>{{end}}
 <p class="muted" style="margin-bottom:4px">Add this to your OpenTelemetry Collector, next to the exporters you already have. It sends the engine a copy with safe settings, so a stopped or slow engine never backs up your pipeline or your existing backends. Use the address your collector reaches this engine at (in Kubernetes, the engine's service name).</p>
 <pre class="diff"><span>{{$.Snippet}}</span></pre>
 <p class="muted">Only OpenTelemetry (OTLP) goes into the engine; the collector converts other sources (log files, Fluent Bit, syslog, Prometheus). Datadog, Grafana, Sentry and others keep working as they are.</p></div>{{end}}
-{{else}}<div class="card">Runtime data needs the running engine (<span class="code">run</span>).</div>{{end}}
+{{else}}<div class="card panel"><div class="panel-head"><span class="picon"><svg viewBox="0 0 24 24"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg></span><div><h2>Production: OpenTelemetry <span class="muted" style="font-weight:400">· runtime</span></h2><div class="muted">Runtime data needs the running engine (<span class="code">run</span>).</div></div><span class="pill">Not running</span></div></div>{{end}}
 </main></body></html>{{end}}
 
 {{define "contributions"}}` + head + `<title>Contributions</title>{{template "style"}}</head><body><main class="wide">

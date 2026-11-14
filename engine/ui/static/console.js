@@ -4,7 +4,11 @@
 (function () {
   "use strict";
   var h = document.documentElement;
-  try { if (localStorage.getItem("nav-pinned") === "1") h.classList.add("pinned"); } catch (e) {}
+  // The menu stays open on wide screens unless someone closed it.
+  try {
+    var pinned = localStorage.getItem("nav-pinned");
+    if (pinned === "1" || (pinned === null && window.innerWidth >= 1280)) h.classList.add("pinned");
+  } catch (e) { if (window.innerWidth >= 1280) h.classList.add("pinned"); }
   function ready(f) { if (document.readyState !== "loading") f(); else document.addEventListener("DOMContentLoaded", f); }
   ready(function () {
     var pin = document.querySelector(".side .pin");
@@ -67,7 +71,7 @@
       var bar = document.createElement("div");
       bar.className = "lockbar";
       if (me.setup_open) {
-        bar.innerHTML = '<span>View only.</span><a href="/unlock?next=' + next + '">Set up ' + document.title.split(" · ").pop() + '</a><span class="muted">(no key needed on this computer) or</span><a href="/unlock?next=' + next + '">Unlock to make changes</a>';
+        bar.innerHTML = '<span>View only.</span><a href="/unlock?next=' + next + '">Set up ' + ((document.querySelector(".side .brand .label") || {}).textContent || "the console") + '</a><span class="muted">(no key needed on this computer) or</span><a href="/unlock?next=' + next + '">Unlock to make changes</a>';
       } else bar.innerHTML = '<span>View only.</span><a href="' + (me.github_connected ? '/auth/github/login?next=' + next : '/connect/github') + '">Sign in with GitHub</a><span class="muted">or</span><a href="/unlock?next=' + next + '">Unlock to make changes</a>';
       // With GitHub connected, a change made while signed out signs in
       // first and comes back to this page: GitHub does not ask again
