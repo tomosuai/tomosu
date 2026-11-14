@@ -104,7 +104,7 @@ Download: <a href="/api/audit?since={{$.Since}}{{with $.Repo}}&repo={{.}}{{end}}
 {{with .Summary}}<div class="tiles">
 <div class="tile"><b>{{rate .FileWeaknessRate}}</b><span>files with open findings ({{.FilesWithFindings}} of {{.Files}})</span></div>
 <div class="tile"><b>{{rate .FunctionWeaknessRate}}</b><span>functions with open findings ({{.FunctionsWithFindings}} of {{.Functions}})</span></div>
-<div class="tile"><b>{{.OpenFindings}}</b><span>open findings in {{.Repos}} repositories</span></div>
+<div class="tile"><b>{{.OpenFindings}}</b><span>open findings in {{.Repos}} {{if eq .Repos 1}}repository{{else}}repositories{{end}}</span></div>
 <div class="tile"><b>{{.Scans}}</b><span>scans</span></div>
 {{range routes .ByRoute}}<div class="tile"><b>{{.N}}</b><span>{{.Name}}</span></div>{{end}}
 <div class="tile"><b>{{.AgentRuns}}</b><span>agent runs ({{.ModelRequests}} model requests)</span></div>
