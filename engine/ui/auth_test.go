@@ -533,7 +533,7 @@ func TestDisconnectAndReconnectReusesTheApp(t *testing.T) {
 	if conversions() != 1 || rig.store.App() == nil {
 		t.Fatalf("reconnecting must reuse the app, not create another (%d created)", conversions())
 	}
-	if r.Request.URL.Path != "/scan" || r.Request.URL.Query().Get("done") != "Signed in as octo." || !strings.Contains(page, "Signed in as octo.") {
+	if r.Request.URL.Path != "/scan" || !strings.Contains(strings.ToLower(r.Request.URL.Query().Get("done")), "signed in as octo") || !strings.Contains(strings.ToLower(page), "signed in as octo") {
 		t.Fatalf("reconnecting ends signed in, on the page it started from: %s", r.Request.URL)
 	}
 	// Same through the one-click button.
@@ -606,5 +606,54 @@ func TestSignInSaysItWorked(t *testing.T) {
 	}
 	if !strings.Contains(get(t, rig.srv.URL+"/connect/github"), `data-busy="Signing in with GitHub…"`) {
 		t.Fatal("the sign-in button shows progress while GitHub answers")
+	}
+}
+
+func TestReconnectSignsBackInWithoutGitHub(t *testing.T) {
+	rig := newAuthRig(t)
+	rig.gh.Repos = []ghtest.Repo{{FullName: "acme/shop", Push: true}}
+	rig.connect(t)
+	c := rig.signIn(t)
+	c.PostForm(rig.srv.URL+"/connect/github/disconnect", url.Values{"csrf": {csrfOf(c, rig.srv.URL)}})
+	if me := meOf(t, c, rig.srv.URL); me["signed_in"] == true {
+		t.Fatal("disconnected: not signed in with GitHub")
+	}
+	authorize := rig.gh.Calls["/login/oauth/authorize"]
+	id := fmt.Sprint(rig.store.Known()[0].ID)
+	r, _ := c.PostForm(rig.srv.URL+"/connect/github/start", url.Values{"app": {id}, "back": {"/scan"}, "csrf": {csrfOf(c, rig.srv.URL)}})
+	page := readAll(r.Body)
+	if rig.gh.Calls["/login/oauth/authorize"] != authorize {
+		t.Fatal("reconnecting the same app must sign back in without a trip to GitHub")
+	}
+	if me := meOf(t, c, rig.srv.URL); me["signed_in"] != true || me["user"] != "octo" {
+		t.Fatalf("signed in again after reconnecting: %v", me)
+	}
+	if r.Request.URL.Path != "/scan" || !strings.Contains(page, "You are signed in as octo") {
+		t.Fatalf("back on Pre-Merge with the repositories and Scan: %s", r.Request.URL)
+	}
+}
+
+func TestSignInStartsOnTheAppsAddress(t *testing.T) {
+	rig := newAuthRig(t)
+	rig.connect(t) // the app knows the console as 127.0.0.1:port
+	u, _ := url.Parse(rig.srv.URL)
+	other := "http://localhost:" + u.Port()
+	c := browser()
+	c.CheckRedirect = func(req *http.Request, via []*http.Request) error { return http.ErrUseLastResponse }
+	r, err := c.Get(other + "/auth/github/login?next=/scan")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if loc := r.Header.Get("Location"); !strings.HasPrefix(loc, rig.srv.URL+"/auth/github/login?") {
+		t.Fatalf("sign-in opened at another address must move to the app's address first: %s", loc)
+	}
+}
+
+func TestScanOffersRepositoriesWhenConnected(t *testing.T) {
+	rig := newAuthRig(t)
+	rig.connect(t)
+	page := get(t, rig.srv.URL+"/scan")
+	if !strings.Contains(page, "Show my repositories") || strings.Contains(page, "connect GitHub once") {
+		t.Fatal("connected but signed out, Pre-Merge offers the repositories in one click, not connecting again")
 	}
 }

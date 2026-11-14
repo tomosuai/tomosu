@@ -91,7 +91,12 @@ func scanRows(sc []ghscan.Scan) []scanRow {
 
 func (s *server) scanPage(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
-	data := map[string]any{"Product": brand.DisplayName, "Binary": brand.BinaryName, "GitHubOn": s.app() != nil, "On": s.cfg.Branches != nil,
+	data := map[string]any{"Product": brand.DisplayName, "Binary": brand.BinaryName, "GitHubOn": s.app() != nil, "Owner": func() string {
+		if a := s.app(); a != nil {
+			return a.Owner
+		}
+		return ""
+	}(), "On": s.cfg.Branches != nil,
 		"Repo": q.Get("repo"), "Branch": q.Get("branch"), "Done": q.Get("done"), "Problem": q.Get("problem")}
 	if s.cfg.Branches != nil {
 		data["Assist"] = s.cfg.Branches.AssistAvailable()
@@ -318,8 +323,12 @@ var scanTmpl = template.Must(template.Must(pageTmpl.Clone()).Funcs(template.Func
 {{else}}<div class="muted"><strong>Model assist is off.</strong> With a model configured it would check each finding, draft fixes where a rule has none, and look at functions no rule matched. Turn it on in <a href="/settings">Settings</a> (<span class="code">llm.enabled</span>).</div>{{end}}</div>
 <button type="submit">Scan this branch</button></form>
 <div class="muted" style="margin-top:8px">Signed in as <strong>{{.User}}</strong> · {{len .Repos}} repositor{{if eq (len .Repos) 1}}y{{else}}ies{{end}}. Missing one? Add it on <a href="/integrations?next=/scan#github">Connect</a>. A scan takes a few seconds to a few minutes; Accept on a finding from a branch opens a pull request into that branch.</div></div>
-{{else}}<div class="card" style="display:flex;gap:16px;align-items:center;justify-content:space-between;flex-wrap:wrap"><div>{{if .User}}<strong>No repositories yet.</strong> Choose which of your repositories {{.Product}} may read, private ones too.{{else}}Scan your own or your organisation's repositories, private ones included: connect GitHub and sign in once.{{end}}</div>
-<a class="btn" href="/integrations?next=/scan#github">{{if .User}}Add repositories{{else}}Connect GitHub{{end}}</a></div>{{end}}
+{{else}}<div class="card" style="display:flex;gap:16px;align-items:center;justify-content:space-between;flex-wrap:wrap">{{if .User}}<div><strong>No repositories yet.</strong> Choose which of your repositories {{.Product}} may read, private ones too.</div>
+<a class="btn" href="/connect/github/install?back=/scan" data-busy="Opening GitHub…">Add repositories</a>
+{{else if .GitHubOn}}<div>GitHub is connected ({{.Owner}}). One click shows your repositories here.</div>
+<a class="btn" href="/auth/github/login?next=/scan" data-busy="Getting your repositories…">Show my repositories</a>
+{{else}}<div>Scan your own or your organisation's repositories, private ones included: connect GitHub once.</div>
+<a class="btn" href="/integrations?next=/scan#github">Connect GitHub</a>{{end}}</div>{{end}}
 <h2 id="scanned">Scanned branches</h2>
 <div class="card table" id="scanned-list"><table><tr><th>Repository</th><th>Type</th><th>Branch</th><th>Commit</th><th>When</th><th>By</th><th class="num">Files</th><th>Findings</th><th>Model</th><th></th></tr>
 {{range .Scans}}<tr><td>{{.Repo}}</td><td>{{if eq .Visibility "public"}}<span class="chip">Public</span>{{else if eq .Visibility "private"}}<span class="chip">Private</span>{{else}}<span class="muted">—</span>{{end}}</td><td class="code">{{.Branch}}</td><td class="code">{{printf "%.7s" .Commit}}</td><td style="white-space:nowrap">{{stamp .At}}</td><td>{{.By}}</td><td class="num">{{.Files}}</td>

@@ -94,8 +94,8 @@ func TestScanABranchFromTheConsole(t *testing.T) {
 		t.Fatal("scan sends people to Connect for their own repositories")
 	}
 	rig.connect(t)
-	if page := get(t, srv.URL+"/scan"); !strings.Contains(page, "Connect GitHub</a>") || strings.Contains(page, "Sign in with GitHub") {
-		t.Fatal("signed out, scan still only links to Connect")
+	if page := get(t, srv.URL+"/scan"); !strings.Contains(page, "Show my repositories</a>") || strings.Contains(page, "data-ghstatus") {
+		t.Fatal("connected but signed out, scan shows the repositories in one click")
 	}
 	c := rig.signIn(t)
 	// Repositories added to the app on GitHub after signing in show up when

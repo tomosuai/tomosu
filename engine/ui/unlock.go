@@ -62,11 +62,12 @@ func safeNext(n string) string {
 }
 
 // startKeySession unlocks this browser.
-func (s *server) startKeySession(w http.ResponseWriter, r *http.Request, name, keyID, how string) {
+func (s *server) startKeySession(w http.ResponseWriter, r *http.Request, name, keyID, how string) *session {
 	se := &session{id: ghapp.NewState() + ghapp.NewState(), csrf: ghapp.NewState(), key: true, keyName: name, accessKey: keyID, keyFP: keyPrint(s.cfg.Token)}
 	s.sess.put(se)
 	setSessionCookies(w, r, se)
 	s.event("sign-in", sessionActor(se), "browser unlocked "+how)
+	return se
 }
 
 func (s *server) unlockPage(w http.ResponseWriter, r *http.Request) {

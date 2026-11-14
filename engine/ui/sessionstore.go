@@ -36,6 +36,7 @@ type savedSession struct {
 	KeyFP     string                `json:"key_fp,omitempty"`
 	Person    string                `json:"person,omitempty"`
 	AppID     int64                 `json:"app_id,omitempty"`
+	Resume    string                `json:"resume,omitempty"`
 	User      ghapp.User            `json:"user"`
 	Token     ghapp.Token           `json:"token"`
 	Repos     map[string]ghapp.Repo `json:"repos,omitempty"`
@@ -72,7 +73,7 @@ func (ss *sessions) load(token string) {
 			continue
 		}
 		ss.m[v.ID] = &session{id: v.ID, csrf: v.CSRF, key: v.Key, keyName: v.KeyName, accessKey: v.AccessKey, keyFP: v.KeyFP,
-			person: v.Person, appID: v.AppID, user: v.User, token: v.Token, repos: v.Repos, reposAt: v.ReposAt, started: v.Started, expires: v.Expires}
+			person: v.Person, appID: v.AppID, resume: v.Resume, user: v.User, token: v.Token, repos: v.Repos, reposAt: v.ReposAt, started: v.Started, expires: v.Expires}
 	}
 }
 
@@ -85,7 +86,7 @@ func (ss *sessions) saveLocked() {
 	for _, se := range ss.m {
 		se.mu.Lock()
 		out = append(out, savedSession{ID: se.id, CSRF: se.csrf, Key: se.key, KeyName: se.keyName, AccessKey: se.accessKey, KeyFP: se.keyFP,
-			Person: se.person, AppID: se.appID, User: se.user, Token: se.token, Repos: se.repos, ReposAt: se.reposAt, Started: se.started, Expires: se.expires})
+			Person: se.person, AppID: se.appID, Resume: se.resume, User: se.user, Token: se.token, Repos: se.repos, ReposAt: se.reposAt, Started: se.started, Expires: se.expires})
 		se.mu.Unlock()
 	}
 	b, err := json.Marshal(out)

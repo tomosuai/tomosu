@@ -72,6 +72,10 @@ type session struct {
 	keyFP string
 	// appID is the GitHub App a GitHub session was signed in with.
 	appID int64
+	// resume, on a key session started by disconnecting or switching
+	// GitHub, is the GitHub session it replaced: connecting the same app
+	// again signs the browser back in with it, without a trip to GitHub.
+	resume string
 	// person is the name typed on the Settings page by whoever uses a
 	// key-unlocked browser. It is recorded next to the key ("Ana (start-up
 	// key)"), never instead of it, and kept for the browser's session.
@@ -694,14 +698,58 @@ func (s *server) knownPersonal(r *http.Request) *ghapp.App {
 func (s *server) switchAway(w http.ResponseWriter, r *http.Request, actor string, cur *ghapp.App) {
 	_ = s.cfg.GitHub.Store.Disconnect()
 	s.event("github", actor, "put aside app "+cur.Slug+" ("+cur.Owner+")")
-	if se := s.session(r); se == nil || !se.key {
-		if c, err := r.Cookie(sessionCookie); err == nil {
-			if old := s.sess.get(c.Value); old != nil && !old.key {
-				actor = old.user.Login
-			}
+	if old := s.rawSession(r); old == nil || !old.key {
+		if old != nil {
+			actor = old.user.Login
 		}
-		s.startKeySession(w, r, actor, "", "while switching GitHub accounts")
+		ks := s.startKeySession(w, r, actor, "", "while switching GitHub accounts")
+		s.keepResume(ks, old)
 	}
+}
+
+// rawSession is this browser's session even when it cannot act now (a
+// GitHub session whose app is disconnected).
+func (s *server) rawSession(r *http.Request) *session {
+	c, err := r.Cookie(sessionCookie)
+	if err != nil {
+		return nil
+	}
+	return s.sess.get(c.Value)
+}
+
+// keepResume lets a key session started in place of a GitHub session sign
+// back in with it when the same app is connected again.
+func (s *server) keepResume(ks, old *session) {
+	if ks == nil || old == nil || old.key {
+		return
+	}
+	ks.mu.Lock()
+	ks.resume = old.id
+	ks.mu.Unlock()
+	s.sess.save()
+}
+
+// resumeGitHub swaps this browser back to the GitHub session it had before
+// disconnecting, when that session belongs to app a. It reports the login.
+func (s *server) resumeGitHub(w http.ResponseWriter, r *http.Request, a *ghapp.App) (string, bool) {
+	ks := s.rawSession(r)
+	if ks == nil || !ks.key {
+		return "", false
+	}
+	ks.mu.Lock()
+	id := ks.resume
+	ks.mu.Unlock()
+	if id == "" {
+		return "", false
+	}
+	old := s.sess.get(id)
+	if old == nil || old.key || old.appID != a.ID {
+		return "", false
+	}
+	setSessionCookies(w, r, old)
+	s.sess.drop(ks.id)
+	s.event("sign-in", old.user.Login, "signed in again with GitHub (app reconnected)")
+	return old.user.Login, true
 }
 
 // afterConnect continues once an app is connected: to GitHub's page for
@@ -713,12 +761,18 @@ func (s *server) afterConnect(w http.ResponseWriter, r *http.Request, a *ghapp.A
 		s.goInstall(w, r, a, back)
 		return
 	}
+	login := ""
 	if se := s.githubSession(r); se != nil {
+		login = se.user.Login
+	} else if l, ok := s.resumeGitHub(w, r, a); ok {
+		login = l
+	}
+	if login != "" {
 		sep := "?"
 		if strings.Contains(back, "?") {
 			sep = "&"
 		}
-		http.Redirect(w, r, back+sep+"done="+url.QueryEscape("Connected to "+a.Owner+". You are signed in as "+se.user.Login+".")+"#github", http.StatusSeeOther)
+		http.Redirect(w, r, back+sep+"done="+url.QueryEscape("Connected to "+a.Owner+". You are signed in as "+login+"."), http.StatusSeeOther)
 		return
 	}
 	http.Redirect(w, r, "/auth/github/login?next="+url.QueryEscape(back), http.StatusSeeOther)
@@ -778,6 +832,7 @@ func (s *server) disconnect(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, back, http.StatusSeeOther)
 		return
 	}
+	prev := s.rawSession(r)
 	if err := s.cfg.GitHub.Store.Disconnect(); err != nil {
 		http.Redirect(w, r, back+sep+"problem="+url.QueryEscape(err.Error()), http.StatusSeeOther)
 		return
@@ -785,8 +840,9 @@ func (s *server) disconnect(w http.ResponseWriter, r *http.Request) {
 	// People signed in with this app are signed out of GitHub here (their
 	// sessions wake up if the same app is connected again). This browser
 	// stays able to make changes, so the person can connect again at once.
-	if se := s.session(r); se == nil || !se.key {
-		s.startKeySession(w, r, actor, "", "after disconnecting GitHub")
+	if prev == nil || !prev.key {
+		ks := s.startKeySession(w, r, actor, "", "after disconnecting GitHub")
+		s.keepResume(ks, prev)
 	}
 	s.event("github", actor, "disconnected app "+a.Slug+" ("+a.Owner+")")
 	done := "Disconnected from " + a.Owner + ". Connecting " + a.Owner + " again reuses the same app, so nothing new is created on GitHub."
@@ -820,6 +876,16 @@ func (s *server) login(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/connect/github", http.StatusSeeOther)
 		return
 	}
+	// GitHub sends the person back to the address the app was created
+	// with. Start there, so the check made on the way back finds its cookie
+	// (opening the console as 127.0.0.1 when the app knows localhost would
+	// otherwise fail every sign-in).
+	if bu, err := url.Parse(a.Base); err == nil && bu.Host != "" && !strings.EqualFold(bu.Host, r.Host) && r.URL.Query().Get("moved") == "" {
+		q := r.URL.Query()
+		q.Set("moved", "1")
+		http.Redirect(w, r, strings.TrimRight(a.Base, "/")+"/auth/github/login?"+q.Encode(), http.StatusSeeOther)
+		return
+	}
 	state := ghapp.NewState()
 	next := r.URL.Query().Get("next")
 	if !strings.HasPrefix(next, "/") || strings.HasPrefix(next, "//") {
@@ -849,7 +915,7 @@ func (s *server) callback(w http.ResponseWriter, r *http.Request) {
 		http.SetCookie(w, &http.Cookie{Name: installCookie, Path: "/auth/github", MaxAge: -1})
 	}
 	if a == nil || (!fromInstall && (state == "" || q.Get("state") != state)) {
-		http.Redirect(w, r, "/connect/github?problem="+url.QueryEscape("the sign-in could not be verified; try again"), http.StatusSeeOther)
+		http.Redirect(w, r, "/integrations?problem="+url.QueryEscape("The sign-in could not be verified (it may have taken too long). Press Sign in with GitHub again.")+"#github", http.StatusSeeOther)
 		return
 	}
 	http.SetCookie(w, &http.Cookie{Name: stateCookie, Path: "/auth/github", MaxAge: -1})
