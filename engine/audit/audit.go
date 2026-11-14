@@ -55,14 +55,18 @@ type Summary struct {
 	FunctionWeaknessRate  float64        `json:"function_weakness_rate"`
 	OpenFindings          int            `json:"open_findings"`
 	ByLabel               map[string]int `json:"by_label"`
-	Scans                 int            `json:"scans"`
-	AgentRuns             int            `json:"agent_runs"`
-	ModelRequests         int            `json:"model_requests"`
-	Accepted              int            `json:"accepted"`
-	Rejected              int            `json:"rejected"`
-	PRsOpened             int            `json:"fix_prs_opened"`
-	PRsMerged             int            `json:"fix_prs_merged"`
-	Changes               int            `json:"changes"`
+	// ByRoute counts open findings by how each was produced: a rule with
+	// its own fix, a fix the model drafted, guidance, or a pattern the
+	// model found. The keys are finding.Route* .
+	ByRoute       map[string]int `json:"by_route"`
+	Scans         int            `json:"scans"`
+	AgentRuns     int            `json:"agent_runs"`
+	ModelRequests int            `json:"model_requests"`
+	Accepted      int            `json:"accepted"`
+	Rejected      int            `json:"rejected"`
+	PRsOpened     int            `json:"fix_prs_opened"`
+	PRsMerged     int            `json:"fix_prs_merged"`
+	Changes       int            `json:"changes"`
 }
 
 // Repo is one repository's part.
@@ -151,7 +155,7 @@ func label(o finding.Origin) string { return o.Label() }
 // Build makes the report.
 func Build(in Input) Report {
 	r := Report{GeneratedAt: time.Now().UTC(), Since: in.Since, Until: in.Until, Repos: []Repo{}, Files: []File{}, Scans: []Scan{}, AgentRuns: []AgentRun{}, Activity: []Activity{}}
-	r.Summary.ByLabel = map[string]int{}
+	r.Summary.ByLabel, r.Summary.ByRoute = map[string]int{}, map[string]int{}
 	repos := map[string]*Repo{}
 	get := func(name string) *Repo {
 		if repos[name] == nil {
@@ -192,6 +196,7 @@ func Build(in Input) Report {
 		rp.ByLabel[label(f.Origin)]++
 		rp.ByCategory[f.Category]++
 		r.Summary.ByLabel[label(f.Origin)]++
+		r.Summary.ByRoute[finding.RouteOf(f).Key]++
 		if f.Location.File == "" {
 			continue
 		}
@@ -455,7 +460,22 @@ func (r Report) Text(w io.Writer) {
 			fmt.Fprintf(w, " · %s %d", l.Label(), n)
 		}
 	}
-	fmt.Fprintf(w, "\nScans:                 %d\nAgent runs:            %d (%d model requests)\n", s.Scans, s.AgentRuns, s.ModelRequests)
+	fmt.Fprint(w, "\n")
+	if len(s.ByRoute) > 0 {
+		fmt.Fprintf(w, "How they were found:  ")
+		first := true
+		for _, k := range finding.RouteOrder {
+			if n := s.ByRoute[k]; n > 0 {
+				if !first {
+					fmt.Fprint(w, " · ")
+				}
+				fmt.Fprintf(w, "%s %d", finding.RouteName[k], n)
+				first = false
+			}
+		}
+		fmt.Fprint(w, "\n")
+	}
+	fmt.Fprintf(w, "Scans:                 %d\nAgent runs:            %d (%d model requests)\n", s.Scans, s.AgentRuns, s.ModelRequests)
 	fmt.Fprintf(w, "Decisions:             %d accepted, %d rejected\nFix pull requests:     %d opened, %d merged\nChanges:               %d\n", s.Accepted, s.Rejected, s.PRsOpened, s.PRsMerged, s.Changes)
 	if len(r.Repos) > 0 {
 		fmt.Fprintf(w, "\nBy repository\n")

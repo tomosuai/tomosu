@@ -21,6 +21,7 @@ import (
 
 	"github.com/tomosuai/tomosu/engine/agentmem"
 	"github.com/tomosuai/tomosu/engine/explain"
+	"github.com/tomosuai/tomosu/engine/finding"
 	"github.com/tomosuai/tomosu/engine/graph"
 	"github.com/tomosuai/tomosu/engine/install"
 	"github.com/tomosuai/tomosu/engine/internal/brand"
@@ -322,6 +323,9 @@ var pageTmpl = template.Must(template.New("page").Funcs(template.FuncMap{
 	"ev0":           ev0,
 	"diffrows":      diffRows,
 	"originclass":   originClass,
+	"route":         finding.RouteOf,
+	"routename":     func(k string) string { return finding.RouteName[k] },
+	"routes":        routeCounts,
 	"reasonlabel":   reasonLabel,
 	"rejectreasons": func() []string { return graph.RejectReasons },
 	"count":         countFor,
@@ -432,6 +436,11 @@ ol.trail{margin:0;padding-left:20px;display:grid;gap:10px}ol.trail div{overflow-
 .inlinecheck{display:flex;gap:8px;align-items:center;font-size:14px}
 .askmodel{grid-column:1/-1;margin:4px 0 2px;padding:10px 12px;border:1px solid var(--line);border-radius:8px}
 .modelcell{font-size:12px;color:var(--muted);max-width:320px}
+.tag.route,.chip.route{border-color:color-mix(in srgb,var(--accent) 45%,var(--line));background:color-mix(in srgb,var(--accent) 10%,transparent)}
+.tag.route.model-found,.chip.route.model-found,.tag.route.model-fix,.chip.route.model-fix{border-color:color-mix(in srgb,var(--ok) 45%,var(--line));background:color-mix(in srgb,var(--ok) 10%,transparent)}
+.tag.route.guidance,.chip.route.guidance{border-color:var(--line);background:transparent;color:var(--muted)}
+.howmade{margin:-4px 0 10px;max-width:70ch}
+.routes{display:flex;flex-wrap:wrap;gap:4px;margin-top:6px}.routes a{text-decoration:none}
 
 .row:hover{background:color-mix(in srgb,var(--accent) 4%,transparent)}
 .row .t{font-weight:600;color:var(--fg);text-decoration:none}.row .t:hover{text-decoration:underline}

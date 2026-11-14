@@ -80,3 +80,29 @@ func TestWeaknessRateAndSections(t *testing.T) {
 		t.Fatal("bad since")
 	}
 }
+
+// The audit report counts open findings by how each was produced, so a
+// report read months later says which came from a rule and which from a
+// model.
+func TestReportCountsHowFindingsWereFound(t *testing.T) {
+	tmpl := &finding.Fix{Kind: finding.FixTemplate, Patch: "p"}
+	in := Input{Findings: []finding.Finding{
+		{ID: "1", CheckID: "01.x", Location: finding.Location{Repo: "o/r", File: "a.py"}, Fix: tmpl},
+		{ID: "2", CheckID: "01.y", Location: finding.Location{Repo: "o/r", File: "b.py"}, Fix: tmpl},
+		{ID: "3", CheckID: "14.z", Location: finding.Location{Repo: "o/r", File: "c.py"}, Fix: &finding.Fix{Kind: finding.FixGuidance}},
+		{ID: "4", CheckID: finding.AICheckPrefix + "w", Location: finding.Location{Repo: "o/r", File: "d.py"},
+			Fix: &finding.Fix{Kind: finding.FixAIDraft, Patch: "p"}, Model: &finding.ModelNote{}},
+	}}
+	r := Build(in)
+	want := map[string]int{finding.RouteRuleFix: 2, finding.RouteGuidance: 1, finding.RouteModelFound: 1}
+	for k, n := range want {
+		if r.Summary.ByRoute[k] != n {
+			t.Errorf("ByRoute[%s] = %d, want %d (all: %v)", k, r.Summary.ByRoute[k], n, r.Summary.ByRoute)
+		}
+	}
+	var b strings.Builder
+	r.Text(&b)
+	if !strings.Contains(b.String(), "How they were found") {
+		t.Errorf("the text report must break findings down:\n%s", b.String())
+	}
+}

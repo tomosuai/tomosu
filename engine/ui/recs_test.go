@@ -213,3 +213,34 @@ func TestGroupRecsCarriesPageContext(t *testing.T) {
 		}
 	}
 }
+
+// Every finding says which of the three cases produced it, the page counts
+// them, and the count is a filter that narrows the list to that case.
+func TestFindingsPageLabelsAndCountsHowEachWasFound(t *testing.T) {
+	srv, _ := recsServer(t)
+	page := get(t, srv.URL+"/findings")
+	if !strings.Contains(page, "How it was found") {
+		t.Fatalf("the page must break findings down by how they were found:\n%s", page)
+	}
+	// The demo's findings come from rules with their own template fixes.
+	if !strings.Contains(page, finding.RouteName[finding.RouteRuleFix]) {
+		t.Errorf("expected a %q count on the page", finding.RouteName[finding.RouteRuleFix])
+	}
+	if !strings.Contains(page, `class="tag route rule-fix"`) {
+		t.Error("each row must carry its route as a label")
+	}
+
+	// Filtering to a route the demo has keeps rows; one it has none of empties
+	// the list rather than silently showing everything.
+	kept := get(t, srv.URL+"/findings?how="+finding.RouteRuleFix)
+	if !strings.Contains(kept, `class="tag route rule-fix"`) {
+		t.Error("filtering to rule-fix must keep those findings")
+	}
+	if strings.Contains(kept, `class="tag route model-found"`) {
+		t.Error("filtering to rule-fix must drop other routes")
+	}
+	none := get(t, srv.URL+"/findings?how="+finding.RouteModelFound)
+	if !strings.Contains(none, "Nothing here") {
+		t.Errorf("a route with no findings must show the empty state:\n%s", none)
+	}
+}

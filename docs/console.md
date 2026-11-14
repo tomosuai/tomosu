@@ -27,6 +27,20 @@ A menu on the left shows icons only and opens when you point at it. **Keep open*
 | Settings | Every setting, its value and where it came from |
 | Setup health | What the engine checked about its setup, with the fix for each gap |
 
+## How each finding was found
+
+Every finding carries a label saying which of model assist's three cases produced it, on the list, on the finding itself, in `scan`'s output and in SARIF (`route`, `route_label`):
+
+| Label | What it means |
+|---|---|
+| **Rule fix** | A rule matched and the fix comes from its check's own template. No model needed. With model assist on it also says whether the model agreed, doubted it, or offered an alternative |
+| **Rule found it, model wrote the fix** | A rule matched but its check has no drop-in fix, so the model drafted one, and the draft passed the same verification a template fix gets |
+| **Guidance only** | A rule matched and no change could be made safely. It says whether the model tried and failed, or was never asked |
+| **Model found this** | No rule matched. The model named the pattern, the engine checked the claim against the indexed facts, and the fix was drafted and verified |
+| **Runtime signal** | Seen in production and traced to this code; there is no code change to offer |
+
+The Findings page counts them under **How it was found**, and each count filters the list. The same counts appear per scan on **Scan a branch**, in the **Audit report** (and its JSON, as `by_route`), and the **Agent** page groups this week's work by the three cases.
+
 ## The operations log
 
 Everything the dashboard draws comes from a local log in the data folder (`events/events.db`). `scan`, `fix accept|reject`, `publish` and `run` all write to it. The first time the engine opens it, it is filled from earlier Accept and Reject decisions and model-assist runs. Events are kept for `events_days` (default 365; `TOMOSU_EVENTS_DAYS`). The log never leaves the machine.

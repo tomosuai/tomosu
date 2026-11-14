@@ -44,9 +44,9 @@ var agentTmpl = template.Must(template.Must(pageTmpl.Clone()).Funcs(template.Fun
 {{if not .On}}<div class="banner">Model assist is off. Turn it on with <span class="code">llm.enabled: true</span> and your own provider key (see <span class="code">{{.Binary}} config check</span>); nothing is sent anywhere while it is off.</div>
 {{else}}{{with .Digest}}<h2>This week</h2><div class="card">
 <div>{{.Runs}} run(s), {{.Requests}} request(s), about {{.Tokens}} tokens{{with .Provider}} · {{.}}{{end}}</div>
-<div>Rule findings: {{.Confirmed}} confirmed, {{.Doubted}} doubted, {{.FixUnsuitable}} with an unsuitable template fix, {{.Reused}} verdicts reused from memory</div>
-<div>Drafts: {{.FixesDrafted}} passed verification, {{.DraftsFailed}} failed · {{.AIDraftsTaken}} of {{.AIDraftsShown}} accepted</div>
-<div>New patterns: {{.NewPatterns}} ({{.Shadow}} in shadow, {{.Ungrounded}} dropped as ungrounded)</div>
+<div><strong>Case 1 — a rule matched and its check has a fix:</strong> {{.Confirmed}} confirmed, {{.Doubted}} doubted, {{.FixUnsuitable}} with an unsuitable template fix, {{.Reused}} verdicts reused from memory</div>
+<div><strong>Case 2 — a rule matched and its check has no fix:</strong> {{.FixesDrafted}} draft(s) passed verification, {{.DraftsFailed}} failed · {{.AIDraftsTaken}} of {{.AIDraftsShown}} accepted</div>
+<div><strong>Case 3 — no rule matched:</strong> {{.NewPatterns}} pattern(s) found ({{.Shadow}} in shadow, {{.Ungrounded}} dropped as ungrounded)</div>
 <div>Reactions: {{.Accepted}} accepted, {{.Rejected}} rejected</div>
 {{with .ProposeReady}}<div><strong>{{len .}} pattern(s)</strong> accepted often enough to become candidate rules: <span class="code">rules propose</span></div>{{end}}
 </div>{{end}}

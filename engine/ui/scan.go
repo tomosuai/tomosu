@@ -44,12 +44,16 @@ func (s *server) scanRoutes(mux *http.ServeMux) {
 type scanRow struct {
 	ghscan.Scan
 	Critical, High, Low int
+	// Routes counts the scan's findings by how each was produced, in the
+	// fixed order, so the table says what the scan actually yielded.
+	Routes []routeCount
 }
 
 func scanRows(sc []ghscan.Scan) []scanRow {
 	out := make([]scanRow, 0, len(sc))
 	for _, x := range sc {
 		r := scanRow{Scan: x}
+		r.Routes = routeCounts(finding.RouteCounts(x.Findings))
 		for _, f := range x.Findings {
 			switch finding.SeverityOf(f) {
 			case finding.SeverityCritical:
@@ -190,7 +194,8 @@ var scanTmpl = template.Must(template.Must(pageTmpl.Clone()).Funcs(template.Func
 <div class="card table"><table><tr><th>Repository</th><th>Branch</th><th>Commit</th><th>When</th><th>By</th><th class="num">Files</th><th>Findings</th><th>Model</th><th></th></tr>
 {{range .Scans}}<tr><td>{{.Repo}}</td><td class="code">{{.Branch}}</td><td class="code">{{printf "%.7s" .Commit}}</td><td style="white-space:nowrap">{{stamp .At}}</td><td>{{.By}}</td><td class="num">{{.Files}}</td>
 <td><a href="/findings?repo={{.Repo}}&branch={{.Branch}}"><span class="sev critical">{{.Critical}}</span> <span class="sev high">{{.High}}</span> <span class="sev low">{{.Low}}</span></a></td>
-<td class="modelcell">{{with .Model}}{{.}}{{else}}<span class="muted">rules only</span>{{end}}</td>
+<td class="modelcell">{{with .Model}}{{.}}{{else}}<span class="muted">rules only</span>{{end}}
+{{$row := .}}{{with .Routes}}<div class="routes">{{range .}}<a class="tag route {{.Key}}" href="/findings?repo={{$row.Repo}}&branch={{$row.Branch}}&how={{.Key}}">{{.Name}} {{.N}}</a>{{end}}</div>{{end}}</td>
 <td><div class="icons"><form method="post" action="/scan"><input type="hidden" name="format" value="html"><input type="hidden" name="repo" value="{{.Repo}}"><input type="hidden" name="branch" value="{{.Branch}}">{{if .Model}}<input type="hidden" name="assist" value="1">{{end}}<button class="ib" type="submit" title="{{if .Model}}Scan again, with the model{{else}}Scan again, rules only{{end}}" aria-label="Scan again"><svg viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.3-5.7M20 4v5h-5"/></svg></button></form>
 <form method="post" action="/scan/forget"><input type="hidden" name="format" value="html"><input type="hidden" name="repo" value="{{.Repo}}"><input type="hidden" name="branch" value="{{.Branch}}"><button class="ib no" type="submit" title="Remove this scan and its findings" aria-label="Remove"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></form></div></td></tr>
 {{else}}<tr><td colspan="9" class="muted">No branch scanned yet.</td></tr>{{end}}</table></div>

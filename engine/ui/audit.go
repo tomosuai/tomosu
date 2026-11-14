@@ -98,6 +98,7 @@ Download: <a href="/api/audit?since={{$.Since}}&format=json&download=1">JSON</a>
 <div class="tile"><b>{{rate .FunctionWeaknessRate}}</b><span>functions with open findings ({{.FunctionsWithFindings}} of {{.Functions}})</span></div>
 <div class="tile"><b>{{.OpenFindings}}</b><span>open findings in {{.Repos}} repositories</span></div>
 <div class="tile"><b>{{.Scans}}</b><span>scans</span></div>
+{{range routes .ByRoute}}<div class="tile"><b>{{.N}}</b><span>{{.Name}}</span></div>{{end}}
 <div class="tile"><b>{{.AgentRuns}}</b><span>agent runs ({{.ModelRequests}} model requests)</span></div>
 <div class="tile"><b>{{.Accepted}} / {{.Rejected}}</b><span>accepted / rejected · {{.PRsOpened}} fix PRs, {{.PRsMerged}} merged</span></div>
 </div>{{end}}
