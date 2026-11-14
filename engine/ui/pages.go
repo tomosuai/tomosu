@@ -562,7 +562,7 @@ var pagesTmpl = template.Must(template.Must(pageTmpl.Clone()).Parse(`
 {{template "nav" "integrations"}}<h1>Integrations</h1>
 <div class="muted">Connect your code and your production data. GitHub gives pre-merge findings, branch scans and fix pull requests; OpenTelemetry gives runtime findings, and both together show which problems are seen in production. Runtime evidence is never posted to a public repository.</div>
 {{template "msgs" .}}
-<h2>Code: GitHub <span class="muted" style="font-weight:400">· pre-merge</span></h2>{{template "ghstatus" .GH}}{{with .GitHubApp}}<p class="muted">Your own app <a href="/connect/github">{{.Slug}}</a>, owned by {{.Owner}}; its keys stay on this engine. <a href="/connect/github">Manage</a></p>{{end}}
+<h2>Code: GitHub <span class="muted" style="font-weight:400">· pre-merge</span></h2>{{template "ghstatus" .GH}}
 <h2>Production: OpenTelemetry <span class="muted" style="font-weight:400">· runtime</span></h2>
 {{with .RT}}{{$o := .OTLP}}<div class="card ghstatus">
 <div class="ghrow"><span class="ghstep {{if .LastReceived}}ok{{end}}">1</span><div>{{if .LastReceived}}<strong>Receiving data</strong>, last {{.LastReceived}}{{with $o}}: {{.Spans}} spans, {{.Points}} metric points, {{.Logs}} log records from {{.Services}} service{{if ne .Services 1}}s{{end}}{{end}}.{{else}}<strong>Waiting for data.</strong> Point your OpenTelemetry Collector at this engine (below); this page updates by itself when data arrives.{{end}}</div><a class="btn secondary" href="/runtime">Services</a></div>

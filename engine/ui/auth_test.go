@@ -362,12 +362,22 @@ func TestPersonalAppShowsNoBanner(t *testing.T) {
 	if a := rig.store.App(); a == nil || !a.PersonalOwner() {
 		t.Fatalf("owner type not kept: %+v", a)
 	}
+	// Someone not signed in sees one thing to do: sign in. Nothing about
+	// the connection or its repositories, and no banner.
 	page := get(t, rig.srv.URL+"/connect/github")
-	if strings.Contains(page, "belongs to your personal account") || strings.Contains(page, `class="banner`) {
-		t.Fatal("no banner about a personal app")
+	for _, gone := range []string{"belongs to your personal account", `class="banner`, "Connected to", "Add or remove repositories", "Disconnect"} {
+		if strings.Contains(page, gone) {
+			t.Fatalf("a visitor must not see %q", gone)
+		}
 	}
-	if !strings.Contains(page, "Connected to <strong>acme</strong> (personal account)") {
-		t.Fatal("the box says where GitHub is connected")
+	if !strings.Contains(page, "Sign in with GitHub</a>") {
+		t.Fatal("a visitor is offered sign-in")
+	}
+	// Signed in, the box says where GitHub is connected.
+	c := rig.signIn(t)
+	page = readAll(func() *http.Response { r, _ := c.Get(rig.srv.URL + "/connect/github"); return r }().Body)
+	if !strings.Contains(page, "Connected to <strong>acme</strong> (personal account)") || !strings.Contains(page, "Add or remove repositories") {
+		t.Fatal("signed in, the box says where GitHub is connected")
 	}
 }
 
