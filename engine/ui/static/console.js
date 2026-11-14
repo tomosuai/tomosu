@@ -118,3 +118,40 @@
     }
   });
 })();
+
+// Scanning a branch happens inside the request: the engine downloads the
+// code, indexes it, runs the checks and, when asked, the model. That takes
+// seconds to minutes with no output, so show that it is working and stop a
+// second submit from starting the whole thing again. The bar does not know
+// how far along the scan is, so it does not pretend to: it paces through
+// the stages on time, and the last one stays until the page navigates.
+(function () {
+  if (location.pathname !== "/scan") return;
+  var stages = [
+    [0, "Reading the branch from GitHub…"],
+    [6000, "Indexing the code…"],
+    [20000, "Running the checks…"],
+    [40000, "Still working — a large repository takes a few minutes…"],
+  ];
+  document.addEventListener("submit", function (ev) {
+    var f = ev.target;
+    if (!f || !f.getAttribute || f.getAttribute("action") !== "/scan") return;
+    var host = document.querySelector("main");
+    if (!host || document.querySelector(".scanbar")) return;
+    var assist = f.querySelector('input[name="assist"]:checked');
+    var bar = document.createElement("div");
+    bar.className = "scanbar";
+    bar.innerHTML = '<div class="track"><div class="fill"></div></div><div class="what"></div>';
+    var what = bar.querySelector(".what");
+    f.parentNode.insertBefore(bar, f.nextSibling);
+    stages.forEach(function (s) {
+      setTimeout(function () {
+        if (what.isConnected) what.textContent = s[1] + (assist ? " The model runs after the checks." : "");
+      }, s[0]);
+    });
+    Array.prototype.forEach.call(document.querySelectorAll('form[action="/scan"] button'), function (b) {
+      b.disabled = true;
+    });
+    bar.scrollIntoView({ block: "nearest" });
+  });
+})();

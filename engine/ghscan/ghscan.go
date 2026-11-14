@@ -26,6 +26,7 @@ import (
 
 	"github.com/tomosuai/tomosu/engine/finding"
 	"github.com/tomosuai/tomosu/engine/ghapp"
+	"github.com/tomosuai/tomosu/engine/indexer"
 	"github.com/tomosuai/tomosu/engine/premerge"
 	"github.com/tomosuai/tomosu/engine/rules"
 )
@@ -196,6 +197,11 @@ type Request struct {
 	Checks       []*rules.Check
 	RulesVersion string
 	Eval         *rules.Evaluator
+	// Assist, when set, is given the findings before the downloaded code is
+	// deleted, with the index and the folder it was built from. It is how
+	// model assist reaches a branch scan without this package knowing about
+	// models. Nil (the default) scans with the rules alone.
+	Assist func(ctx context.Context, idx *indexer.Index, root string, fs []finding.Finding) []finding.Finding
 }
 
 // Run downloads the branch, runs the checks and deletes the code.
@@ -223,8 +229,12 @@ func Run(ctx context.Context, r Request) (*Scan, error) {
 	if err != nil {
 		return nil, err
 	}
+	fs := res.Findings
+	if r.Assist != nil {
+		fs = r.Assist(ctx, idx, dir, fs)
+	}
 	out := &Scan{Repo: r.Repo, Branch: r.Branch, Commit: sha, At: time.Now().UTC(), By: r.By, Files: len(idx.Files), Rules: r.RulesVersion}
-	for _, f := range res.Findings {
+	for _, f := range fs {
 		f.ID = ID(f.ID, r.Branch)
 		f.Location.Branch = r.Branch
 		out.Findings = append(out.Findings, f)

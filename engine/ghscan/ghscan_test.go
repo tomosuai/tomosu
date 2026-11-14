@@ -7,10 +7,12 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/tomosuai/tomosu/engine/finding"
 	"github.com/tomosuai/tomosu/engine/fixpr"
 	"github.com/tomosuai/tomosu/engine/ghapp"
 	"github.com/tomosuai/tomosu/engine/ghapp/ghtest"
 	"github.com/tomosuai/tomosu/engine/ghscan"
+	"github.com/tomosuai/tomosu/engine/indexer"
 	"github.com/tomosuai/tomosu/engine/rules"
 )
 
@@ -88,5 +90,62 @@ func TestScanABranchAndFixIt(t *testing.T) {
 	}
 	if main, _ := gh.File("acme/shop", "main", "app.py"); main != "print('main is fine')\n" {
 		t.Fatal("main untouched")
+	}
+}
+
+// Model assist reaches a branch scan through the Assist hook. It is given
+// the findings, the index and the folder the code is still in, and what it
+// returns is what the scan reports. Without it the scan is rules only.
+func TestAssistHookSeesTheCodeBeforeItIsDeleted(t *testing.T) {
+	gh := ghtest.New()
+	defer gh.Close()
+	gh.Repos = []ghtest.Repo{{FullName: "acme/shop", Push: true, Private: true}}
+	src, _ := os.ReadFile("../../demo/shop/app.py")
+	gh.AddFile("acme/shop", "app.py", string(src))
+	ctx := context.Background()
+	tok, err := ghapp.NewClient(gh.Hosts()).Exchange(ctx, &ghapp.App{ClientID: "x"}, gh.Code(), "x")
+	if err != nil {
+		t.Fatal(err)
+	}
+	set, err := rules.LoadPaths("../../rules")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ev, _ := rules.NewEvaluator(rules.DefaultLimits)
+	req := ghscan.Request{Hosts: gh.Hosts(), Token: tok.Access, Repo: "acme/shop", Branch: "main", By: "octo",
+		Checks: set.Sorted(), RulesVersion: "test", Eval: ev}
+
+	plain, err := ghscan.Run(ctx, req)
+	if err != nil || len(plain.Findings) == 0 {
+		t.Fatalf("rules-only scan: %v, %d findings", err, len(plain.Findings))
+	}
+
+	var sawRoot string
+	var sawFindings, sawFiles int
+	req.Assist = func(_ context.Context, idx *indexer.Index, root string, fs []finding.Finding) []finding.Finding {
+		sawRoot, sawFindings, sawFiles = root, len(fs), len(idx.Files)
+		// The code is still on disk while the hook runs: the model needs it.
+		if _, err := os.Stat(filepath.Join(root, "app.py")); err != nil {
+			t.Errorf("the source must still be there for the model: %v", err)
+		}
+		return append(fs, finding.Finding{ID: "model-1", CheckID: "ai.suggested"})
+	}
+	withModel, err := ghscan.Run(ctx, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sawRoot == "" || sawFiles == 0 || sawFindings != len(plain.Findings) {
+		t.Errorf("hook saw root %q, %d files, %d findings; want the scan's own %d", sawRoot, sawFiles, sawFindings, len(plain.Findings))
+	}
+	if len(withModel.Findings) != len(plain.Findings)+1 {
+		t.Errorf("findings = %d, want the hook's extra one on top of %d", len(withModel.Findings), len(plain.Findings))
+	}
+	// What the hook adds is labelled with the branch like any other finding.
+	last := withModel.Findings[len(withModel.Findings)-1]
+	if last.Location.Branch != "main" {
+		t.Errorf("a model finding must carry the branch, got %q", last.Location.Branch)
+	}
+	if _, err := os.Stat(sawRoot); !os.IsNotExist(err) {
+		t.Errorf("the code must be deleted once the scan is done: %v", err)
 	}
 }

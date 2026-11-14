@@ -35,6 +35,7 @@ import (
 	"github.com/tomosuai/tomosu/engine/events"
 	"github.com/tomosuai/tomosu/engine/finding"
 	"github.com/tomosuai/tomosu/engine/graph"
+	"github.com/tomosuai/tomosu/engine/indexer"
 	"github.com/tomosuai/tomosu/engine/ingest"
 	"github.com/tomosuai/tomosu/engine/install"
 	"github.com/tomosuai/tomosu/engine/internal/brand"
@@ -479,6 +480,7 @@ func runEngineCtx(ctx context.Context, args []string, out, errw io.Writer) error
 	con := &console{cfgFile: cfgFile, dataDir: dataDir, evlog: evlog, live: live, eval: ev, code: code, recs: recs, store: store, puller: puller, view: view}
 	con.reloadCustom()
 	if *uiAddr != "" {
+		econf := cfg // the engine's configuration; cfg below is the console's
 		cfg := ui.Config{Runtime: view, Installer: inst, Recs: recs, Console: con}
 		if mem != nil {
 			cfg.Agent = agentView{mem: mem, store: store}
@@ -506,7 +508,30 @@ func runEngineCtx(ctx context.Context, args []string, out, errw io.Writer) error
 		cfg.Audit = auditView{code: code, recs: recs, evlog: evlog, prs: prs.store}
 		go prs.watch(ctx, 5*time.Minute)
 		cfg.UnlockCode = ui.NewUnlockCode()
-		cfg.Branches = branchScanner{store: branchScans, gh: ghapp.OpenStore(dataDir), eval: ev, rules: live.Current, evlog: evlog}
+		bs := branchScanner{store: branchScans, gh: ghapp.OpenStore(dataDir), eval: ev, rules: live.Current, evlog: evlog}
+		if econf != nil && econf.LLM.Enabled {
+			// Model assist over a branch scan, asked for per scan on the
+			// scan page: the same three cases as `scan` and `run`, under
+			// the same per-run budget.
+			bs.assist = func(actx context.Context, idx *indexer.Index, root string, fs []finding.Finding) []finding.Finding {
+				src := live.p.Load()
+				if src == nil {
+					return fs
+				}
+				checks := map[string]*rules.Check{}
+				for _, c := range src.checks {
+					checks[c.ID] = c
+				}
+				st := &llmStage{cfg: econf, src: src, ev: ev, checks: checks, idx: idx, root: root, errw: errw, mode: "scan", mem: mem}
+				out := st.apply(actx, len(fs), fs)
+				if sum := st.Summary(); sum != nil {
+					fmt.Fprintf(errw, "%s: %s\n", idx.Repo, sum.Line())
+					addEvents(modelRunEvent(idx.Repo, "scan", sum))
+				}
+				return out
+			}
+		}
+		cfg.Branches = bs
 		cfg.Names = func() (map[string]string, map[string]string) {
 			cats, checks := map[string]string{}, map[string]string{}
 			if src := live.p.Load(); src != nil {

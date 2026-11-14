@@ -22,12 +22,19 @@ type testScanner struct {
 	gh     *ghtest.Fake
 	store  *ghscan.Store
 	checks []*rules.Check
+	// assistOn is what AssistAvailable reports; assisted records whether
+	// the last scan was asked for model assist.
+	assistOn bool
+	assisted bool
 }
 
 func (t *testScanner) Branches(ctx context.Context, token, repo string) ([]ghscan.Branch, string, error) {
 	return ghscan.Branches(ctx, t.gh.Hosts(), token, repo)
 }
-func (t *testScanner) Scan(ctx context.Context, token, repo, branch, by string) (*ghscan.Scan, error) {
+func (t *testScanner) AssistAvailable() bool { return t.assistOn }
+
+func (t *testScanner) Scan(ctx context.Context, token, repo, branch, by string, assist bool) (*ghscan.Scan, error) {
+	t.assisted = assist
 	ev, _ := rules.NewEvaluator(rules.DefaultLimits)
 	sc, err := ghscan.Run(ctx, ghscan.Request{Hosts: t.gh.Hosts(), Token: token, Repo: repo, Branch: branch, By: by, Checks: t.checks, Eval: ev})
 	if err != nil {
@@ -127,5 +134,67 @@ func readAll(r interface{ Read([]byte) (int, error) }) string {
 		if err != nil {
 			return b.String()
 		}
+	}
+}
+
+// Model assist on a branch scan is asked for per scan. With no model
+// configured the page says so instead of offering a box that would do
+// nothing; with one, ticking it reaches the scanner and leaving it alone
+// does not.
+func TestScanAsksBeforeUsingTheModel(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		on      bool
+		want    string
+		notWant string
+	}{
+		{"model off", false, "Model assist is off", `name="assist"`},
+		{"model on", true, `name="assist"`, "Model assist is off"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			scans := ghscan.OpenStore(t.TempDir())
+			b, _, checks := booktest.SetupWith(t, "../..", true, func(c *book.Config) { c.Branches = scans.Findings })
+			gh := ghtest.New()
+			t.Cleanup(gh.Close)
+			gh.Repos = []ghtest.Repo{{FullName: "acme/shop", Push: true, Private: true}}
+			gh.AddFile("acme/shop", "app.py", "print('ok')\n")
+			store := ghapp.OpenStore(t.TempDir())
+			sc := &testScanner{gh: gh, store: scans, checks: checks, assistOn: tc.on}
+			h, err := Handler(Config{Recs: b, Runtime: stubRuntime{}, Token: testToken, Branches: sc,
+				GitHub: &GitHub{Store: store, Hosts: gh.Hosts, Admins: func() []string { return nil }}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			srv := httptest.NewServer(h)
+			t.Cleanup(srv.Close)
+			rig := &authRig{srv: srv, gh: gh, store: store}
+			rig.connect(t)
+			c := rig.signIn(t)
+
+			r, _ := c.Get(srv.URL + "/scan?repo=acme/shop")
+			page := readAll(r.Body)
+			if !strings.Contains(page, tc.want) {
+				t.Errorf("scan page is missing %q:\n%s", tc.want, page)
+			}
+			if strings.Contains(page, tc.notWant) {
+				t.Errorf("scan page must not contain %q", tc.notWant)
+			}
+
+			form := url.Values{"format": {"html"}, "repo": {"acme/shop"}, "branch": {"main"}, "csrf": {csrfOf(c, srv.URL)}}
+			if _, err := c.PostForm(srv.URL+"/scan", form); err != nil {
+				t.Fatal(err)
+			}
+			if sc.assisted {
+				t.Error("a scan with the box unticked must not ask the model")
+			}
+			form.Set("assist", "1")
+			form.Set("csrf", csrfOf(c, srv.URL))
+			if _, err := c.PostForm(srv.URL+"/scan", form); err != nil {
+				t.Fatal(err)
+			}
+			if sc.assisted != tc.on {
+				t.Errorf("assist reached the scanner = %v, want %v", sc.assisted, tc.on)
+			}
+		})
 	}
 }

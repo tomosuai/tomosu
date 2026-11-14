@@ -12,9 +12,11 @@ import (
 
 	"github.com/tomosuai/tomosu/engine/book"
 	"github.com/tomosuai/tomosu/engine/events"
+	"github.com/tomosuai/tomosu/engine/finding"
 	"github.com/tomosuai/tomosu/engine/fixpr"
 	"github.com/tomosuai/tomosu/engine/ghapp"
 	"github.com/tomosuai/tomosu/engine/ghscan"
+	"github.com/tomosuai/tomosu/engine/indexer"
 	"github.com/tomosuai/tomosu/engine/rules"
 	"github.com/tomosuai/tomosu/engine/ui"
 )
@@ -128,7 +130,15 @@ type branchScanner struct {
 	eval  *rules.Evaluator
 	rules func() ([]*rules.Check, string)
 	evlog *events.Store
+	// assist runs model assist over a branch scan's findings. Nil when no
+	// model is configured, which is why the console offers the choice only
+	// when AssistAvailable says so.
+	assist func(ctx context.Context, idx *indexer.Index, root string, fs []finding.Finding) []finding.Finding
 }
+
+// AssistAvailable reports whether a model is configured, so the scan page
+// can offer model assist instead of a checkbox that would do nothing.
+func (b branchScanner) AssistAvailable() bool { return b.assist != nil }
 
 func (b branchScanner) hosts() (ghapp.Hosts, error) {
 	a := b.gh.App()
@@ -146,13 +156,17 @@ func (b branchScanner) Branches(ctx context.Context, token, repo string) ([]ghsc
 	return ghscan.Branches(ctx, h, token, repo)
 }
 
-func (b branchScanner) Scan(ctx context.Context, token, repo, branch, by string) (*ghscan.Scan, error) {
+func (b branchScanner) Scan(ctx context.Context, token, repo, branch, by string, assist bool) (*ghscan.Scan, error) {
 	h, err := b.hosts()
 	if err != nil {
 		return nil, err
 	}
 	checks, version := b.rules()
-	sc, err := ghscan.Run(ctx, ghscan.Request{Hosts: h, Token: token, Repo: repo, Branch: branch, By: by, Checks: checks, RulesVersion: version, Eval: b.eval})
+	req := ghscan.Request{Hosts: h, Token: token, Repo: repo, Branch: branch, By: by, Checks: checks, RulesVersion: version, Eval: b.eval}
+	if assist && b.assist != nil {
+		req.Assist = b.assist
+	}
+	sc, err := ghscan.Run(ctx, req)
 	if err != nil {
 		return nil, err
 	}

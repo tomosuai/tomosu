@@ -422,7 +422,14 @@ ol.trail{margin:0;padding-left:20px;display:grid;gap:10px}ol.trail div{overflow-
 .row{display:grid;grid-template-columns:76px 1fr auto;gap:12px;align-items:start;padding:12px 14px;border-top:1px solid var(--line)}.row:first-child{border-top:0}
 .group>summary{cursor:pointer;padding:8px 14px 8px 92px;border-top:1px solid var(--line);font-size:13px;color:var(--muted)}
 .group[open]>summary{border-bottom:1px solid var(--line)}
-.group .row{background:color-mix(in srgb,var(--card) 92%,var(--ink) 8%)}
+.group .row{background:color-mix(in srgb,var(--card) 92%,var(--fg) 8%)}
+.scanbar{margin:12px 0}
+.scanbar .track{height:4px;border-radius:3px;background:var(--line);overflow:hidden}
+.scanbar .fill{height:100%;width:35%;border-radius:3px;background:var(--accent);animation:scanslide 1.4s ease-in-out infinite}
+.scanbar .what{margin-top:6px;font-size:13px;color:var(--muted)}
+@keyframes scanslide{0%{margin-left:-35%}100%{margin-left:100%}}
+@media (prefers-reduced-motion:reduce){.scanbar .fill{animation:none;width:100%;opacity:.5}}
+.inlinecheck{display:flex;gap:8px;align-items:center;font-size:14px}
 
 .row:hover{background:color-mix(in srgb,var(--accent) 4%,transparent)}
 .row .t{font-weight:600;color:var(--fg);text-decoration:none}.row .t:hover{text-decoration:underline}
