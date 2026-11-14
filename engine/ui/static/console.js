@@ -80,7 +80,7 @@
     // this order, and leave out a route nothing took.
     var ROUTE_NAMES = {
       "rule-fix": "Rule fix",
-      "model-fix": "Model-drafted fix",
+      "model-fix": "Agent validated fix",
       "guidance": "Guidance only",
       "model-found": "Model found it",
       "runtime": "Runtime signal",
@@ -128,6 +128,39 @@
     draw("c-index", function (b) {
       C.line(b, d.days, d.index_pulls || [], { empty: "No code index pulls in this period." });
       if (d.last_index_pull) note(b, "Last pull: " + new Date(d.last_index_pull).toLocaleString());
+    });
+  });
+})();
+
+// GitHub's install page opens in a new tab. When the person comes back to
+// this tab after choosing repositories there, show the new state at once.
+(function () {
+  var key = "gh-install-opened";
+  document.addEventListener("click", function (e) {
+    var a = e.target.closest && e.target.closest("a[data-github-install]");
+    if (a) { try { sessionStorage.setItem(key, String(Date.now())); } catch (_) {} }
+  });
+  document.addEventListener("visibilitychange", function () {
+    if (document.visibilityState !== "visible") return;
+    var at = 0;
+    try { at = +sessionStorage.getItem(key) || 0; } catch (_) {}
+    if (at && Date.now() - at > 1500) {
+      try { sessionStorage.removeItem(key); } catch (_) {}
+      location.reload();
+    }
+  });
+})();
+
+// Starting a branch scan returns at once and the scan carries on in the
+// background, so the button only has to stop a second submit while the
+// request is in flight.
+(function () {
+  if (location.pathname !== "/scan") return;
+  document.addEventListener("submit", function (ev) {
+    var f = ev.target;
+    if (!f || !f.getAttribute || f.getAttribute("action") !== "/scan") return;
+    Array.prototype.forEach.call(document.querySelectorAll('form[action="/scan"] button'), function (b) {
+      b.disabled = true;
     });
   });
 })();

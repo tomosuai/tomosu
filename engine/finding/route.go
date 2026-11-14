@@ -56,7 +56,7 @@ func RouteOf(f Finding) Route {
 		return r
 
 	case f.Fix != nil && f.Fix.Kind == FixAIDraft:
-		r.Key, r.Case, r.Label = RouteModelFix, 2, "Rule found it, model wrote the fix"
+		r.Key, r.Case, r.Label = RouteModelFix, 2, "Agent validated fix"
 		r.Detail = "A rule matched, but its check carries no drop-in fix, so the model drafted one. The draft was verified the same way a template fix is: it parses, compiles and resolves the finding."
 		return r
 
@@ -107,7 +107,7 @@ func RouteCounts(fs []Finding) map[string]int {
 // RouteName is the plain name of a route key, for a heading or a filter.
 var RouteName = map[string]string{
 	RouteRuleFix:     "Rule fix",
-	RouteModelFix:    "Model-drafted fix",
+	RouteModelFix:    "Agent validated fix",
 	RouteGuidance:    "Guidance only",
 	RouteModelFound:  "Model found it",
 	RouteRuntimeOnly: "Runtime signal",

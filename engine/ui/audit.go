@@ -91,7 +91,7 @@ var auditTmpl = template.Must(template.Must(pageTmpl.Clone()).Funcs(template.Fun
 	"day":  func(t time.Time) string { return t.Local().Format("2006-01-02") },
 }).Parse(`{{define "audit"}}<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>{{.Product}} audit report</title>{{template "style"}}</head><body><main class="wide">
+<title>{{.Product}} audit report</title>{{template "style"}}` + chartCSS + `</head><body><main class="wide">
 {{template "nav" "audit"}}
 <h1>Audit report</h1>
 <div class="muted">What was checked and when, what was found and how much of the code it touches, which agents ran, and who decided or changed what. The <strong>reliability weakness rate</strong> is the share of checked files (and functions) with at least one open finding.</div>

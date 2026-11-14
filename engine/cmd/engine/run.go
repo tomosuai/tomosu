@@ -508,7 +508,7 @@ func runEngineCtx(ctx context.Context, args []string, out, errw io.Writer) error
 		cfg.Audit = auditView{code: code, recs: recs, evlog: evlog, prs: prs.store}
 		go prs.watch(ctx, 5*time.Minute)
 		cfg.UnlockCode = ui.NewUnlockCode()
-		bs := branchScanner{store: branchScans, gh: ghapp.OpenStore(dataDir), eval: ev, rules: live.Current, evlog: evlog}
+		bs := branchScanner{store: branchScans, gh: ghapp.OpenStore(dataDir), eval: ev, rules: live.Current, evlog: evlog, running: newRunningScans()}
 		if econf != nil && econf.LLM.Enabled {
 			bs.modelName = econf.ModelsConfig().Name()
 			// Model assist over a branch scan, asked for per scan on the

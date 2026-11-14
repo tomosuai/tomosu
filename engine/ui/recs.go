@@ -482,6 +482,30 @@ func diffRows(p string) []diffRow {
 	return out
 }
 
+// previewRows is the changed lines of a patch, at most n of them, with one
+// line of context around them. The list shows this; the finding's own page
+// shows the whole change.
+func previewRows(p string, n int) []diffRow {
+	rows := diffRows(p)
+	var keep []diffRow
+	for i, r := range rows {
+		if r.Class != "add" && r.Class != "del" {
+			continue
+		}
+		if len(keep) == 0 && i > 0 && rows[i-1].Class == "ctx" {
+			keep = append(keep, rows[i-1])
+		}
+		keep = append(keep, r)
+		if len(keep) >= n {
+			break
+		}
+	}
+	if len(keep) == 0 {
+		return nil
+	}
+	return keep
+}
+
 func originClass(o string) string {
 	switch o {
 	case "pre-merge+runtime":
@@ -514,6 +538,8 @@ var recsHTML = `{{define "diff"}}<pre class="diff">{{range diffrows .}}<span cla
 <div><a class="t" href="/findings/{{.ID}}">{{.Name}}</a>
 <div class="meta">{{if .Location.File}}<span class="code">{{.Location.File}}:{{.Location.StartLine}}</span>{{with .Location.Symbol}} in <strong>{{.}}</strong>{{end}}{{else}}{{$e.LinkDetail}}{{end}}{{with .Location.Repo}} · {{.}}{{end}}</div>
 <div class="risk">{{.Risk}}</div>
+{{if .Fix.DropIn}}{{with preview .Fix.Patch}}<pre class="diff preview">{{range .}}<span class="{{.Class}}">{{.Text}}</span>{{end}}</pre>{{end}}
+{{else if .Fix}}{{with .Fix.Guidance}}<div class="muted guidance">{{.}}</div>{{end}}{{end}}
 <div class="tags">{{with .Location.Branch}}<span class="tag state">branch {{.}}</span>{{end}}<span class="tag {{originclass (print .Origin)}}">{{.Origin.Label}}</span>{{with route .Finding}}{{if ne .Key "runtime"}}<span class="tag route {{.Key}}" title="{{.Detail}}">{{.Label}}</span>{{end}}{{end}}{{with .Reaction}}<span class="tag state">{{.Reaction}}{{with .Reason}} · {{reasonlabel .}}{{end}}</span>{{end}}{{with $e}}{{with .Summary}}<span class="tag">seen in production: {{.}}</span>{{end}}{{end}}</div></div>
 <div class="icons">{{if not .Reaction}}<form method="post" action="/api/findings/{{.ID}}/accept"><input type="hidden" name="format" value="html"><input type="hidden" name="back" value="/findings">
 <button class="ib ok" type="submit" title="{{if and .GitHubOn .Fix.DropIn}}Accept: opens a fix pull request as you{{else}}Accept{{end}}" aria-label="Accept"><svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></button></form>

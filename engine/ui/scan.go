@@ -11,7 +11,6 @@ import (
 	"net/http"
 	"net/url"
 	"sort"
-	"strconv"
 	"strings"
 	"time"
 
@@ -23,7 +22,11 @@ import (
 // BranchScanner scans branches through the customer's GitHub App.
 type BranchScanner interface {
 	Branches(ctx context.Context, token, repo string) ([]ghscan.Branch, string, error)
-	Scan(ctx context.Context, token, repo, branch, by string, assist bool) (*ghscan.Scan, error)
+	// Start begins a scan and returns at once; the work carries on in the
+	// background, so leaving the page does not kill it.
+	Start(token, repo, branch, by string, assist bool) error
+	// Running lists the scans going on now.
+	Running() []ghscan.Running
 	// AssistAvailable reports whether a model is configured, so the page
 	// offers model assist only when asking for it would do something.
 	AssistAvailable() bool
@@ -73,9 +76,10 @@ func scanRows(sc []ghscan.Scan) []scanRow {
 func (s *server) scanPage(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	data := map[string]any{"Product": brand.DisplayName, "Binary": brand.BinaryName, "GitHubOn": s.app() != nil, "On": s.cfg.Branches != nil,
-		"Repo": q.Get("repo"), "Done": q.Get("done"), "Problem": q.Get("problem")}
+		"Repo": q.Get("repo"), "Branch": q.Get("branch"), "Done": q.Get("done"), "Problem": q.Get("problem")}
 	if s.cfg.Branches != nil {
 		data["Assist"] = s.cfg.Branches.AssistAvailable()
+		data["Running"] = s.cfg.Branches.Running()
 		data["Model"] = s.cfg.Branches.ModelName()
 		data["AssistOn"] = q.Get("assist") == "1"
 		rows := scanRows(s.cfg.Branches.Scans())
@@ -139,20 +143,17 @@ func (s *server) scanPost(w http.ResponseWriter, r *http.Request) {
 		redirectOr(w, r, back, http.StatusUnauthorized, err.Error(), nil)
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), 6*time.Minute)
-	defer cancel()
 	assist := r.FormValue("assist") != "" && s.cfg.Branches.AssistAvailable()
-	sc, err := s.cfg.Branches.Scan(ctx, tok, repo, branch, user.Login, assist)
-	if err != nil {
-		redirectOr(w, r, back, http.StatusBadGateway, "The scan did not finish: "+err.Error(), nil)
+	if err := s.cfg.Branches.Start(tok, repo, branch, user.Login, assist); err != nil {
+		redirectOr(w, r, back, http.StatusConflict, "The scan did not start: "+err.Error(), nil)
 		return
 	}
-	s.event("scan", user.Login, "scanned "+repo+" at "+branch)
+	s.event("scan", user.Login, "started a scan of "+repo+" at "+branch)
 	if wantsHTML(r) {
-		http.Redirect(w, r, "/findings?"+url.Values{"repo": {repo}, "branch": {branch}, "done": {"scanned"}, "n": {strconv.Itoa(len(sc.Findings))}}.Encode(), http.StatusSeeOther)
+		http.Redirect(w, r, "/scan?"+url.Values{"repo": {repo}, "branch": {branch}, "done": {"started"}}.Encode(), http.StatusSeeOther)
 		return
 	}
-	writeJSON(w, http.StatusOK, sc)
+	writeJSON(w, http.StatusAccepted, map[string]any{"started": true, "repo": repo, "branch": branch, "assist": assist})
 }
 
 func (s *server) scanForget(w http.ResponseWriter, r *http.Request) {
@@ -177,10 +178,12 @@ func (s *server) apiScans(w http.ResponseWriter, r *http.Request) {
 var scanTmpl = template.Must(template.Must(pageTmpl.Clone()).Funcs(template.FuncMap{
 	"stamp": func(t time.Time) string { return t.Local().Format("2006-01-02 15:04") },
 }).Parse(`{{define "scan"}}<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Scan a branch · {{.Product}}</title>{{template "style"}}</head><body><main class="wide">
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Scan a branch · {{.Product}}</title>{{template "style"}}</head><body{{if .Running}} data-autorefresh="5"{{end}}><main class="wide">
 {{template "nav" "scan"}}
 <div class="pagehead"><div><h1>Scan a branch</h1><div class="sub">Check any branch of a repository the GitHub App is installed on. The code is downloaded to a temporary folder on this engine's machine, checked, and deleted; only the findings are kept, and nothing leaves your environment.</div></div></div>
-{{with .Problem}}<div class="banner bad">{{.}}</div>{{end}}{{with .Done}}<div class="banner good">{{.}}</div>{{end}}
+{{with .Problem}}<div class="banner bad">{{.}}</div>{{end}}
+{{if eq .Done "started"}}<div class="banner good"><strong>Scanning {{.Repo}}{{with .Branch}} at {{.}}{{end}}.</strong> It runs on the engine, not in this page, so you can go anywhere and come back. The finished scan appears under Scanned branches, and its findings on Findings.</div>
+{{else}}{{with .Done}}<div class="banner good">{{.}}</div>{{end}}{{end}}
 {{template "ghstatus" .GH}}
 {{if and .User .Repos}}<div class="card"><form method="get" action="/scan" class="grid2" style="align-items:end"><label>Repository<select name="repo" data-autosubmit><option value="">Choose…</option>{{range .Repos}}<option{{if eq . $.Repo}} selected{{end}}>{{.}}</option>{{else}}<option disabled>No repositories yet</option>{{end}}</select></label></form>
 {{with .BranchList}}<form id="scanform" method="post" action="/scan" class="grid2 scanform" style="align-items:end;margin-top:12px"><input type="hidden" name="format" value="html"><input type="hidden" name="repo" value="{{$.Repo}}">
@@ -190,6 +193,12 @@ var scanTmpl = template.Must(template.Must(pageTmpl.Clone()).Funcs(template.Func
 {{else}}<div class="muted"><strong>Model assist is off.</strong> With a model configured it would check each finding, draft fixes where a rule has none, and look at functions no rule matched. Turn it on in <a href="/settings">Settings</a> (<span class="code">llm.enabled</span>).</div>{{end}}</div>
 <button type="submit">Scan this branch</button></form>
 <div class="muted" style="margin-top:8px">Takes a few seconds to a few minutes, depending on the size of the code. Accept on a finding from a branch opens a pull request into that branch.</div>{{end}}</div>{{end}}
+{{with .Running}}<h2>Scanning now</h2>
+<div class="card table"><table><tr><th>Repository</th><th>Branch</th><th>Started</th><th>By</th><th>Model</th></tr>
+{{range .}}<tr><td>{{.Repo}}</td><td class="code">{{.Branch}}</td><td>{{stamp .At}}</td><td>{{.By}}</td><td>{{if .Assist}}asked{{else}}<span class="muted">rules only</span>{{end}}</td></tr>{{end}}
+</table></div>
+<div class="muted">The scan runs on the engine, not in this page: you can go anywhere and come back. This list refreshes itself, and the finished scan appears below.</div>
+{{end}}
 <h2>Scanned branches</h2>
 <div class="card table"><table><tr><th>Repository</th><th>Branch</th><th>Commit</th><th>When</th><th>By</th><th class="num">Files</th><th>Findings</th><th>Model</th><th></th></tr>
 {{range .Scans}}<tr><td>{{.Repo}}</td><td class="code">{{.Branch}}</td><td class="code">{{printf "%.7s" .Commit}}</td><td style="white-space:nowrap">{{stamp .At}}</td><td>{{.By}}</td><td class="num">{{.Files}}</td>

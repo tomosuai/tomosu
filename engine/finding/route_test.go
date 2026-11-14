@@ -28,7 +28,7 @@ func TestRouteOf(t *testing.T) {
 			RouteRuleFix, 1, "Rule fix · model offers another", true},
 		{"rule matched, the model wrote the fix",
 			Finding{CheckID: "22.x", Fix: &Fix{Kind: FixAIDraft, Patch: "p"}, Model: &ModelNote{}},
-			RouteModelFix, 2, "Rule found it, model wrote the fix", true},
+			RouteModelFix, 2, "Agent validated fix", true},
 		{"rule matched, nothing safe to change",
 			Finding{CheckID: "14.x", Fix: &Fix{Kind: FixGuidance, Guidance: "do x"}},
 			RouteGuidance, 2, "Guidance only", false},

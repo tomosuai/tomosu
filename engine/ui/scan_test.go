@@ -26,6 +26,7 @@ type testScanner struct {
 	// the last scan was asked for model assist.
 	assistOn bool
 	assisted bool
+	running  []ghscan.Running
 }
 
 func (t *testScanner) Branches(ctx context.Context, token, repo string) ([]ghscan.Branch, string, error) {
@@ -34,15 +35,20 @@ func (t *testScanner) Branches(ctx context.Context, token, repo string) ([]ghsca
 func (t *testScanner) AssistAvailable() bool { return t.assistOn }
 func (t *testScanner) ModelName() string     { return "anthropic test-model" }
 
-func (t *testScanner) Scan(ctx context.Context, token, repo, branch, by string, assist bool) (*ghscan.Scan, error) {
+// Start runs the scan and waits, so a test sees the result without
+// polling; the engine's own scanner returns at once and works in the
+// background, which TestScanRunsInTheBackground covers.
+func (t *testScanner) Start(token, repo, branch, by string, assist bool) error {
 	t.assisted = assist
 	ev, _ := rules.NewEvaluator(rules.DefaultLimits)
-	sc, err := ghscan.Run(ctx, ghscan.Request{Hosts: t.gh.Hosts(), Token: token, Repo: repo, Branch: branch, By: by, Checks: t.checks, Eval: ev})
+	sc, err := ghscan.Run(context.Background(), ghscan.Request{Hosts: t.gh.Hosts(), Token: token, Repo: repo, Branch: branch, By: by, Checks: t.checks, Eval: ev})
 	if err != nil {
-		return nil, err
+		return err
 	}
-	return sc, t.store.Put(*sc)
+	return t.store.Put(*sc)
 }
+
+func (t *testScanner) Running() []ghscan.Running        { return t.running }
 func (t *testScanner) Scans() []ghscan.Scan             { return t.store.List() }
 func (t *testScanner) Remove(repo, branch string) error { return t.store.Remove(repo, branch) }
 
@@ -101,12 +107,19 @@ func TestScanABranchFromTheConsole(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	list := readAll(resp.Body)
-	if resp.Request.URL.Query().Get("branch") != "feature/pay" || !strings.Contains(list, "Scanned acme/shop at feature/pay") || !strings.Contains(list, "branch feature/pay") {
-		t.Fatalf("after the scan: %s\n%.800s", resp.Request.URL, list)
+	// Starting a scan comes back to the scan page at once, saying so; the
+	// scan itself carries on in the background.
+	page = readAll(resp.Body)
+	if resp.Request.URL.Query().Get("done") != "started" || !strings.Contains(page, "Scanning acme/shop at feature/pay") {
+		t.Fatalf("after starting the scan: %s\n%.800s", resp.Request.URL, page)
 	}
 	if !strings.Contains(get(t, srv.URL+"/scan"), "feature/pay") {
 		t.Fatal("the scan is listed")
+	}
+	// Its findings are on Findings, labelled with the branch.
+	found := get(t, srv.URL+"/findings?repo=acme%2Fshop&branch=feature%2Fpay")
+	if !strings.Contains(found, "branch feature/pay") {
+		t.Fatalf("the branch's findings:\n%.800s", found)
 	}
 	// Accept on a branch finding opens a pull request into that branch.
 	var id string

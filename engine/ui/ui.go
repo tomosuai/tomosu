@@ -322,6 +322,7 @@ var pageTmpl = template.Must(template.New("page").Funcs(template.FuncMap{
 	"stats":         explain.StatRows,
 	"ev0":           ev0,
 	"diffrows":      diffRows,
+	"preview":       func(p string) []diffRow { return previewRows(p, 6) },
 	"originclass":   originClass,
 	"route":         finding.RouteOf,
 	"routename":     func(k string) string { return finding.RouteName[k] },
@@ -443,6 +444,8 @@ ol.trail{margin:0;padding-left:20px;display:grid;gap:10px}ol.trail div{overflow-
 .routes{display:flex;flex-wrap:wrap;gap:4px;margin-top:6px}.routes a{text-decoration:none}
 .repopicker{align-items:center}.repopicker label.inline{display:flex;gap:8px;align-items:center;margin:0}
 .repopicker select{min-width:16rem}
+pre.diff.preview{margin:6px 0 0;max-height:7.5em;overflow:hidden;font-size:12px;border-radius:6px}
+.row .guidance{margin-top:4px;font-size:13px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 
 .row:hover{background:color-mix(in srgb,var(--accent) 4%,transparent)}
 .row .t{font-weight:600;color:var(--fg);text-decoration:none}.row .t:hover{text-decoration:underline}

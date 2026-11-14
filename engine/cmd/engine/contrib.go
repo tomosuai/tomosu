@@ -276,16 +276,7 @@ func findingDraft(f finding.Finding, reason, code, target string) *ui.Contributi
 	// proposal, not as a complaint about an existing check.
 	switch ui.ModelKind(f) {
 	case "candidate-rule":
-		name := firstNonEmpty(f.Title, f.CheckID)
-		d.Kind, d.Title = "candidate-rule", "New pattern: "+name
-		d.Body = "No rule matched this code. The model named the pattern below and a person accepted the finding, so it may be worth a deterministic rule.\n\nPattern: " + name +
-			"\nRisk: " + f.Risk + "\nCategory: " + f.Category
-		if f.Model != nil && len(f.Model.Grounding) > 0 {
-			d.Body += "\n\nGrounded in these indexed facts:\n  - " + strings.Join(f.Model.Grounding, "\n  - ")
-		}
-		d.Body += "\n\nThe example below is the code it was found in. Neutralise it before sending: it should become a positive example that a new rule must flag."
-		d.Files[dir+"tests/positive/"+f.ID+ext] = code
-		return d
+		return candidateRuleDraft(f, code, target)
 	case "fix-template":
 		d.Kind, d.Title = "fix-template", "Fix template for "+f.CheckID
 		d.Body = "This check has no drop-in fix, so the model wrote one and a person accepted it. That is the evidence for writing a template, so every install gets the fix without a model.\n\nCheck: " + f.CheckID + "\nCategory: " + f.Category
@@ -516,4 +507,106 @@ func rulesContribute(args []string, out, errw io.Writer) error {
 	}
 	fmt.Fprintf(out, "%s: %s %s\n", rec.ID, rec.Status, firstNonEmpty(rec.URL, rec.Target))
 	return nil
+}
+
+// candidateRuleDraft turns a pattern the model found, and a person then
+// accepted, into the same shape a rule contribution has: a check.yaml with
+// the parts that can be known filled in, and the code it was found in as a
+// positive example. The detection logic is the one part a model cannot be
+// trusted to write, so it is left as an explicit TODO rather than a guess
+// that would look authoritative; CI would reject a rule that does not pass
+// its own examples anyway.
+func candidateRuleDraft(f finding.Finding, code, target string) *ui.ContributionDraft {
+	name := firstNonEmpty(f.Title, f.CheckID)
+	id := proposedRuleID(f)
+	d := &ui.ContributionDraft{Source: "finding:" + f.ID, Kind: "candidate-rule", Target: target,
+		Title: "New rule: " + name + " (" + id + ")", Files: map[string]string{}}
+	ch := &rules.Check{
+		ID: id, Category: firstNonEmpty(f.Category, "TODO"), Kind: rules.KindPreMerge, Name: name,
+		Version: 1, Tier: rules.TierUnassigned, Status: rules.StatusCandidate, Contributor: "community contributor",
+		Scope:  rules.Scope{Languages: languagesOf(f.Location.File)},
+		Detect: &rules.Detect{Analyzer: "cel", Target: "call", Condition: "// TODO: the condition that matches this pattern, over the indexed facts"},
+		Risk:   f.Risk,
+		Remediation: rules.Remediation{
+			Summary:      fixGuidance(f),
+			BehaviorNote: "TODO: state any behaviour this fix changes.",
+		},
+		Weight: 0.5,
+		Notes:  "Proposed from a pattern model assist found where no rule matched, and a person accepted.",
+	}
+	b, _ := yaml.Marshal(map[string]any{"checks": []*rules.Check{ch}})
+	d.Files["contributions/"+id+"/check.yaml"] = string(b)
+	d.Files["contributions/"+id+"/tests/positive/example"+filepath.Ext(f.Location.File)] = code
+
+	d.Body = "No rule matched this code. Model assist named the pattern and a person accepted the finding, so it may be worth a deterministic rule.\n\n" +
+		"Pattern: " + name + "\nCategory: " + firstNonEmpty(f.Category, "(not known)") + "\nRisk: " + f.Risk
+	if f.Model != nil && len(f.Model.Grounding) > 0 {
+		d.Body += "\n\nGrounded in these indexed facts:\n  - " + strings.Join(f.Model.Grounding, "\n  - ")
+	}
+	if f.Fix != nil && f.Fix.Patch != "" {
+		d.Body += "\n\nThe change that was accepted:\n\n" + f.Fix.Patch
+	}
+	d.Body += "\n\nTwo things to finish before this can be merged: the detect.condition in check.yaml, and a negative example the rule must not flag. " +
+		"Neutralise the positive example first — replace names, URLs and anything specific to your code."
+	return d
+}
+
+// proposedRuleID is a readable id for a proposed rule: the category and a
+// short name, so it sorts beside the rules it belongs with.
+func proposedRuleID(f finding.Finding) string {
+	slug := strings.TrimPrefix(f.CheckID, finding.AICheckPrefix)
+	if t := strings.ToLower(firstNonEmpty(f.Title, "")); t != "" {
+		slug = t
+	}
+	keep := func(r rune) rune {
+		switch {
+		case r >= 'a' && r <= 'z', r >= '0' && r <= '9':
+			return r
+		case r == ' ', r == '_', r == '-', r == '.':
+			return '-'
+		}
+		return -1
+	}
+	slug = strings.Trim(strings.Map(keep, strings.ToLower(slug)), "-")
+	for strings.Contains(slug, "--") {
+		slug = strings.ReplaceAll(slug, "--", "-")
+	}
+	if len(slug) > 48 {
+		slug = strings.Trim(slug[:48], "-")
+	}
+	if slug == "" {
+		slug = "proposed"
+	}
+	if c := f.Category; c != "" {
+		return c + "." + slug
+	}
+	return slug
+}
+
+// languagesOf names the language a file is written in, for a rule's scope.
+func languagesOf(file string) []string {
+	switch strings.ToLower(filepath.Ext(file)) {
+	case ".py":
+		return []string{"python"}
+	case ".js", ".mjs", ".cjs", ".jsx":
+		return []string{"javascript"}
+	case ".ts", ".tsx", ".mts", ".cts":
+		return []string{"javascript", "typescript"}
+	case ".go":
+		return []string{"go"}
+	case ".rs":
+		return []string{"rust"}
+	}
+	return nil
+}
+
+// fixGuidance is a finding's written remediation, whatever form it took.
+func fixGuidance(f finding.Finding) string {
+	if f.Fix == nil {
+		return "TODO: what to do about it."
+	}
+	if f.Fix.Guidance != "" {
+		return f.Fix.Guidance
+	}
+	return "TODO: what to do about it."
 }

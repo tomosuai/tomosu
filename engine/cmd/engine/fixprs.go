@@ -8,6 +8,9 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
+	"sort"
+	"sync"
 	"time"
 
 	"github.com/tomosuai/tomosu/engine/book"
@@ -135,6 +138,47 @@ type branchScanner struct {
 	// when AssistAvailable says so.
 	assist    func(ctx context.Context, idx *indexer.Index, root string, fs []finding.Finding) ([]finding.Finding, string)
 	modelName string
+	// running is the scans going on now, keyed repo@branch. A scan runs in
+	// the background so that leaving the page does not kill it: tied to the
+	// request, navigating away cancelled the context and the scan died
+	// halfway with nothing to show for it.
+	running *runningScans
+}
+
+type runningScans struct {
+	mu sync.Mutex
+	m  map[string]ghscan.Running
+}
+
+func newRunningScans() *runningScans { return &runningScans{m: map[string]ghscan.Running{}} }
+
+// start claims a repository and branch, or says who already has it.
+func (r *runningScans) start(v ghscan.Running) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	k := v.Repo + "@" + v.Branch
+	if _, busy := r.m[k]; busy {
+		return false
+	}
+	r.m[k] = v
+	return true
+}
+
+func (r *runningScans) done(repo, branch string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	delete(r.m, repo+"@"+branch)
+}
+
+func (r *runningScans) list() []ghscan.Running {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	out := make([]ghscan.Running, 0, len(r.m))
+	for _, v := range r.m {
+		out = append(out, v)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].At.Before(out[j].At) })
+	return out
 }
 
 // AssistAvailable reports whether a model is configured, so the scan page
@@ -160,27 +204,51 @@ func (b branchScanner) Branches(ctx context.Context, token, repo string) ([]ghsc
 	return ghscan.Branches(ctx, h, token, repo)
 }
 
-func (b branchScanner) Scan(ctx context.Context, token, repo, branch, by string, assist bool) (*ghscan.Scan, error) {
+// Running lists the scans going on now.
+func (b branchScanner) Running() []ghscan.Running { return b.running.list() }
+
+// Start begins a scan and returns. The work carries on in the background
+// with a context of its own, so the person who started it can go and look
+// at something else, and a scan of a large repository is not lost to a
+// click. One scan per repository and branch at a time.
+func (b branchScanner) Start(token, repo, branch, by string, assist bool) error {
 	h, err := b.hosts()
 	if err != nil {
-		return nil, err
+		return err
+	}
+	if !b.running.start(ghscan.Running{Repo: repo, Branch: branch, By: by, At: time.Now(), Assist: assist}) {
+		return fmt.Errorf("%s at %s is already being scanned", repo, branch)
 	}
 	checks, version := b.rules()
 	req := ghscan.Request{Hosts: h, Token: token, Repo: repo, Branch: branch, By: by, Checks: checks, RulesVersion: version, Eval: b.eval}
 	if assist && b.assist != nil {
 		req.Assist = b.assist
 	}
-	sc, err := ghscan.Run(ctx, req)
-	if err != nil {
-		return nil, err
-	}
-	if b.evlog != nil {
-		d := snapshotOf(sc.Findings)
-		d["branch"], d["files"] = branch, sc.Files
-		_ = b.evlog.Add(events.Event{Kind: events.KindScan, Repo: repo, Source: "branch scan", Actor: by, Label: branch, Detail: "branch " + branch, Count: len(sc.Findings), Data: d})
-	}
-	return sc, b.store.Put(*sc)
+	go func() {
+		defer b.running.done(repo, branch)
+		ctx, cancel := context.WithTimeout(context.Background(), scanTimeout)
+		defer cancel()
+		sc, err := ghscan.Run(ctx, req)
+		if err != nil {
+			if b.evlog != nil {
+				_ = b.evlog.Add(events.Event{Kind: events.KindScan, Repo: repo, Source: "branch scan", Actor: by, Label: branch,
+					Detail: "branch " + branch + " failed: " + err.Error()})
+			}
+			return
+		}
+		if b.evlog != nil {
+			d := snapshotOf(sc.Findings)
+			d["branch"], d["files"] = branch, sc.Files
+			_ = b.evlog.Add(events.Event{Kind: events.KindScan, Repo: repo, Source: "branch scan", Actor: by, Label: branch, Detail: "branch " + branch, Count: len(sc.Findings), Data: d})
+		}
+		_ = b.store.Put(*sc)
+	}()
+	return nil
 }
+
+// scanTimeout is how long a branch scan may take before it is given up on,
+// model assist and all.
+const scanTimeout = 30 * time.Minute
 
 func (b branchScanner) Scans() []ghscan.Scan             { return b.store.List() }
 func (b branchScanner) Remove(repo, branch string) error { return b.store.Remove(repo, branch) }

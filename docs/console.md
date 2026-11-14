@@ -34,7 +34,7 @@ Every finding carries a label saying which of model assist's three cases produce
 | Label | What it means |
 |---|---|
 | **Rule fix** | A rule matched and the fix comes from its check's own template. No model needed. With model assist on it also says whether the model agreed, doubted it, or offered an alternative |
-| **Rule found it, model wrote the fix** | A rule matched but its check has no drop-in fix, so the model drafted one, and the draft passed the same verification a template fix gets |
+| **Agent validated fix** | A rule matched but its check has no drop-in fix, so the model drafted one, and the draft passed the same verification a template fix gets |
 | **Guidance only** | A rule matched and no change could be made safely. It says whether the model tried and failed, or was never asked |
 | **Model found this** | No rule matched. The model named the pattern, the engine checked the claim against the indexed facts, and the fix was drafted and verified |
 | **Runtime signal** | Seen in production and traced to this code; there is no code change to offer |
@@ -53,6 +53,8 @@ Findings and the Audit report share one **Repository** picker. It lists every re
 Beside it sits **Origin**: any, Pre-merge + Runtime, Runtime, or Pre-merge review. Origin used to be three of the view tabs, which mixed *what state is this finding in* with *where did it come from*; the tabs are the state now (All open, Accepted, Rejected, Resolved signals) and the origin is its own control. Links written before the move still work. A pre-merge finding and a runtime one can each come from a rule or from the model, so origin and the **How it was found** labels are separate questions, and the Audit report crosses them in one table.
 
 On the Audit report the picker moves the figures with the tables: every tile, table and download is that repository's own, never a total for everything under one repository's name. Pre-merge and runtime stay the **view tabs** on Findings (All open, Pre-merge + Runtime, Runtime, Pre-merge review), which the picker combines with rather than repeating.
+
+A branch scan runs **on the engine, not in the page**: starting one comes straight back, the scan carries on if you go elsewhere, and **Scan a branch** lists what is running until it finishes. One scan per repository and branch at a time. Branch scans index the code in a temporary folder and delete it when the scan ends, so they never become loaded indexes; **Indexes & storage** lists them separately, with the findings they left behind.
 
 Long lists are paged: findings, the agent's recent work, and the audit report's files, scans, agent runs and activity.
 

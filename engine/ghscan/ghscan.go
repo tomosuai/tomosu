@@ -353,3 +353,14 @@ func firstNonEmpty(v ...string) string {
 	}
 	return ""
 }
+
+// Running is a scan that is going on now. A branch scan takes seconds to
+// minutes, so it runs in the background: the page that started it can be
+// left, and the scan carries on.
+type Running struct {
+	Repo   string    `json:"repo"`
+	Branch string    `json:"branch"`
+	By     string    `json:"by,omitempty"`
+	At     time.Time `json:"at"`
+	Assist bool      `json:"assist"`
+}
