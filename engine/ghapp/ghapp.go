@@ -99,6 +99,9 @@ func NewManifest(name, base, homepage string) Manifest {
 		CallbackURLs: []string{base + "/auth/github/callback", "http://127.0.0.1:" + CLIPort + "/auth/github/callback"},
 		SetupURL:     base + "/connect/github/installed",
 		Public:       false, DefaultPermissions: Permissions, DefaultEvents: []string{},
+		// Come back to the console after installing and also after changing
+		// the repositories later; otherwise GitHub stays on its own page.
+		SetupOnUpdate: true,
 	}
 }
 
