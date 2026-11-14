@@ -172,24 +172,45 @@ func runFixPRs(args []string, out, errw io.Writer) error {
 
 // downloadBranch fetches a GitHub branch into a temporary folder with this
 // machine's GitHub sign-in. cleanup deletes it.
-func downloadBranch(ef engineFlags, repo, branch string, errw io.Writer) (string, func(), error) {
-	st := ghapp.OpenStore(ef.dir())
-	a := st.App()
-	if a == nil {
-		return "", nil, codeError{code: exitScanError, msg: fmt.Sprintf("GitHub is not connected here: run `%s connect github`, then `%s login github`", brand.BinaryName, brand.BinaryName)}
-	}
+func downloadBranch(ef engineFlags, repo, branch string, public bool, errw io.Writer) (string, func(), error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
-	tok, _, err := st.UserToken(ctx)
-	if err != nil {
-		return "", nil, codeError{code: exitScanError, msg: err.Error()}
+	var hosts ghapp.Hosts
+	tok := ""
+	if public {
+		// A public repository is read anonymously: no app, no sign-in.
+		hosts = ghapp.DefaultHosts
+		if a := ghapp.OpenStore(ef.dir()).App(); a != nil {
+			hosts = a.Hosts()
+		}
+		r, err := ghscan.ParseRepo(repo)
+		if err != nil {
+			return "", nil, usageError{err.Error()}
+		}
+		info, err := ghscan.RepoInfo(ctx, hosts, "", r)
+		if err != nil || info.Private {
+			return "", nil, codeError{code: exitScanError, msg: fmt.Sprintf("%s is not a public repository GitHub can show without sign-in", r)}
+		}
+		repo = info.FullName
+	} else {
+		st := ghapp.OpenStore(ef.dir())
+		a := st.App()
+		if a == nil {
+			return "", nil, codeError{code: exitScanError, msg: fmt.Sprintf("GitHub is not connected here: run `%s connect github`, then `%s login github` (or add --public for a public repository)", brand.BinaryName, brand.BinaryName)}
+		}
+		var err error
+		tok, _, err = st.UserToken(ctx)
+		if err != nil {
+			return "", nil, codeError{code: exitScanError, msg: err.Error()}
+		}
+		hosts = a.Hosts()
 	}
-	repo = ghapp.NormalizeRepo(repo, a.Hosts().Web)
+	repo = ghapp.NormalizeRepo(repo, hosts.Web)
 	if repo == "" {
 		return "", nil, usageError{"--github wants owner/name"}
 	}
 	if branch == "" {
-		_, def, err := ghscan.Branches(ctx, a.Hosts(), tok, repo)
+		_, def, err := ghscan.Branches(ctx, hosts, tok, repo)
 		if err != nil {
 			return "", nil, codeError{code: exitScanError, msg: err.Error()}
 		}
@@ -200,12 +221,12 @@ func downloadBranch(ef engineFlags, repo, branch string, errw io.Writer) (string
 		return "", nil, err
 	}
 	cleanup := func() { os.RemoveAll(dir) }
-	sha, err := ghscan.Head(ctx, a.Hosts(), tok, repo, branch)
+	sha, err := ghscan.Head(ctx, hosts, tok, repo, branch)
 	if err != nil {
 		cleanup()
 		return "", nil, codeError{code: exitScanError, msg: err.Error()}
 	}
-	if err := ghscan.Download(ctx, a.Hosts(), tok, repo, sha, dir); err != nil {
+	if err := ghscan.Download(ctx, hosts, tok, repo, sha, dir); err != nil {
 		cleanup()
 		return "", nil, codeError{code: exitScanError, msg: fmt.Sprintf("downloading %s at %s: %v", repo, branch, err)}
 	}

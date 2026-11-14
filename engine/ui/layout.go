@@ -78,6 +78,14 @@ var navItems = []navItem{
 }
 
 const layoutCSS = `
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:8px;padding:2px;gap:2px;background:var(--bg)}.seg button{background:transparent;border:0;color:var(--muted);padding:6px 12px;border-radius:6px;font-size:13px}
+.seg button[aria-checked=true]{background:var(--card);color:var(--fg);font-weight:600;box-shadow:0 1px 2px rgba(0,0,0,.12)}
+.scanjobs{position:fixed;right:16px;bottom:16px;width:min(340px,calc(100vw - 32px));max-height:60vh;overflow:auto;background:var(--card);border:1px solid var(--line);border-radius:12px;box-shadow:0 8px 28px rgba(0,0,0,.18);padding:10px 12px;z-index:50;font-size:13px}
+.scanjobs .sj-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:6px}.scanjobs .sj-close{background:none;border:0;color:var(--muted);font-size:18px;line-height:1;padding:0 4px;cursor:pointer}
+.scanjobs .sj-row{padding:8px 0;border-top:1px solid var(--line)}.scanjobs .sj-row:first-of-type{border-top:0}
+.scanjobs .sj-top{display:flex;justify-content:space-between;gap:8px}.scanjobs .sj-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600}.scanjobs .sj-pct{font-variant-numeric:tabular-nums;color:var(--muted)}
+.scanjobs .sj-bar{height:6px;border-radius:3px;background:var(--line);margin:6px 0 4px;overflow:hidden}.scanjobs .sj-fill{height:100%;background:var(--accent);transition:width .4s ease}
+.scanjobs .ok .sj-fill{background:var(--ok)}.scanjobs .bad .sj-fill{background:var(--bad)}.scanjobs .sj-note{color:var(--muted);overflow-wrap:anywhere}.scanjobs .bad .sj-note{color:var(--bad)}
 .ghstatus .ghrow{display:flex;align-items:center;gap:12px;padding:6px 0}.ghstatus .ghrow>div{flex:1}
 .ghstatus .ghstep{flex:none;width:24px;height:24px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;font-size:12px;font-weight:600;border:1.5px solid var(--line);color:var(--muted)}
 .ghstatus .ghstep.ok{background:var(--accent);border-color:var(--accent);color:#fff;font-size:0}.ghstatus .ghstep.ok::after{content:"✓";font-size:13px}

@@ -16,6 +16,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -104,11 +105,42 @@ func Head(ctx context.Context, hosts ghapp.Hosts, token, repo, branch string) (s
 // skips links and anything that would land outside dir, and stops at the
 // size limits.
 func Download(ctx context.Context, hosts ghapp.Hosts, token, repo, ref, dir string) error {
+	return DownloadWithProgress(ctx, hosts, token, repo, ref, dir, nil)
+}
+
+// countingReader reports how far a download has got, from 0 to 1. When
+// GitHub does not say how big the archive is, it estimates.
+type countingReader struct {
+	r      io.Reader
+	n      int64
+	size   int64
+	last   time.Time
+	report func(float64)
+}
+
+func (c *countingReader) Read(p []byte) (int, error) {
+	n, err := c.r.Read(p)
+	c.n += int64(n)
+	if time.Since(c.last) > 200*time.Millisecond {
+		c.last = time.Now()
+		f := 1 - math.Exp(-float64(c.n)/float64(8<<20)) // unknown size: approach 1
+		if c.size > 0 {
+			f = float64(c.n) / float64(c.size)
+		}
+		c.report(math.Min(f, 0.99))
+	}
+	return n, err
+}
+
+// DownloadWithProgress is Download, reporting progress (0 to 1) as it goes.
+func DownloadWithProgress(ctx context.Context, hosts ghapp.Hosts, token, repo, ref, dir string, progress func(float64)) error {
 	req, err := http.NewRequestWithContext(ctx, "GET", hosts.API+"/repos/"+repo+"/tarball/"+ref, nil)
 	if err != nil {
 		return err
 	}
-	req.Header.Set("Authorization", "Bearer "+token)
+	if token != "" { // public repositories need no sign-in
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
 	req.Header.Set("Accept", "application/vnd.github+json")
 	res, err := (&http.Client{Timeout: 5 * time.Minute}).Do(req)
 	if err != nil {
@@ -119,7 +151,11 @@ func Download(ctx context.Context, hosts ghapp.Hosts, token, repo, ref, dir stri
 		b, _ := io.ReadAll(io.LimitReader(res.Body, 2000))
 		return &ghapp.Error{Status: res.StatusCode, Body: string(b)}
 	}
-	gz, err := gzip.NewReader(io.LimitReader(res.Body, MaxDownload))
+	var body io.Reader = io.LimitReader(res.Body, MaxDownload)
+	if progress != nil {
+		body = &countingReader{r: body, size: res.ContentLength, report: progress}
+	}
+	gz, err := gzip.NewReader(body)
 	if err != nil {
 		return fmt.Errorf("reading the archive: %w", err)
 	}
@@ -171,14 +207,16 @@ func Download(ctx context.Context, hosts ghapp.Hosts, token, repo, ref, dir stri
 
 // Scan is one branch scan's result: findings, not the code.
 type Scan struct {
-	Repo     string            `json:"repo"`
-	Branch   string            `json:"branch"`
-	Commit   string            `json:"commit,omitempty"`
-	At       time.Time         `json:"at"`
-	By       string            `json:"by,omitempty"`
-	Files    int               `json:"files"`
-	Findings []finding.Finding `json:"findings"`
-	Rules    string            `json:"rules"`
+	Repo   string    `json:"repo"`
+	Branch string    `json:"branch"`
+	Commit string    `json:"commit,omitempty"`
+	At     time.Time `json:"at"`
+	By     string    `json:"by,omitempty"`
+	Files  int       `json:"files"`
+	// Visibility is "public" or "private" on GitHub ("" for older scans).
+	Visibility string            `json:"visibility,omitempty"`
+	Findings   []finding.Finding `json:"findings"`
+	Rules      string            `json:"rules"`
 	// Model is what model assist did on this scan, or "" when the scan was
 	// rules only. The page shows it, so a scan that quietly ran without the
 	// model cannot be mistaken for one that ran with it.
@@ -207,6 +245,51 @@ type Request struct {
 	// models. Nil (the default) scans with the rules alone.
 	// It returns the findings to keep and one line describing what it did.
 	Assist func(ctx context.Context, idx *indexer.Index, root string, fs []finding.Finding) ([]finding.Finding, string)
+	// Visibility is recorded on the scan ("public" or "private").
+	Visibility string
+	// Progress, when set, is told what the scan is doing and how far it is
+	// (0 to 100).
+	Progress func(stage string, pct int)
+}
+
+// Info is what GitHub says about a repository.
+type Info struct {
+	FullName      string `json:"full_name"`
+	DefaultBranch string `json:"default_branch"`
+	Private       bool   `json:"private"`
+}
+
+// RepoInfo looks a repository up (token may be empty for public ones).
+func RepoInfo(ctx context.Context, hosts ghapp.Hosts, token, repo string) (Info, error) {
+	var in Info
+	err := ghapp.NewClient(hosts).API(ctx, "GET", "/repos/"+repo, token, nil, &in)
+	return in, err
+}
+
+// ParseRepo accepts owner/name, a github.com address or a clone address
+// and returns owner/name.
+func ParseRepo(s string) (string, error) {
+	s = strings.TrimSpace(s)
+	for _, p := range []string{"https://", "http://", "git@", "www."} {
+		s = strings.TrimPrefix(s, p)
+	}
+	if i := strings.Index(s, "github.com"); i >= 0 {
+		s = strings.TrimLeft(s[i+len("github.com"):], ":/")
+	}
+	s = strings.TrimSuffix(strings.TrimSuffix(s, "/"), ".git")
+	parts := strings.Split(s, "/")
+	if len(parts) < 2 || parts[0] == "" || parts[1] == "" {
+		return "", errors.New("give the repository as owner/name, or paste its GitHub address")
+	}
+	name := strings.TrimSuffix(parts[1], ".git")
+	for _, x := range []string{parts[0], name} {
+		for _, c := range x {
+			if !(c == '-' || c == '_' || c == '.' || c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z') {
+				return "", fmt.Errorf("%q is not a GitHub repository name", parts[0]+"/"+name)
+			}
+		}
+	}
+	return parts[0] + "/" + name, nil
 }
 
 // Run downloads the branch, runs the checks and deletes the code.
@@ -214,6 +297,19 @@ func Run(ctx context.Context, r Request) (*Scan, error) {
 	if r.Repo == "" || r.Branch == "" {
 		return nil, errors.New("choose a repository and a branch")
 	}
+	step := func(stage string, pct int) {
+		if r.Progress != nil {
+			r.Progress(stage, pct)
+		}
+	}
+	// With the model asked, its work takes the second half of the bar.
+	scale := func(pct int) int {
+		if r.Assist != nil {
+			return pct * 55 / 100
+		}
+		return pct
+	}
+	step("Finding the branch", 2)
 	sha, err := Head(ctx, r.Hosts, r.Token, r.Repo, r.Branch)
 	if err != nil {
 		return nil, err
@@ -223,22 +319,27 @@ func Run(ctx context.Context, r Request) (*Scan, error) {
 		return nil, err
 	}
 	defer os.RemoveAll(dir)
-	if err := Download(ctx, r.Hosts, r.Token, r.Repo, sha, dir); err != nil {
+	step("Downloading the code", scale(5))
+	if err := DownloadWithProgress(ctx, r.Hosts, r.Token, r.Repo, sha, dir, func(f float64) { step("Downloading the code", scale(5+int(f*45))) }); err != nil {
 		return nil, err
 	}
+	step("Reading the code", scale(52))
 	idx, err := premerge.IndexRepo(ctx, dir, premerge.IndexOptions{Repo: r.Repo, Commit: sha})
 	if err != nil {
 		return nil, err
 	}
+	step("Running the checks", scale(75))
 	res, err := premerge.Evaluate(ctx, r.Eval, r.Checks, idx, premerge.Options{RulesVersion: r.RulesVersion, SourceRoot: dir})
 	if err != nil {
 		return nil, err
 	}
 	fs, modelLine := res.Findings, ""
 	if r.Assist != nil {
+		step("Asking the model", 60)
 		fs, modelLine = r.Assist(ctx, idx, dir, fs)
 	}
-	out := &Scan{Repo: r.Repo, Branch: r.Branch, Commit: sha, At: time.Now().UTC(), By: r.By, Files: len(idx.Files), Rules: r.RulesVersion, Model: modelLine}
+	step("Saving the findings", 97)
+	out := &Scan{Repo: r.Repo, Branch: r.Branch, Commit: sha, At: time.Now().UTC(), By: r.By, Files: len(idx.Files), Rules: r.RulesVersion, Model: modelLine, Visibility: r.Visibility}
 	for _, f := range fs {
 		f.ID = ID(f.ID, r.Branch)
 		f.Location.Branch = r.Branch
@@ -363,4 +464,10 @@ type Running struct {
 	By     string    `json:"by,omitempty"`
 	At     time.Time `json:"at"`
 	Assist bool      `json:"assist"`
+	// Stage and Pct say what the scan is doing and how far it has got
+	// (0 to 100), for the progress window.
+	Stage string `json:"stage,omitempty"`
+	Pct   int    `json:"pct"`
+	// Visibility is "public" or "private".
+	Visibility string `json:"visibility,omitempty"`
 }

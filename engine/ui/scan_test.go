@@ -27,6 +27,7 @@ type testScanner struct {
 	assistOn bool
 	assisted bool
 	running  []ghscan.Running
+	progress []int
 }
 
 func (t *testScanner) Branches(ctx context.Context, token, repo string) ([]ghscan.Branch, string, error) {
@@ -39,9 +40,18 @@ func (t *testScanner) ModelName() string     { return "anthropic test-model" }
 // polling; the engine's own scanner returns at once and works in the
 // background, which TestScanRunsInTheBackground covers.
 func (t *testScanner) Start(token, repo, branch, by string, assist bool) error {
-	t.assisted = assist
+	return t.StartWith(ScanStart{Token: token, Repo: repo, Branch: branch, By: by, Assist: assist})
+}
+func (t *testScanner) StartWith(q ScanStart) error {
+	t.assisted = q.Assist
 	ev, _ := rules.NewEvaluator(rules.DefaultLimits)
-	sc, err := ghscan.Run(context.Background(), ghscan.Request{Hosts: t.gh.Hosts(), Token: token, Repo: repo, Branch: branch, By: by, Checks: t.checks, Eval: ev})
+	h := t.gh.Hosts()
+	if q.Hosts != nil {
+		h = *q.Hosts
+	}
+	t.progress = nil
+	sc, err := ghscan.Run(context.Background(), ghscan.Request{Hosts: h, Token: q.Token, Repo: q.Repo, Branch: q.Branch, By: q.By, Checks: t.checks, Eval: ev,
+		Visibility: q.Visibility, Progress: func(stage string, pct int) { t.progress = append(t.progress, pct) }})
 	if err != nil {
 		return err
 	}
@@ -252,5 +262,75 @@ func TestScanPageSaysWhetherTheModelRan(t *testing.T) {
 	// The model's name is on the page, so nobody has to guess which answered.
 	if rr, _ := c.Get(srv.URL + "/scan?repo=acme/shop"); !strings.Contains(readAll(rr.Body), "anthropic test-model") {
 		t.Error("the page must name the model the box would use")
+	}
+}
+
+func TestScanAPublicRepository(t *testing.T) {
+	scans := ghscan.OpenStore(t.TempDir())
+	b, _, checks := booktest.SetupWith(t, "../..", true, func(c *book.Config) { c.Branches = scans.Findings })
+	gh := ghtest.New()
+	t.Cleanup(gh.Close)
+	gh.Repos = []ghtest.Repo{{FullName: "octo/open"}, {FullName: "octo/secret", Private: true}}
+	src, _ := os.ReadFile("../../demo/shop/app.py")
+	gh.AddFile("octo/open", "app.py", string(src))
+	gh.AddFile("octo/secret", "app.py", string(src))
+	scanner := &testScanner{gh: gh, store: scans, checks: checks}
+	// No GitHub App connected: public repositories need none.
+	h, err := Handler(Config{Recs: b, Runtime: stubRuntime{}, Token: testToken, Branches: scanner,
+		GitHub: &GitHub{Store: ghapp.OpenStore(t.TempDir()), Hosts: gh.Hosts, Admins: func() []string { return nil }}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(h)
+	defer srv.Close()
+	c := browser()
+	c.PostForm(srv.URL+"/setup", nil) // unlocked on this computer
+	page := readAll(func() *http.Response {
+		r, _ := c.Get(srv.URL + "/scan?public=" + url.QueryEscape("https://github.com/octo/open"))
+		return r
+	}().Body)
+	if !strings.Contains(page, "Scan a public repository") || !strings.Contains(page, `value="main" selected`) {
+		t.Fatalf("public branches: %s", page)
+	}
+	if page := readAll(func() *http.Response { r, _ := c.Get(srv.URL + "/scan?public=octo/secret"); return r }().Body); !strings.Contains(page, "has no public repository octo/secret") {
+		t.Fatal("a private repository must not be scanned as public")
+	}
+	// Visitors who cannot make changes cannot scan.
+	if r, _ := browser().PostForm(srv.URL+"/scan", url.Values{"public": {"1"}, "repo": {"octo/open"}}); r.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("a visitor must not start scans: %s", r.Status)
+	}
+	r, err := c.PostForm(srv.URL+"/scan", url.Values{"public": {"1"}, "repo": {"octo/open"}, "branch": {""}, "csrf": {csrfOf(c, srv.URL)}})
+	if err != nil || r.StatusCode != http.StatusAccepted {
+		t.Fatalf("start: %v %v", err, r.Status)
+	}
+	sc := scans.List()
+	if len(sc) != 1 || sc[0].Visibility != "public" || sc[0].Branch != "main" || len(sc[0].Findings) == 0 {
+		t.Fatalf("stored: %+v", sc)
+	}
+	// It reported its progress as it went, never going backwards.
+	if n := len(scanner.progress); n < 4 || scanner.progress[n-1] != 97 {
+		t.Fatalf("progress: %v", scanner.progress)
+	}
+	for i := 1; i < len(scanner.progress); i++ {
+		if scanner.progress[i] < scanner.progress[i-1] {
+			t.Fatalf("progress went backwards: %v", scanner.progress)
+		}
+	}
+	page = readAll(func() *http.Response { r, _ := c.Get(srv.URL + "/scan"); return r }().Body)
+	if !strings.Contains(page, `<span class="chip">Public</span>`) || !strings.Contains(page, `name="public" value="1"`) {
+		t.Fatal("the public scan must be listed with its type, and rescan publicly")
+	}
+}
+
+func TestParseRepo(t *testing.T) {
+	for in, want := range map[string]string{"psf/requests": "psf/requests", "https://github.com/psf/requests": "psf/requests", "https://github.com/psf/requests.git": "psf/requests", "git@github.com:psf/requests.git": "psf/requests", "github.com/psf/requests/tree/main": "psf/requests"} {
+		if got, err := ghscan.ParseRepo(in); err != nil || got != want {
+			t.Errorf("%q: %q %v", in, got, err)
+		}
+	}
+	for _, bad := range []string{"requests", "", "a b/c"} {
+		if _, err := ghscan.ParseRepo(bad); err == nil {
+			t.Errorf("%q accepted", bad)
+		}
 	}
 }

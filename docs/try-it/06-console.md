@@ -65,7 +65,7 @@ Back on the **Dashboard**, the rejection appears in *Accepted and rejected* and 
 
 ## 8. Integrations and setup health
 
-- **Integrations** shows Connect GitHub and, for GitHub pull requests, what is posted, whether a token is set, and the exact file to add to your CI. (GitLab and Bitbucket work from the command line with `tomosu publish`.) **Test connection** checks a token once you've added one in Settings. The demo has none, so it says what is missing.
+- **Integrations** has two parts. **Code: GitHub** is for sign-in, branch scans and fix pull requests. **Production: OpenTelemetry** shows whether data is arriving, the addresses to send it to, and the exact lines to add to your OpenTelemetry Collector. In the demo it says **Receiving data**. (Pull request comments from CI are set up from the command line with `tomosu publish`; see [integrations.md](../integrations.md).)
 - **Indexes & storage** lists the code indexes the engine loaded.
 - **Setup health** lists what the engine checked about its own setup, with the fix for anything missing.
 

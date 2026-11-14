@@ -227,7 +227,7 @@ jobs:
           curl -fsS $UI/api/dashboard | grep -q '"detail": *"llm.max_calls"'
       - name: Integrations, indexes and setup health (step 8)
         run: |
-          curl -fsS $UI/integrations | grep -q 'reliability.yml'
+          curl -fsS $UI/integrations | grep -q 'Production: OpenTelemetry'
           curl -fsS $UI/indexes | grep -q 'demo/shop'
           curl -fsS $UI/api/health | grep -q 'Rules loaded'
       - name: Show logs if anything failed
@@ -486,7 +486,10 @@ jobs:
           page=$(curl -fsS -b $JAR "$UI/scan?repo=demo/shop")
           echo "$page" | grep -q 'feature/new-checkout'
           echo "$page" | grep -q 'main (default)'
-          curl -fsS -L -b $JAR -c $JAR -d format=html -d repo=demo/shop -d branch=feature/new-checkout -d csrf=$csrf $UI/scan > /tmp/list.html
+          curl -fsS -L -b $JAR -c $JAR -d format=html -d repo=demo/shop -d branch=feature/new-checkout -d csrf=$csrf $UI/scan | grep -q 'Scanning demo/shop at feature/new-checkout'
+          # The scan runs in the background: wait for it to finish.
+          for i in $(seq 1 120); do curl -fsS $UI/api/scans | python3 -c 'import json,sys; d=json.load(sys.stdin); sys.exit(0 if not d["running"] and any(s["branch"]=="feature/new-checkout" for s in d["scans"]) else 1)' && break; sleep 1; done
+          curl -fsS -b $JAR "$UI/findings?repo=demo/shop&branch=feature/new-checkout&done=scanned&n=1" > /tmp/list.html
           grep -q 'Scanned demo/shop at feature/new-checkout' /tmp/list.html
           grep -q 'branch feature/new-checkout' /tmp/list.html
           curl -fsS -b $JAR $UI/scan | grep -q 'feature/new-checkout'
@@ -538,6 +541,50 @@ jobs:
           $COMPOSE exec -T engine tomosu keys list --data-dir /data | grep -q 'CI'
           curl -fsS -b $JAR $UI/settings/keys | grep -q '>CI<'
           $COMPOSE exec -T engine tomosu keys revoke CI --data-dir /data | grep -q 'Revoked'
+      - name: Show logs if anything failed
+        if: failure()
+        run: $COMPOSE logs --tail 100
+      - name: Remove everything (reset, step 6)
+        if: always()
+        run: $COMPOSE down -v
+
+  try-it-public-scan:
+    runs-on: ubuntu-latest
+    env:
+      COMPOSE: docker compose -f demo/docker-compose.yml -f demo/docker-compose.github.yml
+      UI: http://127.0.0.1:7600
+      JAR: /tmp/jar.txt
+    steps:
+      - uses: actions/checkout@v4
+      - name: Start the demo and set up (guide 13, step 2)
+        run: |
+          $COMPOSE up -d --build
+          for i in $(seq 1 60); do curl -fsS $UI/api/runtime/status > /dev/null && break; sleep 2; done
+          curl -fsS -L -b $JAR -c $JAR -d "" $UI/setup > /dev/null
+      - name: Scan a public repository with progress (step 3)
+        run: |
+          curl -fsS -b $JAR "$UI/scan?public=demo/shop" | grep -q 'main (default)'
+          csrf=$(awk '$6=="eng_csrf"{print $7}' $JAR)
+          code=$(curl -s -o /tmp/start.json -w '%{http_code}' -b $JAR -H 'Accept: application/json' -d public=1 -d repo=demo/shop -d branch=main -d format=json -d csrf=$csrf $UI/scan)
+          cat /tmp/start.json; test "$code" = 202
+          for i in $(seq 1 120); do
+            curl -fsS $UI/api/scans > /tmp/scans.json
+            python3 -c 'import json,sys; d=json.load(open("/tmp/scans.json")); sys.exit(0 if not d["running"] and any(s["repo"]=="demo/shop" and s.get("visibility")=="public" for s in d["scans"]) else 1)' && break
+            sleep 1
+          done
+          python3 -c 'import json; d=json.load(open("/tmp/scans.json")); s=[x for x in d["scans"] if x["repo"]=="demo/shop"][0]; assert s["visibility"]=="public" and s["Critical"]+s["High"]+s["Low"]>0, s'
+          curl -fsS -b $JAR $UI/scan | grep -q '<span class="chip">Public</span>'
+          curl -fsS $UI/static/console.js | grep -q 'scanjobs'
+      - name: OpenTelemetry on Integrations (step 4)
+        run: |
+          for i in $(seq 1 60); do curl -fsS $UI/integrations | grep -q 'Receiving data' && break; sleep 3; done
+          curl -fsS $UI/integrations | grep -q 'Receiving data'
+          curl -fsS $UI/integrations | grep -q 'sending_queue'
+          ! curl -fsS $UI/integrations | grep -q 'Pull request comments from CI'
+      - name: Theme switch (step 5)
+        run: |
+          curl -fsS $UI/settings | grep -q 'data-theme-choice="dark"'
+          curl -fsS $UI/static/theme.js | grep -q 'data-theme'
       - name: Show logs if anything failed
         if: failure()
         run: $COMPOSE logs --tail 100

@@ -151,7 +151,7 @@ func (s *server) indexesPage(w http.ResponseWriter, r *http.Request) {
 
 const chartCSS = `<style>
 .viz{--series-1:#2a78d6;--series-2:#eb6834;--series-3:#1baf7a}
-@media (prefers-color-scheme:dark){.viz{--series-1:#3987e5;--series-2:#d95926;--series-3:#199e70}}
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]) .viz{--series-1:#3987e5;--series-2:#d95926;--series-3:#199e70}}:root[data-theme=dark] .viz{--series-1:#3987e5;--series-2:#d95926;--series-3:#199e70}
 .dash{display:grid;grid-template-columns:repeat(auto-fit,minmax(360px,1fr));gap:12px}
 .tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin:12px 0}
 .tile{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px 14px}.tile b{display:block;font-size:24px;font-variant-numeric:tabular-nums}.tile span{color:var(--muted);font-size:13px}

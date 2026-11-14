@@ -155,119 +155,142 @@
   });
 })();
 
-// Starting a branch scan returns at once and the scan carries on in the
-// background, so the button only has to stop a second submit while the
-// request is in flight.
+// Scans run on the engine, so they keep going while you read something
+// else. A small window at the bottom right shows each one: what it is
+// doing and how far it has got, then how many findings it found. Scan
+// buttons start a scan without leaving the page.
 (function () {
-  if (location.pathname !== "/scan") return;
-  document.addEventListener("submit", function (ev) {
-    var f = ev.target;
-    if (!f || !f.getAttribute || f.getAttribute("action") !== "/scan") return;
-    Array.prototype.forEach.call(document.querySelectorAll('form[action="/scan"] button'), function (b) {
-      b.disabled = true;
-    });
-  });
-})();
-
-// A scan runs on the engine, so it keeps going while you read something
-// else. A slim bar across the top of every page says so, with what is being
-// scanned and for how long, and takes itself away when the scan ends. It
-// does not know how far along the scan is, so it does not pretend to: the
-// bar moves to show work, the text carries the facts.
-(function () {
-  var seen = false;
-  function render(list) {
-    var bar = document.getElementById("scanbar");
-    if (!list || !list.length) {
-      if (bar) bar.remove();
-      // A scan that was running and now is not has finished: show it.
-      if (seen) { seen = false; location.reload(); }
-      return;
+  "use strict";
+  function ready(f) { if (document.readyState !== "loading") f(); else document.addEventListener("DOMContentLoaded", f); }
+  ready(function () {
+    var box = document.createElement("div");
+    box.className = "scanjobs"; box.hidden = true;
+    box.setAttribute("aria-live", "polite");
+    document.body.appendChild(box);
+    var jobs = {}, timer = null, hiddenKey = "scan-jobs-hidden";
+    function key(repo, branch) { return repo + "@" + branch; }
+    function hidden() { try { return JSON.parse(sessionStorage.getItem(hiddenKey) || "[]"); } catch (e) { return []; } }
+    function hide(ids) { try { sessionStorage.setItem(hiddenKey, JSON.stringify(hidden().concat(ids))); } catch (e) {} }
+    function el(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+    function render() {
+      var ids = Object.keys(jobs).filter(function (id) { return hidden().indexOf(id) < 0; });
+      box.hidden = ids.length === 0;
+      box.textContent = "";
+      if (!ids.length) return;
+      var running = ids.filter(function (id) { return !jobs[id].done; }).length;
+      var head = el("div", "sj-head");
+      head.appendChild(el("strong", "", running ? "Scanning " + running + (running === 1 ? " branch" : " branches") : "Scans finished"));
+      var close = el("button", "sj-close", "×");
+      close.type = "button"; close.title = "Hide finished scans"; close.setAttribute("aria-label", "Hide finished scans");
+      close.addEventListener("click", function () { hide(ids.filter(function (id) { return jobs[id].done; })); render(); });
+      head.appendChild(close);
+      box.appendChild(head);
+      ids.sort(function (a, b) { return jobs[a].at < jobs[b].at ? 1 : -1; }).forEach(function (id) {
+        var j = jobs[id], row = el("div", "sj-row" + (j.error ? " bad" : j.done ? " ok" : ""));
+        var top = el("div", "sj-top");
+        top.appendChild(el("span", "sj-name", j.repo + " @ " + j.branch));
+        top.appendChild(el("span", "sj-pct", j.error ? "failed" : (j.done ? 100 : j.pct || 0) + "%"));
+        row.appendChild(top);
+        var bar = el("div", "sj-bar"), fill = el("div", "sj-fill"), pct = j.error || j.done ? 100 : (j.pct || 0);
+        fill.style.width = pct + "%";
+        bar.setAttribute("role", "progressbar"); bar.setAttribute("aria-valuemin", "0"); bar.setAttribute("aria-valuemax", "100"); bar.setAttribute("aria-valuenow", String(pct));
+        bar.appendChild(fill); row.appendChild(bar);
+        var note = el("div", "sj-note");
+        if (j.error) note.textContent = j.error;
+        else if (j.done) {
+          note.textContent = j.findings == null ? "Finished · " : j.findings + (j.findings === 1 ? " finding · " : " findings · ");
+          var a = el("a", "", "View"); a.href = "/findings?repo=" + encodeURIComponent(j.repo) + "&branch=" + encodeURIComponent(j.branch); note.appendChild(a);
+        } else note.textContent = (j.stage || "Starting") + (j.assist ? " · with the model" : "") + "…";
+        row.appendChild(note);
+        box.appendChild(row);
+      });
     }
-    seen = true;
-    if (!bar) {
-      bar = document.createElement("div");
-      bar.id = "scanbar";
-      bar.className = "scanbar";
-      bar.innerHTML = '<div class="fill"></div><div class="what"></div>';
-      document.body.insertBefore(bar, document.body.firstChild);
-      document.documentElement.classList.add("has-scanbar");
+    function refreshList() {
+      if (location.pathname !== "/scan") return;
+      fetch(location.href, { credentials: "same-origin" }).then(function (r) { return r.text(); }).then(function (html) {
+        var doc = new DOMParser().parseFromString(html, "text/html");
+        ["scanned-list", "scanned-pager"].forEach(function (id) {
+          var now = document.getElementById(id), fresh = doc.getElementById(id);
+          if (now && fresh) now.replaceWith(fresh);
+        });
+      }).catch(function () {});
     }
-    var names = list.map(function (s) {
-      var mins = Math.max(0, Math.round((Date.now() - new Date(s.at).getTime()) / 60000));
-      return s.repo + " at " + s.branch + " · " + (mins < 1 ? "just started" : mins + " min") + (s.assist ? " · with the model" : "");
+    function poll() {
+      timer = null;
+      fetch("/api/scans", { credentials: "same-origin", headers: { Accept: "application/json" } })
+        .then(function (r) { return r.ok ? r.json() : null; })
+        .then(function (d) {
+          if (!d) return;
+          var now = {};
+          (d.running || []).forEach(function (s) { var k = key(s.repo, s.branch); now[k] = true; var j = jobs[k] || {}; s.done = false; s.error = j.pending ? "" : j.error; jobs[k] = s; });
+          var finished = false;
+          Object.keys(jobs).forEach(function (k) {
+            var j = jobs[k];
+            if (j.done || j.pending || now[k]) return;
+            // No longer running: it finished. Find what it left.
+            var sc = (d.scans || []).filter(function (x) { return key(x.repo, x.branch) === k; })[0];
+            j.done = true; finished = true;
+            if (sc && new Date(sc.at) >= new Date(j.at) - 1000) j.findings = (sc.critical || 0) + (sc.high || 0) + (sc.low || 0) || sc.Critical + sc.High + sc.Low;
+            else j.error = "The scan did not finish; see Audit for why.";
+          });
+          if (finished) refreshList();
+          render();
+        })
+        .catch(function () {})
+        .then(function () {
+          var busy = Object.keys(jobs).some(function (k) { return !jobs[k].done; });
+          timer = setTimeout(poll, busy ? 1000 : 8000);
+        });
+    }
+    function kick() { if (timer) clearTimeout(timer); timer = setTimeout(poll, 200); }
+    document.querySelectorAll("form[data-scan-form]").forEach(function (f) {
+      f.addEventListener("submit", function (ev) {
+        if (ev.defaultPrevented) return;
+        ev.preventDefault();
+        var fd = new FormData(f);
+        fd.set("format", "json");
+        var btns = f.querySelectorAll("button");
+        Array.prototype.forEach.call(btns, function (b) { b.disabled = true; });
+        var k = key(fd.get("repo") || "", fd.get("branch") || "");
+        fetch(f.action, { method: "POST", body: new URLSearchParams(fd), credentials: "same-origin", headers: { Accept: "application/json" } })
+          .then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j }; }); })
+          .then(function (res) {
+            Array.prototype.forEach.call(btns, function (b) { b.disabled = false; });
+            var j = res.j || {};
+            if (j.repo) k = key(j.repo, j.branch || "");
+            if (!res.ok) jobs[k] = { repo: fd.get("repo") || "", branch: fd.get("branch") || "", done: true, error: j.error || j.message || "The scan could not start.", at: new Date().toISOString() };
+            else jobs[k] = { repo: j.repo, branch: j.branch, at: new Date().toISOString(), pct: 0, stage: "Starting", assist: j.assist };
+            try { sessionStorage.setItem(hiddenKey, JSON.stringify(hidden().filter(function (x) { return x !== k; }))); } catch (e) {}
+            render(); kick();
+          })
+          .catch(function () { Array.prototype.forEach.call(btns, function (b) { b.disabled = false; }); f.submit(); });
+      });
     });
-    bar.querySelector(".what").innerHTML =
-      "<strong>Scanning</strong> " + names.join(" · ") + ' — it runs on the engine, so you can keep working. <a href="/scan">Scan a branch</a>';
-  }
-  function poll() {
-    fetch("/api/scans", { headers: { Accept: "application/json" } })
-      .then(function (r) { return r.ok ? r.json() : null; })
-      .then(function (d) { if (d) render(d.running || []); })
-      .catch(function () {});
-  }
-  function onReady(f) {
-    if (document.readyState !== "loading") f();
-    else document.addEventListener("DOMContentLoaded", f);
-  }
-  onReady(function () {
     poll();
-    setInterval(poll, 5000);
   });
 })();
 
-// GitHub's install page opens in a new tab. When the person comes back to
-// this tab after choosing repositories there, show the new state at once.
+// Settings → Appearance: System default, Light or Dark, kept per browser.
 (function () {
-  var key = "gh-install-opened";
-  document.addEventListener("click", function (e) {
-    var a = e.target.closest && e.target.closest("a[data-github-install]");
-    if (a) { try { sessionStorage.setItem(key, String(Date.now())); } catch (_) {} }
-  });
-  document.addEventListener("visibilitychange", function () {
-    if (document.visibilityState !== "visible") return;
-    var at = 0;
-    try { at = +sessionStorage.getItem(key) || 0; } catch (_) {}
-    if (at && Date.now() - at > 1500) {
-      try { sessionStorage.removeItem(key); } catch (_) {}
-      location.reload();
+  "use strict";
+  function ready(f) { if (document.readyState !== "loading") f(); else document.addEventListener("DOMContentLoaded", f); }
+  ready(function () {
+    var btns = document.querySelectorAll("[data-theme-choice]");
+    if (!btns.length) return;
+    function current() { try { return localStorage.getItem("theme") || "system"; } catch (e) { return "system"; } }
+    function mark() {
+      var t = current();
+      btns.forEach(function (b) { b.setAttribute("aria-checked", String(b.getAttribute("data-theme-choice") === t)); });
     }
-  });
-})();
-
-// Scanning a branch happens inside the request: the engine downloads the
-// code, indexes it, runs the checks and, when asked, the model. That takes
-// seconds to minutes with no output, so show that it is working and stop a
-// second submit from starting the whole thing again. The bar does not know
-// how far along the scan is, so it does not pretend to: it paces through
-// the stages on time, and the last one stays until the page navigates.
-(function () {
-  if (location.pathname !== "/scan") return;
-  var stages = [
-    [0, "Reading the branch from GitHub…"],
-    [6000, "Indexing the code…"],
-    [20000, "Running the checks…"],
-    [40000, "Still working — a large repository takes a few minutes…"],
-  ];
-  document.addEventListener("submit", function (ev) {
-    var f = ev.target;
-    if (!f || !f.getAttribute || f.getAttribute("action") !== "/scan") return;
-    var host = document.querySelector("main");
-    if (!host || document.querySelector(".scanbar")) return;
-    var assist = f.querySelector('input[name="assist"]:checked');
-    var bar = document.createElement("div");
-    bar.className = "scanbar";
-    bar.innerHTML = '<div class="track"><div class="fill"></div></div><div class="what"></div>';
-    var what = bar.querySelector(".what");
-    f.parentNode.insertBefore(bar, f.nextSibling);
-    stages.forEach(function (s) {
-      setTimeout(function () {
-        if (what.isConnected) what.textContent = s[1] + (assist ? " The model runs after the checks." : "");
-      }, s[0]);
+    btns.forEach(function (b) {
+      b.addEventListener("click", function () {
+        var t = b.getAttribute("data-theme-choice");
+        try { if (t === "system") localStorage.removeItem("theme"); else localStorage.setItem("theme", t); } catch (e) {}
+        if (t === "system") document.documentElement.removeAttribute("data-theme");
+        else document.documentElement.setAttribute("data-theme", t);
+        mark();
+      });
     });
-    Array.prototype.forEach.call(document.querySelectorAll('form[action="/scan"] button'), function (b) {
-      b.disabled = true;
-    });
-    bar.scrollIntoView({ block: "nearest" });
+    mark();
   });
 })();

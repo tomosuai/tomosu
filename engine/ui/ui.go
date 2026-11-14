@@ -389,9 +389,10 @@ const pageHTML = `{{define "rules"}}<!doctype html>
 {{else}}<span class="muted">None yet.</span>{{end}}</div>
 </main></body></html>{{end}}`
 
-const styleHTML = `{{define "style"}}<style>
+const styleHTML = `{{define "style"}}<script src="/static/theme.js"></script><style>
 :root{--bg:#fafaf8;--fg:#1d1d1b;--muted:#6b6b66;--line:#e2e1dc;--card:#fff;--ok:#1f7a4d;--bad:#b3261e;--accent:#2f5bd3;--on-accent:#fff}
-@media (prefers-color-scheme:dark){:root{--bg:#161615;--fg:#ecebe7;--muted:#a3a29c;--line:#33322f;--card:#1f1f1d;--ok:#5cc28f;--bad:#f2867d;--accent:#8aa8ff;--on-accent:#10162b}}
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#161615;--fg:#ecebe7;--muted:#a3a29c;--line:#33322f;--card:#1f1f1d;--ok:#5cc28f;--bad:#f2867d;--accent:#8aa8ff;--on-accent:#10162b;color-scheme:dark}}
+:root[data-theme=dark]{--bg:#161615;--fg:#ecebe7;--muted:#a3a29c;--line:#33322f;--card:#1f1f1d;--ok:#5cc28f;--bad:#f2867d;--accent:#8aa8ff;--on-accent:#10162b;color-scheme:dark}:root[data-theme=light]{color-scheme:light}
 [hidden]{display:none!important}*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.5 system-ui,sans-serif}
 main{max-width:860px;margin:0 auto;padding:24px 16px 48px}h1{font-size:20px;margin:0 0 4px}h2{font-size:15px;margin:28px 0 8px}
 .muted{color:var(--muted)}.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:16px}
@@ -422,7 +423,7 @@ ol.trail{margin:0;padding-left:20px;display:grid;gap:10px}ol.trail div{overflow-
 .sev{display:inline-block;font-size:11px;font-weight:700;letter-spacing:.02em;text-transform:uppercase;border-radius:4px;padding:1px 6px;border:1px solid;white-space:nowrap}
 .sev.critical{color:var(--bad);border-color:var(--bad);background:color-mix(in srgb,var(--bad) 10%,transparent)}
 .sev.high{color:#b36b00;border-color:#b36b00;background:color-mix(in srgb,#b36b00 10%,transparent)}
-@media (prefers-color-scheme:dark){.sev.high{color:#f0b35a;border-color:#f0b35a}}
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]) .sev.high{color:#f0b35a;border-color:#f0b35a}}:root[data-theme=dark] .sev.high{color:#f0b35a;border-color:#f0b35a}
 .sev.low{color:var(--muted);border-color:var(--line)}
 .rows{background:var(--card);border:1px solid var(--line);border-radius:10px}
 .row{display:grid;grid-template-columns:76px 1fr auto;gap:12px;align-items:start;padding:12px 14px;border-top:1px solid var(--line)}.row:first-child{border-top:0}

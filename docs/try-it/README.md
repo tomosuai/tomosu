@@ -16,5 +16,6 @@ Step-by-step guides to see each part of the product working on your own computer
 | [The easier console](10-easier-console.md) | Unlocking once instead of typing a key, severity on every finding, small accept/reject buttons, pages for long lists, rule names on the dashboard, essential settings, and making a rule from a few answers | Easier console |
 | [Scan any branch](11-scan-a-branch.md) | Picking a repository and branch, scanning it in seconds (code downloaded to a temporary folder and deleted), and a fix pull request into that branch | Scan a branch |
 | [Set up without a key](12-setup-without-a-key.md) | One-click setup on your own computer with no key, then named access keys for scripts and installs, made and revoked in the console or the terminal | Setup and access keys |
+| [Public repositories, progress, OpenTelemetry, theme](13-public-repos-otel-theme.md) | Scanning any public repository with no setup, a progress window for every scan, the OpenTelemetry part of Integrations, and a System / Light / Dark switch | Public scans, progress, runtime connection, appearance |
 
 Later milestones add guides here: the full demo, including applying a fix and watching the problem go away (6), and a real open-source project.

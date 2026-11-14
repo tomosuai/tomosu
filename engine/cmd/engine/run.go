@@ -114,6 +114,7 @@ type runtimeView struct {
 	started time.Time
 	window  time.Duration
 	puller  *indexsync.Puller // nil unless --index-source is set
+	otlp    ui.OTLPInfo       // where the OTLP receiver listens
 }
 
 func (v *runtimeView) annotate(s *graph.ServiceSummary) {
@@ -165,6 +166,12 @@ func (v *runtimeView) Status() ui.RuntimeStatus {
 	if !is.LastReceived.IsZero() {
 		st.LastReceived = time.Since(is.LastReceived).Round(time.Second).String() + " ago"
 	}
+	o := v.otlp
+	o.Spans, o.Logs, o.Points = is.Spans, is.Logs, is.Points
+	if svcs, err := v.Services(); err == nil {
+		o.Services = len(svcs)
+	}
+	st.OTLP = &o
 	return st
 }
 
@@ -434,7 +441,8 @@ func runEngineCtx(ctx context.Context, args []string, out, errw io.Writer) error
 	evaluator := rt.New(store, ev, live, rt.Config{Interval: *evalEvery, Recent: *evalWindow, Baseline: *evalBaseline})
 	go evaluator.Run(ctx)
 
-	view := &runtimeView{store: store, code: code, rcv: rcv, writer: writer, started: time.Now(), window: *window, eval: evaluator, rules: live, puller: puller}
+	view := &runtimeView{store: store, code: code, rcv: rcv, writer: writer, started: time.Now(), window: *window, eval: evaluator, rules: live, puller: puller,
+		otlp: ui.OTLPInfo{Listen: *listen, GRPCPort: *grpcPort, HTTPPort: *httpPort, TokenRequired: ingestToken != ""}}
 	branchScans := ghscan.OpenStore(dataDir)
 	bookCfg := book.Config{Code: code, Rules: live, Eval: ev, Store: store, Sources: sources, Branches: branchScans.Findings,
 		Runtime: func(status string) ([]finding.Finding, error) { return evaluator.Findings(rt.Filter{Status: status}) }}

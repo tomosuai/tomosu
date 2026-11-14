@@ -28,7 +28,7 @@ Do **steps 3 and 4 of [guide 7](07-connect-github.md#3-create-the-app-one-click)
 
 **What "working" looks like:**
 
-- After a few seconds you're on **Findings**, with a green line saying **Scanned demo/shop at feature/new-checkout**, how many findings there are, and that the code was deleted after the scan.
+- A small **Scanning** window appears at the bottom right with a progress bar and a percentage. After a few seconds it says how many findings there are, with a **View** link. Click **View**: you're on **Findings**, with a green line saying **Scanned demo/shop at feature/new-checkout**, how many findings there are, and that the code was deleted after the scan.
 - The list shows only that branch's findings, each tagged **branch feature/new-checkout**, with its severity and the small ✓ / ✗ buttons. **Show all findings** takes you back to everything.
 
 Back on **Scan a branch**, the **Scanned branches** table lists the scan:

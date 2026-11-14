@@ -203,6 +203,20 @@ func (r *runningScans) start(v ghscan.Running) bool {
 	return true
 }
 
+// progress records how far a running scan has got (never backwards).
+func (r *runningScans) progress(repo, branch, stage string, pct int) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	k := repo + "@" + branch
+	if v, ok := r.m[k]; ok {
+		v.Stage = stage
+		if pct > v.Pct {
+			v.Pct = pct
+		}
+		r.m[k] = v
+	}
+}
+
 func (r *runningScans) done(repo, branch string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -251,15 +265,28 @@ func (b branchScanner) Running() []ghscan.Running { return b.running.list() }
 // at something else, and a scan of a large repository is not lost to a
 // click. One scan per repository and branch at a time.
 func (b branchScanner) Start(token, repo, branch, by string, assist bool) error {
-	h, err := b.hosts()
-	if err != nil {
-		return err
+	return b.StartWith(ui.ScanStart{Token: token, Repo: repo, Branch: branch, By: by, Assist: assist})
+}
+
+// StartWith is Start with every option: a public repository is read from
+// the given GitHub without the app.
+func (b branchScanner) StartWith(q ui.ScanStart) error {
+	token, repo, branch, by, assist := q.Token, q.Repo, q.Branch, q.By, q.Assist
+	var h ghapp.Hosts
+	if q.Hosts != nil {
+		h = *q.Hosts
+	} else {
+		var err error
+		if h, err = b.hosts(); err != nil {
+			return err
+		}
 	}
-	if !b.running.start(ghscan.Running{Repo: repo, Branch: branch, By: by, At: time.Now(), Assist: assist}) {
+	if !b.running.start(ghscan.Running{Repo: repo, Branch: branch, By: by, At: time.Now(), Assist: assist, Stage: "Starting", Visibility: q.Visibility}) {
 		return fmt.Errorf("%s at %s is already being scanned", repo, branch)
 	}
 	checks, version := b.rules()
-	req := ghscan.Request{Hosts: h, Token: token, Repo: repo, Branch: branch, By: by, Checks: checks, RulesVersion: version, Eval: b.eval}
+	req := ghscan.Request{Hosts: h, Token: token, Repo: repo, Branch: branch, By: by, Checks: checks, RulesVersion: version, Eval: b.eval,
+		Visibility: q.Visibility, Progress: func(stage string, pct int) { b.running.progress(repo, branch, stage, pct) }}
 	if assist && b.assist != nil {
 		req.Assist = b.assist
 	}

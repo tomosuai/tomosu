@@ -2,7 +2,9 @@ package ui
 
 import (
 	"github.com/tomosuai/tomosu/engine/ghapp"
+	"github.com/tomosuai/tomosu/engine/internal/brand"
 	"html/template"
+	"net"
 	"net/http"
 	"net/url"
 	"sort"
@@ -296,7 +298,23 @@ func (s *server) integrationsPage(w http.ResponseWriter, r *http.Request) {
 			hosts = append(hosts, h)
 		}
 	}
-	_ = pagesTmpl.ExecuteTemplate(w, "integrations", map[string]any{"Hosts": hosts, "GitHubApp": s.githubApp(), "GH": s.ghStatus(r, "/integrations"), "Done": r.URL.Query().Get("done"), "Problem": r.URL.Query().Get("problem")})
+	data := map[string]any{"Hosts": hosts, "GitHubApp": s.githubApp(), "GH": s.ghStatus(r, "/integrations"), "Done": r.URL.Query().Get("done"), "Problem": r.URL.Query().Get("problem")}
+	if s.cfg.Runtime != nil {
+		st := s.cfg.Runtime.Status()
+		data["RT"] = st
+		if o := st.OTLP; o != nil {
+			host := r.Host
+			if h, _, err := net.SplitHostPort(host); err == nil {
+				host = h
+			}
+			if o.Listen != "" && o.Listen != "0.0.0.0" && o.Listen != "::" {
+				host = o.Listen
+			}
+			data["OTLPHost"], data["LocalOnly"] = host, o.Listen == "127.0.0.1" || o.Listen == "localhost" || o.Listen == "::1"
+			data["Snippet"] = collectorSnippet(host, o)
+		}
+	}
+	_ = pagesTmpl.ExecuteTemplate(w, "integrations", data)
 }
 
 func (s *server) testIntegration(w http.ResponseWriter, r *http.Request) {
@@ -400,6 +418,8 @@ var pagesTmpl = template.Must(template.Must(pageTmpl.Clone()).Parse(`
 {{template "nav" "settings"}}<div class="pagehead"><div><h1>Settings</h1><div class="sub">{{if .All}}Every setting, its value and where it came from. Precedence: command-line flag &gt; environment variable &gt; .env &gt; config file &gt; default.{{else}}The few things worth setting here. Everything else has a sensible default.{{end}} Secrets go to <span class="code">.env</span> and are never shown again; changes apply when the engine restarts and are recorded in the activity log.</div></div>
 <div style="display:flex;gap:14px"><a href="/settings/keys">Access keys</a>{{if .All}}<a href="/settings">← Essentials only</a>{{else}}<a href="/settings?all=1">All settings</a>{{end}}</div></div>
 {{template "msgs" .}}
+<div class="card appearance" style="display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;margin-bottom:16px"><div><strong>Appearance</strong><div class="muted" style="font-size:13px">For this browser only. System default follows your computer's light or dark setting.</div></div>
+<div class="seg" role="radiogroup" aria-label="Theme"><button type="button" role="radio" data-theme-choice="system">System default</button><button type="button" role="radio" data-theme-choice="light">Light</button><button type="button" role="radio" data-theme-choice="dark">Dark</button></div></div>
 <form method="post" action="/api/settings"><input type="hidden" name="format" value="html">
 {{range .Groups}}<h2>{{.Name}}</h2><div class="card table"><table><tr><th>Setting</th><th>Value</th>{{if $.All}}<th>From</th>{{end}}</tr>
 {{range .Settings}}<tr><td><strong>{{.Key}}</strong><div class="muted" style="font-size:12px">{{.About}}</div>{{if $.All}}<div class="code muted">{{.Variable}}</div>{{end}}</td>
@@ -444,16 +464,25 @@ var pagesTmpl = template.Must(template.Must(pageTmpl.Clone()).Parse(`
 <form method="post" action="/api/rules/catalog/{{.ID}}/customize"><input type="hidden" name="format" value="html"><button type="submit">Customize (copy to my rules)</button></form>{{end}}
 {{end}}</main></body></html>{{end}}
 
-{{define "integrations"}}` + head + `<title>Integrations</title>{{template "style"}}</head><body><main class="wide">
+{{define "integrations"}}` + head + `<title>Integrations</title>{{template "style"}}</head><body data-autorefresh="15"><main class="wide">
 {{template "nav" "integrations"}}<h1>Integrations</h1>
-<div class="muted">Connect GitHub so people sign in with their GitHub account and Accept opens fix pull requests, and add the scan to your CI so pull requests get a comment. Runtime evidence is never posted to a public repository.</div>
+<div class="muted">Connect your code and your production data. GitHub gives pre-merge findings, branch scans and fix pull requests; OpenTelemetry gives runtime findings, and both together show which problems are seen in production. Runtime evidence is never posted to a public repository.</div>
 {{template "msgs" .}}
-<h2>Sign-in, branch scans and fix pull requests (GitHub)</h2>{{template "ghstatus" .GH}}{{with .GitHubApp}}<p class="muted">Your own app <a href="/connect/github">{{.Slug}}</a>, owned by {{.Owner}}; its keys stay on this engine. <a href="/connect/github">Manage</a></p>{{end}}
-{{range .Hosts}}<h2>Pull request comments from CI ({{.Name}})</h2><div class="card"><dl>
-<dt>Posts</dt><dd>{{.Reports}}</dd><dt>Repository</dt><dd>{{or .Repo "—"}}</dd>
-<dt>Token</dt><dd>{{if .TokenSet}}set ({{.TokenVar}}){{else}}not set: add {{.TokenVar}} in Settings or your CI secrets{{end}}</dd>{{with .LastActivity}}<dt>Last activity</dt><dd>{{.}}</dd>{{end}}</dl>
-<h3 style="font-size:14px">Add to your CI: <span class="code">{{.SnippetFile}}</span></h3><pre class="diff"><span>{{.Snippet}}</span></pre>
-<form method="post" action="/api/integrations/{{.Host}}/test" style="display:flex;gap:8px;align-items:end"><input type="hidden" name="format" value="html"><button class="secondary" type="submit">Test connection</button></form></div>{{end}}
+<h2>Code: GitHub <span class="muted" style="font-weight:400">· pre-merge</span></h2>{{template "ghstatus" .GH}}{{with .GitHubApp}}<p class="muted">Your own app <a href="/connect/github">{{.Slug}}</a>, owned by {{.Owner}}; its keys stay on this engine. <a href="/connect/github">Manage</a></p>{{end}}
+<h2>Production: OpenTelemetry <span class="muted" style="font-weight:400">· runtime</span></h2>
+{{with .RT}}{{$o := .OTLP}}<div class="card ghstatus">
+<div class="ghrow"><span class="ghstep {{if .LastReceived}}ok{{end}}">1</span><div>{{if .LastReceived}}<strong>Receiving data</strong>, last {{.LastReceived}}{{with $o}}: {{.Spans}} spans, {{.Points}} metric points, {{.Logs}} log records from {{.Services}} service{{if ne .Services 1}}s{{end}}{{end}}.{{else}}<strong>Waiting for data.</strong> Point your OpenTelemetry Collector at this engine (below); this page updates by itself when data arrives.{{end}}</div><a class="btn secondary" href="/runtime">Services</a></div>
+<div class="ghrow"><span class="ghstep {{if .Indexes}}ok{{end}}">2</span><div>{{if .Indexes}}<strong>{{.Indexes}} code index{{if ne .Indexes 1}}es{{end}}</strong> link production data to the code that runs.{{else}}<strong>No code index yet.</strong> Build one in CI per commit so production data is linked to the exact code that runs.{{end}}</div><a class="btn secondary" href="/indexes">Code indexes</a></div>
+<div class="ghrow"><span class="ghstep">3</span><div>Check the setup: missing <span class="code">service.version</span> or environment labels, trace IDs in logs, collector settings.</div><a class="btn secondary" href="/health">Setup health</a></div>
+</div>
+{{with $o}}<div class="card" style="margin-top:12px"><strong>Send data here</strong>
+<dl style="margin-top:8px">{{with .GRPCPort}}<dt>OTLP/gRPC</dt><dd class="code">{{$.OTLPHost}}:{{.}}</dd>{{end}}{{with .HTTPPort}}<dt>OTLP/HTTP</dt><dd class="code">http://{{$.OTLPHost}}:{{.}}</dd>{{end}}
+<dt>Access</dt><dd>{{if .TokenRequired}}a token is required (<span class="code">Authorization: Bearer …</span>; the engine's <span class="code">--ingest-token-file</span>){{else}}no token: keep these ports private (network policy){{end}}</dd></dl>
+{{if $.LocalOnly}}<div class="banner bad">The engine only accepts data from this computer (it listens on {{.Listen}}). For a collector elsewhere, start it with <span class="code">--listen 0.0.0.0</span> and protect the ports.</div>{{end}}
+<p class="muted" style="margin-bottom:4px">Add this to your OpenTelemetry Collector, next to the exporters you already have. It sends the engine a copy with safe settings, so a stopped or slow engine never backs up your pipeline or your existing backends. Use the address your collector reaches this engine at (in Kubernetes, the engine's service name).</p>
+<pre class="diff"><span>{{$.Snippet}}</span></pre>
+<p class="muted">Only OpenTelemetry (OTLP) goes into the engine; the collector converts other sources (log files, Fluent Bit, syslog, Prometheus). Datadog, Grafana, Sentry and others keep working as they are.</p></div>{{end}}
+{{else}}<div class="card">Runtime data needs the running engine (<span class="code">run</span>).</div>{{end}}
 </main></body></html>{{end}}
 
 {{define "contributions"}}` + head + `<title>Contributions</title>{{template "style"}}</head><body><main class="wide">
@@ -494,3 +523,31 @@ var pagesTmpl = template.Must(template.Must(pageTmpl.Clone()).Parse(`
 
 <button type="submit">Send contribution</button></form>{{end}}
 </main></body></html>{{end}}`))
+
+// collectorSnippet is the exporter to add to an OpenTelemetry Collector,
+// with the safe settings that keep a stopped or slow engine from backing up
+// the pipeline.
+func collectorSnippet(host string, o *OTLPInfo) string {
+	ep := host + ":" + o.GRPCPort
+	exporter := "otlp/" + brand.ProductName
+	if o.GRPCPort == "" {
+		ep, exporter = "http://"+host+":"+o.HTTPPort, "otlphttp/"+brand.ProductName
+	}
+	auth := ""
+	if o.TokenRequired {
+		auth = "\n    headers: { authorization: \"Bearer ${env:" + brand.Env("INGEST_TOKEN") + "}\" }"
+	}
+	return `exporters:
+  ` + exporter + `:
+    endpoint: ` + ep + `
+    tls: { insecure: true }` + auth + `
+    compression: gzip
+    timeout: 2s
+    sending_queue: { enabled: true, num_consumers: 2, queue_size: 100 }
+    retry_on_failure: { enabled: true, initial_interval: 1s, max_interval: 2s, max_elapsed_time: 5s }
+service:
+  pipelines:   # add it next to the exporters you already have
+    traces:  { exporters: [your-backend, ` + exporter + `] }
+    metrics: { exporters: [your-backend, ` + exporter + `] }
+    logs:    { exporters: [your-backend, ` + exporter + `] }`
+}

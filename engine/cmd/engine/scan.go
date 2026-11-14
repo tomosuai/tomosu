@@ -199,6 +199,7 @@ func runScan(args []string, out, errw io.Writer) error {
 	cf := configFlag(fs)
 	ghRepo := fs.String("github", "", "scan a repository on GitHub (owner/name) through your GitHub App, instead of a folder (needs `login github`)")
 	ghBranch := fs.String("branch", "", "with --github: the branch to scan (default: the repository's default branch)")
+	ghPublic := fs.Bool("public", false, "with --github: a public repository, read without the GitHub App or sign-in")
 	var excludes listFlag
 	fs.Var(&excludes, "exclude", "directory names to skip (repeatable or comma-separated)")
 	pos, err := parseAnywhere(fs, args)
@@ -211,7 +212,7 @@ func runScan(args []string, out, errw io.Writer) error {
 	if *ghRepo != "" {
 		// Download the branch into a temporary folder on this machine, scan
 		// it like any folder, then delete it.
-		dir, cleanup, err := downloadBranch(ef, *ghRepo, *ghBranch, errw)
+		dir, cleanup, err := downloadBranch(ef, *ghRepo, *ghBranch, *ghPublic, errw)
 		if err != nil {
 			return err
 		}

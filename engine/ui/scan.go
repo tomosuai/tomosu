@@ -7,6 +7,8 @@ package ui
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"html/template"
 	"net/http"
 	"net/url"
@@ -15,6 +17,7 @@ import (
 	"time"
 
 	"github.com/tomosuai/tomosu/engine/finding"
+	"github.com/tomosuai/tomosu/engine/ghapp"
 	"github.com/tomosuai/tomosu/engine/ghscan"
 	"github.com/tomosuai/tomosu/engine/internal/brand"
 )
@@ -25,6 +28,9 @@ type BranchScanner interface {
 	// Start begins a scan and returns at once; the work carries on in the
 	// background, so leaving the page does not kill it.
 	Start(token, repo, branch, by string, assist bool) error
+	// StartWith is Start with every option, such as a public repository
+	// read without the app.
+	StartWith(q ScanStart) error
 	// Running lists the scans going on now.
 	Running() []ghscan.Running
 	// AssistAvailable reports whether a model is configured, so the page
@@ -35,6 +41,16 @@ type BranchScanner interface {
 	ModelName() string
 	Scans() []ghscan.Scan
 	Remove(repo, branch string) error
+}
+
+// ScanStart is one scan to start.
+type ScanStart struct {
+	Token, Repo, Branch, By string
+	Assist                  bool
+	// Hosts, when set, is the GitHub to download from (public repositories
+	// are read without the app); otherwise the app's.
+	Hosts      *ghapp.Hosts
+	Visibility string
 }
 
 func (s *server) scanRoutes(mux *http.ServeMux) {
@@ -83,10 +99,24 @@ func (s *server) scanPage(w http.ResponseWriter, r *http.Request) {
 		data["Model"] = s.cfg.Branches.ModelName()
 		data["AssistOn"] = q.Get("assist") == "1"
 		rows := scanRows(s.cfg.Branches.Scans())
-		pg := paginate(q, "page", len(rows), 15)
+		pg := paginate(q, "page", len(rows), 10)
 		data["Scans"], data["Pager"] = pageOf(rows, pg), pg
 	}
 	data["GH"] = s.ghStatus(r, "/scan")
+	if pub := strings.TrimSpace(q.Get("public")); pub != "" && s.cfg.Branches != nil {
+		data["Public"] = pub
+		if info, err := s.publicRepo(r.Context(), pub); err != nil {
+			data["PublicProblem"] = err.Error()
+		} else {
+			ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+			bs, def, err := ghscan.Branches(ctx, s.publicHosts(), "", info.FullName)
+			cancel()
+			if err != nil {
+				data["PublicProblem"] = "Could not list the branches: " + err.Error()
+			}
+			data["Public"], data["PublicBranches"], data["PublicDefault"] = info.FullName, bs, def
+		}
+	}
 	if se := s.githubSession(r); se != nil && s.cfg.Branches != nil {
 		data["User"] = se.user.Login
 		var repos []string
@@ -115,11 +145,80 @@ func (s *server) scanPage(w http.ResponseWriter, r *http.Request) {
 	_ = scanTmpl.ExecuteTemplate(w, "scan", data)
 }
 
+// publicHosts is the GitHub that public repositories are read from: the
+// configured one (GitHub Enterprise, or a stand-in in the demo), otherwise
+// github.com. No app or sign-in is needed.
+func (s *server) publicHosts() ghapp.Hosts {
+	if s.cfg.GitHub != nil && s.cfg.GitHub.Hosts != nil {
+		return s.cfg.GitHub.Hosts()
+	}
+	return ghapp.DefaultHosts
+}
+
+// publicRepo checks that input names a public repository and returns its
+// exact name and default branch.
+func (s *server) publicRepo(ctx context.Context, input string) (ghscan.Info, error) {
+	repo, err := ghscan.ParseRepo(input)
+	if err != nil {
+		return ghscan.Info{}, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	info, err := ghscan.RepoInfo(ctx, s.publicHosts(), "", repo)
+	switch {
+	case ghapp.IsStatus(err, 404):
+		return info, fmt.Errorf("GitHub has no public repository %s. Private repositories are scanned with the GitHub App, below", repo)
+	case ghapp.IsStatus(err, 403) || ghapp.IsStatus(err, 429):
+		return info, errors.New("GitHub is limiting requests from this engine for now (about 60 an hour without sign-in); try again in a while")
+	case err != nil:
+		return info, fmt.Errorf("could not reach GitHub: %v", err)
+	case info.Private:
+		return info, fmt.Errorf("%s is private: scan it with the GitHub App, below", repo)
+	}
+	return info, nil
+}
+
+// scanPublic starts a scan of a public repository: no app, no sign-in.
+func (s *server) scanPublic(w http.ResponseWriter, r *http.Request, repo, branch string) {
+	back := "/scan?public=" + url.QueryEscape(repo) + "#public"
+	actor, msg, ok := s.allow(r, scopeWrite, "")
+	if !ok && !strings.Contains(msg, "no write access") {
+		redirectOr(w, r, back, http.StatusUnauthorized, "Unlock this browser or sign in to scan: "+msg, nil)
+		return
+	}
+	if actor == "" {
+		actor = s.actor(r)
+	}
+	info, err := s.publicRepo(r.Context(), repo)
+	if err != nil {
+		redirectOr(w, r, back, http.StatusBadRequest, err.Error(), nil)
+		return
+	}
+	if branch == "" {
+		branch = info.DefaultBranch
+	}
+	h := s.publicHosts()
+	if err := s.cfg.Branches.StartWith(ScanStart{Repo: info.FullName, Branch: branch, By: actor, Hosts: &h, Visibility: "public"}); err != nil {
+		redirectOr(w, r, back, http.StatusConflict, "The scan did not start: "+err.Error(), nil)
+		return
+	}
+	s.event("scan", actor, "started a scan of public "+info.FullName+" at "+branch)
+	if wantsHTML(r) {
+		http.Redirect(w, r, "/scan?"+url.Values{"repo": {info.FullName}, "branch": {branch}, "done": {"started"}}.Encode(), http.StatusSeeOther)
+		return
+	}
+	writeJSON(w, http.StatusAccepted, map[string]any{"started": true, "repo": info.FullName, "branch": branch, "visibility": "public"})
+}
+
 func (s *server) scanPost(w http.ResponseWriter, r *http.Request) {
 	repo, branch := strings.TrimSpace(r.FormValue("repo")), strings.TrimSpace(r.FormValue("branch"))
 	back := "/scan?repo=" + url.QueryEscape(repo)
 	if s.cfg.Branches == nil {
 		redirectOr(w, r, back, http.StatusNotFound, "scanning branches needs the running engine with GitHub connected", nil)
+		return
+	}
+	if r.FormValue("public") == "1" {
+		s.scanPublic(w, r, repo, branch)
 		return
 	}
 	se := s.githubSession(r)
@@ -144,7 +243,11 @@ func (s *server) scanPost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	assist := r.FormValue("assist") != "" && s.cfg.Branches.AssistAvailable()
-	if err := s.cfg.Branches.Start(tok, repo, branch, user.Login, assist); err != nil {
+	vis := "public"
+	if rp := se.repoMap()[strings.ToLower(repo)]; rp.Private {
+		vis = "private"
+	}
+	if err := s.cfg.Branches.StartWith(ScanStart{Token: tok, Repo: repo, Branch: branch, By: user.Login, Assist: assist, Visibility: vis}); err != nil {
 		redirectOr(w, r, back, http.StatusConflict, "The scan did not start: "+err.Error(), nil)
 		return
 	}
@@ -178,36 +281,38 @@ func (s *server) apiScans(w http.ResponseWriter, r *http.Request) {
 var scanTmpl = template.Must(template.Must(pageTmpl.Clone()).Funcs(template.FuncMap{
 	"stamp": func(t time.Time) string { return t.Local().Format("2006-01-02 15:04") },
 }).Parse(`{{define "scan"}}<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Scan a branch · {{.Product}}</title>{{template "style"}}</head><body{{if .Running}} data-autorefresh="5"{{end}}><main class="wide">
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Scan · {{.Product}}</title>{{template "style"}}</head><body><main class="wide">
 {{template "nav" "scan"}}
-<div class="pagehead"><div><h1>Scan a branch</h1><div class="sub">Check any branch of a repository the GitHub App is installed on. The code is downloaded to a temporary folder on this engine's machine, checked, and deleted; only the findings are kept, and nothing leaves your environment.</div></div></div>
+<div class="pagehead"><div><h1>Scan</h1><div class="sub">Check a branch of any public repository, or of your own repositories through the GitHub App. The code is downloaded to a temporary folder on this engine's machine, checked, and deleted; only the findings are kept, and nothing leaves your environment.</div></div></div>
 {{with .Problem}}<div class="banner bad">{{.}}</div>{{end}}
-{{if eq .Done "started"}}<div class="banner good"><strong>Scanning {{.Repo}}{{with .Branch}} at {{.}}{{end}}.</strong> It runs on the engine, not in this page, so you can go anywhere and come back. The finished scan appears under Scanned branches, and its findings on Findings.</div>
+{{if eq .Done "started"}}<div class="banner good"><strong>Scanning {{.Repo}}{{with .Branch}} at {{.}}{{end}}.</strong> Its progress shows at the bottom right. It runs on the engine, so you can go anywhere and come back; the finished scan appears under Scanned branches.</div>
 {{else}}{{with .Done}}<div class="banner good">{{.}}</div>{{end}}{{end}}
+<h2 id="public">Scan a public repository</h2>
+<div class="card">{{with .PublicProblem}}<div class="banner bad" style="margin-top:0">{{.}}</div>{{end}}
+<form method="get" action="/scan#public" class="grid2" style="align-items:end"><label>Public repository (owner/name, or paste its GitHub address)<input type="text" name="public" value="{{.Public}}" placeholder="for example psf/requests" required></label><button type="submit" class="secondary">Show branches</button></form>
+{{with .PublicBranches}}<form method="post" action="/scan" class="grid2" style="align-items:end;margin-top:12px" data-scan-form><input type="hidden" name="format" value="html"><input type="hidden" name="public" value="1"><input type="hidden" name="repo" value="{{$.Public}}">
+<label>Branch of {{$.Public}}<select name="branch">{{range .}}<option value="{{.Name}}"{{if eq .Name $.PublicDefault}} selected{{end}}>{{.Name}}{{if eq .Name $.PublicDefault}} (default){{end}}</option>{{end}}</select></label>
+<button type="submit">Scan this branch</button></form>{{end}}
+<div class="muted" style="margin-top:8px">No GitHub connection needed: public repositories are read anonymously (GitHub allows about 60 requests an hour this way). The checks are the rules alone.</div></div>
+<h2>Scan a branch of your repositories</h2>
 {{template "ghstatus" .GH}}
 {{if and .User .Repos}}<div class="card"><form method="get" action="/scan" class="grid2" style="align-items:end"><label>Repository<select name="repo" data-autosubmit><option value="">Choose…</option>{{range .Repos}}<option{{if eq . $.Repo}} selected{{end}}>{{.}}</option>{{else}}<option disabled>No repositories yet</option>{{end}}</select></label></form>
-{{with .BranchList}}<form id="scanform" method="post" action="/scan" class="grid2 scanform" style="align-items:end;margin-top:12px"><input type="hidden" name="format" value="html"><input type="hidden" name="repo" value="{{$.Repo}}">
+{{with .BranchList}}<form id="scanform" method="post" action="/scan" class="grid2 scanform" data-scan-form style="align-items:end;margin-top:12px"><input type="hidden" name="format" value="html"><input type="hidden" name="repo" value="{{$.Repo}}">
 <label>Branch<select name="branch">{{range .}}<option value="{{.Name}}"{{if eq .Name $.Default}} selected{{end}}>{{.Name}}{{if eq .Name $.Default}} (default){{end}}{{if .Protected}} · protected{{end}}</option>{{end}}</select></label>
 <div class="askmodel">{{if $.Assist}}<label class="inlinecheck"><input type="checkbox" name="assist" value="1"{{if $.AssistOn}} checked{{end}}> <strong>Ask the model about these findings</strong> <span class="muted">({{$.Model}})</span></label>
 <div class="muted">It checks each rule finding, drafts a fix where the rule has none, and looks at functions no rule matched. The code of those functions is sent to your model provider, with likely secrets removed. A whole repository is a lot of code, so this is off unless you tick it, and it stops at the run budget. Leave it unticked and the scan is the rules alone, which takes seconds.</div>
 {{else}}<div class="muted"><strong>Model assist is off.</strong> With a model configured it would check each finding, draft fixes where a rule has none, and look at functions no rule matched. Turn it on in <a href="/settings">Settings</a> (<span class="code">llm.enabled</span>).</div>{{end}}</div>
 <button type="submit">Scan this branch</button></form>
 <div class="muted" style="margin-top:8px">Takes a few seconds to a few minutes, depending on the size of the code. Accept on a finding from a branch opens a pull request into that branch.</div>{{end}}</div>{{end}}
-{{with .Running}}<h2>Scanning now</h2>
-<div class="card table"><table><tr><th>Repository</th><th>Branch</th><th>Started</th><th>By</th><th>Model</th></tr>
-{{range .}}<tr><td>{{.Repo}}</td><td class="code">{{.Branch}}</td><td>{{stamp .At}}</td><td>{{.By}}</td><td>{{if .Assist}}asked{{else}}<span class="muted">rules only</span>{{end}}</td></tr>{{end}}
-</table></div>
-<div class="muted">The scan runs on the engine, not in this page: you can go anywhere and come back. This list refreshes itself, and the finished scan appears below.</div>
-{{end}}
-<h2>Scanned branches</h2>
-<div class="card table"><table><tr><th>Repository</th><th>Branch</th><th>Commit</th><th>When</th><th>By</th><th class="num">Files</th><th>Findings</th><th>Model</th><th></th></tr>
-{{range .Scans}}<tr><td>{{.Repo}}</td><td class="code">{{.Branch}}</td><td class="code">{{printf "%.7s" .Commit}}</td><td style="white-space:nowrap">{{stamp .At}}</td><td>{{.By}}</td><td class="num">{{.Files}}</td>
+<h2 id="scanned">Scanned branches</h2>
+<div class="card table" id="scanned-list"><table><tr><th>Repository</th><th>Type</th><th>Branch</th><th>Commit</th><th>When</th><th>By</th><th class="num">Files</th><th>Findings</th><th>Model</th><th></th></tr>
+{{range .Scans}}<tr><td>{{.Repo}}</td><td>{{if eq .Visibility "public"}}<span class="chip">Public</span>{{else if eq .Visibility "private"}}<span class="chip">Private</span>{{else}}<span class="muted">—</span>{{end}}</td><td class="code">{{.Branch}}</td><td class="code">{{printf "%.7s" .Commit}}</td><td style="white-space:nowrap">{{stamp .At}}</td><td>{{.By}}</td><td class="num">{{.Files}}</td>
 <td><a href="/findings?repo={{.Repo}}&branch={{.Branch}}"><span class="sev critical">{{.Critical}}</span> <span class="sev high">{{.High}}</span> <span class="sev low">{{.Low}}</span></a></td>
 <td class="modelcell">{{with .Model}}{{.}}{{else}}<span class="muted">rules only</span>{{end}}
 {{$row := .}}{{with .Routes}}<div class="routes">{{range .}}<a class="tag route {{.Key}}" href="/findings?repo={{$row.Repo}}&branch={{$row.Branch}}&how={{.Key}}">{{.Name}} {{.N}}</a>{{end}}</div>{{end}}</td>
-<td><div class="icons"><form method="post" action="/scan"><input type="hidden" name="format" value="html"><input type="hidden" name="repo" value="{{.Repo}}"><input type="hidden" name="branch" value="{{.Branch}}">{{if .Model}}<input type="hidden" name="assist" value="1">{{end}}<button class="ib" type="submit" title="{{if .Model}}Scan again, with the model{{else}}Scan again, rules only{{end}}" aria-label="Scan again"><svg viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.3-5.7M20 4v5h-5"/></svg></button></form>
+<td><div class="icons"><form method="post" action="/scan" data-scan-form><input type="hidden" name="format" value="html">{{if eq .Visibility "public"}}<input type="hidden" name="public" value="1">{{end}}<input type="hidden" name="repo" value="{{.Repo}}"><input type="hidden" name="branch" value="{{.Branch}}">{{if .Model}}<input type="hidden" name="assist" value="1">{{end}}<button class="ib" type="submit" title="{{if .Model}}Scan again, with the model{{else}}Scan again, rules only{{end}}" aria-label="Scan again"><svg viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.3-5.7M20 4v5h-5"/></svg></button></form>
 <form method="post" action="/scan/forget"><input type="hidden" name="format" value="html"><input type="hidden" name="repo" value="{{.Repo}}"><input type="hidden" name="branch" value="{{.Branch}}"><button class="ib no" type="submit" title="Remove this scan and its findings" aria-label="Remove"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></form></div></td></tr>
-{{else}}<tr><td colspan="9" class="muted">No branch scanned yet.</td></tr>{{end}}</table></div>
-{{with .Pager}}{{template "pager" .}}{{end}}
-<p class="muted">From a terminal: <span class="code">{{.Binary}} scan --github owner/name --branch feature/x</span></p>
+{{else}}<tr><td colspan="10" class="muted">No branch scanned yet.</td></tr>{{end}}</table></div>
+<div id="scanned-pager">{{with .Pager}}{{template "pager" .}}{{end}}</div>
+<p class="muted">From a terminal: <span class="code">{{.Binary}} scan --github owner/name --branch feature/x</span> (add <span class="code">--public</span> for a public repository, without the app)</p>
 </main></body></html>{{end}}`))
