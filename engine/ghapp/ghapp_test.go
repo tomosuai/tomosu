@@ -14,6 +14,9 @@ import (
 
 func TestManifest(t *testing.T) {
 	m := ghapp.NewManifest("tomosu engine", "http://127.0.0.1:7600", "http://127.0.0.1:7600")
+	if _, ok := m.HookAttributes["url"]; ok {
+		t.Fatalf("the manifest must not send a webhook address (GitHub rejects private ones): %v", m.HookAttributes)
+	}
 	if m.Public || m.HookAttributes["active"] != false {
 		t.Fatalf("private app without webhook: %+v", m)
 	}
