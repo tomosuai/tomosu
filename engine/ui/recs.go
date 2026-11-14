@@ -6,7 +6,9 @@ package ui
 
 import (
 	"context"
+	"fmt"
 	"github.com/tomosuai/tomosu/engine/finding"
+	"html/template"
 	"net/http"
 	"net/url"
 	"sort"
@@ -30,17 +32,66 @@ type Recs interface {
 }
 
 var views = []struct{ Key, Label string }{
-	{"open", "All open"}, {"seen", "Pre-merge + Runtime"}, {"runtime", "Runtime"}, {"pre-merge", "Pre-merge review"},
-	{"accepted", "Accepted"}, {"rejected", "Rejected"}, {"resolved", "Resolved signals"},
+	{"open", "All open"}, {"accepted", "Accepted"}, {"rejected", "Rejected"}, {"resolved", "Resolved signals"},
+}
+
+// origins are the origin filter's options, applied on top of the view. They
+// were three of the view tabs, which mixed "what state is it in" with
+// "where did it come from"; they are one control now, beside the
+// repository, and the old links still work.
+var origins = []struct{ Key, Label string }{
+	{"", "Any origin"},
+	{"seen", "Pre-merge + Runtime"},
+	{"runtime", "Runtime"},
+	{"pre-merge", "Pre-merge review"},
+}
+
+// originOf maps a filter key to the origin it selects.
+var originOf = map[string]finding.Origin{
+	"seen": finding.OriginBoth, "runtime": finding.OriginRuntime, "pre-merge": finding.OriginPreMerge,
 }
 
 func (s *server) recsPage(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	view := firstOr(q.Get("view"), "open")
+	origin := q.Get("origin")
+	// The three origins used to be views. A link made before they moved
+	// still means the same thing, so it is read as the origin it names.
+	if _, ok := originOf[view]; ok {
+		view, origin = "open", view
+	}
 	sev := q.Get("sev")
 	repo, branch := q.Get("repo"), q.Get("branch")
 	ctx := r.Context()
-	all, err := s.cfg.Recs.List(ctx, book.Filter{View: view})
+	inView, err := s.cfg.Recs.List(ctx, book.Filter{View: view})
+	// Counted before the origin narrows it, so each option says how many
+	// it would show.
+	byOrigin := map[string]int{}
+	for _, it := range inView {
+		for k, o := range originOf {
+			if it.Origin == o {
+				byOrigin[k]++
+			}
+		}
+	}
+	if o, ok := originOf[origin]; ok {
+		var kept []book.Item
+		for _, it := range inView {
+			if it.Origin == o {
+				kept = append(kept, it)
+			}
+		}
+		inView = kept
+	}
+	// The repository picker counts everything in this view, before the
+	// pickers narrow it, so each option says how many it would show. A
+	// finding with no repository is counted under "" (runtime signals with
+	// no code index), which the picker explains.
+	byRepo := map[string]int{}
+	for _, it := range inView {
+		byRepo[it.Location.Repo]++
+	}
+	all := inView
 	if repo != "" || branch != "" {
 		var kept []book.Item
 		for _, it := range all {
@@ -51,22 +102,38 @@ func (s *server) recsPage(w http.ResponseWriter, r *http.Request) {
 		all = kept
 	}
 	counts, _ := s.cfg.Recs.Count(ctx)
-	bySev := map[string]int{}
+	how := q.Get("how")
+	bySev, byRoute := map[string]int{}, map[string]int{}
 	var items []book.Item
 	for _, it := range all {
 		bySev[strings.ToLower(it.Severity)]++
-		if sev == "" || strings.EqualFold(it.Severity, sev) {
-			items = append(items, it)
+		byRoute[finding.RouteOf(it.Finding).Key]++
+		if sev != "" && !strings.EqualFold(it.Severity, sev) {
+			continue
 		}
+		if how != "" && finding.RouteOf(it.Finding).Key != how {
+			continue
+		}
+		items = append(items, it)
 	}
+	routes := routeCounts(byRoute)
 	// Most urgent first; the book's own order (seen in production, weight)
 	// is kept within each severity.
 	sort.SliceStable(items, func(i, j int) bool {
 		return finding.SeverityRank(items[i].Severity) < finding.SeverityRank(items[j].Severity)
 	})
-	pg := paginate(q, "page", len(items), 20)
-	data := map[string]any{"Product": brand.DisplayName, "Items": pageOf(items, pg), "Pager": pg, "View": view, "Views": views, "Counts": counts,
-		"Sev": sev, "BySev": bySev, "Repo": repo, "Branch": branch, "Scanned": q.Get("n"), "All": len(all), "GitHubOn": s.app() != nil, "Reasons": graph.RejectReasons,
+	groups := groupRecs(items, s.app() != nil, graph.RejectReasons)
+	// Scoped to the repository being looked at, so the bar answers "what
+	// about this one?" rather than always naming another.
+	pending := s.repoState(r, repo)
+	picker := newRepoPicker("/findings", repo, "findings", byRepo, q)
+	picker.Extra = originSelect(origin, byOrigin, len(inView))
+	picker.Keep.Del("origin") // the origin is the control, not its cargo
+	pg := paginate(q, "page", len(groups), 20)
+	data := map[string]any{"Product": brand.DisplayName, "Groups": pageOf(groups, pg), "Pager": pg, "View": view, "Views": views, "Counts": counts,
+		"Sev": sev, "BySev": bySev, "Routes": routes, "How": how, "HowName": finding.RouteName[how],
+		"RepoPicker": picker, "Pending": pending,
+		"Origin": origin, "Origins": origins, "ByOrigin": byOrigin, "Repo": repo, "Branch": branch, "Scanned": q.Get("n"), "SkippedN": q.Get("skipped"), "All": len(all), "GitHubOn": s.app() != nil, "Reasons": graph.RejectReasons,
 		"Checks": s.cfg.Recs.Checks(), "Error": errString(err), "Done": q.Get("done"), "DoneID": q.Get("id"),
 		"Problem": q.Get("problem"), "PR": safeURL(q.Get("pr")), "PRNote": q.Get("prnote")}
 	if s.cfg.Runtime != nil {
@@ -74,6 +141,103 @@ func (s *server) recsPage(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	_ = pageTmpl.ExecuteTemplate(w, "recs", data)
+}
+
+// originSelect is the origin control that sits beside the repository one.
+// Origin and repository are the two questions people ask together ("what is
+// production telling me about this repository?"), so they share a bar
+// rather than growing a second row of filters.
+func originSelect(chosen string, by map[string]int, all int) template.HTML {
+	var b strings.Builder
+	b.WriteString(`<label class="inline"><span class="muted" style="font-size:13px">Origin</span><select name="origin" data-autosubmit aria-label="Origin">`)
+	for _, o := range origins {
+		n := all
+		if o.Key != "" {
+			n = by[o.Key]
+		}
+		sel := ""
+		if o.Key == chosen {
+			sel = " selected"
+		}
+		fmt.Fprintf(&b, `<option value="%s"%s>%s (%d)</option>`, template.HTMLEscapeString(o.Key), sel, template.HTMLEscapeString(o.Label), n)
+	}
+	b.WriteString(`</select></label>`)
+	return template.HTML(b.String())
+}
+
+// routeCount is one route and how many findings took it.
+type routeCount struct {
+	Key, Name string
+	N         int
+}
+
+// routeCounts puts counts in the fixed route order, leaving out routes
+// nothing took, so a bar of them does not jump about between scans.
+func routeCounts(by map[string]int) []routeCount {
+	var out []routeCount
+	for _, k := range finding.RouteOrder {
+		if n := by[k]; n > 0 {
+			out = append(out, routeCount{Key: k, Name: finding.RouteName[k], N: n})
+		}
+	}
+	return out
+}
+
+// recRow is one finding plus the page context its row needs, so the row
+// markup can be written once and used both at the top level and inside a
+// group.
+type recRow struct {
+	book.Item
+	GitHubOn bool
+	Reasons  []string
+}
+
+// recGroup is the findings of one check in one file. A check that matches
+// every call in a file (an API helper module, say) otherwise fills the list
+// with rows that differ only in their line number.
+type recGroup struct {
+	Lead recRow
+	More []recRow
+	File string
+	Name string
+}
+
+// groupMin is how many findings of one check in one file it takes before
+// they are collapsed. Two rows are easier to read than a disclosure.
+const groupMin = 3
+
+// groupRecs collapses runs of the same check in the same file, keeping the
+// order it was given. Nothing is dropped: the rest sit behind a disclosure.
+func groupRecs(items []book.Item, githubOn bool, reasons []string) []recGroup {
+	row := func(it book.Item) recRow { return recRow{Item: it, GitHubOn: githubOn, Reasons: reasons} }
+	byKey := map[string]int{}
+	var out []recGroup
+	for _, it := range items {
+		key := it.CheckID + "\x00" + it.Location.Repo + "\x00" + it.Location.File
+		if it.Location.File == "" {
+			out = append(out, recGroup{Lead: row(it)})
+			continue
+		}
+		if i, ok := byKey[key]; ok {
+			out[i].More = append(out[i].More, row(it))
+			continue
+		}
+		byKey[key] = len(out)
+		out = append(out, recGroup{Lead: row(it), File: it.Location.File, Name: it.Name})
+	}
+	// A pair stays as two rows; only a real run is worth collapsing.
+	var flat []recGroup
+	for _, g := range out {
+		if len(g.More) > 0 && len(g.More)+1 < groupMin {
+			flat = append(flat, recGroup{Lead: g.Lead, File: g.File, Name: g.Name})
+			for _, m := range g.More {
+				flat = append(flat, recGroup{Lead: m, File: g.File, Name: g.Name})
+			}
+			continue
+		}
+		flat = append(flat, g)
+	}
+	return flat
 }
 
 func (s *server) recPage(w http.ResponseWriter, r *http.Request) {
@@ -321,6 +485,30 @@ func diffRows(p string) []diffRow {
 	return out
 }
 
+// previewRows is the changed lines of a patch, at most n of them, with one
+// line of context around them. The list shows this; the finding's own page
+// shows the whole change.
+func previewRows(p string, n int) []diffRow {
+	rows := diffRows(p)
+	var keep []diffRow
+	for i, r := range rows {
+		if r.Class != "add" && r.Class != "del" {
+			continue
+		}
+		if len(keep) == 0 && i > 0 && rows[i-1].Class == "ctx" {
+			keep = append(keep, rows[i-1])
+		}
+		keep = append(keep, r)
+		if len(keep) >= n {
+			break
+		}
+	}
+	if len(keep) == 0 {
+		return nil
+	}
+	return keep
+}
+
 func originClass(o string) string {
 	switch o {
 	case "pre-merge+runtime":
@@ -332,11 +520,12 @@ func originClass(o string) string {
 }
 
 var recsHTML = `{{define "diff"}}<pre class="diff">{{range diffrows .}}<span class="{{.Class}}">{{.Text}}</span>{{end}}</pre>{{end}}
+{{define "pricon"}}<svg class="pri" viewBox="0 0 16 16" aria-hidden="true"><circle cx="4" cy="3.5" r="1.6"/><circle cx="4" cy="12.5" r="1.6"/><circle cx="12" cy="12.5" r="1.6"/><path d="M4 5v6M12 11V6a2 2 0 0 0-2-2H8l2-2m-2 2 2 2"/></svg>{{end}}
 {{define "originchip"}}<span class="chip origin {{originclass (print .)}}"><strong>{{.Label}}</strong></span>{{end}}
 {{define "reccard"}}{{$e := ev0 .Finding}}<div class="card rec">
 <div class="chips" style="margin-top:0">{{template "originchip" .Origin}}
 {{with .Reaction}}<span class="chip">{{.Reaction}}{{with .Reason}} · {{.}}{{end}}</span>{{end}}
-{{if .Fix.DropIn}}<span class="chip">drop-in fix ready</span>{{else if .Fix}}<span class="chip">guidance</span>{{end}}
+{{with route .Finding}}{{if ne .Key "runtime"}}<span class="chip route {{.Key}}" title="{{.Detail}}">{{.Label}}</span>{{end}}{{end}}
 <span class="chip">weight {{printf "%.2f" .Weight}}</span><span class="chip code">{{.CheckID}}</span></div>
 <h3><a href="/findings/{{.ID}}">{{.Name}}</a></h3>
 <div class="muted">{{if .Location.File}}<span class="code">{{.Location.File}}:{{.Location.StartLine}}</span> in <strong>{{.Location.Symbol}}</strong>{{else}}{{$e.LinkDetail}}{{end}}
@@ -347,6 +536,20 @@ var recsHTML = `{{define "diff"}}<pre class="diff">{{range diffrows .}}<span cla
 {{if gt (len .Evidence) 2}}<div class="conf">and {{sub (len .Evidence) 2}} more production signals on this code: see details</div>{{end}}
 {{if .Fix.DropIn}}{{template "diff" .Fix.Patch}}{{else if .Fix}}<div class="muted"><strong>What to do:</strong> {{or .Fix.Guidance .Reasoning.WhyThisFix}}</div>{{else if .Reasoning.WhyThisFix}}<div class="muted"><strong>What to do:</strong> {{.Reasoning.WhyThisFix}}</div>{{end}}
 {{template "recactions" .}}
+</div>{{end}}
+{{define "recrow"}}{{$e := ev0 .Finding}}<div class="row">
+<div><span class="sev {{lower .Severity}}">{{.Severity}}</span></div>
+<div><a class="t" href="/findings/{{.ID}}">{{.Name}}</a>
+<div class="meta">{{if .Location.File}}<span class="code">{{.Location.File}}:{{.Location.StartLine}}</span>{{with .Location.Symbol}} in <strong>{{.}}</strong>{{end}}{{else}}{{$e.LinkDetail}}{{end}}{{with .Location.Repo}} · {{.}}{{end}}</div>
+<div class="risk">{{.Risk}}</div>
+{{if .Fix.DropIn}}{{with preview .Fix.Patch}}<pre class="diff preview">{{range .}}<span class="{{.Class}}">{{.Text}}</span>{{end}}</pre>{{end}}
+{{else if .Fix}}{{with .Fix.Guidance}}<div class="muted guidance">{{.}}</div>{{end}}{{end}}
+<div class="tags">{{with .Location.Branch}}<span class="tag state">branch {{.}}</span>{{end}}<span class="tag {{originclass (print .Origin)}}">{{.Origin.Label}}</span>{{with route .Finding}}{{if ne .Key "runtime"}}<span class="tag route {{.Key}}" title="{{.Detail}}">{{.Label}}</span>{{end}}{{end}}{{with .Reaction}}<span class="tag state">{{.Reaction}}{{with .Reason}} · {{reasonlabel .}}{{end}}</span>{{end}}{{with $e}}{{with .Summary}}<span class="tag">seen in production: {{.}}</span>{{end}}{{end}}</div></div>
+<div class="icons">{{if not .Reaction}}<form method="post" action="/api/findings/{{.ID}}/accept"><input type="hidden" name="format" value="html"><input type="hidden" name="back" value="/findings">
+<button class="ib ok" type="submit" title="{{if and .GitHubOn .Fix.DropIn}}Accept: opens a fix pull request as you{{else}}Accept{{end}}" aria-label="Accept"><svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></button></form>
+<details class="pop"><summary class="ib no" title="Reject" aria-label="Reject"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></summary>
+<form method="post" action="/api/findings/{{.ID}}/reject" class="menu"><input type="hidden" name="format" value="html"><input type="hidden" name="back" value="/findings"><div class="h">Reject because…</div>{{range .Reasons}}<button type="submit" name="reason" value="{{.}}">{{reasonlabel .}}</button>{{end}}</form></details>{{end}}
+<a class="ib" href="/findings/{{.ID}}" title="Why, and the full change" aria-label="Details"><svg viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></a></div>
 </div>{{end}}
 {{define "recactions"}}<div class="actions">
 {{if not .Reaction}}<form method="post" action="/api/findings/{{.ID}}/accept" class="inline"><input type="hidden" name="format" value="html"><input type="hidden" name="back" value="/findings">
@@ -364,23 +567,22 @@ var recsHTML = `{{define "diff"}}<pre class="diff">{{range diffrows .}}<span cla
 <div class="pagehead"><div><h1>Findings</h1><div class="sub">Reliability problems in your code and in production, most urgent first.</div></div></div>
 {{with .Status}}{{template "statusbar" .}}{{end}}
 {{template "actionbanner" .}}
-<nav class="tabs">{{$v := .View}}{{$c := .Counts}}{{range .Views}}<a href="/findings?view={{.Key}}" {{if eq $v .Key}}class="on"{{end}}>{{.Label}}{{with count $c .Key}} ({{.}}){{end}}</a>{{end}}</nav>
+<nav class="tabs">{{$v := .View}}{{$c := .Counts}}{{range .Views}}<a href="/findings?view={{.Key}}{{with $.Origin}}&origin={{.}}{{end}}{{with $.Repo}}&repo={{.}}{{end}}{{with $.Branch}}&branch={{.}}{{end}}" {{if eq $v .Key}}class="on"{{end}}>{{.Label}}{{with count $c .Key}} ({{.}}){{end}}</a>{{end}}</nav>
+{{if eq .Done "batch"}}<div class="banner good"><strong>One pull request for {{.Scanned}} accepted fix(es) in {{.Repo}}.</strong> {{with .PR}}<a href="{{.}}">Open it on GitHub →</a>{{end}}{{if .SkippedN}} {{.SkippedN}} did not apply any more and were left out; each says why on its own page.{{end}}</div>{{end}}
 {{if eq .Done "scanned"}}<div class="banner good"><strong>Scanned {{.Repo}} at {{.Branch}}:</strong> {{.Scanned}} finding(s). The code was deleted after the scan.</div>{{end}}
+{{template "repopicker" .RepoPicker}}
+{{with .Pending}}<div class="filterbar batchpr"><span class="muted" style="font-size:13px">Accepted fixes</span>
+{{range .}}<span class="prrepo">{{if not $.Repo}}<span class="code">{{.Repo}}</span>{{end}}
+{{range .Open}}<a class="prlink {{lower .State}}" href="{{.URL}}" target="_blank" rel="noopener" title="{{.N}} accepted fix(es) are in this pull request on GitHub">{{template "pricon"}} #{{.Number}} · {{.N}}{{if ne .State "open"}} · {{.State}}{{end}}</a>{{end}}
+{{if and $.GitHubOn .N}}<form method="post" action="/api/findings/pr" class="inline"><input type="hidden" name="format" value="html"><input type="hidden" name="repo" value="{{.Repo}}">
+<button type="submit" title="Put all {{.N}} accepted fix(es) for {{.Repo}} in one pull request">{{template "pricon"}} Open one pull request · {{.N}}</button></form>{{end}}
+{{if .NoFix}}<span class="muted" title="Accepted guidance and production signals have no code change to put in a pull request">{{.NoFix}} with no code change</span>{{end}}
+</span>{{end}}</div>{{end}}
 {{if .Branch}}<div class="filterbar"><span class="tag state">branch {{.Branch}}{{with .Repo}} · {{.}}{{end}}</span><a href="/findings?view={{.View}}">Show all findings</a><a href="/scan">Scan another branch</a></div>{{end}}
-<div class="filterbar"><span class="muted" style="font-size:13px">Severity</span><a href="?view={{.View}}{{with .Repo}}&repo={{.}}{{end}}{{with .Branch}}&branch={{.}}{{end}}" {{if eq .Sev ""}}class="on"{{end}}>All {{.All}}</a>{{range $s := list "Critical" "High" "Low"}}<a href="?view={{$.View}}&sev={{lower $s}}{{with $.Repo}}&repo={{.}}{{end}}{{with $.Branch}}&branch={{.}}{{end}}" {{if eq (lower $s) (lower $.Sev)}}class="on"{{end}}>{{$s}} {{index $.BySev (lower $s)}}</a>{{end}}</div>
+<div class="filterbar"><span class="muted" style="font-size:13px">Severity</span><a href="?view={{.View}}{{with .How}}&how={{.}}{{end}}{{with .Origin}}&origin={{.}}{{end}}{{with .Repo}}&repo={{.}}{{end}}{{with .Branch}}&branch={{.}}{{end}}" {{if eq .Sev ""}}class="on"{{end}}>All {{.All}}</a>{{range $s := list "Critical" "High" "Low"}}<a href="?view={{$.View}}&sev={{lower $s}}{{with $.How}}&how={{.}}{{end}}{{with $.Origin}}&origin={{.}}{{end}}{{with $.Repo}}&repo={{.}}{{end}}{{with $.Branch}}&branch={{.}}{{end}}" {{if eq (lower $s) (lower $.Sev)}}class="on"{{end}}>{{$s}} {{index $.BySev (lower $s)}}</a>{{end}}</div>
 {{with .Error}}<div class="banner bad">{{.}}</div>{{end}}
-<div class="rows">{{range .Items}}{{$e := ev0 .Finding}}<div class="row">
-<div><span class="sev {{lower .Severity}}">{{.Severity}}</span></div>
-<div><a class="t" href="/findings/{{.ID}}">{{.Name}}</a>
-<div class="meta">{{if .Location.File}}<span class="code">{{.Location.File}}:{{.Location.StartLine}}</span>{{with .Location.Symbol}} in <strong>{{.}}</strong>{{end}}{{else}}{{$e.LinkDetail}}{{end}}{{with .Location.Repo}} · {{.}}{{end}}</div>
-<div class="risk">{{.Risk}}</div>
-<div class="tags">{{with .Location.Branch}}<span class="tag state">branch {{.}}</span>{{end}}<span class="tag {{originclass (print .Origin)}}">{{.Origin.Label}}</span>{{if .Fix.DropIn}}<span class="tag">fix ready</span>{{else if .Fix}}<span class="tag">guidance</span>{{end}}{{with .Reaction}}<span class="tag state">{{.Reaction}}{{with .Reason}} · {{reasonlabel .}}{{end}}</span>{{end}}{{with $e}}{{with .Summary}}<span class="tag">seen in production: {{.}}</span>{{end}}{{end}}</div></div>
-<div class="icons">{{if not .Reaction}}<form method="post" action="/api/findings/{{.ID}}/accept"><input type="hidden" name="format" value="html"><input type="hidden" name="back" value="/findings">
-<button class="ib ok" type="submit" title="{{if and $.GitHubOn .Fix.DropIn}}Accept: opens a fix pull request as you{{else}}Accept{{end}}" aria-label="Accept"><svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></button></form>
-<details class="pop"><summary class="ib no" title="Reject" aria-label="Reject"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></summary>
-<form method="post" action="/api/findings/{{.ID}}/reject" class="menu"><input type="hidden" name="format" value="html"><input type="hidden" name="back" value="/findings"><div class="h">Reject because…</div>{{range $.Reasons}}<button type="submit" name="reason" value="{{.}}">{{reasonlabel .}}</button>{{end}}</form></details>{{end}}
-<a class="ib" href="/findings/{{.ID}}" title="Why, and the full change" aria-label="Details"><svg viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></a></div>
-</div>{{else}}<div class="empty">Nothing here. Code findings appear once a code index is loaded; production findings need a few minutes of traffic.</div>{{end}}</div>
+{{with .Routes}}<div class="filterbar"><span class="muted" style="font-size:13px" title="Which of the three cases produced the finding: a rule with its own fix, a rule whose fix the model wrote, guidance where nothing could be changed safely, or a pattern the model found where no rule matched.">How it was found</span><a href="?view={{$.View}}{{with $.Sev}}&sev={{.}}{{end}}{{with $.Origin}}&origin={{.}}{{end}}{{with $.Repo}}&repo={{.}}{{end}}{{with $.Branch}}&branch={{.}}{{end}}" {{if eq $.How ""}}class="on"{{end}}>All {{$.All}}</a>{{range .}}<a href="?view={{$.View}}&how={{.Key}}{{with $.Sev}}&sev={{.}}{{end}}{{with $.Origin}}&origin={{.}}{{end}}{{with $.Repo}}&repo={{.}}{{end}}{{with $.Branch}}&branch={{.}}{{end}}" {{if eq .Key $.How}}class="on"{{end}}>{{.Name}} {{.N}}</a>{{end}}</div>{{end}}
+<div class="rows">{{range .Groups}}{{template "recrow" .Lead}}{{if .More}}<details class="group"><summary>{{len .More}} more in <span class="code">{{.File}}</span> <span class="muted">— same check, other call sites</span></summary>{{range .More}}{{template "recrow" .}}{{end}}</details>{{end}}{{else}}<div class="empty">Nothing here. Code findings appear once a code index is loaded; production findings need a few minutes of traffic.</div>{{end}}</div>
 {{template "pager" .Pager}}
 </main></body></html>{{end}}
 {{define "actionbanner"}}{{with .Problem}}<div class="banner bad">{{.}}</div>{{end}}
@@ -398,8 +600,9 @@ var recsHTML = `{{define "diff"}}<pre class="diff">{{range diffrows .}}<span cla
 {{with $.FixPR}}<div class="banner">Fix pull request <a href="{{.URL}}">{{.Repo}}#{{.Number}}</a>: <strong>{{.State}}</strong>{{if eq .State "open"}}{{if .AutoMerge}}, merges by itself once the repository's checks pass{{else}}, waiting for review{{end}}{{end}}{{with .OpenedBy}} · opened by {{.}}{{end}}.</div>{{end}}
 {{if eq $.Done "rejected"}}<div class="banner good"><strong>Rejected.</strong> It is hidden from the open list and comes back only if this code changes. It is listed under Rejected.</div>{{end}}
 {{with .Reaction}}{{if eq .Reaction "rejected"}}{{if or (eq .Reason "false-positive") (eq .Reason "fix-wrong") (eq .Reason "not-applicable") (eq .Reason "handled-elsewhere")}}<div class="banner">You rejected this finding. Help make the rule more precise: <a href="/contributions/new?from=finding:{{$.Item.ID}}">contribute it as {{if eq .Reason "fix-wrong"}}a wrong-fix report{{else}}a negative example{{end}}</a>. You review and edit everything before anything is sent.</div>{{end}}{{end}}{{end}}
-<div class="chips"><span class="sev {{lower .Severity}}">{{.Severity}}</span>{{template "originchip" .Origin}}{{with .Reaction}}<span class="chip">{{.Reaction}}{{with .Reason}} · {{.}}{{end}}</span>{{end}}<span class="chip code">{{.ID}}</span></div>
+<div class="chips"><span class="sev {{lower .Severity}}">{{.Severity}}</span>{{template "originchip" .Origin}}{{with route .Finding}}{{if ne .Key "runtime"}}<span class="chip route {{.Key}}">{{.Label}}</span>{{end}}{{end}}{{with .Reaction}}<span class="chip">{{.Reaction}}{{with .Reason}} · {{.}}{{end}}</span>{{end}}<span class="chip code">{{.ID}}</span></div>
 <h1>{{.Name}}</h1>
+{{with route .Finding}}<div class="muted howmade">{{.Detail}}</div>{{end}}
 <div class="muted">{{if .Location.File}}<span class="code">{{.Location.File}}:{{.Location.StartLine}}</span> in <strong>{{.Location.Symbol}}</strong>{{end}}{{if .Location.Repo}} · {{.Location.Repo}}{{end}}{{with .Location.Branch}} · branch <strong>{{.}}</strong>{{end}}</div>
 {{with $.Elsewhere}}<div class="banner">Seen elsewhere: the same check flags code in {{range $i, $n := .}}{{if $i}}, {{end}}<strong>{{$n}}</strong>{{end}}.</div>{{end}}
 {{with .Model}}<div class="chips">{{if .Verdict}}<span class="chip">model: {{.Verdict}}{{with .Reason}} · {{.}}{{end}}</span>{{end}}<span class="chip">AI-generated note</span></div>{{end}}

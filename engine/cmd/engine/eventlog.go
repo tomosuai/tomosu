@@ -47,11 +47,15 @@ func snapshotOf(fs []finding.Finding) map[string]any {
 	l, c, s := findingCounts(fs)
 	d := events.Snapshot(l, c, s)
 	byCheck, bySev := map[string]int{}, map[string]int{}
+	// How each finding was produced, so the dashboard can show the three
+	// cases without re-reading the findings themselves.
+	byRoute := map[string]int{}
 	for _, f := range fs {
 		byCheck[f.CheckID]++
 		bySev[finding.SeverityOf(f)]++
+		byRoute[finding.RouteOf(f).Key]++
 	}
-	d["by_check"], d["by_severity"] = byCheck, bySev
+	d["by_check"], d["by_severity"], d["by_route"] = byCheck, bySev, byRoute
 	return d
 }
 
@@ -110,6 +114,18 @@ func reactionEvent(r graph.Reaction, f *finding.Finding, source string) events.E
 		}
 		if f.Fix != nil {
 			e.Data["fix_source"] = f.Fix.Kind
+		}
+		// How the finding was produced, recorded at the moment of the
+		// decision: a model's draft is attached to a finding only while the
+		// run that made it is in memory, so without this the fact that a
+		// person accepted the model's work is lost at the next restart.
+		rt := finding.RouteOf(*f)
+		e.Data["route"], e.Data["finding_id"] = rt.Key, f.ID
+		if f.Location.File != "" {
+			e.Data["file"], e.Data["line"] = f.Location.File, f.Location.StartLine
+		}
+		if f.Title != "" {
+			e.Data["title"] = f.Title
 		}
 		if !f.CreatedAt.IsZero() && r.Reaction == graph.ReactionAccepted {
 			e.Data["time_to_fix_hours"] = r.At.Sub(f.CreatedAt).Hours()

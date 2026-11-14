@@ -592,7 +592,14 @@ func (c *console) Indexes() ui.IndexesView {
 		if !ix.Loaded.IsZero() {
 			age = time.Since(ix.Loaded).Round(time.Minute).String()
 		}
-		v.Indexes = append(v.Indexes, ui.IndexRow{Repo: ix.Repo, Commit: ix.Commit, Version: ix.Version, Services: strings.Join(ix.Services, ", "), Files: ix.Files, Path: ix.File, Age: age})
+		row := ui.IndexRow{Repo: ix.Repo, Commit: ix.Commit, Version: ix.Version, Services: strings.Join(ix.Services, ", "),
+			Files: ix.Files, Path: firstNonEmpty(ix.Path, ix.File), Age: age, Size: humanBytes(ix.Bytes),
+			Languages: strings.Join(ix.Languages, ", "), Lines: ix.Lines, Sites: ix.Sites, Kinds: kindCounts(ix.ByKind)}
+		for _, f := range ix.Contents {
+			row.Contents = append(row.Contents, ui.IndexFileRow{Path: f.Path, Language: f.Language, Lines: f.Lines,
+				Sites: f.Sites, Kinds: kindCounts(f.ByKind), ParseErrors: f.ParseErrors})
+		}
+		v.Indexes = append(v.Indexes, row)
 	}
 	for f, e := range cs.Errors {
 		v.Errors = append(v.Errors, f+": "+e)
@@ -672,4 +679,33 @@ func (c *console) github() *ui.GitHub {
 			}
 		},
 	}
+}
+
+// kindCounts orders site kinds by how many there are, so the biggest part
+// of an index is the first thing read.
+func kindCounts(m map[string]int) []ui.KindCount {
+	out := make([]ui.KindCount, 0, len(m))
+	for k, n := range m {
+		out = append(out, ui.KindCount{Kind: k, N: n})
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].N != out[j].N {
+			return out[i].N > out[j].N
+		}
+		return out[i].Kind < out[j].Kind
+	})
+	return out
+}
+
+// humanBytes is a size a person can read at a glance.
+func humanBytes(n int64) string {
+	switch {
+	case n <= 0:
+		return ""
+	case n < 1024:
+		return fmt.Sprintf("%d B", n)
+	case n < 1024*1024:
+		return fmt.Sprintf("%.0f kB", float64(n)/1024)
+	}
+	return fmt.Sprintf("%.1f MB", float64(n)/(1024*1024))
 }

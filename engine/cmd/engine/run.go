@@ -35,6 +35,7 @@ import (
 	"github.com/tomosuai/tomosu/engine/events"
 	"github.com/tomosuai/tomosu/engine/finding"
 	"github.com/tomosuai/tomosu/engine/graph"
+	"github.com/tomosuai/tomosu/engine/indexer"
 	"github.com/tomosuai/tomosu/engine/ingest"
 	"github.com/tomosuai/tomosu/engine/install"
 	"github.com/tomosuai/tomosu/engine/internal/brand"
@@ -315,16 +316,52 @@ func runEngineCtx(ctx context.Context, args []string, out, errw io.Writer) error
 			puller.Run(bg, *indexEvery, report)
 		}()
 	}
+	// Loading indexes from the data folder is the common case — most
+	// installs have no bucket to pull from — and it was never recorded, so
+	// the dashboard's code-index chart was empty on every install that did
+	// not use --index-source. Record a load whenever the set changes.
+	indexFingerprint := ""
+	noteIndexes := func() {
+		cs := code.Summary()
+		var b strings.Builder
+		for _, ix := range cs.Indexes {
+			fmt.Fprintf(&b, "%s@%s/%d;", ix.Repo, ix.Commit, ix.Files)
+		}
+		if b.String() == indexFingerprint {
+			return
+		}
+		first := indexFingerprint == ""
+		indexFingerprint = b.String()
+		what := "reloaded"
+		if first {
+			what = "loaded"
+		}
+		addEvents(events.Event{Kind: events.KindIndexPull, Source: "run", Label: "ok", Detail: cs.Dir,
+			Count: len(cs.Indexes), Data: map[string]any{"how": "loaded", "what": what}})
+	}
 	if err := code.Reload(); err != nil {
 		fmt.Fprintf(errw, "warning: code indexes: %v\n", err)
 	}
+	noteIndexes()
 	rcv := ingest.New(ingest.Config{QueueBatches: *queue, Token: ingestToken, SourceItemsPerSec: *sourceLimit})
 	writer := graph.NewWriter(store, code, graph.WriterConfig{SampleOneIn: *sample})
 
 	var wg sync.WaitGroup
 	go rcv.WatchMemory(ctx, time.Second)
 	stopWatch := make(chan struct{})
-	go code.Watch(stopWatch, 15*time.Second)
+	go func() {
+		t := time.NewTicker(15 * time.Second)
+		defer t.Stop()
+		for {
+			select {
+			case <-stopWatch:
+				return
+			case <-t.C:
+				_ = code.Reload()
+				noteIndexes()
+			}
+		}
+	}()
 	defer close(stopWatch)
 	wctx, wcancel := context.WithCancel(context.Background())
 	defer wcancel()
@@ -479,6 +516,7 @@ func runEngineCtx(ctx context.Context, args []string, out, errw io.Writer) error
 	con := &console{cfgFile: cfgFile, dataDir: dataDir, evlog: evlog, live: live, eval: ev, code: code, recs: recs, store: store, puller: puller, view: view}
 	con.reloadCustom()
 	if *uiAddr != "" {
+		econf := cfg // the engine's configuration; cfg below is the console's
 		cfg := ui.Config{Runtime: view, Installer: inst, Recs: recs, Console: con}
 		if mem != nil {
 			cfg.Agent = agentView{mem: mem, store: store}
@@ -506,7 +544,33 @@ func runEngineCtx(ctx context.Context, args []string, out, errw io.Writer) error
 		cfg.Audit = auditView{code: code, recs: recs, evlog: evlog, prs: prs.store}
 		go prs.watch(ctx, 5*time.Minute)
 		cfg.UnlockCode = ui.NewUnlockCode()
-		cfg.Branches = branchScanner{store: branchScans, gh: ghapp.OpenStore(dataDir), eval: ev, rules: live.Current, evlog: evlog}
+		bs := branchScanner{store: branchScans, gh: ghapp.OpenStore(dataDir), eval: ev, rules: live.Current, evlog: evlog, running: newRunningScans()}
+		if econf != nil && econf.LLM.Enabled {
+			bs.modelName = econf.ModelsConfig().Name()
+			// Model assist over a branch scan, asked for per scan on the
+			// scan page: the same three cases as `scan` and `run`, under
+			// the same per-run budget.
+			bs.assist = func(actx context.Context, idx *indexer.Index, root string, fs []finding.Finding) ([]finding.Finding, string) {
+				src := live.p.Load()
+				if src == nil {
+					return fs, "the rules were not loaded, so the model was not asked"
+				}
+				checks := map[string]*rules.Check{}
+				for _, c := range src.checks {
+					checks[c.ID] = c
+				}
+				st := &llmStage{cfg: econf, src: src, ev: ev, checks: checks, idx: idx, root: root, errw: errw, mode: "scan", mem: mem}
+				out := st.apply(actx, len(fs), fs)
+				line := "model assist was asked for but did not run"
+				if sum := st.Summary(); sum != nil {
+					line = sum.Line()
+					fmt.Fprintf(errw, "%s: %s\n", idx.Repo, line)
+					addEvents(modelRunEvent(idx.Repo, "scan", sum))
+				}
+				return out, line
+			}
+		}
+		cfg.Branches = bs
 		cfg.Names = func() (map[string]string, map[string]string) {
 			cats, checks := map[string]string{}, map[string]string{}
 			if src := live.p.Load(); src != nil {

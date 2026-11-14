@@ -21,6 +21,7 @@ import (
 
 	"github.com/tomosuai/tomosu/engine/agentmem"
 	"github.com/tomosuai/tomosu/engine/explain"
+	"github.com/tomosuai/tomosu/engine/finding"
 	"github.com/tomosuai/tomosu/engine/graph"
 	"github.com/tomosuai/tomosu/engine/install"
 	"github.com/tomosuai/tomosu/engine/internal/brand"
@@ -109,6 +110,7 @@ func Handler(cfg Config) (http.Handler, error) {
 		mux.HandleFunc("GET /api/findings/{id}", s.apiRec)
 		mux.HandleFunc("GET /api/findings/{id}/patch", s.apiPatch)
 		mux.HandleFunc("POST /api/findings/{id}/accept", s.react(graph.ReactionAccepted))
+		mux.HandleFunc("POST /api/findings/pr", s.batchPR)
 		mux.HandleFunc("POST /api/findings/{id}/reject", s.react(graph.ReactionRejected))
 	} else {
 		mux.HandleFunc("GET /findings", s.findingsPage)
@@ -321,7 +323,11 @@ var pageTmpl = template.Must(template.New("page").Funcs(template.FuncMap{
 	"stats":         explain.StatRows,
 	"ev0":           ev0,
 	"diffrows":      diffRows,
+	"preview":       func(p string) []diffRow { return previewRows(p, 5) },
 	"originclass":   originClass,
+	"route":         finding.RouteOf,
+	"routename":     func(k string) string { return finding.RouteName[k] },
+	"routes":        routeCounts,
 	"reasonlabel":   reasonLabel,
 	"rejectreasons": func() []string { return graph.RejectReasons },
 	"count":         countFor,
@@ -336,7 +342,7 @@ var pageTmpl = template.Must(template.New("page").Funcs(template.FuncMap{
 		b, _ := json.Marshal(v)
 		return string(b)
 	},
-}).Parse(navHTML + pagerHTML + ghStatusHTML + pageHTML + styleHTML + servicesHTML + serviceHTML + findingsHTML + recsHTML))
+}).Parse(navHTML + pagerHTML + repoPickerHTML + ghStatusHTML + pageHTML + styleHTML + servicesHTML + serviceHTML + findingsHTML + recsHTML))
 
 const pageHTML = `{{define "rules"}}<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -420,6 +426,49 @@ ol.trail{margin:0;padding-left:20px;display:grid;gap:10px}ol.trail div{overflow-
 .sev.low{color:var(--muted);border-color:var(--line)}
 .rows{background:var(--card);border:1px solid var(--line);border-radius:10px}
 .row{display:grid;grid-template-columns:76px 1fr auto;gap:12px;align-items:start;padding:12px 14px;border-top:1px solid var(--line)}.row:first-child{border-top:0}
+.group>summary{cursor:pointer;padding:8px 14px 8px 92px;border-top:1px solid var(--line);font-size:13px;color:var(--muted)}
+.group[open]>summary{border-bottom:1px solid var(--line)}
+.group .row{background:color-mix(in srgb,var(--card) 92%,var(--fg) 8%)}
+.scanbar{margin:12px 0}
+.scanbar .track{height:4px;border-radius:3px;background:var(--line);overflow:hidden}
+.scanbar .fill{height:100%;width:35%;border-radius:3px;background:var(--accent);animation:scanslide 1.4s ease-in-out infinite}
+.scanbar .what{margin-top:6px;font-size:13px;color:var(--muted)}
+@keyframes scanslide{0%{margin-left:-35%}100%{margin-left:100%}}
+@media (prefers-reduced-motion:reduce){.scanbar .fill{animation:none;width:100%;opacity:.5}}
+.inlinecheck{display:flex;gap:8px;align-items:center;font-size:14px}
+.askmodel{grid-column:1/-1;margin:4px 0 2px;padding:10px 12px;border:1px solid var(--line);border-radius:8px}
+.modelcell{font-size:12px;color:var(--muted);max-width:320px}
+.tag.route,.chip.route{border-color:color-mix(in srgb,var(--accent) 45%,var(--line));background:color-mix(in srgb,var(--accent) 10%,transparent)}
+.tag.route.model-found,.chip.route.model-found,.tag.route.model-fix,.chip.route.model-fix{border-color:color-mix(in srgb,var(--ok) 45%,var(--line));background:color-mix(in srgb,var(--ok) 10%,transparent)}
+.tag.route.guidance,.chip.route.guidance{border-color:var(--line);background:transparent;color:var(--muted)}
+.howmade{margin:-4px 0 10px;max-width:70ch}
+.routes{display:flex;flex-wrap:wrap;gap:4px;margin-top:6px}.routes a{text-decoration:none}
+.repopicker{align-items:center}.repopicker label.inline{display:flex;gap:8px;align-items:center;margin:0}
+.repopicker select{min-width:16rem}
+/* The preview is a grid child, so it needs min-width:0 or its longest line
+   sets the column's width and pushes the row's other cells over each other.
+   Whole lines only: a max-height that cuts one in half reads as a bug. */
+pre.diff.preview{margin:6px 0 0;font-size:12px;line-height:1.5;border-radius:6px;min-width:0;max-width:100%;overflow-x:auto;overflow-y:hidden}
+.row>div{min-width:0}
+.scanbar{position:sticky;top:0;z-index:30;background:var(--card);border-bottom:1px solid var(--line)}
+.scanbar .fill{height:3px;width:30%;background:var(--accent);animation:scanslide 1.6s ease-in-out infinite}
+.scanbar .what{padding:6px 16px 7px;font-size:13px;color:var(--muted)}
+.scanbar .what strong{color:var(--fg)}
+.batchpr{gap:10px}.prrepo{display:inline-flex;gap:8px;align-items:center;flex-wrap:wrap}
+.prlink{display:inline-flex;gap:5px;align-items:center;text-decoration:none;border:1px solid var(--line);border-radius:999px;padding:3px 10px;font-size:13px}
+.prlink.open{border-color:color-mix(in srgb,var(--ok) 50%,var(--line));color:var(--ok)}
+.prlink.merged{border-color:color-mix(in srgb,var(--accent) 50%,var(--line));color:var(--accent)}
+svg.pri{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+.batchpr button{display:inline-flex;gap:6px;align-items:center}
+.kinds{display:flex;flex-wrap:wrap;gap:4px;margin:2px 0 6px}
+details.idx>summary{cursor:pointer;font-size:13px}
+table.inner{width:100%;margin-top:8px;font-size:13px}table.inner th{font-weight:600}
+.tag.bad{border-color:var(--bad);color:var(--bad)}
+@keyframes scanslide{0%{margin-left:-30%}100%{margin-left:100%}}
+@media (prefers-reduced-motion:reduce){.scanbar .fill{animation:none;width:100%;opacity:.5}}
+.row .risk,.row .meta{overflow-wrap:anywhere}
+.row .guidance{margin-top:4px;font-size:13px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+
 .row:hover{background:color-mix(in srgb,var(--accent) 4%,transparent)}
 .row .t{font-weight:600;color:var(--fg);text-decoration:none}.row .t:hover{text-decoration:underline}
 .row .meta{font-size:13px;color:var(--muted);margin-top:2px;overflow-wrap:anywhere}.row .risk{font-size:13px;margin-top:4px}

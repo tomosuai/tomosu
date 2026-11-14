@@ -76,6 +76,7 @@ func Text(w io.Writer, r *Report) error {
 			loc += "  [third-party: " + f.ThirdParty + " code]"
 		}
 		fmt.Fprintf(w, "%d. %s · [%s] %s (%s)\n", i+1, firstNonEmpty(f.Severity, finding.SeverityOf(f)), f.Origin.Label(), name, f.CheckID)
+		fmt.Fprintf(w, "   How:  %s\n", finding.RouteOf(f).Label)
 		fmt.Fprintf(w, "   %s\n", loc)
 		if f.Fix != nil && f.Fix.Before != "" && !f.Fix.DropIn() {
 			for _, l := range strings.Split(strings.TrimRight(f.Fix.Before, "\n"), "\n") {
@@ -348,6 +349,7 @@ func SARIF(w io.Writer, r *Report) error {
 			Fixes:               sarifFixes(f),
 			Properties: map[string]any{
 				"origin": string(f.Origin), "origin_label": f.Origin.Label(), "weight": f.Weight,
+				"route": finding.RouteOf(f).Key, "route_label": finding.RouteOf(f).Label,
 				"category": f.Category, "symbol": f.Location.Symbol, "rules_version": f.RulesVersion, "third_party": f.ThirdParty,
 			},
 		})

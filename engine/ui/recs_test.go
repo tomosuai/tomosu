@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/tomosuai/tomosu/engine/book"
 	"github.com/tomosuai/tomosu/engine/finding"
 	"github.com/tomosuai/tomosu/engine/graph"
 	"github.com/tomosuai/tomosu/engine/internal/booktest"
@@ -151,3 +152,187 @@ func (stubRuntime) Findings(string, int64) ([]finding.Finding, error) {
 	return nil, nil
 }
 func (stubRuntime) Status() RuntimeStatus { return RuntimeStatus{Mode: "normal"} }
+
+// A check that matches every call in one file produces a run of rows that
+// differ only in their line number. They are collapsed into one row with the
+// rest behind a disclosure, and nothing is lost.
+func TestGroupRecsCollapsesARunInOneFile(t *testing.T) {
+	item := func(check, file string, line int) book.Item {
+		return book.Item{Finding: finding.Finding{
+			ID: fmt.Sprintf("%s:%d", file, line), CheckID: check,
+			Location: finding.Location{Repo: "o/r", File: file, StartLine: line},
+		}, Name: check}
+	}
+	items := []book.Item{
+		item("01.timeouts", "api.js", 10),
+		item("01.timeouts", "api.js", 12),
+		item("01.timeouts", "api.js", 14),
+		item("01.timeouts", "other.js", 3), // different file: its own row
+		item("14.tz", "api.js", 20),        // different check: its own row
+		item("18.await", "a.js", 1),
+		item("18.await", "a.js", 2), // only two: left as separate rows
+	}
+	got := groupRecs(items, false, nil)
+
+	var leads, total int
+	for _, g := range got {
+		leads++
+		total += 1 + len(g.More)
+	}
+	if total != len(items) {
+		t.Fatalf("groups hold %d findings, want all %d", total, len(items))
+	}
+	if leads != 5 {
+		t.Errorf("rows = %d, want 5 (one group of 3, plus 4 ungrouped)", leads)
+	}
+	if len(got[0].More) != 2 || got[0].File != "api.js" {
+		t.Errorf("first group = %d more in %q, want 2 more in api.js", len(got[0].More), got[0].File)
+	}
+	for _, g := range got[1:] {
+		if len(g.More) != 0 {
+			t.Errorf("group for %s should not collapse: %d more", g.Lead.CheckID, len(g.More))
+		}
+	}
+}
+
+// The page context a row needs travels with the row, so rows inside a group
+// render the same actions as rows outside one.
+func TestGroupRecsCarriesPageContext(t *testing.T) {
+	items := []book.Item{
+		{Finding: finding.Finding{ID: "a", CheckID: "c", Location: finding.Location{File: "f.js", StartLine: 1}}},
+		{Finding: finding.Finding{ID: "b", CheckID: "c", Location: finding.Location{File: "f.js", StartLine: 2}}},
+		{Finding: finding.Finding{ID: "c", CheckID: "c", Location: finding.Location{File: "f.js", StartLine: 3}}},
+	}
+	got := groupRecs(items, true, graph.RejectReasons)
+	if !got[0].Lead.GitHubOn || len(got[0].Lead.Reasons) == 0 {
+		t.Error("the lead row lost its page context")
+	}
+	for _, m := range got[0].More {
+		if !m.GitHubOn || len(m.Reasons) == 0 {
+			t.Error("a row inside the group lost its page context")
+		}
+	}
+}
+
+// Every finding says which of the three cases produced it, the page counts
+// them, and the count is a filter that narrows the list to that case.
+func TestFindingsPageLabelsAndCountsHowEachWasFound(t *testing.T) {
+	srv, _ := recsServer(t)
+	page := get(t, srv.URL+"/findings")
+	if !strings.Contains(page, "How it was found") {
+		t.Fatalf("the page must break findings down by how they were found:\n%s", page)
+	}
+	// The demo's findings come from rules with their own template fixes.
+	if !strings.Contains(page, finding.RouteName[finding.RouteRuleFix]) {
+		t.Errorf("expected a %q count on the page", finding.RouteName[finding.RouteRuleFix])
+	}
+	if !strings.Contains(page, `class="tag route rule-fix"`) {
+		t.Error("each row must carry its route as a label")
+	}
+
+	// Filtering to a route the demo has keeps rows; one it has none of empties
+	// the list rather than silently showing everything.
+	kept := get(t, srv.URL+"/findings?how="+finding.RouteRuleFix)
+	if !strings.Contains(kept, `class="tag route rule-fix"`) {
+		t.Error("filtering to rule-fix must keep those findings")
+	}
+	if strings.Contains(kept, `class="tag route model-found"`) {
+		t.Error("filtering to rule-fix must drop other routes")
+	}
+	none := get(t, srv.URL+"/findings?how="+finding.RouteModelFound)
+	if !strings.Contains(none, "Nothing here") {
+		t.Errorf("a route with no findings must show the empty state:\n%s", none)
+	}
+}
+
+// The Findings page lets a reader pick one repository. Picking one keeps
+// the severity and route filters already chosen, and says plainly that
+// findings belonging to no repository are hidden while one is picked —
+// otherwise they would appear to have vanished.
+func TestFindingsRepositoryPicker(t *testing.T) {
+	// A second repository, so there is something to choose between.
+	other := finding.Finding{ID: "fb-other", CheckID: "01.external-call-timeouts", Origin: finding.OriginPreMerge,
+		Location: finding.Location{Repo: "acme/api", File: "svc.py", StartLine: 3, Symbol: "call"},
+		Fix:      &finding.Fix{Kind: finding.FixTemplate, Patch: "--- a\n+++ b\n"}}
+	b, _, _ := booktest.SetupWith(t, "../..", true, func(c *book.Config) {
+		c.Branches = func() []finding.Finding { return []finding.Finding{other} }
+	})
+	h, err := Handler(Config{Recs: b, Runtime: stubRuntime{}, Token: testToken})
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(h)
+	t.Cleanup(srv.Close)
+
+	page := get(t, srv.URL+"/findings")
+	for _, want := range []string{"All repositories", "acme/api", "demo/shop"} {
+		if !strings.Contains(page, want) {
+			t.Fatalf("the picker must offer %q:\n%s", want, page)
+		}
+	}
+
+	// Picking one repository shows only its findings.
+	only := get(t, srv.URL+"/findings?repo=acme%2Fapi")
+	if !strings.Contains(only, "/findings/fb-other") {
+		t.Error("picking a repository must keep its own findings")
+	}
+	if strings.Contains(only, `class="t" href="/findings/f-`) {
+		t.Error("picking a repository must drop the other repository's findings")
+	}
+
+	// Filters already chosen are carried as hidden fields, and the
+	// repository itself is not, because it is the control.
+	withFilters := get(t, srv.URL+"/findings?sev=high&how="+finding.RouteRuleFix)
+	if !strings.Contains(withFilters, `<input type="hidden" name="sev" value="high">`) {
+		t.Error("the picker must carry the chosen severity")
+	}
+	if !strings.Contains(withFilters, `<input type="hidden" name="how" value="rule-fix">`) {
+		t.Error("the picker must carry the chosen route")
+	}
+	if strings.Contains(withFilters, `<input type="hidden" name="repo"`) {
+		t.Error("the repository is the control itself, not a hidden field")
+	}
+
+	// A repository with nothing in the view being looked at stays in the
+	// picker while it is the one chosen, so the control never looks as if
+	// it reset itself.
+	runtime := get(t, srv.URL+"/findings?repo=acme%2Fapi&view=runtime")
+	if !strings.Contains(runtime, `<option value="acme/api" selected>acme/api (0)</option>`) {
+		t.Errorf("the chosen repository must stay in the picker at zero:\n%s", runtime)
+	}
+}
+
+// Origin moved out of the view tabs into its own control beside the
+// repository, so the tabs say what state a finding is in and the select
+// says where it came from. Links made before the move still work.
+func TestFindingsOriginFilter(t *testing.T) {
+	srv, _ := recsServer(t)
+	page := get(t, srv.URL+"/findings")
+	if !strings.Contains(page, `name="origin"`) || !strings.Contains(page, "Any origin") {
+		t.Fatalf("the origin control must sit beside the repository:\n%s", page)
+	}
+	// The tabs are the state now, not the origin.
+	for _, gone := range []string{`/findings?view=runtime"`, `/findings?view=pre-merge"`} {
+		if strings.Contains(page, gone) {
+			t.Errorf("origin must not also be a tab: %s", gone)
+		}
+	}
+	// Only runtime findings when runtime is chosen.
+	runtime := get(t, srv.URL+"/findings?origin=runtime")
+	if !strings.Contains(runtime, "Runtime") {
+		t.Error("choosing runtime must keep runtime findings")
+	}
+	if strings.Contains(runtime, `<strong>Pre-merge review</strong>`) {
+		t.Error("choosing runtime must drop pre-merge findings")
+	}
+	// An old link is read as the origin it names, not lost.
+	legacy := get(t, srv.URL+"/findings?view=runtime")
+	if !strings.Contains(legacy, `<option value="runtime" selected>`) {
+		t.Errorf("an old view=runtime link must select the runtime origin:\n%s", legacy)
+	}
+	// And the origin survives a severity filter.
+	both := get(t, srv.URL+"/findings?origin=runtime&sev=critical")
+	if !strings.Contains(both, `<option value="runtime" selected>`) {
+		t.Error("the origin must survive choosing a severity")
+	}
+}
