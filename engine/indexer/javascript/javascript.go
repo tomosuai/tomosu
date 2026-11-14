@@ -1567,6 +1567,10 @@ func (w *walker) try(n *node) {
 	if handler != nil {
 		f := w.handlerFacts(handler)
 		f["try_calls"] = tryCalls
+		f["try_effects"] = []any{} // filled by the call graph
+		if body != nil {
+			f["try_line"], f["try_end_line"] = int64(line(body)), int64(body.EndRow())+1
+		}
 		f["has_finally"] = finalizer != nil
 		f["loop_depth"] = int64(w.loopDepth)
 		f["in_async"] = w.fn().async

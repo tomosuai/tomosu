@@ -9,6 +9,9 @@ checks:
     # Shadow: on real projects most unbounded caches have a small, fixed argument
     # domain (enum names, platforms), which code alone cannot tell apart from
     # per-user or per-request keys. Counted, not shown, until evidence says otherwise.
+    # Shadow, measured 2026-11-14: 0 of 2 hits on real projects were real;
+    # lru_cache(maxsize=None) over a small, bounded argument space (a
+    # protocol flag, blueprint names) is not unbounded. Needs a key-space test.
     status: shadow
     weight: 0.6
     scope: {languages: [python]}

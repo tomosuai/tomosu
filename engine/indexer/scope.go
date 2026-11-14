@@ -35,6 +35,14 @@ func (s *Scope) BindLiteral(name string, v any) {
 	s.value[name] = v
 }
 
+// Count is how many times the scope binds name.
+func (s *Scope) Count(name string) int {
+	if s == nil {
+		return 0
+	}
+	return s.count[name]
+}
+
 // Has reports whether the scope binds name at all.
 func (s *Scope) Has(name string) bool { return s != nil && s.count[name] > 0 }
 

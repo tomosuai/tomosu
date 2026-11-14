@@ -104,9 +104,12 @@ type LLM struct {
 	// HideDoubted hides rule findings the model doubts. Off by default: a
 	// doubt only lowers the ranking.
 	HideDoubted bool `yaml:"hide_doubted"`
-	// ShowSuggested shows AI-suggested findings found next to rule findings.
-	// Off by default: they are kept in shadow until the eval bar passes.
-	ShowSuggested bool `yaml:"show_suggested"`
+	// ShowSuggested shows AI-suggested findings found next to rule findings,
+	// labelled AI-suggested and ranked below them. On by default (owner
+	// 2026-11-14): a scan that hides what the model found because one rule
+	// matched elsewhere loses the findings users most need. Set false to keep
+	// them in shadow (counted, remembered, not shown).
+	ShowSuggested *bool `yaml:"show_suggested"`
 	// MemoryDays is how long agent memory is kept. Default 180.
 	MemoryDays int `yaml:"memory_days"`
 	// MaxRunTokens caps the estimated tokens sent in one run (default:

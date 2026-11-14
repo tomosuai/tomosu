@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/cookiejar"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -158,6 +159,67 @@ func TestConsoleSettingsSaveValidateAndAudit(t *testing.T) {
 	}
 }
 
+// A browser unlocked with a key types a name once on the Settings page: it
+// is shown there afterwards and recorded next to the key, never instead of it.
+func TestConsoleSettingsRemembersTheAuditName(t *testing.T) {
+	e := startConsole(t, "")
+	jar, _ := cookiejar.New(nil)
+	c := &http.Client{Jar: jar}
+	if r, err := c.PostForm(e.ui+"/unlock", url.Values{"key": {consoleToken}, "next": {"/settings"}}); err != nil || r.StatusCode != 200 {
+		t.Fatalf("unlock: %v %v", err, r)
+	}
+	u, _ := url.Parse(e.ui)
+	csrf := ""
+	for _, ck := range jar.Cookies(u) {
+		if ck.Name == "eng_csrf" {
+			csrf = ck.Value
+		}
+	}
+	if csrf == "" {
+		t.Fatal("the unlocked browser has no csrf cookie")
+	}
+	r, err := c.PostForm(e.ui+"/api/settings", url.Values{"format": {"html"}, "csrf": {csrf}, "actor": {"Ana"}, "set.llm.max_calls": {"6"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Body.Close()
+	r, _ = c.Get(e.ui + "/settings")
+	b, _ := io.ReadAll(r.Body)
+	r.Body.Close()
+	page := string(b)
+	if !strings.Contains(page, `name="actor" maxlength="80" value="Ana"`) {
+		t.Errorf("the name must be shown after saving:\n%s", between(page, "audit log", "</form>"))
+	}
+	if !strings.Contains(page, "recorded as <strong>Ana (start-up key)</strong>") {
+		t.Errorf("the page must say how changes are recorded:\n%s", between(page, "audit log", "</form>"))
+	}
+	var evs struct {
+		Dashboard struct {
+			Recent []struct{ Kind, Detail, Actor string }
+		}
+	}
+	json.Unmarshal([]byte(e.get(t, "/api/dashboard")), &evs)
+	found := false
+	for _, ev := range evs.Dashboard.Recent {
+		found = found || (ev.Kind == "setting" && ev.Detail == "llm.max_calls" && ev.Actor == "Ana (start-up key)")
+	}
+	if !found {
+		t.Errorf("the change must be audited under the name and the key: %+v", evs.Dashboard.Recent)
+	}
+}
+
+func between(s, a, b string) string {
+	i := strings.Index(s, a)
+	if i < 0 {
+		return s
+	}
+	s = s[i:]
+	if j := strings.Index(s, b); j >= 0 {
+		return s[:j]
+	}
+	return s
+}
+
 func TestConsoleRuleCustomizeEditRollback(t *testing.T) {
 	e := startConsole(t, "")
 	var cat struct{ Rules []struct{ ID, Origin string } }
@@ -269,3 +331,61 @@ func TestRulesContributeCLI(t *testing.T) {
 }
 
 func envName(k string) string { return brand.Env(k) }
+
+// A rule's track record counts every finding it produced: rejecting one adds
+// to Rejected and never lowers Shown. The page names categories and carries
+// a report card.
+func TestRulesPageTrackRecordAndReportCard(t *testing.T) {
+	e := startConsole(t, "")
+	var fs struct {
+		Findings []struct {
+			ID      string `json:"id"`
+			CheckID string `json:"check_id"`
+		} `json:"findings"`
+	}
+	waitFor(t, func() bool {
+		json.Unmarshal([]byte(e.get(t, "/api/findings?view=pre-merge")), &fs)
+		return len(fs.Findings) > 0
+	})
+	target := fs.Findings[0]
+	counts := func() (shown, rejected int) {
+		var cat struct {
+			Rules []struct {
+				ID              string
+				Shown, Rejected int
+				CategoryName    string
+			}
+		}
+		json.Unmarshal([]byte(e.get(t, "/api/rules/catalog")), &cat)
+		for _, r := range cat.Rules {
+			if r.ID == target.CheckID {
+				if r.CategoryName == "" {
+					t.Errorf("%s has no category name", r.ID)
+				}
+				return r.Shown, r.Rejected
+			}
+		}
+		t.Fatalf("%s is not in the catalogue", target.CheckID)
+		return
+	}
+	shown, rejected := counts()
+	if shown == 0 {
+		t.Fatalf("%s produced a finding but shows 0", target.CheckID)
+	}
+	if code, out := e.post(t, "/api/findings/"+target.ID+"/reject", url.Values{"reason": {"false-positive"}}); code != 200 {
+		t.Fatalf("reject: %d %v", code, out)
+	}
+	shown2, rejected2 := counts()
+	if shown2 != shown || rejected2 != rejected+1 {
+		t.Errorf("after rejecting one finding: shown %d→%d (want unchanged), rejected %d→%d (want +1)", shown, shown2, rejected, rejected2)
+	}
+	page := e.get(t, "/rules/catalog")
+	for _, want := range []string{"Report card", "accepted of those reacted to", "Most rejected", `<option value="01">01 · `} {
+		if !strings.Contains(page, want) {
+			t.Errorf("the rules page lacks %q", want)
+		}
+	}
+	if strings.Contains(page, `<option>01</option>`) {
+		t.Error("categories must be shown by name, not a bare number")
+	}
+}

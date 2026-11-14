@@ -233,9 +233,12 @@ func (c *console) reloadCustom() {
 	c.live.setCustom(cs)
 }
 
+// ruleCounts is each rule's track record: every finding it has on the books
+// (accepted and rejected ones included, so reacting to a finding never makes
+// its rule look quieter) and the latest reaction to each finding.
 func (c *console) ruleCounts() (shown, accepted, rejected map[string]int) {
 	shown, accepted, rejected = map[string]int{}, map[string]int{}, map[string]int{}
-	if items, err := c.recs.List(context.Background(), book.Filter{View: "open"}); err == nil {
+	if items, err := c.recs.List(context.Background(), book.Filter{View: "all-with-rejected"}); err == nil {
 		for _, it := range items {
 			shown[it.CheckID]++
 		}
@@ -260,6 +263,7 @@ func row(ch *rules.Check, origin string, shown, acc, rej map[string]int) ui.Rule
 
 func (c *console) Rules() []ui.RuleRow {
 	shown, acc, rej := c.ruleCounts()
+	names := c.categoryNames()
 	var out []ui.RuleRow
 	if src := c.live.p.Load(); src != nil {
 		for _, ch := range src.checks {
@@ -269,7 +273,21 @@ func (c *console) Rules() []ui.RuleRow {
 	for _, r := range c.localRules() {
 		out = append(out, row(r.check, r.origin, shown, acc, rej))
 	}
+	for i := range out {
+		out[i].CategoryName = names[out[i].Category]
+	}
 	return out
+}
+
+// categoryNames maps category ids (01, R02, E18, A21) to their names.
+func (c *console) categoryNames() map[string]string {
+	m := map[string]string{}
+	if src := c.live.p.Load(); src != nil {
+		for _, cat := range src.categories {
+			m[cat.ID] = cat.Name
+		}
+	}
+	return m
 }
 
 func (c *console) find(id string) (*rules.Check, *ruleFile) {
@@ -305,6 +323,7 @@ func (c *console) Rule(id string) (*ui.RuleDetail, error) {
 		origin = rf.origin
 	}
 	d := &ui.RuleDetail{RuleRow: row(ch, origin, shown, acc, rej), Risk: ch.Risk, Prevents: ch.Prevents, Fix: ch.Remediation.Summary}
+	d.CategoryName = c.categoryNames()[ch.Category]
 	switch {
 	case d.Pro:
 		// Pro detection logic is never shown (CLAUDE.md §23).

@@ -122,6 +122,56 @@ func TestResolvesNamesThroughImportsAndAssignments(t *testing.T) {
 	}
 }
 
+// A client stored on self in __init__ and used in another method is the
+// ordinary shape of Python code; it must resolve like a local variable.
+func TestResolvesSelfAttributes(t *testing.T) {
+	f := index(t, `import requests
+from langchain.chat_models import ChatOpenAI
+
+class Agent:
+    def run(self, p):
+        return self.llm.predict(p)
+
+    def __init__(self):
+        self.llm = ChatOpenAI(model="gpt-4")
+        self.http = requests.Session()
+        self.flip = requests.Session()
+        self.flip = ChatOpenAI()
+
+    def fetch(self):
+        return self.http.get("u")
+
+    def ambiguous(self):
+        return self.flip.get("u")
+
+    class Inner:
+        def go(self):
+            return self.http.get("u")
+`)
+	cases := []struct {
+		line         int
+		name, callee string
+		resolved     bool
+	}{
+		{6, "predict", "langchain.chat_models.ChatOpenAI.predict", true}, // method above __init__
+		{15, "get", "requests.Session.get", true},
+		{18, "get", "self.flip.get", false}, // assigned two ways: unknown, never guessed
+		{22, "get", "self.http.get", false}, // nested class has its own self
+	}
+	for _, c := range cases {
+		got := callAt(t, f, c.line, c.name)
+		if got["callee"] != c.callee || got["resolved"] != c.resolved {
+			t.Errorf("line %d: callee %v resolved %v, want %s %v", c.line, got["callee"], got["resolved"], c.callee, c.resolved)
+		}
+	}
+	if rt := callAt(t, f, 6, "predict")["receiver_type"]; rt != "langchain.chat_models.ChatOpenAI" {
+		t.Errorf("receiver_type %v", rt)
+	}
+	if rc := callAt(t, f, 6, "predict")["receiver"]; rc != "self.llm" {
+		t.Errorf("receiver text should stay as written: %v", rc)
+	}
+}
+
 func TestFunctionsLoopsHandlersAndBranches(t *testing.T) {
 	f := index(t, sample)
 	fn := sites(f, indexer.SiteFunction)

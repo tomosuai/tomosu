@@ -39,9 +39,9 @@ Every finding carries a label saying which of model assist's three cases produce
 | **Model found this** | No rule matched. The model named the pattern, the engine checked the claim against the indexed facts, and the fix was drafted and verified |
 | **Runtime signal** | Seen in production and traced to this code; there is no code change to offer |
 
-The Contributions page has a second queue, **Found or written by the model**: a pattern no rule matched (case 3) that someone accepted can be offered upstream as a candidate rule, and a fix the model wrote where the check had none (case 2) is the evidence for writing that template. Accepting is the filter, and nothing is sent without the usual review and sign-off.
+The Contributions page has a second queue, **Found or written by the model**: a pattern no rule matched (case 3) that someone accepted can be offered upstream as a candidate rule, and a fix the model wrote where the check had none (case 2) is the evidence for writing that template. Accepting is the filter, and nothing is sent without the usual review and sign-off. Below it, **Waiting for your decision** lists the model's work from your scans that nobody has accepted or rejected yet, each linking to the finding; accept one and it moves up into the queue.
 
-The Findings page counts them under **How it was found**, and each count filters the list. The same counts appear per scan on **Scan a branch**, in the **Audit report** (and its JSON, as `by_route`), and the **Agent** page groups this week's work by the three cases.
+The Findings page counts them under **How it was found**, and each count filters the list. The same counts appear per scan on **Pre-Merge**, in the **Audit report** (and its JSON, as `by_route`), and the **Agent** page groups this week's work by the three cases.
 
 ## Narrowing what you are looking at
 
@@ -95,7 +95,7 @@ Every setting is listed with its value and its source: command-line flag, enviro
 
 ## Rules
 
-The catalogue lists shipped rules, your **custom** rules and **proposed** rules (from `rules propose`). You can filter it by origin, category or text. Each rule shows how often its findings are shown, accepted and rejected.
+The catalogue lists shipped rules, your **custom** rules and **proposed** rules (from `rules propose`). You can filter it by origin, category (shown by name, for example *01 · Stability*) or text. Each rule shows how many findings it has produced (**Shown** counts every one, so accepting or rejecting a finding never lowers it), and how many were accepted and rejected. A **report card** at the top sums up the rules matching the filter: how many there are, how many are active, how many have detection and how many are only catalogued, the findings shown, accepted and rejected, the share accepted of those reacted to, the rules with the most findings and the most rejected ones (the first to check for precision).
 
 - Community and development rules show their full definition. **Pro rules show only their name, risk and fix, never their detection logic.**
 - **Customize** copies a rule into your custom rules (`<data-dir>/custom-rules/<id>.custom`). The copy is in shadow and keeps its examples when it has them.

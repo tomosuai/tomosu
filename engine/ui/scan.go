@@ -1,6 +1,6 @@
 package ui
 
-// Scan a branch: pick a repository the GitHub App can reach and one of its
+// Pre-Merge (scan a branch): pick a repository the GitHub App can reach and one of its
 // branches; the engine downloads that branch into a temporary folder on its
 // own machine, runs the checks, deletes the code and lists the findings
 // with the others, labelled with the branch.
@@ -281,9 +281,9 @@ func (s *server) apiScans(w http.ResponseWriter, r *http.Request) {
 var scanTmpl = template.Must(template.Must(pageTmpl.Clone()).Funcs(template.FuncMap{
 	"stamp": func(t time.Time) string { return t.Local().Format("2006-01-02 15:04") },
 }).Parse(`{{define "scan"}}<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Scan · {{.Product}}</title>{{template "style"}}</head><body><main class="wide">
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Pre-Merge · {{.Product}}</title>{{template "style"}}</head><body><main class="wide">
 {{template "nav" "scan"}}
-<div class="pagehead"><div><h1>Scan</h1><div class="sub">Check a branch of any public repository, or of your own repositories through the GitHub App. The code is downloaded to a temporary folder on this engine's machine, checked, and deleted; only the findings are kept, and nothing leaves your environment.</div></div></div>
+<div class="pagehead"><div><h1>Pre-Merge</h1><div class="sub">Check a branch of any public repository, or of your own repositories through the GitHub App. The code is downloaded to a temporary folder on this engine's machine, checked, and deleted; only the findings are kept, and nothing leaves your environment.</div></div></div>
 {{with .Problem}}<div class="banner bad">{{.}}</div>{{end}}
 {{if eq .Done "started"}}<div class="banner good"><strong>Scanning {{.Repo}}{{with .Branch}} at {{.}}{{end}}.</strong> Its progress shows at the bottom right. It runs on the engine, so you can go anywhere and come back; the finished scan appears under Scanned branches.</div>
 {{else}}{{with .Done}}<div class="banner good">{{.}}</div>{{end}}{{end}}
@@ -310,7 +310,7 @@ var scanTmpl = template.Must(template.Must(pageTmpl.Clone()).Funcs(template.Func
 <td><a href="/findings?repo={{.Repo}}&branch={{.Branch}}"><span class="sev critical">{{.Critical}}</span> <span class="sev high">{{.High}}</span> <span class="sev low">{{.Low}}</span></a></td>
 <td class="modelcell">{{with .Model}}{{.}}{{else}}<span class="muted">rules only</span>{{end}}
 {{$row := .}}{{with .Routes}}<div class="routes">{{range .}}<a class="tag route {{.Key}}" href="/findings?repo={{$row.Repo}}&branch={{$row.Branch}}&how={{.Key}}">{{.Name}} {{.N}}</a>{{end}}</div>{{end}}</td>
-<td><div class="icons"><form method="post" action="/scan" data-scan-form><input type="hidden" name="format" value="html">{{if eq .Visibility "public"}}<input type="hidden" name="public" value="1">{{end}}<input type="hidden" name="repo" value="{{.Repo}}"><input type="hidden" name="branch" value="{{.Branch}}">{{if .Model}}<input type="hidden" name="assist" value="1">{{end}}<button class="ib" type="submit" title="{{if .Model}}Scan again, with the model{{else}}Scan again, rules only{{end}}" aria-label="Scan again"><svg viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.3-5.7M20 4v5h-5"/></svg></button></form>
+<td><div class="icons"><a class="btn secondary compact" href="/findings?repo={{.Repo}}&branch={{.Branch}}" title="View the findings of {{.Repo}} at {{.Branch}}">View</a><form method="post" action="/scan" data-scan-form><input type="hidden" name="format" value="html">{{if eq .Visibility "public"}}<input type="hidden" name="public" value="1">{{end}}<input type="hidden" name="repo" value="{{.Repo}}"><input type="hidden" name="branch" value="{{.Branch}}">{{if .Model}}<input type="hidden" name="assist" value="1">{{end}}<button class="ib" type="submit" title="{{if .Model}}Scan again, with the model{{else}}Scan again, rules only{{end}}" aria-label="Scan again"><svg viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.3-5.7M20 4v5h-5"/></svg></button></form>
 <form method="post" action="/scan/forget"><input type="hidden" name="format" value="html"><input type="hidden" name="repo" value="{{.Repo}}"><input type="hidden" name="branch" value="{{.Branch}}"><button class="ib no" type="submit" title="Remove this scan and its findings" aria-label="Remove"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></form></div></td></tr>
 {{else}}<tr><td colspan="10" class="muted">No branch scanned yet.</td></tr>{{end}}</table></div>
 <div id="scanned-pager">{{with .Pager}}{{template "pager" .}}{{end}}</div>

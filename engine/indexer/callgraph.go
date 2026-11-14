@@ -125,6 +125,13 @@ func LinkCalls(idx *Index) {
 				return r, true
 			}
 		}
+		// A method called through an instance resolves to Class.method
+		// (`a = Agent(); a.run()`); a same-file qualname is unambiguous.
+		if strings.Contains(callee, ".") {
+			if r, ok := byFile[fi][callee]; ok {
+				return r, true
+			}
+		}
 		if recv == "self" || recv == "this" || recv == "cls" || strings.HasPrefix(callee, "Self::") || strings.HasPrefix(callee, "self::") {
 			if enc, ok := enclosing(fi, int(asInt(call["line"]))); ok {
 				q := str(site(enc).Facts["qualname"])
@@ -177,7 +184,10 @@ func LinkCalls(idx *Index) {
 			} else if strings.HasPrefix(callee, ".") && f.Language == "python" {
 				c = pyRelative(f.Path, callee)
 			}
-			if i := strings.LastIndex(c, "."); i > 0 {
+			// Try every split, longest module first, so a method of an
+			// imported class resolves too: pkg.mod.Class.method is module
+			// pkg.mod and qualname Class.method.
+			for i := strings.LastIndex(c, "."); i > 0; i = strings.LastIndex(c[:i], ".") {
 				mod, fn := c[:i], c[i+1:]
 				if t, ok := modKey[mod]; ok {
 					if r, ok := byFile[t][fn]; ok {
@@ -332,6 +342,47 @@ func LinkCalls(idx *Index) {
 		l.call.Facts["target"] = map[string]any{"file": idx.Files[l.target.file].Path, "function": q, "line": int64(t.Line)}
 		l.call.Facts["target_effects"] = sortedSet(eff)
 		l.call.Facts["target_reaches"] = sortedSet(reach)
+	}
+	// try_effects: what a try block does, directly or through the local
+	// functions it calls, so a handler that swallows errors is judged by the
+	// work it guards (a model call two helpers down), not by library names.
+	for fi := range idx.Files {
+		f := &idx.Files[fi]
+		for si := range f.Sites {
+			ex := &f.Sites[si]
+			if ex.Kind != SiteExcept {
+				continue
+			}
+			from, to := asInt(ex.Facts["try_line"]), asInt(ex.Facts["try_end_line"])
+			if from == 0 || to < from {
+				continue
+			}
+			eff := map[string]bool{}
+			for sj := range f.Sites {
+				c := &f.Sites[sj]
+				if int64(c.Line) < from || int64(c.Line) > to {
+					continue
+				}
+				switch c.Kind {
+				case SiteModelCall:
+					eff["model"] = true
+				case SiteSQL:
+					eff["db"] = true
+				case SiteCall:
+					for _, e := range callEffects(c.Facts) {
+						eff[e] = true
+					}
+					if te, ok := c.Facts["target_effects"].([]any); ok {
+						for _, e := range te {
+							if es, ok := e.(string); ok {
+								eff[es] = true
+							}
+						}
+					}
+				}
+			}
+			ex.Facts["try_effects"] = sortedSet(eff)
+		}
 	}
 	for fi := range idx.Files {
 		for si := range idx.Files[fi].Sites {

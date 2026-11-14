@@ -50,7 +50,7 @@ type Config struct {
 	// GitHub, when set, offers Connect GitHub (the customer's own app) and
 	// sign-in with GitHub instead of the start-up key.
 	GitHub *GitHub
-	// Branches scans branches through the GitHub App (Scan a branch).
+	// Branches scans branches through the GitHub App (the Pre-Merge page).
 	Branches BranchScanner
 	// Names returns category and rule display names by id.
 	Names func() (categories, checks map[string]string)
@@ -475,7 +475,9 @@ table.inner{width:100%;margin-top:8px;font-size:13px}table.inner th{font-weight:
 .row .meta{font-size:13px;color:var(--muted);margin-top:2px;overflow-wrap:anywhere}.row .risk{font-size:13px;margin-top:4px}
 .row .tags{display:flex;gap:6px;flex-wrap:wrap;margin-top:6px}.tag{font-size:12px;border:1px solid var(--line);border-radius:999px;padding:0 8px;color:var(--muted)}
 .tag.both{color:var(--bad);border-color:var(--bad)}.tag.rt{color:var(--accent);border-color:var(--accent)}.tag.state{color:var(--fg)}
-.icons{display:flex;gap:4px;align-items:center}.icons form{display:inline;margin:0}
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin:12px 0}
+.tile{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px 14px}.tile b{display:block;font-size:24px;font-variant-numeric:tabular-nums}.tile span{color:var(--muted);font-size:13px}
+.icons{display:flex;gap:4px;align-items:center}.icons form{display:inline;margin:0}.btn.compact{padding:4px 10px;font-size:13px;line-height:20px;white-space:nowrap}
 .ib{display:inline-grid;place-items:center;width:30px;height:30px;padding:0;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--muted);cursor:pointer}
 .ib svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}
 .ib.ok:hover{color:var(--ok);border-color:var(--ok)}.ib.no:hover{color:var(--bad);border-color:var(--bad)}.ib:focus-visible{outline:2px solid var(--accent)}

@@ -188,7 +188,7 @@ One routing point decides what the model is asked, in `scan` and in `run`:
 |---|---|---|
 | A finding with a template fix | Checks it: *confirmed*, *doubtful* (ranked lower, still shown) or *fix does not suit* (an alternative AI-drafted fix is offered) | The finding and its template fix |
 | A finding with no template fix | Gives a verdict and drafts a fix in one request; the draft must pass the same checks as a template fix, failures are sent back up to `repair_attempts` times | The finding; without a passing draft the written guidance stays |
-| Nothing, in some functions | Reviews the riskiest functions (chosen from the index); each claim must name a category and exact lines and is **grounded** against the index, wrong claims are dropped. Shown as AI-suggested when the rules found nothing, kept in shadow next to rule findings unless `show_suggested` is on | The rules' findings |
+| Nothing, in some functions | Reviews the riskiest functions (chosen from the index); each claim must name a category and exact lines and is **grounded** against the index, wrong claims are dropped. Shown as AI-suggested, ranked below rule findings; `show_suggested: false` keeps them in shadow next to rule findings | The rules' findings |
 
 One budget per run (requests, functions, tokens, time); a missing, slow or failing provider leaves
 the rules' findings exactly as they are. An opening note says what is sent where, and a closing line
@@ -430,7 +430,7 @@ Full details: [`docs/code-indexes.md`](docs/code-indexes.md). To try the whole f
 Connecting GitHub lets your team sign in with their GitHub accounts, and lets **Accept** open a pull request with the fix.
 
 - **It is your app, not ours.** *Connect GitHub* sends you to GitHub to create a small, private app in your own account or organisation. Its keys go straight to your engine and are kept in one file only the engine can read; we never see them. You choose which repositories it may use, and can change that or delete the app at any time.
-- **Your code stays on your machine.** Accept fetches the one file it is fixing; **Scan a branch** downloads that branch to a temporary folder and deletes it when the scan ends. Only findings and a pull request number are kept. Nothing reaches Tomosu's servers — not your code, not the keys, not your sign-ins.
+- **Your code stays on your machine.** Accept fetches the one file it is fixing; **Pre-Merge** (scan a branch) downloads that branch to a temporary folder and deletes it when the scan ends. Only findings and a pull request number are kept. Nothing reaches Tomosu's servers — not your code, not the keys, not your sign-ins.
 - **People make the changes.** A pull request is opened as whoever clicked Accept, only if they have write access, never straight to your main branch, and it merges only after your own checks and reviews pass. Fix pull requests on public repositories never mention what was seen in production.
 - **Easy to undo.** *Disconnect* (or `tomosu disconnect github`) deletes the keys; deleting the app on GitHub removes its access entirely.
 

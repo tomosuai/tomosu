@@ -202,7 +202,7 @@ func TestOldConfigUnchanged(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !On(c.LLM.Validate) || !On(c.LLM.Draft) || !On(c.LLM.Review) || c.LLM.HideDoubted || c.LLM.ShowSuggested || c.LLM.MaxCalls != 5 {
+	if !On(c.LLM.Validate) || !On(c.LLM.Draft) || !On(c.LLM.Review) || c.LLM.HideDoubted || !On(c.LLM.ShowSuggested) || c.LLM.MaxCalls != 5 {
 		t.Errorf("%+v", c.LLM)
 	}
 	if len(c.Sources) != 0 {

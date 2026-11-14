@@ -68,10 +68,14 @@ type session struct {
 	// accessKey is the id of the access key that unlocked it; revoking the
 	// key locks the browser again.
 	accessKey string
-	user      ghapp.User
-	token     ghapp.Token
-	repos     map[string]ghapp.Repo
-	expires   time.Time
+	// person is the name typed on the Settings page by whoever uses a
+	// key-unlocked browser. It is recorded next to the key ("Ana (start-up
+	// key)"), never instead of it, and kept for the browser's session.
+	person  string
+	user    ghapp.User
+	token   ghapp.Token
+	repos   map[string]ghapp.Repo
+	expires time.Time
 	// mu guards repos and reposAt, which are refreshed from GitHub while
 	// the person is signed in (so repositories added to the app show up).
 	mu      sync.Mutex
@@ -224,10 +228,54 @@ func (s *server) keyWho(tok string) (string, string, bool) {
 
 // sessionActor names who unlocked a key session.
 func sessionActor(se *session) string {
-	if se.keyName != "" {
-		return se.keyName
+	key := se.keyName
+	if key == "" {
+		key = "start-up key"
 	}
-	return "start-up key"
+	se.mu.Lock()
+	person := se.person
+	se.mu.Unlock()
+	if person != "" {
+		return person + " (" + key + ")"
+	}
+	return key
+}
+
+// auditIdentity says how this request's changes are recorded: a GitHub
+// login is the identity and cannot be renamed; a key-unlocked browser can
+// add a person's name to the key.
+func (s *server) auditIdentity(r *http.Request) (recordedAs, person string, canName bool) {
+	se := s.session(r)
+	if se == nil {
+		return "", "", true
+	}
+	if !se.key {
+		return se.user.Login, "", false
+	}
+	se.mu.Lock()
+	person = se.person
+	se.mu.Unlock()
+	return sessionActor(se), person, true
+}
+
+// rememberPerson stores the name typed for the audit log on a key-unlocked
+// browser's session. It reports whether the name changed.
+func (s *server) rememberPerson(r *http.Request, name string) bool {
+	se := s.session(r)
+	if se == nil || !se.key {
+		return false
+	}
+	name = strings.TrimSpace(name)
+	if len(name) > 80 {
+		name = name[:80]
+	}
+	se.mu.Lock()
+	defer se.mu.Unlock()
+	if se.person == name {
+		return false
+	}
+	se.person = name
+	return true
 }
 
 func (s *server) isAdmin(se *session) bool {

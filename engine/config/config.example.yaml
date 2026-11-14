@@ -46,7 +46,7 @@ llm:
   digest: true              # weekly summary of the agent's work
   repair_attempts: 2        # retries after a draft fails verification
   hide_doubted: false       # true: hide rule findings the model doubts (default: only rank them lower)
-  show_suggested: false     # true: show AI-suggested findings next to rule findings (default: kept in shadow)
+  show_suggested: true      # false: keep AI-suggested findings next to rule findings in shadow (default: shown)
   memory_days: 180          # how long reactions and verdicts are kept locally
   # One budget per run. When it runs out, the findings are shown as the rules
   # found them. 0 means the default.

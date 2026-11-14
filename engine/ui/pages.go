@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"fmt"
 	"github.com/tomosuai/tomosu/engine/ghapp"
 	"github.com/tomosuai/tomosu/engine/internal/brand"
 	"html/template"
@@ -76,7 +77,9 @@ func (s *server) settingsPage(w http.ResponseWriter, r *http.Request) {
 			})
 		}
 	}
-	_ = pagesTmpl.ExecuteTemplate(w, "settings", map[string]any{"Groups": gs, "All": all, "Done": r.URL.Query().Get("done"), "Problem": r.URL.Query().Get("problem")})
+	recordedAs, person, canName := s.auditIdentity(r)
+	_ = pagesTmpl.ExecuteTemplate(w, "settings", map[string]any{"Groups": gs, "All": all, "Done": r.URL.Query().Get("done"), "Problem": r.URL.Query().Get("problem"),
+		"RecordedAs": recordedAs, "Person": person, "CanName": canName})
 }
 
 // essentialSettings are the settings the Settings page shows by default;
@@ -116,6 +119,10 @@ func (s *server) saveSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_ = r.ParseForm()
+	// The name for the audit log is a browser preference, not a setting:
+	// remember it first so this save is already recorded under it.
+	_, hadName := r.PostForm["actor"]
+	named := hadName && s.rememberPerson(r, r.PostFormValue("actor"))
 	changes := map[string]string{}
 	for k, v := range r.PostForm {
 		if !strings.HasPrefix(k, "set.") || len(v) == 0 {
@@ -134,6 +141,11 @@ func (s *server) saveSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	msg := "Nothing changed."
+	if named {
+		if who, _, _ := s.auditIdentity(r); who != "" {
+			msg = "Changes from this browser are now recorded as " + who + "."
+		}
+	}
 	if len(res.Saved) > 0 {
 		msg = "Saved " + strings.Join(res.Saved, ", ") + " to " + res.File
 		if res.EnvFile != "" {
@@ -156,27 +168,87 @@ func (s *server) catalogPage(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	origin, text, cat := q.Get("origin"), strings.ToLower(q.Get("q")), q.Get("category")
 	var rows []RuleRow
-	cats := map[string]bool{}
+	type category struct{ ID, Name string }
+	cats := map[string]string{}
 	for _, row := range s.cfg.Console.Rules() {
-		cats[row.Category] = true
+		if _, seen := cats[row.Category]; !seen || cats[row.Category] == "" {
+			cats[row.Category] = row.CategoryName
+		}
 		if origin != "" && row.Origin != origin || cat != "" && row.Category != cat ||
-			text != "" && !strings.Contains(strings.ToLower(row.ID+" "+row.Name), text) {
+			text != "" && !strings.Contains(strings.ToLower(row.ID+" "+row.Name+" "+row.CategoryName), text) {
 			continue
 		}
 		rows = append(rows, row)
 	}
-	var cl []string
-	for c := range cats {
-		cl = append(cl, c)
+	var cl []category
+	for id, name := range cats {
+		cl = append(cl, category{id, name})
 	}
-	sort.Strings(cl)
-	if len(rows) > 400 {
-		rows = rows[:400]
-	}
+	sort.Slice(cl, func(i, j int) bool { return cl[i].ID < cl[j].ID })
+	card := reportCard(rows)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	pg := paginate(q, "page", len(rows), 25)
 	_ = pagesTmpl.ExecuteTemplate(w, "catalog", map[string]any{"Rows": pageOf(rows, pg), "Pager": pg, "Origin": origin, "Q": q.Get("q"), "Category": cat, "Categories": cl,
-		"Done": q.Get("done"), "Problem": q.Get("problem")})
+		"Card": card, "Filtered": origin != "" || cat != "" || text != "", "Done": q.Get("done"), "Problem": q.Get("problem")})
+}
+
+// RulesCard is the report card on the rules page, for the rules shown by the
+// current filter: how much of the catalogue detects, and how its findings
+// have been received.
+type RulesCard struct {
+	Rules, Active, Implemented, Shadow, NotYet int
+	Shown, Accepted, Rejected, Producing       int
+	AcceptRate                                 string // accepted of reacted, or "—"
+	Top, Noisiest                              []RuleRow
+}
+
+func reportCard(rows []RuleRow) RulesCard {
+	var c RulesCard
+	for _, r := range rows {
+		c.Rules++
+		switch r.Status {
+		case "active", "trusted":
+			c.Active++
+		case "shadow":
+			c.Shadow++
+		}
+		if r.Implemented {
+			c.Implemented++
+		} else {
+			c.NotYet++
+		}
+		c.Shown += r.Shown
+		c.Accepted += r.Accepted
+		c.Rejected += r.Rejected
+		if r.Shown > 0 {
+			c.Producing++
+		}
+	}
+	c.AcceptRate = acceptRate(c.Accepted, c.Rejected)
+	top := append([]RuleRow(nil), rows...)
+	sort.SliceStable(top, func(i, j int) bool { return top[i].Shown > top[j].Shown })
+	for _, r := range top {
+		if r.Shown == 0 || len(c.Top) == 5 {
+			break
+		}
+		c.Top = append(c.Top, r)
+	}
+	noisy := append([]RuleRow(nil), rows...)
+	sort.SliceStable(noisy, func(i, j int) bool { return noisy[i].Rejected > noisy[j].Rejected })
+	for _, r := range noisy {
+		if r.Rejected == 0 || len(c.Noisiest) == 3 {
+			break
+		}
+		c.Noisiest = append(c.Noisiest, r)
+	}
+	return c
+}
+
+func acceptRate(acc, rej int) string {
+	if acc+rej == 0 {
+		return "—"
+	}
+	return fmt.Sprintf("%d%%", (acc*100+(acc+rej)/2)/(acc+rej))
 }
 
 func (s *server) apiCatalog(w http.ResponseWriter, r *http.Request) {
@@ -345,9 +417,12 @@ func (s *server) contributionsPage(w http.ResponseWriter, r *http.Request) {
 	queue, list, model := s.queue(r), s.cfg.Console.Contributions(), s.modelQueue(r)
 	qp, lp := paginate(q, "qpage", len(queue), 15), paginate(q, "page", len(list), 20)
 	mp := paginate(q, "mpage", len(model), 15)
+	pending := s.modelPending(r)
+	pp := paginate(q, "ppage", len(pending), 15)
 	_ = pagesTmpl.ExecuteTemplate(w, "contributions", map[string]any{"List": pageOf(list, lp), "ListPager": lp,
 		"Queue": pageOf(queue, qp), "QueuePager": qp, "QueueTotal": len(queue),
 		"Model": pageOf(model, mp), "ModelPager": mp, "ModelTotal": len(model),
+		"Pending": pageOf(pending, pp), "PendingPager": pp, "PendingTotal": len(pending),
 		"Done": r.URL.Query().Get("done"), "Problem": r.URL.Query().Get("problem")})
 }
 
@@ -430,7 +505,8 @@ var pagesTmpl = template.Must(template.Must(pageTmpl.Clone()).Parse(`
 {{else}}<input type="text" name="set.{{.Key}}" value="{{.Value}}">{{end}}</td>
 {{if $.All}}<td class="muted">{{.Source}}</td>{{end}}</tr>{{end}}</table></div>{{end}}
 <div class="card" style="margin-top:12px">
-<label>Your name, for the audit log (optional)<input type="text" name="actor" maxlength="80"></label>
+{{if .CanName}}<label>Your name, for the audit log (optional)<input type="text" name="actor" maxlength="80" value="{{.Person}}" placeholder="for example Ana"></label>{{with .RecordedAs}}<div class="muted" style="font-size:12px;margin-bottom:8px">Changes from this browser are recorded as <strong>{{.}}</strong>.</div>{{end}}
+{{else}}<div class="muted" style="margin-bottom:8px">Changes are recorded in the audit log as <strong>{{.RecordedAs}}</strong>, the GitHub account you signed in with.</div>{{end}}
 <button type="submit">Validate and save</button><div class="muted" style="font-size:12px">Nothing is saved unless every value is valid.</div></div>
 </form></main></body></html>{{end}}
 
@@ -438,10 +514,28 @@ var pagesTmpl = template.Must(template.Must(pageTmpl.Clone()).Parse(`
 {{template "nav" "rules"}}<div class="pagehead"><div><h1>Rules</h1><div class="sub">Shipped rules, your own rules and rules proposed from accepted AI suggestions.</div></div><div><a class="btn" href="/rules/new">+ New rule</a></div></div>
 {{template "msgs" .}}
 <form class="chips" method="get"><select name="origin" data-autosubmit><option value="">All origins</option>{{range $o := list "shipped" "custom" "proposed"}}<option{{if eq $o $.Origin}} selected{{end}}>{{$o}}</option>{{end}}</select>
-<select name="category" data-autosubmit><option value="">All categories</option>{{range .Categories}}<option{{if eq . $.Category}} selected{{end}}>{{.}}</option>{{end}}</select>
-<input type="text" name="q" value="{{.Q}}" placeholder="Search id or name"><button class="secondary" type="submit">Filter</button></form>
+<select name="category" data-autosubmit><option value="">All categories</option>{{range .Categories}}<option value="{{.ID}}"{{if eq .ID $.Category}} selected{{end}}>{{.ID}} · {{or .Name .ID}}</option>{{end}}</select>
+<input type="text" name="q" value="{{.Q}}" placeholder="Search id, name or category"><button class="secondary" type="submit">Filter</button></form>
+{{with .Card}}<h2>Report card{{if $.Filtered}} <span class="muted" style="font-size:14px;font-weight:400">for the rules matching this filter</span>{{end}}</h2>
+<div class="tiles">
+<div class="tile"><b>{{.Rules}}</b><span>rules</span></div>
+<div class="tile"><b>{{.Active}}</b><span>active</span></div>
+<div class="tile"><b>{{.Implemented}}</b><span>with detection{{if .Shadow}} ({{.Shadow}} in shadow){{end}}</span></div>
+<div class="tile"><b>{{.NotYet}}</b><span>catalogued, no detection yet</span></div>
+<div class="tile"><b>{{.Shown}}</b><span>findings shown, by {{.Producing}} rule{{if ne .Producing 1}}s{{end}}</span></div>
+<div class="tile"><b>{{.Accepted}}</b><span>accepted</span></div>
+<div class="tile"><b>{{.Rejected}}</b><span>rejected</span></div>
+<div class="tile"><b>{{.AcceptRate}}</b><span>accepted of those reacted to</span></div>
+</div>
+{{if or .Top .Noisiest}}<div class="grid2" style="margin-top:12px;align-items:start">
+{{with .Top}}<div class="card table"><table><tr><th>Most findings</th><th class="num">Shown</th><th class="num">Accepted</th><th class="num">Rejected</th></tr>
+{{range .}}<tr><td><a href="/rules/catalog/{{.ID}}">{{.Name}}</a><div class="muted code">{{.ID}}</div></td><td class="num">{{.Shown}}</td><td class="num">{{.Accepted}}</td><td class="num">{{.Rejected}}</td></tr>{{end}}</table></div>{{end}}
+{{with .Noisiest}}<div class="card table"><table><tr><th>Most rejected (check these first)</th><th class="num">Rejected</th><th class="num">Shown</th></tr>
+{{range .}}<tr><td><a href="/rules/catalog/{{.ID}}">{{.Name}}</a><div class="muted code">{{.ID}}</div></td><td class="num">{{.Rejected}}</td><td class="num">{{.Shown}}</td></tr>{{end}}</table></div>{{end}}
+</div>{{end}}{{end}}
+<h2>Rules</h2>
 <div class="card table"><table><tr><th>Rule</th><th>Category</th><th>Origin</th><th>Status</th><th class="num">Shown</th><th class="num">Accepted</th><th class="num">Rejected</th></tr>
-{{range .Rows}}<tr><td><a href="/rules/catalog/{{.ID}}">{{.ID}}</a><div class="muted">{{.Name}}{{if .Pro}} · Pro (logic hidden){{end}}</div></td><td>{{.Category}}</td><td>{{.Origin}}</td><td>{{.Status}}{{if not .Implemented}} · not implemented{{end}}</td>
+{{range .Rows}}<tr><td><a href="/rules/catalog/{{.ID}}">{{.ID}}</a><div class="muted">{{.Name}}{{if .Pro}} · Pro (logic hidden){{end}}</div></td><td>{{or .CategoryName .Category}}<div class="muted code">{{.Category}}</div></td><td>{{.Origin}}</td><td>{{.Status}}{{if not .Implemented}} · not implemented{{end}}</td>
 <td class="num">{{.Shown}}</td><td class="num">{{.Accepted}}</td><td class="num">{{.Rejected}}</td></tr>{{else}}<tr><td colspan="7" class="muted">No rule matches.</td></tr>{{end}}</table></div>
 {{template "pager" .Pager}}
 </main></body></html>{{end}}
@@ -449,7 +543,7 @@ var pagesTmpl = template.Must(template.Must(pageTmpl.Clone()).Parse(`
 {{define "rule"}}` + head + `<title>Rule</title>{{template "style"}}</head><body><main class="wide">
 {{template "nav" "rules"}}<p><a href="/rules/catalog">← All rules</a></p>
 {{with .Error}}<div class="banner bad">{{.}}</div>{{end}}{{template "msgs" .}}
-{{with .Rule}}<div class="chips"><span class="chip">{{.Origin}}</span><span class="chip">{{.Status}}</span><span class="chip">category {{.Category}}</span><span class="chip">tier {{.Tier}}</span></div>
+{{with .Rule}}<div class="chips"><span class="chip">{{.Origin}}</span><span class="chip">{{.Status}}</span><span class="chip">{{.Category}} · {{or .CategoryName "category"}}</span><span class="chip">tier {{.Tier}}</span></div>
 <h1>{{.Name}}</h1><div class="code muted">{{.ID}}</div>
 <div class="card" style="margin-top:12px"><dl><dt>Risk</dt><dd>{{.Risk}}</dd><dt>Prevents</dt><dd>{{.Prevents}}</dd><dt>Fix</dt><dd>{{.Fix}}</dd><dt>Track record</dt><dd>shown {{.Shown}}, accepted {{.Accepted}}, rejected {{.Rejected}}</dd></dl></div>
 {{if .Pro}}<div class="banner">This is a Pro rule: its detection logic is never shown. You can still see its findings and their fixes.</div>
@@ -499,8 +593,13 @@ var pagesTmpl = template.Must(template.Must(pageTmpl.Clone()).Parse(`
 <div class="muted">What model assist produced and a person then accepted: a pattern no rule matched (case 3), which can become a candidate rule, and a fix the model wrote where the check had none (case 2), which is the evidence for writing that template. Accepting is the filter — a draft nobody took is not worth sending anyone. Nothing here has been sent.</div>
 <div class="card table"><table><tr><th>Accepted</th><th>Finding</th><th>How it was found</th><th>Becomes</th><th></th></tr>
 {{range .Model}}<tr><td style="white-space:nowrap">{{when .At}}{{with .By}}<div class="muted">{{.}}</div>{{end}}</td><td><a href="/findings/{{.FindingID}}">{{or .Name .CheckID}}</a><div class="muted code">{{.CheckID}}{{with .File}} · {{.}}{{end}}{{if .Line}}:{{.Line}}{{end}}</div></td><td>{{if eq .Kind "candidate-rule"}}no rule matched; the model named the pattern{{else}}a rule matched, the model wrote the fix{{end}}</td><td>{{if eq .Kind "candidate-rule"}}a candidate rule{{else}}a fix template{{end}}</td><td><a href="/contributions/new?from=finding:{{.FindingID}}">Review and send →</a></td></tr>
-{{else}}<tr><td colspan="5" class="muted">Nothing waiting. Accept a finding the model found, or one whose fix the model wrote, and it appears here.</td></tr>{{end}}</table></div>
+{{else}}<tr><td colspan="5" class="muted">{{if .PendingTotal}}None accepted yet. Accept one of the {{.PendingTotal}} below and it appears here, ready to send.{{else}}Nothing waiting. Accept a finding the model found, or one whose fix the model wrote, and it appears here.{{end}}</td></tr>{{end}}</table></div>
 {{template "pager" .ModelPager}}
+{{if .PendingTotal}}<h3>Waiting for your decision ({{.PendingTotal}})</h3>
+<div class="muted">The model's work from your scans that nobody has accepted or rejected yet. Open one, check it, and Accept or Reject it: accepted ones move up to the list above.</div>
+<div class="card table"><table><tr><th>Found</th><th>Finding</th><th>What the model did</th><th></th></tr>
+{{range .Pending}}<tr><td style="white-space:nowrap">{{when .At}}<div class="muted">{{.Repo}}</div></td><td><a href="/findings/{{.FindingID}}">{{or .Name .CheckID}}</a><div class="muted code">{{.CheckID}}{{with .File}} · {{.}}{{end}}{{if .Line}}:{{.Line}}{{end}}</div></td><td>{{if eq .Kind "candidate-rule"}}found it where no rule matched{{else}}wrote the fix the rule lacked{{end}}</td><td><a href="/findings/{{.FindingID}}">Review →</a></td></tr>{{end}}</table></div>
+{{template "pager" .PendingPager}}{{end}}
 <h2>Sent and saved</h2>
 <p>You can also start from a <a href="/rules/catalog?origin=custom">custom</a> or <a href="/rules/catalog?origin=proposed">proposed</a> rule.</p>
 <div class="card table"><table><tr><th>When</th><th>What</th><th>Status</th><th>Where</th></tr>

@@ -64,7 +64,7 @@ type navItem struct{ Key, Href, Label, Icon, Group string }
 var navItems = []navItem{
 	{"dashboard", "/dashboard", "Dashboard", `<path d="M4 13h6V4H4zM14 20h6v-9h-6zM4 20h6v-4H4zM14 4v4h6V4z"/>`, "Work"},
 	{"findings", "/findings", "Findings", `<path d="M9 6h11M9 12h11M9 18h11"/><circle cx="4.5" cy="6" r="1"/><circle cx="4.5" cy="12" r="1"/><circle cx="4.5" cy="18" r="1"/>`, "Work"},
-	{"scan", "/scan", "Scan a branch", `<circle cx="6" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="18" cy="9" r="2"/><path d="M6 7v10M18 11c0 4-6 3-6 6M16 18l2.5 2.5M20 16.5a3 3 0 1 1-6 0 3 3 0 0 1 6 0z"/>`, "Work"},
+	{"scan", "/scan", "Pre-Merge", `<circle cx="6" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="18" cy="9" r="2"/><path d="M6 7v10M18 11c0 4-6 3-6 6M16 18l2.5 2.5M20 16.5a3 3 0 1 1-6 0 3 3 0 0 1 6 0z"/>`, "Work"},
 	{"services", "/", "Runtime", `<path d="M3 12h4l3-8 4 16 3-8h4"/>`, "Work"},
 	{"rules", "/rules/catalog", "Rules", `<path d="M5 4h11l3 3v13H5z"/><path d="M8 10h8M8 14h8M8 18h5"/>`, "Rules"},
 	{"contributions", "/contributions", "Contributions", `<path d="M12 21s-7-4.5-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 11c0 5.5-7 10-7 10z"/>`, "Rules"},

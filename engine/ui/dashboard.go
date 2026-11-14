@@ -153,8 +153,6 @@ const chartCSS = `<style>
 .viz{--series-1:#2a78d6;--series-2:#eb6834;--series-3:#1baf7a}
 @media (prefers-color-scheme:dark){:root:not([data-theme=light]) .viz{--series-1:#3987e5;--series-2:#d95926;--series-3:#199e70}}:root[data-theme=dark] .viz{--series-1:#3987e5;--series-2:#d95926;--series-3:#199e70}
 .dash{display:grid;grid-template-columns:repeat(auto-fit,minmax(360px,1fr));gap:12px}
-.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin:12px 0}
-.tile{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px 14px}.tile b{display:block;font-size:24px;font-variant-numeric:tabular-nums}.tile span{color:var(--muted);font-size:13px}
 .chart{position:relative}.chart h3{font-size:14px;margin:0 0 8px}.chart svg{display:block;overflow:visible}
 .chart .grid{stroke:var(--line);stroke-width:1}.chart .axis{fill:var(--muted);font-size:11px}.chart .dlabel{fill:var(--fg);font-size:11px}
 .chart .cross{stroke:var(--muted);stroke-width:1}
@@ -254,7 +252,7 @@ var dashTmpl = template.Must(template.Must(pageTmpl.Clone()).Funcs(template.Func
 {{range .}}<tr><td>{{.Repo}}</td><td class="code">{{.Branch}}</td><td>{{stamp .At}}</td></tr>{{end}}</table></div>{{end}}
 <div class="card table"><table><tr><th>Repository</th><th>Branch</th><th>Commit</th><th>Scanned</th><th class="num">Files</th><th class="num">Findings</th></tr>
 {{range .Scans}}<tr><td>{{.Repo}}</td><td class="code">{{.Branch}}</td><td class="code">{{short .Commit}}</td><td>{{stamp .At}}</td><td class="num">{{.Files}}</td><td class="num"><a href="/findings?repo={{.Repo}}&branch={{.Branch}}">{{.Critical}} · {{.High}} · {{.Low}}</a></td></tr>
-{{else}}<tr><td colspan="6" class="muted">No branch scanned yet. <a href="/scan">Scan a branch</a>.</td></tr>{{end}}</table></div>
+{{else}}<tr><td colspan="6" class="muted">No branch scanned yet. <a href="/scan">Scan one on Pre-Merge</a>.</td></tr>{{end}}</table></div>
 </main></body></html>{{end}}`))
 
 func fmtPct(f float64) string { return fmt.Sprintf("%.0f%%", f*100) }

@@ -113,6 +113,7 @@ type fnCtx struct {
 	route      bool
 	vars       map[string]string         // local name -> resolved type/callee it was assigned from
 	assigned   map[string]map[string]any // local name -> facts of the call that produced it
+	ctor       map[string]ctorFacts      // local name -> keyword arguments of the call that produced it
 	calls      []any                     // every resolved call in the function (excluding nested defs)
 	strings    []any                     // lowercased string literals in the function
 	names      []any                     // identifiers used in the function
@@ -120,10 +121,18 @@ type fnCtx struct {
 }
 
 type walker struct {
-	src       []byte
-	imports   map[string]string // local alias -> dotted import target
-	fns       []*fnCtx
-	classes   []string
+	src     []byte
+	imports map[string]string // local alias -> dotted import target
+	fns     []*fnCtx
+	classes []string
+	// selfAttrs maps a class's dotted name to the attributes assigned on
+	// self from a call (`self.client = httpx.Client()`), so a later method
+	// resolves `self.client.get` to `httpx.Client.get`. Storing a client on
+	// self in __init__ and using it in methods is the ordinary shape of
+	// Python code; without this every check keyed on an outbound client
+	// misses it.
+	selfAttrs map[string]map[string]string
+	selfCtor  map[string]map[string]ctorFacts // same keys: the producing call's keyword arguments
 	loopDepth int
 	compDepth int
 	tryDepth  int
@@ -232,6 +241,12 @@ func (w *walker) resolve(n *node) (string, bool) {
 		if a := n.ChildByFieldName("attribute"); a != nil {
 			attr = w.text(a)
 		}
+		// `self.x` resolves to whatever the class assigned to it.
+		if !ok && base == "self" && attr != "" {
+			if t, found := w.selfAttr(attr); found {
+				return t, true
+			}
+		}
 		return base + "." + attr, ok
 	case "call":
 		return w.resolve(n.ChildByFieldName("function"))
@@ -241,6 +256,152 @@ func (w *walker) resolve(n *node) (string, bool) {
 		}
 	}
 	return w.frag(n), false
+}
+
+// ctorFacts are the keyword arguments of the call that produced a value, so
+// a call through that value can see how it was configured: a client built
+// with ChatOpenAI(timeout=30) has a timeout even though .predict() names none.
+type ctorFacts struct {
+	kwargs []any
+	values map[string]any
+}
+
+func (w *walker) ctorOf(call *node) ctorFacts {
+	a := w.args(call.ChildByFieldName("arguments"))
+	return ctorFacts{kwargs: a.kwargs, values: a.kwargValues}
+}
+
+// receiverCtor returns how the receiver of a call was constructed, for a
+// local variable or a self attribute assigned from exactly one call.
+func (w *walker) receiverCtor(obj *node) (ctorFacts, bool) {
+	if obj == nil {
+		return ctorFacts{}, false
+	}
+	switch obj.Kind() {
+	case "identifier":
+		name := w.text(obj)
+		// The innermost scope that binds the name decides, as in Lookup: a
+		// parameter or loop variable named `client` hides a module-level
+		// `client = OpenAI(...)`, and its construction is not ours to see.
+		for i := len(w.fns) - 1; i >= 0; i-- {
+			if c, ok := w.fns[i].ctor[name]; ok {
+				if w.fns[i].scope != nil && w.fns[i].scope.Has(name) && w.fns[i].scope.Count(name) > 1 {
+					return ctorFacts{}, false // rebound elsewhere in this scope
+				}
+				return c, true
+			}
+			if _, bound := w.fns[i].vars[name]; bound || w.fns[i].scope.Has(name) {
+				return ctorFacts{}, false
+			}
+		}
+	case "attribute":
+		o, at := obj.ChildByFieldName("object"), obj.ChildByFieldName("attribute")
+		if o != nil && at != nil && o.Kind() == "identifier" && w.text(o) == "self" && len(w.classes) > 0 {
+			if _, ok := w.selfAttr(w.text(at)); ok {
+				c, ok := w.selfCtor[w.classKey()][w.text(at)]
+				return c, ok
+			}
+		}
+	}
+	return ctorFacts{}, false
+}
+
+// chainRoot walks `client.chat.completions` back to `client` (or
+// `self.client`), the value whose construction configured the call.
+func (w *walker) chainRoot(n *node) *node {
+	for n != nil && n.Kind() == "attribute" {
+		o := n.ChildByFieldName("object")
+		if o != nil && o.Kind() == "identifier" {
+			if w.text(o) == "self" {
+				return n
+			}
+			return o
+		}
+		n = o
+	}
+	return n
+}
+
+// classKey names the class being walked, nested classes included.
+func (w *walker) classKey() string { return strings.Join(w.classes, ".") }
+
+// selfAttr returns the dotted type assigned to `self.<attr>` in the class
+// being walked. Only the innermost class counts: a nested class's self is a
+// different object from its enclosing class's.
+func (w *walker) selfAttr(attr string) (string, bool) {
+	if len(w.classes) == 0 {
+		return "", false
+	}
+	t, ok := w.selfAttrs[w.classKey()][attr]
+	return t, ok && t != ""
+}
+
+// collectSelfAttrs records `self.x = <call>` for one class, resolving the
+// call through imports. An attribute assigned twice from different calls is
+// recorded as unknown rather than guessed, the same rule Scope uses for
+// literals: a type is reported only when the code can have no other.
+func (w *walker) collectSelfAttrs(class *node) {
+	key := w.classKey()
+	if w.selfAttrs == nil {
+		w.selfAttrs = map[string]map[string]string{}
+	}
+	if _, done := w.selfAttrs[key]; done {
+		return
+	}
+	attrs := map[string]string{}
+	ctors := map[string]ctorFacts{}
+	var walk func(n *node)
+	walk = func(n *node) {
+		if n == nil {
+			return
+		}
+		// A nested class has its own self; it is collected on its own visit.
+		if n.Kind() == "class_definition" && !sameNode(n, class) {
+			return
+		}
+		if n.Kind() == "assignment" {
+			left, right := n.ChildByFieldName("left"), n.ChildByFieldName("right")
+			if right != nil && right.Kind() == "await" && right.NamedChild(0) != nil {
+				right = right.NamedChild(0)
+			}
+			if left != nil && right != nil && left.Kind() == "attribute" {
+				obj := left.ChildByFieldName("object")
+				at := left.ChildByFieldName("attribute")
+				if obj != nil && at != nil && obj.Kind() == "identifier" && w.text(obj) == "self" {
+					name := w.text(at)
+					t := ""
+					if right.Kind() == "call" {
+						if r, ok := w.resolve(right); ok {
+							t = r
+						}
+					}
+					if prev, seen := attrs[name]; seen {
+						// Assigned more than once: the type stays known only
+						// when every assignment agrees, and the construction
+						// arguments are no longer one set, so they are dropped.
+						if prev != t {
+							attrs[name] = ""
+						}
+						delete(ctors, name)
+					} else {
+						attrs[name] = t
+						if t != "" {
+							ctors[name] = w.ctorOf(right)
+						}
+					}
+				}
+			}
+		}
+		for _, c := range named(n) {
+			walk(c)
+		}
+	}
+	walk(class)
+	w.selfAttrs[key] = attrs
+	if w.selfCtor == nil {
+		w.selfCtor = map[string]map[string]ctorFacts{}
+	}
+	w.selfCtor[key] = ctors
 }
 
 // --- traversal ---
@@ -287,6 +448,9 @@ func (w *walker) visit(n *node) {
 			name = w.text(nm)
 		}
 		w.classes = append(w.classes, name)
+		// Collect `self.x = call(...)` across the whole class before any
+		// method is walked, so a method defined above __init__ resolves too.
+		w.collectSelfAttrs(n)
 		for _, c := range named(n) {
 			w.visit(c)
 		}
@@ -1096,6 +1260,16 @@ func (w *walker) call(n *node) {
 	f["in_route"] = fc.route
 	f["function"] = fc.name
 	f["assigned_to"] = w.assignedTo(n)
+	// receiver_ctor_known says the call that built the receiver was seen, so
+	// a missing setting (timeout, retries) is a fact rather than a guess; a
+	// client passed in as a parameter is configured somewhere we cannot see.
+	f["receiver_kwargs"], f["receiver_kwarg_values"], f["receiver_ctor_known"] = []any{}, map[string]any{}, false
+	if fn := n.ChildByFieldName("function"); fn != nil && fn.Kind() == "attribute" {
+		obj := fn.ChildByFieldName("object")
+		if c, ok := w.receiverCtor(w.chainRoot(obj)); ok {
+			f["receiver_kwargs"], f["receiver_kwarg_values"], f["receiver_ctor_known"] = c.kwargs, c.values, true
+		}
+	}
 	w.add(indexer.SiteCall, n, f)
 	if callee, _ := f["callee"].(string); pyRegexCall.MatchString(callee) && a.firstStringIsString {
 		w.add(indexer.SiteRegex, n, indexer.RegexFacts(a.firstString, indexer.RegexBacktracking, callee, map[string]any{
@@ -1205,12 +1379,18 @@ func (w *walker) assignment(n *node) {
 		right, awaited = right.NamedChild(0), true
 	}
 	name := w.text(left)
+	fc := w.fn()
+	if fc.ctor == nil {
+		fc.ctor = map[string]ctorFacts{}
+	}
 	if right.Kind() != "call" {
-		delete(w.fn().vars, name)
-		delete(w.fn().assigned, name)
+		delete(fc.vars, name)
+		delete(fc.assigned, name)
+		delete(fc.ctor, name)
 		return
 	}
 	t, _ := w.resolve(right)
+	fc.ctor[name] = w.ctorOf(right)
 	w.fn().vars[name] = t
 	info := w.callInfo(right)
 	info["awaited"] = awaited
@@ -1512,8 +1692,12 @@ func (w *walker) except(c, try *node) {
 	var tryCalls []any
 	if b := try.ChildByFieldName("body"); b != nil {
 		tryCalls = w.summarize(b).calls
+		// The try body's lines, so the call graph can add what the body
+		// does through local helpers (try_effects).
+		f["try_line"], f["try_end_line"] = int64(line(b)), int64(b.EndRow())+1
 	}
 	f["try_calls"] = orEmpty(tryCalls)
+	f["try_effects"] = []any{} // filled by the call graph
 	f["loop_depth"] = int64(w.loopDepth)
 	f["in_async"] = w.fn().async
 	f["in_function"] = len(w.fns) > 1

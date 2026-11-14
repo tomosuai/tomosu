@@ -78,9 +78,9 @@ tomosu fix prs [--refresh] [--json] [--engine URL]               # the pull requ
 
 To let pull requests merge by themselves, turn on **Settings → General → Allow auto-merge** in the repository and protect the default branch with required status checks. The code index must name the repository as on GitHub (`owner/name`).
 
-## Scan a branch
+## Pre-Merge: scan a branch
 
-**Scan a branch** (left menu, under Work) checks any branch of a repository the app is installed on, without CI:
+**Pre-Merge** (left menu, under Work) checks any branch of a repository the app is installed on, without CI:
 
 1. Sign in with GitHub and pick a repository (only those the app is installed on and you can open) and a branch.
 2. The engine downloads that branch, as you, into a temporary folder on its own machine (at most 300 MB compressed and 100,000 files; links and paths outside the folder are skipped), runs the checks, and **deletes the folder**. The code goes from GitHub to your engine and nowhere else.
@@ -112,7 +112,7 @@ To move from a personal app to an organisation's app:
 
 The console warns you when the connected app belongs to a personal account, and so do `connect github` and `auth status`.
 
-The same GitHub box appears on *Scan a branch*, *Integrations* and *Connect GitHub*. It shows the account the app belongs to, who is signed in, and how many repositories (and how many private) they can use. The repository list is read again from GitHub while you're signed in, so repositories you add show up without signing in again. For a personal app, the box has a **move the app to the organisation** link that disconnects and starts again in an organisation; the browser stays able to make changes in between.
+The same GitHub box appears on *Pre-Merge*, *Integrations* and *Connect GitHub*. It shows the account the app belongs to, who is signed in, and how many repositories (and how many private) they can use. The repository list is read again from GitHub while you're signed in, so repositories you add show up without signing in again. For a personal app, the box has a **move the app to the organisation** link that disconnects and starts again in an organisation; the browser stays able to make changes in between.
 
 **Installing also signs you in.** The app asks GitHub to authorise the person who installs it, so choosing repositories and signing in to the console happen in one step. Apps created before 2026-11-13 don't do this yet. To turn it on, tick *Request user authorization (OAuth) during installation* in the app's settings on GitHub, or simply click **Sign in with GitHub** once.
 
@@ -120,7 +120,7 @@ The same GitHub box appears on *Scan a branch*, *Integrations* and *Connect GitH
 
 **Coming back to the console.** After you install the app or change its repositories, GitHub sends you back to the console's `/connect/github` page. The console opens GitHub's page in a new tab, so the console stays open either way. Apps created before 2026-11-13 come back only after the first install, not after later changes. To fix that, tick *Redirect on update* in the app's settings on GitHub, or simply close GitHub's tab and reload the console.
 
-**Disconnecting or changing account.** In the GitHub box (on *Integrations*, *Connect GitHub* and *Scan a branch*), admins have **Change account or disconnect** with three choices:
+**Disconnecting or changing account.** In the GitHub box (on *Integrations*, *Connect GitHub* and *Pre-Merge*), admins have **Change account or disconnect** with three choices:
 - **Reconnect to an organisation**
 - **Reconnect to my personal account**
 - **Disconnect only**

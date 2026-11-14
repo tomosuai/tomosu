@@ -8,6 +8,9 @@ checks:
     kind: pre-merge
     name: 'Pooled connection not returned on error'
     version: 1
+    # Shadow, measured 2026-11-14: hits on real projects were connections whose
+    # lifecycle the code manages (stored on self, closed on failure). Needs
+    # to follow the connection into attributes before it is precise.
     status: shadow
     weight: 0.8
     scope: {languages: [python]}

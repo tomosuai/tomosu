@@ -25,7 +25,7 @@ TOMOSU_LLM_API_KEY=<your key>
 | **2.** A finding with no template fix | Give a verdict and draft a fix, in the same request | An *AI-drafted* fix, only if it passes the same checks as a template fix: the file still parses, no signature changes, and the rule stops matching. A draft that fails is sent back with the reason, up to `llm.repair_attempts` times. If none passes, the written guidance stays |
 | **3.** Nothing, in some functions | Review the riskiest functions (chosen from the index: outbound calls, error handling, loops, concurrency). It must name one of the loaded rules' categories and the exact lines | *AI-suggested* findings, ranked below rule findings. Each claim is **grounded**: if the quoted code is not on the lines named, or the category needs a dependency the function does not use (for example a caching claim with no cache call), the claim is dropped. Kept claims get a drafted fix like case 2 |
 
-Case 3 next to rule findings stays **in shadow**: suggestions are counted and remembered but not shown, until you turn on `llm.show_suggested` (do that once `make eval-live` passes with your model; see `bench/llm/README.md`). When the rules find nothing at all, suggestions are shown, as before.
+Case 3 suggestions are **shown** next to rule findings, labelled AI-suggested and ranked below them (owner 2026-11-14: hiding them whenever any rule matched elsewhere hid exactly the weaknesses the rules miss). Set `llm.show_suggested: false` to keep them in shadow (counted and remembered, not shown) until `make eval-live` passes with your model; see `bench/llm/README.md`.
 
 Every step is recorded on the finding and shown by `tomosu explain`, in the JSON and SARIF reports, in the pull request comment ("Why (agent steps)") and in the local UI.
 
@@ -43,7 +43,7 @@ With `llm.runtime` on (the default when model assist is on), `tomosu run` does t
 
 ## On a branch scan
 
-**Scan a branch** in the console asks per scan: tick **Ask the model about these findings** before scanning. It runs the same three cases over that branch's findings, under the same budget, while the downloaded code is still on the engine's machine; the code is deleted when the scan ends, as it is for a scan without the model. The box appears only when a model is configured — otherwise the page says model assist is off and links to Settings. A branch scan is a whole repository rather than a diff, which is why it is a choice each time rather than always on. From the terminal, `tomosu scan --github owner/name --branch x` has had model assist all along, since it runs the ordinary scan over the downloaded branch.
+**Pre-Merge** in the console asks per scan: tick **Ask the model about these findings** before scanning. It runs the same three cases over that branch's findings, under the same budget, while the downloaded code is still on the engine's machine; the code is deleted when the scan ends, as it is for a scan without the model. The box appears only when a model is configured — otherwise the page says model assist is off and links to Settings. A branch scan is a whole repository rather than a diff, which is why it is a choice each time rather than always on. From the terminal, `tomosu scan --github owner/name --branch x` has had model assist all along, since it runs the ordinary scan over the downloaded branch.
 
 ## Memory and digest
 
@@ -80,7 +80,7 @@ Making a proposed rule active is always a person's decision.
 | `llm.digest` | `TOMOSU_LLM_DIGEST` | `true` | Weekly digest |
 | `llm.repair_attempts` | `TOMOSU_LLM_REPAIR_ATTEMPTS` | `2` | Retries after a draft fails verification |
 | `llm.hide_doubted` | `TOMOSU_LLM_HIDE_DOUBTED` | `false` | Hide rule findings the model doubts |
-| `llm.show_suggested` | `TOMOSU_LLM_SHOW_SUGGESTED` | `false` | Show AI-suggested findings next to rule findings |
+| `llm.show_suggested` | `TOMOSU_LLM_SHOW_SUGGESTED` | `true` | Show AI-suggested findings next to rule findings (`false` keeps them in shadow) |
 | `llm.memory_days` | `TOMOSU_LLM_MEMORY_DAYS` | `180` | How long memory is kept |
 | `llm.timeout` | `TOMOSU_LLM_TIMEOUT` | `60s` | Per request |
 | `llm.max_calls` | `TOMOSU_LLM_MAX_CALLS` | `30` | Requests per run |

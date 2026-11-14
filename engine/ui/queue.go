@@ -140,6 +140,36 @@ func (s *server) queue(r *http.Request) []QueueItem {
 // wrote its fix. The decision itself does say so — the route is recorded
 // with the reaction — so the queue is built from the findings where it can
 // be, and filled in from the operations log where it cannot.
+// BuildModelPending lists what the model found or wrote that nobody has
+// accepted or rejected yet. It is not offered for sending (accepting is still
+// the filter); it is the step before, so the page never looks empty while the
+// model's work waits for a decision.
+func BuildModelPending(open []book.Item) []QueueItem {
+	out := []QueueItem{}
+	for _, it := range open {
+		kind := ModelKind(it.Finding)
+		if kind == "" || it.Reaction != nil {
+			continue
+		}
+		name := it.Name
+		if name == "" {
+			name = it.Title
+		}
+		out = append(out, QueueItem{FindingID: it.ID, CheckID: it.CheckID, Name: name, Repo: it.Location.Repo, File: it.Location.File,
+			Line: it.Location.StartLine, Symbol: it.Location.Symbol, At: it.CreatedAt, Kind: kind})
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].At.After(out[j].At) })
+	return out
+}
+
+func (s *server) modelPending(r *http.Request) []QueueItem {
+	if s.cfg.Recs == nil {
+		return []QueueItem{}
+	}
+	items, _ := s.cfg.Recs.List(r.Context(), book.Filter{View: "open"})
+	return BuildModelPending(items)
+}
+
 func (s *server) modelQueue(r *http.Request) []QueueItem {
 	if s.cfg.Recs == nil || s.cfg.Console == nil {
 		return []QueueItem{}

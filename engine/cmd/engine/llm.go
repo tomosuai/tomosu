@@ -225,7 +225,7 @@ func (s *llmStage) run(ctx context.Context, matched int, fs []finding.Finding) [
 		s.draft(ctx, fs, alt)
 	}
 	if config.On(l.Review) && !s.stopped() {
-		visible := matched == 0 || l.ShowSuggested
+		visible := matched == 0 || config.On(l.ShowSuggested)
 		sugg := s.review(ctx, fs, visible)
 		if visible {
 			fs = append(fs, sugg...)
@@ -975,7 +975,7 @@ func (s *llmStage) review(ctx context.Context, fs []finding.Finding, visible boo
 				"review: the model named category "+g.Category+" and lines "+lineRange(f.Location),
 				"grounding: "+strings.Join(grounds, "; "))
 			if !visible {
-				nt.Steps = append(nt.Steps, "kept in shadow: AI-suggested findings next to rule findings are not shown until they pass the evaluation bar (llm.show_suggested)")
+				nt.Steps = append(nt.Steps, "kept in shadow: llm.show_suggested is off, so AI-suggested findings next to rule findings are counted but not shown")
 			}
 			out = append(out, f)
 			origin[f.ID] = it

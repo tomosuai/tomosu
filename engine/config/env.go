@@ -287,7 +287,7 @@ var envKeys = []envKey{
 	{"llm.digest", func(c *Config, v string) error { b, err := boolVal(v); c.LLM.Digest = &b; return err }, "weekly digest of agent work"},
 	{"llm.repair_attempts", func(c *Config, v string) (err error) { c.LLM.RepairAttempts, err = intVal(v); return }, "retries after a draft fails verification"},
 	{"llm.hide_doubted", func(c *Config, v string) (err error) { c.LLM.HideDoubted, err = boolVal(v); return }, "hide rule findings the model doubts (default: only rank them lower)"},
-	{"llm.show_suggested", func(c *Config, v string) (err error) { c.LLM.ShowSuggested, err = boolVal(v); return }, "show AI-suggested findings next to rule findings (default: shadow)"},
+	{"llm.show_suggested", func(c *Config, v string) error { b, err := boolVal(v); c.LLM.ShowSuggested = &b; return err }, "show AI-suggested findings next to rule findings (default: on; false keeps them in shadow)"},
 	{"llm.max_run_tokens", func(c *Config, v string) (err error) { c.LLM.MaxRunTokens, err = intVal(v); return }, "most estimated tokens sent in one run"},
 	{"llm.max_run_time", func(c *Config, v string) (err error) { c.LLM.MaxRunTime, err = time.ParseDuration(v); return }, "most time model work may take in one run, e.g. 5m"},
 	{"llm.memory_days", func(c *Config, v string) (err error) { c.LLM.MemoryDays, err = intVal(v); return }, "days agent memory is kept"},
@@ -498,7 +498,7 @@ func (c *Config) valueOf(key string) string {
 	case "llm.hide_doubted":
 		return strconv.FormatBool(c.LLM.HideDoubted)
 	case "llm.show_suggested":
-		return strconv.FormatBool(c.LLM.ShowSuggested)
+		return b(c.LLM.ShowSuggested, true)
 	case "llm.max_run_tokens":
 		return strconv.Itoa(c.LLM.MaxRunTokens)
 	case "llm.max_run_time":

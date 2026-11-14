@@ -35,8 +35,9 @@ The scorecard also counts findings by fix source (template, ai-draft,
 alternative ai-draft); `tomosu digest --json` keeps the same counts over time
 from real use.
 
-## When the bar for case 3 passes
+## Case 3 and your model
 
-AI-suggested findings next to rule findings stay in shadow (counted, not shown)
-until you turn on `llm.show_suggested`. Do that once `make eval-live` passes
-case 3 with your model.
+AI-suggested findings next to rule findings are shown by default, labelled
+AI-suggested and ranked below rule findings. If `make eval-live` does not pass
+case 3 with your model, set `llm.show_suggested: false` to keep them in shadow
+(counted, not shown) until it does.

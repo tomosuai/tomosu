@@ -9,6 +9,8 @@ checks:
     name: 'Pooled connection not returned on error (JavaScript)'
     prevents: 'Each failed request drains one database connection until every request waits forever.'
     version: 1
+    # Shadow, measured 2026-11-14: the one hit on real code (axios HTTP/2
+    # sessions) is a managed pool, not a leak.
     status: shadow
     weight: 0.8
     scope: {languages: [javascript, typescript]}

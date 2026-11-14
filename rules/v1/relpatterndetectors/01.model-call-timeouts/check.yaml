@@ -1,0 +1,30 @@
+# Detection logic for one check. Reads model_call sites, which the indexer
+# derives for provider SDKs (openai, anthropic, google) and for the frameworks
+# that wrap them (langchain, llama_index, haystack, dspy, crewai, autogen,
+# semantic_kernel, pydantic_ai, instructor). A timeout counts wherever it is
+# set: on the call, or where the client was built (ChatOpenAI(timeout=30)).
+# Only clients whose construction the indexer saw are judged, so a client
+# passed in from elsewhere is never guessed about; a call forwarding
+# **kwargs may carry a timeout; and agent runs (crew.kickoff(),
+# agent.run_sync()) are bounded differently from a single model call. Examples written from
+# scratch.
+checks:
+  - id: 01.model-call-timeouts
+    category: "01"
+    kind: pre-merge
+    name: 'Model call without an explicit timeout'
+    version: 1
+    status: active
+    weight: 0.75
+    pairs_with: [R11.calls-timing-out, R02.p99-far-slower]
+    scope: {languages: [python]}
+    detect:
+      analyzer: cel
+      target: model_call
+      condition: |-
+        site.client_config_known && !site.has_timeout && !site.has_kwargs_splat &&
+          site.operation != "agent_run"
+    risk: 'This model call has no timeout of its own, so it falls back to the SDK default, which for the OpenAI and Anthropic SDKs is ten minutes. A slow or stalled provider holds the request, worker or agent step that long, and a few stalled calls exhaust the workers serving everyone else.'
+    remediation:
+      summary: 'Set a timeout where the client is built, sized to the longest answer you expect: ChatOpenAI(timeout=60, max_retries=2), OpenAI(timeout=60.0), Anthropic(timeout=60.0), or llama_index OpenAI(timeout=60). Streaming calls can use a longer total with a short connect timeout.'
+      behavior_note: 'Calls slower than the timeout now fail with a timeout error instead of waiting for the SDK default.'

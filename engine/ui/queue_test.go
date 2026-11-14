@@ -52,3 +52,29 @@ func TestModelQueueOffersAcceptedModelWork(t *testing.T) {
 		t.Errorf("a contribution already sent must not be offered again: %+v", again)
 	}
 }
+
+// Model work nobody has reacted to is listed as waiting for a decision, so
+// the contributions page never looks empty while it waits; anything already
+// accepted or rejected, and a rule's own template fix, is not.
+func TestModelPendingListsUndecidedModelWork(t *testing.T) {
+	draft := &finding.Fix{Kind: finding.FixAIDraft, Patch: "p"}
+	item := func(id, check string, fix *finding.Fix, r *graph.Reaction) book.Item {
+		return book.Item{Finding: finding.Finding{ID: id, CheckID: check, Fix: fix, Model: &finding.ModelNote{},
+			Location: finding.Location{Repo: "o/r", File: "a.py", StartLine: 3}}, Reaction: r}
+	}
+	items := []book.Item{
+		item("f-suggested", finding.AICheckPrefix+"01", draft, nil),
+		item("f-drafted", "24.stampede", draft, nil),
+		item("f-taken", "22.retry", draft, &graph.Reaction{Reaction: graph.ReactionAccepted}),
+		item("f-refused", "22.retry", draft, &graph.Reaction{Reaction: graph.ReactionRejected}),
+		item("f-template", "01.timeouts", &finding.Fix{Kind: finding.FixTemplate, Patch: "p"}, nil),
+	}
+	got := BuildModelPending(items)
+	ids := map[string]string{}
+	for _, q := range got {
+		ids[q.FindingID] = q.Kind
+	}
+	if len(got) != 2 || ids["f-suggested"] != "candidate-rule" || ids["f-drafted"] != "fix-template" {
+		t.Errorf("pending = %+v, want only the two undecided pieces of model work", got)
+	}
+}

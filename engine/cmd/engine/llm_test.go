@@ -434,7 +434,9 @@ func TestAFailedDraftIsRepairedWithTheReason(t *testing.T) {
 	}
 }
 
-func TestSuggestionsNextToRuleFindingsStayInShadow(t *testing.T) {
+// AI-suggested findings next to rule findings are shown by default (owner
+// 2026-11-14), and `show_suggested: false` keeps them in shadow.
+func TestSuggestionsNextToRuleFindingsShownUnlessTurnedOff(t *testing.T) {
 	rulesDir, src := scanFixture(t)
 	other := "\n\ndef total(items):\n    result = 0\n    for i in items:\n        result += i\n    return result\n"
 	f, _ := os.OpenFile(filepath.Join(src, "svc", "client.py"), os.O_APPEND|os.O_WRONLY, 0)
@@ -446,25 +448,32 @@ func TestSuggestionsNextToRuleFindingsStayInShadow(t *testing.T) {
 		}
 		return "nothing"
 	})
-	out, err := cli(t, "scan", "--config", configFor(t, src, rulesDir, "", llmOn(p.URL)))
+	out, err := cli(t, "scan", "--config", configFor(t, src, rulesDir, "", llmOn(p.URL)+"  show_suggested: false\n"))
 	if err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
 	for _, f := range parseReport(t, out).Findings {
 		if strings.HasPrefix(f.CheckID, "ai.") {
-			t.Fatalf("an AI-suggested finding next to rule findings must stay in shadow:\n%s", out)
+			t.Fatalf("show_suggested: false must keep AI-suggested findings in shadow:\n%s", out)
 		}
 	}
 	if !strings.Contains(out, "1 new pattern (1 in shadow)") {
 		t.Errorf("the shadow suggestion must be counted:\n%s", out)
 	}
-	out, _ = cli(t, "scan", "--config", configFor(t, src, rulesDir, "", llmOn(p.URL)+"  show_suggested: true\n"))
-	found := false
-	for _, f := range parseReport(t, out).Findings {
-		found = found || f.CheckID == "ai.01"
+	out, _ = cli(t, "scan", "--config", configFor(t, src, rulesDir, "", llmOn(p.URL)))
+	var ai, rule int
+	for i, f := range parseReport(t, out).Findings {
+		if strings.HasPrefix(f.CheckID, "ai.") {
+			ai = i + 1
+		} else if rule == 0 {
+			rule = i + 1
+		}
 	}
-	if !found {
-		t.Errorf("show_suggested shows it:\n%s", out)
+	if ai == 0 {
+		t.Fatalf("by default the AI-suggested finding is shown next to rule findings:\n%s", out)
+	}
+	if rule == 0 || ai < rule {
+		t.Errorf("AI-suggested findings rank below rule findings:\n%s", out)
 	}
 }
 

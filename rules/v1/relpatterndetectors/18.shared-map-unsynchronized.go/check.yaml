@@ -9,6 +9,8 @@ checks:
     name: 'Shared map modified without synchronization (Go)'
     prevents: 'The process aborting with "fatal error: concurrent map writes" under load.'
     version: 1
+    # Shadow, measured 2026-11-14: no hits on go-redis or cobra (~600 files),
+    # so no precision evidence yet either way.
     status: shadow
     weight: 0.85
     scope: {languages: [go]}

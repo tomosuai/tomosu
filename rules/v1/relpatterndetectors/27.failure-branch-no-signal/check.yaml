@@ -5,18 +5,39 @@ checks:
     category: "27"
     kind: pre-merge
     name: 'Failure branch emits no log or metric'
-    version: 1
+    version: 2
     status: active
     weight: 0.7
     scope: {languages: [python]}
     detect:
       analyzer: cel
       target: except
+      # Silent: a broad handler that neither raises nor records anything,
+      # guarding real work. `except: pass` and a bare `continue` always count; any
+      # other handler counts when the try block reaches I/O (directly or
+      # through helpers) and the handler does nothing with the failure: no
+      # calls (a recovery call is a decision, not silence) and the exception
+      # unused. A print that includes the exception is left to
+      # the logging checks. A handler that returns a default from a remote
+      # call is 21.fallback-hides-failure's finding, not repeated here.
       condition: |-
-        site.broad && site.only_pass &&
-          !(size(site.try_calls) > 0 && site.try_calls.all(c, c.matches(params.cleanup)))
+        site.broad && !site.raises &&
+          !site.calls.exists(c, c.matches(params.signal)) &&
+          !(site.uses_alias && site.calls.exists(c, c == "print")) &&
+          !(size(site.try_calls) > 0 && site.try_calls.all(c, c.matches(params.cleanup) || c.matches(params.telemetry))) &&
+          (site.only_pass ||
+            (site.try_effects.exists(e, e in params.io_effects) && size(site.calls) == 0 && !site.uses_alias)) &&
+          !(site.returns && site.return_kinds.all(k, k in params.default_kinds) &&
+            site.try_effects.exists(e, e in params.remote_effects))
       params:
         cleanup: '(?i)(^|\.)(close|aclose|shutdown|unlink|remove|rmtree|cancel|kill|terminate|disconnect|release|cleanup|flush|stop|join)$'
+        # Errors from recording telemetry are swallowed on purpose: metrics
+        # and traces must never break the work they observe.
+        telemetry: '(?i)(^|\.)(record_[a-z_]+|emit|track|observe|inc|increment|gauge|histogram|timing|capture_[a-z_]+|add_event|set_attribute|set_attributes|set_status|end_span)$'
+        signal: '(?i)((^|\.)(log|logger|logging|_log|_logger|structlog|sentry_sdk|statsd|metrics?)\.|\.(debug|info|warning|warn|error|exception|critical|fatal|inc|increment|observe|capture_exception|capture_message)$)'
+        io_effects: ['http', 'db', 'cache', 'queue', 'model', 'file', 'subprocess']
+        remote_effects: ['http', 'db', 'cache', 'queue', 'model']
+        default_kinds: ['none', 'empty_list', 'empty_dictionary', 'empty_tuple', 'empty_set', 'false', 'true', 'number', 'string', 'bare']
     risk: 'Every error in this block is swallowed silently: nothing is logged, counted or raised, so failures are invisible in production.'
     remediation:
       summary: 'Log the exception with context (logger.exception(...)) or count it, and narrow the handler to the errors you expect.'

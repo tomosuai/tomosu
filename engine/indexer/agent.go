@@ -27,6 +27,14 @@ var sdks = []sdk{
 	{"gemini", []string{"google.generativeai", "google.genai", "google.genai.", "vertexai", "vertexai.", "@google/generative-ai", "@google/genai", "@google-cloud/vertexai", "google.golang.org/genai", "github.com/google/generative-ai-go/", "gemini_rs", "google_genai"}},
 	{"litellm", []string{"litellm"}},
 	{"langchain", []string{"langchain", "langchain.", "langchain_", "langchain_openai", "langchain_anthropic", "@langchain/", "github.com/tmc/langchaingo/"}},
+	{"llama_index", []string{"llama_index", "llama_index.", "llama_index_", "llamaindex"}},
+	{"haystack", []string{"haystack", "haystack.", "haystack_integrations"}},
+	{"dspy", []string{"dspy", "dspy."}},
+	{"crewai", []string{"crewai", "crewai."}},
+	{"autogen", []string{"autogen", "autogen.", "autogen_agentchat", "autogen_ext", "autogen_core"}},
+	{"semantic_kernel", []string{"semantic_kernel", "semantic_kernel."}},
+	{"pydantic_ai", []string{"pydantic_ai", "pydantic_ai."}},
+	{"instructor", []string{"instructor", "instructor."}},
 	{"vercel-ai", []string{"ai", "@ai-sdk/"}},
 	{"openai-compatible", []string{"groq", "mistralai", "mistralai.", "cohere", "together", "@mistralai/mistralai", "groq-sdk", "ollama", "genai"}},
 }
@@ -65,6 +73,70 @@ var modelOps = []modelOp{
 	{regexp.MustCompile(`(^|\.)(generateText|streamText|generateObject|streamObject|embed|embedMany)$`), "vercel-ai", "generate"},
 	{regexp.MustCompile(`(?i)(^|\.)(chat|chat_stream|chat\.complete|chat\.stream|chat\.create|generate)$`), "openai-compatible", "chat"},
 	{regexp.MustCompile(`(^|\.)(a?invoke|a?stream|a?batch|GenerateContent|Call)$`), "langchain", "invoke"},
+}
+
+// frameworks wrap model providers behind their own objects. Their method
+// names (predict, run, complete, chat, query) are too generic to read as model
+// calls on their own, so a call counts only when its callee resolves into the
+// framework's own module: `self.llm.predict` where self.llm = ChatOpenAI(...)
+// resolves to langchain.chat_models.ChatOpenAI.predict.
+var frameworks = map[string]*regexp.Regexp{
+	"langchain":       regexp.MustCompile(`^langchain(_[a-z_]+)?\.`),
+	"llama_index":     regexp.MustCompile(`^llama_index(_[a-z_]+)?\.`),
+	"haystack":        regexp.MustCompile(`^haystack(_integrations)?\.`),
+	"dspy":            regexp.MustCompile(`^dspy\.`),
+	"crewai":          regexp.MustCompile(`^crewai\.`),
+	"autogen":         regexp.MustCompile(`^autogen(_agentchat|_ext|_core)?\.`),
+	"semantic_kernel": regexp.MustCompile(`^semantic_kernel\.`),
+	"pydantic_ai":     regexp.MustCompile(`^pydantic_ai\.`),
+	"instructor":      regexp.MustCompile(`^instructor\.`),
+}
+
+var frameworkOp = regexp.MustCompile(`\.(a?invoke|a?stream|a?batch|a?predict|a?predict_messages|a?generate|a?generate_prompt|a?call|a?run|run_sync|a?complete|stream_complete|astream_complete|a?chat|stream_chat|astream_chat|a?query|a?retrieve|kickoff|kickoff_async|initiate_chat|a?initiate_chat|generate_reply|a?invoke_prompt|create|create_partial|create_iterable|create_with_completion|forward)$`)
+
+// orchestrators run whole agents or programs (many model and tool calls per
+// run), so their calls are agent runs rather than single model calls: a
+// per-call timeout is not how they are bounded.
+var orchestrators = map[string]bool{"crewai": true, "autogen": true, "pydantic_ai": true, "dspy": true}
+
+// constructors are framework calls that build an object, not ask a model.
+var frameworkCtor = regexp.MustCompile(`\.(from_defaults|from_documents|from_llm|from_template|from_messages|from_texts|as_query_engine|as_chat_engine|as_retriever)$`)
+
+// underlyingProvider names the provider a framework class talks to, so
+// provider error checks (rate limits, quota) apply through the wrapper.
+var underlyingProviders = []struct {
+	re       *regexp.Regexp
+	provider string
+}{
+	{regexp.MustCompile(`(?i)(azure)?(chat)?openai|gpt`), "openai"},
+	{regexp.MustCompile(`(?i)(chat)?anthropic|claude`), "anthropic"},
+	{regexp.MustCompile(`(?i)gemini|vertexai|googlegenerativeai|google_genai|googlegenai`), "gemini"},
+	{regexp.MustCompile(`(?i)bedrock`), "bedrock"},
+	{regexp.MustCompile(`(?i)ollama`), "ollama"},
+	{regexp.MustCompile(`(?i)mistral`), "mistral"},
+	{regexp.MustCompile(`(?i)cohere`), "cohere"},
+	{regexp.MustCompile(`(?i)groq`), "groq"},
+}
+
+func underlyingProvider(callee string) string {
+	for _, u := range underlyingProviders {
+		if u.re.MatchString(callee) {
+			return u.provider
+		}
+	}
+	return ""
+}
+
+func frameworkCall(callee string, present []sdk) (string, bool) {
+	if !frameworkOp.MatchString(callee) || frameworkCtor.MatchString(callee) {
+		return "", false
+	}
+	for _, s := range present {
+		if re, ok := frameworks[s.provider]; ok && re.MatchString(callee) {
+			return s.provider, true
+		}
+	}
+	return "", false
 }
 
 // rustChainOp handles builder-style Rust clients, where the call is `create`
@@ -281,6 +353,12 @@ func classifyModelCall(facts map[string]any, present []sdk) (provider, op string
 			return p, op, true
 		}
 	}
+	if p, ok := frameworkCall(callee, present); ok {
+		if orchestrators[p] {
+			return p, "agent_run", true
+		}
+		return p, "invoke", true
+	}
 	for _, m := range modelOps {
 		if !m.re.MatchString(callee) {
 			continue
@@ -344,30 +422,56 @@ func modelFacts(call map[string]any, provider, op string) map[string]any {
 	} else if v, ok := kv["Model"].(string); ok {
 		model = v
 	}
+	// Framework and SDK clients are usually configured once, where they are
+	// built; ChatOpenAI(timeout=30) has a timeout though .predict() names none.
+	rk, _ := call["receiver_kwargs"].([]any)
+	rkv, _ := call["receiver_kwarg_values"].(map[string]any)
+	ctor := map[string]any{}
+	for _, k := range rk {
+		if ks, ok := k.(string); ok {
+			ctor[ks] = true
+		}
+	}
+	under := provider
+	if _, wraps := frameworks[provider]; wraps || provider == "litellm" {
+		under = underlyingProvider(str(call["receiver_type"]) + " " + callee)
+	}
 	out := map[string]any{
-		"provider":        provider,
-		"operation":       op,
-		"callee":          callee,
-		"model":           model,
-		"streaming":       stream,
-		"has_timeout":     hasAny(kwarg, timeoutKw) || chainHas("with_options", "withOptions", "timeout"),
-		"has_token_limit": hasAny(kwarg, tokenLimitKw) || chainHas("max_tokens", "maxTokens"),
-		"has_tools":       hasAny(kwarg, toolKw) || chainHas("tools"),
-		"kwargs":          call["kwargs"],
-		"kwarg_values":    kv,
-		"awaited":         call["awaited"],
-		"in_try":          call["in_try"],
-		"in_async":        call["in_async"],
-		"loop_depth":      call["loop_depth"],
-		"function":        call["function"],
+		"provider":            provider,
+		"underlying_provider": under,
+		"receiver_type":       str(call["receiver_type"]),
+		// A client made by a framework factory (index.as_query_engine(),
+		// ServiceContext.from_defaults()) inherits its model settings from
+		// elsewhere, so what the factory call names is not its configuration.
+		"client_config_known": call["receiver_ctor_known"] == true && !frameworkCtor.MatchString(str(call["receiver_type"])),
+		"operation":           op,
+		"callee":              callee,
+		"model":               model,
+		"streaming":           stream,
+		"has_timeout":         hasAny(kwarg, timeoutKw) || hasAny(ctor, timeoutKw) || chainHas("with_options", "withOptions", "timeout", "with_config", "with_retry"),
+		"has_retry_config":    hasAny(kwarg, retryKw) || hasAny(ctor, retryKw) || chainHas("with_retry", "with_options", "withOptions"),
+		"has_token_limit":     hasAny(kwarg, tokenLimitKw) || chainHas("max_tokens", "maxTokens"),
+		"has_tools":           hasAny(kwarg, toolKw) || chainHas("tools"),
+		"kwargs":              call["kwargs"],
+		"has_kwargs_splat":    call["has_kwargs_splat"] == true,
+		"kwarg_values":        kv,
+		"awaited":             call["awaited"],
+		"in_try":              call["in_try"],
+		"in_async":            call["in_async"],
+		"loop_depth":          call["loop_depth"],
+		"function":            call["function"],
 	}
 	if out["kwargs"] == nil {
 		out["kwargs"] = []any{}
 	}
 	if v, ok := firstValue(kv, retryKw); ok {
 		out["max_retries"] = v
+	} else if v, ok := firstValue(rkv, retryKw); ok {
+		out["max_retries"] = v
 	}
 	if v, ok := firstValue(kv, timeoutKw); ok {
+		out["timeout_value"] = v
+	} else if v, ok := firstValue(rkv, timeoutKw); ok {
 		out["timeout_value"] = v
 	}
 	return out

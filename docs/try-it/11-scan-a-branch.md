@@ -22,7 +22,7 @@ Do **steps 3 and 4 of [guide 7](07-connect-github.md#3-create-the-app-one-click)
 
 ## 3. Scan a branch
 
-1. In the left menu, under **Work**, click **Scan a branch**.
+1. In the left menu, under **Work**, click **Pre-Merge**.
 2. Choose the repository **demo/shop**. A **Branch** list appears, with `main (default)` and `feature/new-checkout`.
 3. Choose **feature/new-checkout** and click **Scan this branch**.
 
@@ -31,7 +31,7 @@ Do **steps 3 and 4 of [guide 7](07-connect-github.md#3-create-the-app-one-click)
 - A small **Scanning** window appears at the bottom right with a progress bar and a percentage. After a few seconds it says how many findings there are, with a **View** link. Click **View**: you're on **Findings**, with a green line saying **Scanned demo/shop at feature/new-checkout**, how many findings there are, and that the code was deleted after the scan.
 - The list shows only that branch's findings, each tagged **branch feature/new-checkout**, with its severity and the small ✓ / ✗ buttons. **Show all findings** takes you back to everything.
 
-Back on **Scan a branch**, the **Scanned branches** table lists the scan:
+Back on **Pre-Merge**, the **Scanned branches** table lists the scan:
 
 - the commit, when it ran and who ran it;
 - its Critical, High and Low counts, which open those findings;

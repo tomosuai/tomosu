@@ -66,6 +66,7 @@ type SaveResult struct {
 // RuleRow is one rule in the catalogue.
 type RuleRow struct {
 	ID, Name, Category, Kind, Status, Tier, Origin string // Origin: shipped, custom, proposed
+	CategoryName                                   string
 	Pro                                            bool
 	Implemented                                    bool
 	Shown, Accepted, Rejected                      int
