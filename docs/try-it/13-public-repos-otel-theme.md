@@ -4,7 +4,7 @@
 
 - Scanning any public GitHub repository with no GitHub connection or setup.
 - A small window at the bottom right showing each scan's progress as a percentage.
-- The **Integrations** page showing your production data (OpenTelemetry) next to GitHub.
+- The **Connect** page showing your production data (OpenTelemetry) next to GitHub.
 - A **System default / Light / Dark** switch in Settings.
 
 **Time:** about 10 minutes.
@@ -49,7 +49,7 @@ The code was downloaded to a temporary folder in the engine, checked and deleted
 
 ## 4. Production data: OpenTelemetry
 
-Open **Integrations** (<http://127.0.0.1:7600/integrations>).
+Open **Connect** (<http://127.0.0.1:7600/integrations>).
 
 **What "working" looks like:**
 
@@ -75,4 +75,4 @@ docker compose -f demo/docker-compose.yml down -v
 | "GitHub has no public repository …" | Check the spelling (`owner/name`), or that it really is public. Private repositories are scanned with the GitHub App (guide 11). |
 | "GitHub is limiting requests from this engine" | You've hit GitHub's limit for anonymous use; wait up to an hour. |
 | The scan window says *failed* | Hover or read the message under the bar; then try again. Very large repositories (over 1 GB or 100,000 files) are refused. |
-| **Waiting for data** on Integrations | The demo's load generator needs a minute or two after start. |
+| **Waiting for data** on Connect | The demo's load generator needs a minute or two after start. |

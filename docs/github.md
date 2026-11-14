@@ -16,7 +16,7 @@ The app:
 ## Connect from the console
 
 1. Start the engine (`tomosu run`). Unlock the browser with the **start-up key** it prints (on the engine's own computer, first-time setup needs no key).
-2. On *Pre-Merge*, *Integrations* or *Connect GitHub*, press **Sign in with GitHub**. It offers two choices:
+2. Open **Connect** in the menu (on *Pre-Merge*, **Connect GitHub** takes you there and back), and press **Sign in with GitHub**. It offers two choices:
    - **An organisation**: type its name (from `github.com/NAME`) and press **Connect organisation**.
    - **My personal account**: press **Connect my personal account**.
 3. The first time, GitHub shows a new private app for that account. Press **Create GitHub App**.
@@ -112,7 +112,7 @@ The app is **private**, and GitHub only lets a private app be installed on the a
 
 To use an organisation's repositories while a personal account is connected, press **Disconnect** in the GitHub box, then **Sign in with GitHub → Connect organisation**. Switching back later is one click (**Continue with** the account), with no new app.
 
-The same GitHub box appears on *Pre-Merge*, *Integrations* and *Connect GitHub*. It shows who is signed in, how many repositories (and how many private) they can use, and on one line which account is connected. The repository list is read again from GitHub while you're signed in, so repositories you add show up without signing in again.
+The GitHub box is on *Connect* and *Connect GitHub*. *Pre-Merge* has no box of its own: signed out, it links to Connect, which brings you back; signed in, it lists your repositories with a **Scan** button (the default branch unless you choose another). It shows who is signed in, how many repositories (and how many private) they can use, and on one line which account is connected. The repository list is read again from GitHub while you're signed in, so repositories you add show up without signing in again.
 
 **Installing also signs you in.** The app asks GitHub to authorise the person who installs it, so choosing repositories and signing in to the console happen in one step. Apps created before 2026-11-13 don't do this yet. To turn it on, tick *Request user authorization (OAuth) during installation* in the app's settings on GitHub, or simply click **Sign in with GitHub** once.
 

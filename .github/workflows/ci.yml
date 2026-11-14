@@ -250,7 +250,7 @@ jobs:
         run: |
           $COMPOSE up -d --build
           for i in $(seq 1 60); do curl -fsS $UI/api/runtime/status > /dev/null && curl -fsS http://127.0.0.1:7701/apps/x/installations/new > /dev/null && break; sleep 2; done
-          curl -fsS $UI/integrations | grep -q 'Not connected'
+          curl -fsS $UI/integrations | grep -q 'Connect my personal account'
       - name: Create the app (step 3)
         run: |
           code=$(curl -s -o /dev/null -w '%{http_code}' -X POST -d token=wrong-token-000000 $UI/connect/github/start)

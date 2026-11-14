@@ -28,7 +28,7 @@ To make changes, click **Unlock to make changes** at the top once and type the d
 
 ## 3. The menu
 
-On the left there is a narrow bar of icons with the logo at the top. Point at it and it opens, showing the names: Dashboard, Findings, Runtime, Rules, Agent, Contributions, Integrations, Indexes & storage, Settings, Setup health. Click **Keep open** at the bottom to pin it open; click it again to let it fold away.
+On the left there is a narrow bar of icons with the logo at the top. Point at it and it opens, showing the names: Dashboard, Findings, Runtime, Rules, Agent, Contributions, Connect, Indexes & storage, Settings, Setup health. Click **Keep open** at the bottom to pin it open; click it again to let it fold away.
 
 ## 4. The dashboard
 
@@ -63,9 +63,9 @@ Back on the **Dashboard**, the rejection appears in *Accepted and rejected* and 
 3. Try an invalid value, such as `ten`. The page refuses it and saves nothing.
 4. On the **Dashboard**, *Recent operations* now lists the change. That list is the audit log.
 
-## 8. Integrations and setup health
+## 8. Connect and setup health
 
-- **Integrations** has two parts. **Code: GitHub** is for sign-in, branch scans and fix pull requests. **Production: OpenTelemetry** shows whether data is arriving, the addresses to send it to, and the exact lines to add to your OpenTelemetry Collector. In the demo it says **Receiving data**. (Pull request comments from CI are set up from the command line with `tomosu publish`; see [integrations.md](../integrations.md).)
+- **Connect** (formerly Integrations) has two parts. **Code: GitHub** is for sign-in, branch scans and fix pull requests. **Production: OpenTelemetry** shows whether data is arriving, the addresses to send it to, and the exact lines to add to your OpenTelemetry Collector. In the demo it says **Receiving data**. (Pull request comments from CI are set up from the command line with `tomosu publish`; see [integrations.md](../integrations.md).)
 - **Indexes & storage** lists the code indexes the engine loaded.
 - **Setup health** lists what the engine checked about its own setup, with the fix for anything missing.
 

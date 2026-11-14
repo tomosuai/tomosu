@@ -102,7 +102,11 @@ func (s *server) scanPage(w http.ResponseWriter, r *http.Request) {
 		pg := paginate(q, "page", len(rows), 10)
 		data["Scans"], data["Pager"] = pageOf(rows, pg), pg
 	}
-	data["GH"] = s.ghStatus(r, "/scan")
+	// GitHub's own box lives on Connect; refresh the repositories here so
+	// ones just added on GitHub show up.
+	if se := s.githubSession(r); se != nil {
+		s.refreshRepos(r.Context(), r, se, reposMaxAge)
+	}
 	if pub := strings.TrimSpace(q.Get("public")); pub != "" && s.cfg.Branches != nil {
 		data["Public"] = pub
 		if info, err := s.publicRepo(r.Context(), pub); err != nil {
@@ -242,6 +246,17 @@ func (s *server) scanPost(w http.ResponseWriter, r *http.Request) {
 		redirectOr(w, r, back, http.StatusUnauthorized, err.Error(), nil)
 		return
 	}
+	if branch == "" {
+		// Scanned straight from the repository list: its default branch.
+		ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+		_, def, err := s.cfg.Branches.Branches(ctx, tok, repo)
+		cancel()
+		if err != nil || def == "" {
+			redirectOr(w, r, back, http.StatusBadGateway, "Could not find the default branch of "+repo+"; choose a branch.", nil)
+			return
+		}
+		branch = def
+	}
 	assist := r.FormValue("assist") != "" && s.cfg.Branches.AssistAvailable()
 	vis := "public"
 	if rp := se.repoMap()[strings.ToLower(repo)]; rp.Private {
@@ -294,16 +309,17 @@ var scanTmpl = template.Must(template.Must(pageTmpl.Clone()).Funcs(template.Func
 <label>Branch of {{$.Public}}<select name="branch">{{range .}}<option value="{{.Name}}"{{if eq .Name $.PublicDefault}} selected{{end}}>{{.Name}}{{if eq .Name $.PublicDefault}} (default){{end}}</option>{{end}}</select></label>
 <button type="submit">Scan this branch</button></form>{{end}}
 <div class="muted" style="margin-top:8px">No GitHub connection needed: public repositories are read anonymously (GitHub allows about 60 requests an hour this way). The checks are the rules alone.</div></div>
-<h2>Scan a branch of your repositories</h2>
-{{template "ghstatus" .GH}}
-{{if and .User .Repos}}<div class="card"><form method="get" action="/scan" class="grid2" style="align-items:end"><label>Repository<select name="repo" data-autosubmit><option value="">Choose…</option>{{range .Repos}}<option{{if eq . $.Repo}} selected{{end}}>{{.}}</option>{{else}}<option disabled>No repositories yet</option>{{end}}</select></label></form>
-{{with .BranchList}}<form id="scanform" method="post" action="/scan" class="grid2 scanform" data-scan-form style="align-items:end;margin-top:12px"><input type="hidden" name="format" value="html"><input type="hidden" name="repo" value="{{$.Repo}}">
-<label>Branch<select name="branch">{{range .}}<option value="{{.Name}}"{{if eq .Name $.Default}} selected{{end}}>{{.Name}}{{if eq .Name $.Default}} (default){{end}}{{if .Protected}} · protected{{end}}</option>{{end}}</select></label>
+<h2 id="mine">Scan a branch of your repositories</h2>
+{{if and .User .Repos}}<div class="card"><form id="scanform" method="post" action="/scan" class="scanform" data-scan-form><input type="hidden" name="format" value="html">
+<div class="grid2" style="align-items:end"><label>Repository<select name="repo" required data-reload-repo><option value="">Choose…</option>{{range .Repos}}<option{{if eq . $.Repo}} selected{{end}}>{{.}}</option>{{end}}</select></label>
+<label>Branch<select name="branch">{{with .BranchList}}{{range .}}<option value="{{.Name}}"{{if eq .Name $.Default}} selected{{end}}>{{.Name}}{{if eq .Name $.Default}} (default){{end}}{{if .Protected}} · protected{{end}}</option>{{end}}{{else}}<option value="">Default branch</option>{{end}}</select></label></div>
 <div class="askmodel">{{if $.Assist}}<label class="inlinecheck"><input type="checkbox" name="assist" value="1"{{if $.AssistOn}} checked{{end}}> <strong>Ask the model about these findings</strong> <span class="muted">({{$.Model}})</span></label>
 <div class="muted">It checks each rule finding, drafts a fix where the rule has none, and looks at functions no rule matched. The code of those functions is sent to your model provider, with likely secrets removed. A whole repository is a lot of code, so this is off unless you tick it, and it stops at the run budget. Leave it unticked and the scan is the rules alone, which takes seconds.</div>
 {{else}}<div class="muted"><strong>Model assist is off.</strong> With a model configured it would check each finding, draft fixes where a rule has none, and look at functions no rule matched. Turn it on in <a href="/settings">Settings</a> (<span class="code">llm.enabled</span>).</div>{{end}}</div>
 <button type="submit">Scan this branch</button></form>
-<div class="muted" style="margin-top:8px">Takes a few seconds to a few minutes, depending on the size of the code. Accept on a finding from a branch opens a pull request into that branch.</div>{{end}}</div>{{end}}
+<div class="muted" style="margin-top:8px">Signed in as <strong>{{.User}}</strong> · {{len .Repos}} repositor{{if eq (len .Repos) 1}}y{{else}}ies{{end}}. Missing one? Add it on <a href="/integrations?next=/scan#github">Connect</a>. A scan takes a few seconds to a few minutes; Accept on a finding from a branch opens a pull request into that branch.</div></div>
+{{else}}<div class="card" style="display:flex;gap:16px;align-items:center;justify-content:space-between;flex-wrap:wrap"><div>{{if .User}}<strong>No repositories yet.</strong> Choose which of your repositories {{.Product}} may read, private ones too.{{else}}Scan your own or your organisation's repositories, private ones included: connect GitHub and sign in once.{{end}}</div>
+<a class="btn" href="/integrations?next=/scan#github">{{if .User}}Add repositories{{else}}Connect GitHub{{end}}</a></div>{{end}}
 <h2 id="scanned">Scanned branches</h2>
 <div class="card table" id="scanned-list"><table><tr><th>Repository</th><th>Type</th><th>Branch</th><th>Commit</th><th>When</th><th>By</th><th class="num">Files</th><th>Findings</th><th>Model</th><th></th></tr>
 {{range .Scans}}<tr><td>{{.Repo}}</td><td>{{if eq .Visibility "public"}}<span class="chip">Public</span>{{else if eq .Visibility "private"}}<span class="chip">Private</span>{{else}}<span class="muted">—</span>{{end}}</td><td class="code">{{.Branch}}</td><td class="code">{{printf "%.7s" .Commit}}</td><td style="white-space:nowrap">{{stamp .At}}</td><td>{{.By}}</td><td class="num">{{.Files}}</td>

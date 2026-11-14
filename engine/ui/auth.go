@@ -961,7 +961,7 @@ const (
 
 var authTmpl = template.Must(template.Must(pageTmpl.Clone()).Parse(`
 {{define "connect"}}<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Connect GitHub</title>{{template "style"}}</head><body><main>
-{{template "nav" "integrations"}}<p><a href="/integrations">← Integrations</a></p><h1>Connect GitHub</h1>
+{{template "nav" "integrations"}}<p><a href="/integrations">← Connect</a></p><h1>Connect GitHub</h1>
 {{with .Done}}<div class="banner good">{{.}}</div>{{end}}{{with .Problem}}<div class="banner bad">{{.}}</div>{{end}}
 {{template "ghstatus" .GH}}
 {{with .App}}<details class="card"><summary>About this app</summary><dl>

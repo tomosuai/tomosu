@@ -100,6 +100,11 @@
       function apply() { document.querySelectorAll("[data-show]").forEach(function (el) { el.hidden = el.getAttribute("data-show") !== sel.value; }); }
       sel.addEventListener("change", apply); apply();
     });
+    // Choosing a repository loads its branches (Scan works before that too:
+    // it takes the default branch).
+    document.querySelectorAll("select[data-reload-repo]").forEach(function (s) {
+      s.addEventListener("change", function () { if (s.value) location.href = "/scan?repo=" + encodeURIComponent(s.value) + "#mine"; });
+    });
     document.querySelectorAll("select[data-autosubmit]").forEach(function (s) {
       s.addEventListener("change", function () { s.form.submit(); });
     });

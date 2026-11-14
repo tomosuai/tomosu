@@ -88,12 +88,14 @@ func TestScanABranchFromTheConsole(t *testing.T) {
 	t.Cleanup(srv.Close)
 	rig := &authRig{srv: srv, gh: gh, store: store}
 
-	if page := get(t, srv.URL+"/scan"); !strings.Contains(page, "Connect my personal account") {
-		t.Fatal("scan needs GitHub")
+	// Pre-Merge has no GitHub box of its own: one link to Connect, which
+	// comes back here.
+	if page := get(t, srv.URL+"/scan"); !strings.Contains(page, `href="/integrations?next=/scan#github">Connect GitHub</a>`) || strings.Contains(page, "data-ghstatus") {
+		t.Fatal("scan sends people to Connect for their own repositories")
 	}
 	rig.connect(t)
-	if page := get(t, srv.URL+"/scan"); !strings.Contains(page, "Sign in with GitHub</a>") {
-		t.Fatal("scan needs a GitHub sign-in")
+	if page := get(t, srv.URL+"/scan"); !strings.Contains(page, "Connect GitHub</a>") || strings.Contains(page, "Sign in with GitHub") {
+		t.Fatal("signed out, scan still only links to Connect")
 	}
 	c := rig.signIn(t)
 	// Repositories added to the app on GitHub after signing in show up when
@@ -102,7 +104,7 @@ func TestScanABranchFromTheConsole(t *testing.T) {
 	if r, _ := c.Get(srv.URL + "/connect/github/installed?installation_id=1"); !strings.Contains(readAll(r.Body), "use 2 repositories") {
 		t.Fatal("coming back from GitHub must refresh the repositories")
 	}
-	if page := readAll(func() *http.Response { r, _ := c.Get(srv.URL + "/scan"); return r }().Body); !strings.Contains(page, "acme/private-api") || !strings.Contains(page, " private)") || !strings.Contains(page, "Signed in as") {
+	if page := readAll(func() *http.Response { r, _ := c.Get(srv.URL + "/scan"); return r }().Body); !strings.Contains(page, "acme/private-api") || !strings.Contains(page, "Signed in as <strong>octo</strong> · 2 repositories") {
 		t.Fatalf("the scan page must show the same, current GitHub state:\n%s", page)
 	}
 	if page := readAll(func() *http.Response { r, _ := c.Get(srv.URL + "/integrations"); return r }().Body); !strings.Contains(page, "acme/private-api") && !strings.Contains(page, "Console") {
@@ -126,6 +128,11 @@ func TestScanABranchFromTheConsole(t *testing.T) {
 	if !strings.Contains(get(t, srv.URL+"/scan"), "feature/pay") {
 		t.Fatal("the scan is listed")
 	}
+	// Scan straight from the repository list, without choosing a branch:
+	// the default branch.
+	if r, _ := c.PostForm(srv.URL+"/scan", url.Values{"format": {"html"}, "repo": {"acme/shop"}, "csrf": {csrfOf(c, srv.URL)}}); r.Request.URL.Query().Get("branch") != "main" || r.Request.URL.Query().Get("done") != "started" {
+		t.Fatalf("no branch chosen scans the default branch: %s", r.Request.URL)
+	}
 	// Its findings are on Findings, labelled with the branch.
 	found := get(t, srv.URL+"/findings?repo=acme%2Fshop&branch=feature%2Fpay")
 	if !strings.Contains(found, "branch feature/pay") {
@@ -144,7 +151,7 @@ func TestScanABranchFromTheConsole(t *testing.T) {
 	}
 	// Removing the scan removes its findings.
 	c.PostForm(srv.URL+"/scan/forget", url.Values{"format": {"html"}, "repo": {"acme/shop"}, "branch": {"feature/pay"}, "csrf": {csrfOf(c, srv.URL)}})
-	if len(scans.List()) != 0 || strings.Contains(get(t, srv.URL+"/findings"), "branch feature/pay") {
+	if len(scans.List()) != 1 || strings.Contains(get(t, srv.URL+"/findings"), "branch feature/pay") {
 		t.Fatal("forget")
 	}
 }
@@ -256,7 +263,7 @@ func TestScanPageSaysWhetherTheModelRan(t *testing.T) {
 	if !strings.Contains(page, "rules only") {
 		t.Errorf("a scan without the model must be labelled:\n%s", page)
 	}
-	if strings.Contains(page, `name="assist" value="1"`) {
+	if strings.Contains(page, `type="hidden" name="assist" value="1"`) {
 		t.Error("Scan again on a rules-only scan must not ask the model")
 	}
 	// The model's name is on the page, so nobody has to guess which answered.

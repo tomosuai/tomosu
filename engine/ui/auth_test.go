@@ -498,18 +498,18 @@ func TestDisconnectAndReconnectReusesTheApp(t *testing.T) {
 		t.Fatalf("connecting creates one app: %d", conversions())
 	}
 	c := rig.signIn(t)
-	page := readAll(func() *http.Response { r, _ := c.Get(rig.srv.URL + "/scan"); return r }().Body)
+	page := readAll(func() *http.Response { r, _ := c.Get(rig.srv.URL + "/connect/github"); return r }().Body)
 	if !strings.Contains(page, `action="/connect/github/disconnect"`) || !strings.Contains(page, "Connected to <strong>acme</strong> (organisation)") {
 		t.Fatal("an admin can disconnect from the box")
 	}
-	if strings.Contains(get(t, rig.srv.URL+"/scan"), `action="/connect/github/disconnect"`) {
+	if strings.Contains(get(t, rig.srv.URL+"/connect/github"), `action="/connect/github/disconnect"`) {
 		t.Fatal("visitors must not see Disconnect")
 	}
 	// Disconnect: back on the same page, with nothing GitHub-specific left
 	// but the choice to sign in again.
-	r, _ := c.PostForm(rig.srv.URL+"/connect/github/disconnect", url.Values{"back": {"/scan"}, "csrf": {csrfOf(c, rig.srv.URL)}})
+	r, _ := c.PostForm(rig.srv.URL+"/connect/github/disconnect", url.Values{"back": {"/connect/github"}, "csrf": {csrfOf(c, rig.srv.URL)}})
 	page = readAll(r.Body)
-	if rig.store.App() != nil || r.Request.URL.Path != "/scan" || !strings.Contains(r.Request.URL.Query().Get("done"), "reuses the same app") {
+	if rig.store.App() != nil || r.Request.URL.Path != "/connect/github" || !strings.Contains(r.Request.URL.Query().Get("done"), "reuses the same app") {
 		t.Fatalf("disconnect: %s", r.Request.URL)
 	}
 	for _, gone := range []string{"Connected to", "Add or remove repositories", "personal account <strong>"} {
@@ -533,7 +533,7 @@ func TestDisconnectAndReconnectReusesTheApp(t *testing.T) {
 	if conversions() != 1 || rig.store.App() == nil {
 		t.Fatalf("reconnecting must reuse the app, not create another (%d created)", conversions())
 	}
-	if r.Request.URL.Path != "/scan" || !strings.Contains(page, "Signed in as <strong>octo</strong>") {
+	if r.Request.URL.Path != "/scan" || r.Request.URL.Query().Get("done") != "Signed in as octo." || !strings.Contains(page, "Signed in as octo.") {
 		t.Fatalf("reconnecting ends signed in, on the page it started from: %s", r.Request.URL)
 	}
 	// Same through the one-click button.
@@ -604,7 +604,7 @@ func TestSignInSaysItWorked(t *testing.T) {
 	if r.Request.URL.Path != "/scan" || r.Request.URL.Query().Get("done") != "Signed in as octo." || !strings.Contains(page, `<div class="banner good">Signed in as octo.</div>`) {
 		t.Fatalf("after the round trip to GitHub the page says who signed in: %s", r.Request.URL)
 	}
-	if !strings.Contains(get(t, rig.srv.URL+"/scan"), `data-busy="Signing in with GitHub…"`) {
+	if !strings.Contains(get(t, rig.srv.URL+"/connect/github"), `data-busy="Signing in with GitHub…"`) {
 		t.Fatal("the sign-in button shows progress while GitHub answers")
 	}
 }

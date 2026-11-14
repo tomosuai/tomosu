@@ -357,6 +357,15 @@ func (s *server) githubApp() *ghapp.App {
 	return s.cfg.GitHub.Store.App()
 }
 
+// connectNext is where connecting or signing in on Connect comes back to:
+// the page that sent the person here (Pre-Merge, for example), or Connect.
+func connectNext(r *http.Request) string {
+	if n := r.URL.Query().Get("next"); n != "" && safeNext(n) == n {
+		return n
+	}
+	return "/integrations"
+}
+
 func (s *server) integrationsPage(w http.ResponseWriter, r *http.Request) {
 	if s.consoleOff(w, "integrations", "Integrations") {
 		return
@@ -370,7 +379,7 @@ func (s *server) integrationsPage(w http.ResponseWriter, r *http.Request) {
 			hosts = append(hosts, h)
 		}
 	}
-	data := map[string]any{"Hosts": hosts, "GitHubApp": s.githubApp(), "GH": s.ghStatus(r, "/integrations"), "Done": r.URL.Query().Get("done"), "Problem": r.URL.Query().Get("problem")}
+	data := map[string]any{"Hosts": hosts, "GitHubApp": s.githubApp(), "GH": s.ghStatus(r, connectNext(r)), "Done": r.URL.Query().Get("done"), "Problem": r.URL.Query().Get("problem")}
 	if s.cfg.Runtime != nil {
 		st := s.cfg.Runtime.Status()
 		data["RT"] = st
@@ -558,8 +567,8 @@ var pagesTmpl = template.Must(template.Must(pageTmpl.Clone()).Parse(`
 <form method="post" action="/api/rules/catalog/{{.ID}}/customize"><input type="hidden" name="format" value="html"><button type="submit">Customize (copy to my rules)</button></form>{{end}}
 {{end}}</main></body></html>{{end}}
 
-{{define "integrations"}}` + head + `<title>Integrations</title>{{template "style"}}</head><body data-autorefresh="15"><main class="wide">
-{{template "nav" "integrations"}}<h1>Integrations</h1>
+{{define "integrations"}}` + head + `<title>Connect</title>{{template "style"}}</head><body data-autorefresh="15"><main class="wide">
+{{template "nav" "integrations"}}<h1>Connect</h1>
 <div class="muted">Connect your code and your production data. GitHub gives pre-merge findings, branch scans and fix pull requests; OpenTelemetry gives runtime findings, and both together show which problems are seen in production. Runtime evidence is never posted to a public repository.</div>
 {{template "msgs" .}}
 <h2>Code: GitHub <span class="muted" style="font-weight:400">· pre-merge</span></h2>{{template "ghstatus" .GH}}

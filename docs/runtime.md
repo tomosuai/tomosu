@@ -106,7 +106,7 @@ A joined finding keeps the code finding's location and fix and carries the produ
 
 ## The local UI
 
-Open `http://localhost:7600`. A menu on the left (icons only, opens when you point at it; **Keep open** pins it) leads to every page: Dashboard, Findings, Runtime, Rules, Agent, Contributions, Integrations, Indexes & storage, Settings and Setup health. The console pages (dashboard, settings, rules editor, integrations, contributions) are described in [console.md](console.md).
+Open `http://localhost:7600`. A menu on the left (icons only, opens when you point at it; **Keep open** pins it) leads to every page: Dashboard, Findings, Runtime, Rules, Agent, Contributions, Connect, Indexes & storage, Settings and Setup health. The console pages (dashboard, settings, rules editor, integrations, contributions) are described in [console.md](console.md).
 
 - **Runtime (services):** every service, its instances and versions, requests, error rate and p95 over the last 15 minutes. It also shows how many endpoints are linked to code and which code index applies. It warns when `service.version` or the environment is missing, or when logs carry no trace ids.
 - **A service:** endpoints, dependencies it calls, exceptions, log message templates, instances and metrics. Each item shows its linked code, the method used and the confidence.

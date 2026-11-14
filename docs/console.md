@@ -22,7 +22,7 @@ A menu on the left shows icons only and opens when you point at it. **Keep open*
 | Rules | The rules catalogue, your own rules and their editor, and **+ New rule**: a rule made from a few answers (see below) |
 | Agent | Model assist's recent work and the week's digest (see [model-assist.md](model-assist.md)) |
 | Contributions | *Ready to contribute* (rejected findings waiting to become contributions), and the contributions you sent and their status |
-| Integrations | GitHub, GitLab and Bitbucket (see [integrations.md](integrations.md)) |
+| Connect | GitHub sign-in, OpenTelemetry, and GitLab and Bitbucket (see [integrations.md](integrations.md)) |
 | Indexes & storage | Loaded code indexes and where they are pulled from |
 | Settings | Every setting, its value and where it came from |
 | Setup health | What the engine checked about its setup, with the fix for each gap |

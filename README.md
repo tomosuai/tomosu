@@ -88,7 +88,7 @@ opens on hover and **Keep open** pins it) leads to every page:
 | Rules | The catalogue with each rule's track record. Customize a rule, then edit, test, save and roll it back (Pro rules never show their logic) |
 | Agent | Model assist's recent work and the week's digest |
 | Contributions | Turn a rejected finding or your own rule into a contribution: review, edit, sign off, send |
-| Integrations | GitHub, GitLab and Bitbucket: the CI file to add, the token status, **Test connection** |
+| Connect | GitHub sign-in, OpenTelemetry, and GitLab and Bitbucket: the CI file to add, the token status, **Test connection** |
 | Indexes & storage | Loaded code indexes and where they come from |
 | Settings | Every setting with its value and source. Secrets go to `.env` and every change is audited |
 | Setup health | What is missing, with the fix |
@@ -97,7 +97,7 @@ Viewing needs nothing. The first time, on the computer that runs the engine, **S
 log in the data folder that never leaves the machine. Details: [`docs/console.md`](docs/console.md).
 Walkthrough: [`docs/try-it/06-console.md`](docs/try-it/06-console.md).
 
-**Sign in with GitHub.** Under *Integrations → Connect GitHub*, the engine creates **your own private GitHub App** in one click (contents and pull requests write, no webhook, only the repositories you pick). Its keys stay in the engine's data folder. People then sign in with GitHub instead of typing the key, and GitHub's own permissions decide who may accept or reject findings in each repository. From a terminal: `tomosu connect github`, `tomosu login github`, `tomosu auth status`. How it keeps your code yours: [below](#how-the-github-connection-works-and-keeps-your-code-yours). Details: [`docs/github.md`](docs/github.md). Walkthrough with a stand-in GitHub: [`docs/try-it/07-connect-github.md`](docs/try-it/07-connect-github.md).
+**Sign in with GitHub.** Under *Connect* (or from *Pre-Merge*), the engine creates **your own private GitHub App** in one click (contents and pull requests write, no webhook, only the repositories you pick). Its keys stay in the engine's data folder. People then sign in with GitHub instead of typing the key, and GitHub's own permissions decide who may accept or reject findings in each repository. From a terminal: `tomosu connect github`, `tomosu login github`, `tomosu auth status`. How it keeps your code yours: [below](#how-the-github-connection-works-and-keeps-your-code-yours). Details: [`docs/github.md`](docs/github.md). Walkthrough with a stand-in GitHub: [`docs/try-it/07-connect-github.md`](docs/try-it/07-connect-github.md).
 
 **Accept opens a fix pull request.** Signed in with GitHub, Accept (on a finding or straight from the findings list) opens a pull request with the fix **as you**, recomputed on the current default branch, with GitHub auto-merge turned on: it merges once the repository's own required checks pass, never directly. The dashboard counts opened, merged and closed fix pull requests and the time to merge. From a terminal: `tomosu fix accept --pr <id>`, `tomosu fix prs`. Walkthrough: [`docs/try-it/08-accept-opens-a-pull-request.md`](docs/try-it/08-accept-opens-a-pull-request.md).
 
@@ -238,7 +238,7 @@ Details: [`docs/scan.md`](docs/scan.md), [`docs/runtime.md`](docs/runtime.md),
 Every run updates one comment on the pull or merge request; it never adds a second one. Each host
 also gets its native report: SARIF in GitHub code scanning, the Code Quality report in GitLab
 (`scan --format gitlab`), and a Code Insights report with annotations in Bitbucket. A public
-repository never receives runtime evidence. The console's Integrations page shows the CI file for
+repository never receives runtime evidence. The console's Connect page shows the CI file for
 each host. Details: [`docs/integrations.md`](docs/integrations.md).
 
 ## Connect your own telemetry
