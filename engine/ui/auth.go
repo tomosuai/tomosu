@@ -365,7 +365,7 @@ func baseURL(r *http.Request) string {
 }
 
 func (s *server) connectPage(w http.ResponseWriter, r *http.Request) {
-	data := map[string]any{"App": s.app(), "Base": baseURL(r), "Name": brand.DisplayName + " engine " + ghapp.NewState()[:6],
+	data := map[string]any{"App": s.app(), "Base": baseURL(r), "Product": brand.DisplayName,
 		"Problem": r.URL.Query().Get("problem"), "Done": r.URL.Query().Get("done"), "Web": s.hosts().Web, "Perms": ghapp.Permissions}
 	if se := s.githubSession(r); se != nil {
 		data["User"] = se.user.Login
@@ -390,10 +390,7 @@ func (s *server) connectStart(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/connect/github?problem="+url.QueryEscape("the console address must look like http://host:port"), http.StatusSeeOther)
 		return
 	}
-	name := strings.TrimSpace(firstOr(r.FormValue("name"), brand.DisplayName+" engine"))
-	if len(name) > 34 {
-		name = name[:34]
-	}
+	name := ghapp.AppName(r.FormValue("name"), r.FormValue("org"), brand.DisplayName)
 	state := ghapp.NewState()
 	s.conn.add(state)
 	m := ghapp.NewManifest(name, base, base)
@@ -574,7 +571,8 @@ var authTmpl = template.Must(template.Must(pageTmpl.Clone()).Parse(`
 <form method="post" action="/connect/github/start">
 <label>GitHub organisation that owns the repositories<input type="text" name="org" placeholder="your-org"></label>
 <div class="muted" style="margin:-4px 0 10px">The app is private, so GitHub only lets it be installed where it is created: type the organisation to scan its repositories (you need to be an owner, or have one approve). Leave it empty only for your personal repositories.</div>
-<label>App name (must be unique on GitHub)<input type="text" name="name" value="{{.Name}}" maxlength="34"></label>
+<label>App name (optional; people see it when GitHub asks them to authorise sign-in)<input type="text" name="name" maxlength="34" placeholder="{{.Product}} for your-org"></label>
+<div class="muted" style="margin:-4px 0 10px">Left empty, it is "{{.Product}} for" plus the organisation's name. Names are unique across GitHub; you can rename the app later in its settings on GitHub.</div>
 <label>Address of this console, as people open it<input type="text" name="base" value="{{.Base}}"></label>
 
 <button type="submit">Continue</button></form></div>{{end}}
