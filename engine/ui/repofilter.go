@@ -6,6 +6,7 @@ package ui
 // once rather than in each page.
 
 import (
+	"html/template"
 	"net/url"
 	"sort"
 )
@@ -35,6 +36,9 @@ type repoPicker struct {
 	NoRepo int
 	// Label names what is being counted, for example "findings".
 	Label string
+	// Extra is another control rendered in the same bar, so a page does
+	// not grow a second row of filters beside this one.
+	Extra template.HTML
 }
 
 // newRepoPicker builds the picker from counts per repository. byRepo's ""
@@ -90,12 +94,17 @@ func (p repoPicker) Many() bool {
 	return p.Chosen() || len(p.Choices) > 2 || (len(p.Choices) == 2 && p.NoRepo > 0)
 }
 
-const repoPickerHTML = `{{define "repopicker"}}{{if .Many}}<form class="filterbar repopicker" method="get" action="{{.Path}}">
+// The bar renders when there is a repository worth choosing or another
+// control to carry. The repository select itself appears only when there
+// is a choice to make, so a single-repository install sees the origin
+// control without a dropdown that can only say one thing.
+const repoPickerHTML = `{{define "repopicker"}}{{if or .Many .Extra}}<form class="filterbar repopicker" method="get" action="{{.Path}}">
 {{range $k, $vs := .Keep}}{{range $vs}}<input type="hidden" name="{{$k}}" value="{{.}}">{{end}}{{end}}
-<label class="inline"><span class="muted" style="font-size:13px">Repository</span>
+{{if .Many}}<label class="inline"><span class="muted" style="font-size:13px">Repository</span>
 <select name="repo" data-autosubmit aria-label="Repository">
 {{range .Choices}}<option value="{{.Name}}"{{if .On}} selected{{end}}>{{if .Name}}{{.Name}}{{else}}All repositories{{end}} ({{.N}})</option>{{end}}
-</select></label>
+</select></label>{{else}}<input type="hidden" name="repo" value="{{.Repo}}">{{end}}
+{{with .Extra}}{{.}}{{end}}
 <noscript><button type="submit">Show</button></noscript>
 {{if and .Chosen .NoRepo}}<span class="muted">{{.NoRepo}} {{.Label}} belong to no repository (runtime signals with no code index) and are hidden while one is chosen.</span>{{end}}
 </form>{{end}}{{end}}`

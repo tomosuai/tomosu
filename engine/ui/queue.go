@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/tomosuai/tomosu/engine/book"
+	"github.com/tomosuai/tomosu/engine/finding"
 	"github.com/tomosuai/tomosu/engine/graph"
 )
 
@@ -48,6 +49,56 @@ func ContributionKind(reason string) string {
 	return "negative-example"
 }
 
+// ModelKind is what an accepted finding the model produced becomes: a
+// pattern no rule matched is a candidate rule, and a fix the model wrote
+// where the check had none is a fix template worth writing.
+func ModelKind(f finding.Finding) string {
+	switch finding.RouteOf(f).Key {
+	case finding.RouteModelFound:
+		return "candidate-rule"
+	case finding.RouteModelFix:
+		return "fix-template"
+	}
+	return ""
+}
+
+// BuildModelQueue lists what the model found or wrote and a person then
+// accepted, ready to offer upstream: a pattern no rule matched (case 3) can
+// become a candidate rule, and a fix the model wrote where the check had
+// none (case 2) is the evidence for writing that template. Accepting is the
+// filter: a draft nobody took is not worth sending anyone.
+func BuildModelQueue(accepted []book.Item, done []Contribution) []QueueItem {
+	sent := map[string]bool{}
+	for _, c := range done {
+		if id, ok := strings.CutPrefix(c.Source, "finding:"); ok {
+			sent[id] = true
+		}
+	}
+	out := []QueueItem{}
+	for _, it := range accepted {
+		kind := ModelKind(it.Finding)
+		if kind == "" || sent[it.ID] {
+			continue
+		}
+		r := it.Reaction
+		if r == nil || r.Reaction != graph.ReactionAccepted {
+			continue
+		}
+		by := r.Source
+		if _, who, ok := strings.Cut(by, ":"); ok {
+			by = who
+		}
+		name := it.Name
+		if name == "" {
+			name = it.Title
+		}
+		out = append(out, QueueItem{FindingID: it.ID, CheckID: it.CheckID, Name: name, Repo: it.Location.Repo, File: it.Location.File,
+			Line: it.Location.StartLine, Symbol: it.Location.Symbol, Reason: "accepted", By: by, At: r.At, Kind: kind})
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].At.After(out[j].At) })
+	return out
+}
+
 // BuildQueue lists rejected items not yet contributed, newest first.
 func BuildQueue(rejected []book.Item, done []Contribution) []QueueItem {
 	sent := map[string]bool{}
@@ -81,12 +132,21 @@ func (s *server) queue(r *http.Request) []QueueItem {
 	return BuildQueue(items, s.cfg.Console.Contributions())
 }
 
+// modelQueue is what the model found or wrote and someone accepted.
+func (s *server) modelQueue(r *http.Request) []QueueItem {
+	if s.cfg.Recs == nil || s.cfg.Console == nil {
+		return []QueueItem{}
+	}
+	items, _ := s.cfg.Recs.List(r.Context(), book.Filter{View: "accepted"})
+	return BuildModelQueue(items, s.cfg.Console.Contributions())
+}
+
 func (s *server) apiQueue(w http.ResponseWriter, r *http.Request) {
 	if s.cfg.Console == nil {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "needs the running engine"})
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"queue": s.queue(r)})
+	writeJSON(w, http.StatusOK, map[string]any{"queue": s.queue(r), "from_model": s.modelQueue(r)})
 }
 
 // apiDraft returns what a contribution would contain, for the CLI to show

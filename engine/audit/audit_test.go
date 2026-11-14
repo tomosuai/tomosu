@@ -153,3 +153,51 @@ func TestReportOnlyOneRepository(t *testing.T) {
 		t.Errorf("RepoCounts = %v", c)
 	}
 }
+
+// Pre-merge and runtime findings alike can come from a rule or from the
+// model, so the report crosses the two and the text prints the cross.
+func TestReportCrossesOriginWithRoute(t *testing.T) {
+	tmpl := &finding.Fix{Kind: finding.FixTemplate, Patch: "p"}
+	in := Input{Findings: []finding.Finding{
+		{ID: "1", CheckID: "01.x", Origin: finding.OriginPreMerge, Fix: tmpl,
+			Location: finding.Location{Repo: "o/r", File: "a.py"}},
+		{ID: "2", CheckID: "R11.y", Origin: finding.OriginRuntime,
+			Location: finding.Location{Repo: "o/r", File: "b.py"}},
+		{ID: "3", CheckID: "22.z", Origin: finding.OriginBoth, Model: &finding.ModelNote{},
+			Fix:      &finding.Fix{Kind: finding.FixAIDraft, Patch: "p"},
+			Location: finding.Location{Repo: "o/r", File: "c.py"}},
+	}}
+	r := Build(in)
+	want := map[string]int{
+		"Pre-merge review/" + finding.RouteRuleFix:     1,
+		"Runtime/" + finding.RouteRuntimeOnly:          1,
+		"Pre-merge + Runtime/" + finding.RouteModelFix: 1,
+	}
+	for k, n := range want {
+		if r.Summary.OriginRoute[k] != n {
+			t.Errorf("OriginRoute[%q] = %d, want %d (all: %v)", k, r.Summary.OriginRoute[k], n, r.Summary.OriginRoute)
+		}
+	}
+	cols, names, rows := r.Summary.OriginRouteRows()
+	if len(cols) != 3 || len(names) != 3 {
+		t.Errorf("columns = %v, want the three routes in use", names)
+	}
+	if len(rows) != 3 {
+		t.Errorf("rows = %d, want one per origin in use", len(rows))
+	}
+	// Each row ends with its total.
+	for _, row := range rows {
+		if row[len(row)-1].(int) != 1 {
+			t.Errorf("row %v must end with its total", row)
+		}
+	}
+	var b strings.Builder
+	r.Text(&b)
+	if !strings.Contains(b.String(), "Where they came from, and how") {
+		t.Errorf("the text report must print the cross:\n%s", b.String())
+	}
+	// Narrowing keeps the cross for that repository.
+	if n := r.Only("o/r").Summary.OriginRoute["Runtime/"+finding.RouteRuntimeOnly]; n != 1 {
+		t.Errorf("the cross must survive narrowing, got %d", n)
+	}
+}

@@ -47,11 +47,15 @@ func snapshotOf(fs []finding.Finding) map[string]any {
 	l, c, s := findingCounts(fs)
 	d := events.Snapshot(l, c, s)
 	byCheck, bySev := map[string]int{}, map[string]int{}
+	// How each finding was produced, so the dashboard can show the three
+	// cases without re-reading the findings themselves.
+	byRoute := map[string]int{}
 	for _, f := range fs {
 		byCheck[f.CheckID]++
 		bySev[finding.SeverityOf(f)]++
+		byRoute[finding.RouteOf(f).Key]++
 	}
-	d["by_check"], d["by_severity"] = byCheck, bySev
+	d["by_check"], d["by_severity"], d["by_route"] = byCheck, bySev, byRoute
 	return d
 }
 

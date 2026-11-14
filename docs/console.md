@@ -39,6 +39,8 @@ Every finding carries a label saying which of model assist's three cases produce
 | **Model found this** | No rule matched. The model named the pattern, the engine checked the claim against the indexed facts, and the fix was drafted and verified |
 | **Runtime signal** | Seen in production and traced to this code; there is no code change to offer |
 
+The Contributions page has a second queue, **Found or written by the model**: a pattern no rule matched (case 3) that someone accepted can be offered upstream as a candidate rule, and a fix the model wrote where the check had none (case 2) is the evidence for writing that template. Accepting is the filter, and nothing is sent without the usual review and sign-off.
+
 The Findings page counts them under **How it was found**, and each count filters the list. The same counts appear per scan on **Scan a branch**, in the **Audit report** (and its JSON, as `by_route`), and the **Agent** page groups this week's work by the three cases.
 
 ## Narrowing what you are looking at
@@ -47,6 +49,8 @@ Findings and the Audit report share one **Repository** picker. It lists every re
 
 - Findings that belong to **no repository** — runtime signals with no code index — cannot be shown under one repository's name. While a repository is picked, the picker says how many are hidden.
 - A repository with nothing in the view you are on stays in the list, at zero, while it is the one picked, so the control always says what is applied.
+
+Beside it sits **Origin**: any, Pre-merge + Runtime, Runtime, or Pre-merge review. Origin used to be three of the view tabs, which mixed *what state is this finding in* with *where did it come from*; the tabs are the state now (All open, Accepted, Rejected, Resolved signals) and the origin is its own control. Links written before the move still work. A pre-merge finding and a runtime one can each come from a rule or from the model, so origin and the **How it was found** labels are separate questions, and the Audit report crosses them in one table.
 
 On the Audit report the picker moves the figures with the tables: every tile, table and download is that repository's own, never a total for everything under one repository's name. Pre-merge and runtime stay the **view tabs** on Findings (All open, Pre-merge + Runtime, Runtime, Pre-merge review), which the picker combines with rather than repeating.
 

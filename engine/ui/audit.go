@@ -47,7 +47,7 @@ func (s *server) auditPage(w http.ResponseWriter, r *http.Request) {
 	fp, ap := paginate(q, "fpage", len(rep.Files), 25), paginate(q, "apage", len(rep.Activity), 25)
 	sp, gp := paginate(q, "spage", len(rep.Scans), 10), paginate(q, "gpage", len(rep.AgentRuns), 10)
 	_ = auditTmpl.ExecuteTemplate(w, "audit", map[string]any{"Product": brand.DisplayName, "Binary": brand.BinaryName, "R": rep, "Since": since,
-		"RepoPicker": picker, "Repo": q.Get("repo"),
+		"RepoPicker": picker, "Repo": q.Get("repo"), "OriginRoute": originRouteTable(rep.Summary),
 		"Files": pageOf(rep.Files, fp), "FP": fp, "Activity": pageOf(rep.Activity, ap), "AP": ap, "Scans": pageOf(rep.Scans, sp), "SP": sp, "Agents": pageOf(rep.AgentRuns, gp), "GP": gp,
 		"Error": errString(err), "Tables": audit.Tables, "On": s.cfg.Audit != nil})
 }
@@ -110,6 +110,17 @@ Download: <a href="/api/audit?since={{$.Since}}{{with $.Repo}}&repo={{.}}{{end}}
 <div class="tile"><b>{{.AgentRuns}}</b><span>agent runs ({{.ModelRequests}} model requests)</span></div>
 <div class="tile"><b>{{.Accepted}} / {{.Rejected}}</b><span>accepted / rejected · {{.PRsOpened}} fix PRs, {{.PRsMerged}} merged</span></div>
 </div>{{end}}
+{{with $.OriginRoute}}<h2>Where findings came from, and how</h2>
+<div class="muted">Pre-merge and runtime findings alike can come from a rule or from the model. This is both at once.</div>
+<div class="card table"><table><tr><th>Origin</th>{{range .Names}}<th class="num">{{.}}</th>{{end}}<th class="num">Total</th></tr>
+{{range .Rows}}<tr>{{range $i, $c := .}}{{if $i}}<td class="num">{{$c}}</td>{{else}}<td>{{$c}}</td>{{end}}{{end}}</tr>{{end}}
+</table></div>{{end}}
+{{with .Summary.Cases}}<h2>What the model did</h2>
+<div class="card"><table>
+<tr><th>Case 1 — a rule matched and its check has a fix</th><td>{{.Confirmed}} confirmed, {{.Doubted}} doubted, {{.FixUnsuitable}} judged an unsuitable fix (handed to case 2), {{.Reused}} verdicts reused from memory with no request</td></tr>
+<tr><th>Cases 2 and 3 — the model writes the fix</th><td>{{.Drafted}} draft(s) passed verification, {{.DraftsFailed}} refused; a finding whose drafts were all refused keeps written guidance</td></tr>
+<tr><th>Case 3 — no rule matched</th><td>{{.NewPatterns}} pattern(s) found, {{.Shadow}} kept in shadow, {{.Ungrounded}} dropped as ungrounded</td></tr>
+</table></div>{{end}}
 <h2>Repositories</h2>
 <div class="card table"><table><tr><th>Repository</th><th>Commit</th><th>Indexed</th><th>Last scan</th><th class="num">Files</th><th class="num">Weak files</th><th class="num">Functions</th><th class="num">Weak functions</th><th class="num">Open</th></tr>
 {{range .Repos}}<tr><td>{{.Repo}}{{with .Services}}<div class="muted">{{range $i, $s := .}}{{if $i}}, {{end}}{{$s}}{{end}}</div>{{end}}</td><td class="code">{{printf "%.12s" .Commit}}</td><td>{{stampp .IndexedAt}}</td><td>{{stampp .LastScan}}</td><td class="num">{{.Files}}</td><td class="num">{{.FilesWithFindings}} ({{rate .FileWeaknessRate}})</td><td class="num">{{.Functions}}</td><td class="num">{{.FunctionsWithFindings}} ({{rate .FunctionWeaknessRate}})</td><td class="num">{{.OpenFindings}}</td></tr>
@@ -122,10 +133,20 @@ Download: <a href="/api/audit?since={{$.Since}}{{with $.Repo}}&repo={{.}}{{end}}
 <div><h2>Scans</h2><div class="card table"><table><tr><th>When</th><th>By</th><th>Repository</th><th class="num">Findings</th></tr>
 {{range $.Scans}}<tr><td style="white-space:nowrap">{{stamp .At}}</td><td>{{.Source}}</td><td>{{.Repo}}</td><td class="num">{{.Findings}}</td></tr>{{else}}<tr><td colspan="4" class="muted">None in this period.</td></tr>{{end}}</table></div>{{template "pager" $.SP}}</div>
 <div><h2>Agents that ran</h2><div class="card table"><table><tr><th>When</th><th>Mode</th><th>Repository</th><th>Result</th></tr>
-{{range $.Agents}}<tr><td style="white-space:nowrap">{{stamp .At}}</td><td>{{.Mode}}{{with .Provider}}<div class="muted">{{.}}</div>{{end}}</td><td>{{.Repo}}</td><td>{{.Requests}} requests · {{.Confirmed}} confirmed, {{.Doubted}} doubted, {{.Drafted}} drafted, {{.NewPatterns}} new{{with .Stopped}} · stopped: {{.}}{{end}}</td></tr>{{else}}<tr><td colspan="4" class="muted">No model-assist runs in this period.</td></tr>{{end}}</table></div>{{template "pager" $.GP}}</div>
+{{range $.Agents}}<tr><td style="white-space:nowrap">{{stamp .At}}</td><td>{{.Mode}}{{with .Provider}}<div class="muted">{{.}}</div>{{end}}</td><td>{{.Repo}}</td><td>{{.Requests}} requests · case 1: {{.Confirmed}} confirmed, {{.Doubted}} doubted{{if .Reused}}, {{.Reused}} reused{{end}} · cases 2–3: {{.Drafted}} drafted, {{.DraftsFailed}} refused · case 3: {{.NewPatterns}} new{{if .Shadow}}, {{.Shadow}} in shadow{{end}}{{if .Ungrounded}}, {{.Ungrounded}} ungrounded{{end}}{{with .Stopped}} · stopped: {{.}}{{end}}</td></tr>{{else}}<tr><td colspan="4" class="muted">No model-assist runs in this period.</td></tr>{{end}}</table></div>{{template "pager" $.GP}}</div>
 </div>
 <h2>Decisions and changes</h2>
 <div class="card table"><table><tr><th>When</th><th>What</th><th>Who</th><th>Detail</th></tr>
 {{range $.Activity}}<tr><td style="white-space:nowrap">{{stamp .At}}</td><td>{{.Kind}}</td><td>{{.Actor}}</td><td>{{.Repo}}{{if .Repo}} · {{end}}{{.What}}</td></tr>{{else}}<tr><td colspan="4" class="muted">None in this period.</td></tr>{{end}}</table></div>{{template "pager" $.AP}}
 {{end}}
 </main></body></html>{{end}}`))
+
+// originRouteTable is the origin-and-route cross for the page, or nil when
+// there is nothing to show.
+func originRouteTable(s audit.Summary) any {
+	cols, names, rows := s.OriginRouteRows()
+	if len(cols) == 0 || len(rows) == 0 {
+		return nil
+	}
+	return map[string]any{"Names": names, "Rows": rows}
+}

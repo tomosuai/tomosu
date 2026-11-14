@@ -76,6 +76,20 @@
     function draw(id, f) { var e = document.getElementById(id); if (!e) return; var box = document.createElement("div"); e.appendChild(box); f(box); }
     function note(box, text) { var p = document.createElement("p"); p.className = "muted"; p.textContent = text; box.appendChild(p); }
     var bar = function (x) { return { name: x.name, open: x.open, fixed: x.fixed }; };
+    // Route keys are short and stable; the charts show the plain names, in
+    // this order, and leave out a route nothing took.
+    var ROUTE_NAMES = {
+      "rule-fix": "Rule fix",
+      "model-fix": "Model-drafted fix",
+      "guidance": "Guidance only",
+      "model-found": "Model found it",
+      "runtime": "Runtime signal",
+    };
+    function named(obj, names) {
+      var out = {};
+      Object.keys(names).forEach(function (k) { if (obj && obj[k]) out[names[k]] = obj[k]; });
+      return out;
+    }
     draw("c-findings", function (b) { C.line(b, d.days, d.findings_by_label || [], { title: "findings by label", empty: "No scans or findings in this period." }); });
     draw("c-prs", function (b) { C.line(b, d.days, d.pull_requests || [], { title: "fix pull requests", empty: "No fix pull requests in this period." }); });
     draw("c-reactions", function (b) { C.line(b, d.days, d.reactions || [], { title: "accepted and rejected", empty: "No accepts or rejects in this period." }); });
@@ -91,6 +105,24 @@
     draw("c-model", function (b) {
       C.line(b, d.days, d.model_requests || [], { empty: "Model assist has not run in this period." });
       note(b, "About " + Math.round((d.model_tokens_estimate || 0) / 1000) + "k tokens sent in this period" + (d.model_budget_per_run ? "; budget " + d.model_budget_per_run + " requests per run." : "."));
+    });
+    draw("c-route", function (b) {
+      C.bars(b, named(d.by_route, ROUTE_NAMES), { empty: "No open findings." });
+      note(b, "Case 1 is a rule with its own fix, case 2 a fix the model wrote where the rule had none, case 3 a pattern the model found where no rule matched.");
+    });
+    // The three cases of model assist, from what the runs actually did.
+    draw("c-cases", function (b) {
+      var a = d.agent_outcomes || {};
+      var cases = {
+        "Case 1 · checked, agreed": a.confirmed || 0,
+        "Case 1 · checked, doubted": a.doubted || 0,
+        "Case 2+3 · fix drafted": a.fixes_drafted || 0,
+        "Case 2+3 · draft refused": a.drafts_failed || 0,
+        "Case 3 · pattern found": a.new_patterns || 0,
+        "Case 3 · kept in shadow": a.shadow || 0,
+        "Case 3 · dropped, ungrounded": a.ungrounded || 0,
+      };
+      C.bars(b, cases, { empty: "Model assist has not run in this period." });
     });
     draw("c-agent", function (b) { C.bars(b, d.agent_outcomes, { empty: "Model assist has not run in this period." }); });
     draw("c-index", function (b) {

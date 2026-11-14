@@ -301,3 +301,38 @@ func TestFindingsRepositoryPicker(t *testing.T) {
 		t.Errorf("the chosen repository must stay in the picker at zero:\n%s", runtime)
 	}
 }
+
+// Origin moved out of the view tabs into its own control beside the
+// repository, so the tabs say what state a finding is in and the select
+// says where it came from. Links made before the move still work.
+func TestFindingsOriginFilter(t *testing.T) {
+	srv, _ := recsServer(t)
+	page := get(t, srv.URL+"/findings")
+	if !strings.Contains(page, `name="origin"`) || !strings.Contains(page, "Any origin") {
+		t.Fatalf("the origin control must sit beside the repository:\n%s", page)
+	}
+	// The tabs are the state now, not the origin.
+	for _, gone := range []string{`/findings?view=runtime"`, `/findings?view=pre-merge"`} {
+		if strings.Contains(page, gone) {
+			t.Errorf("origin must not also be a tab: %s", gone)
+		}
+	}
+	// Only runtime findings when runtime is chosen.
+	runtime := get(t, srv.URL+"/findings?origin=runtime")
+	if !strings.Contains(runtime, "Runtime") {
+		t.Error("choosing runtime must keep runtime findings")
+	}
+	if strings.Contains(runtime, `<strong>Pre-merge review</strong>`) {
+		t.Error("choosing runtime must drop pre-merge findings")
+	}
+	// An old link is read as the origin it names, not lost.
+	legacy := get(t, srv.URL+"/findings?view=runtime")
+	if !strings.Contains(legacy, `<option value="runtime" selected>`) {
+		t.Errorf("an old view=runtime link must select the runtime origin:\n%s", legacy)
+	}
+	// And the origin survives a severity filter.
+	both := get(t, srv.URL+"/findings?origin=runtime&sev=critical")
+	if !strings.Contains(both, `<option value="runtime" selected>`) {
+		t.Error("the origin must survive choosing a severity")
+	}
+}

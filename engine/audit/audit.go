@@ -58,7 +58,14 @@ type Summary struct {
 	// ByRoute counts open findings by how each was produced: a rule with
 	// its own fix, a fix the model drafted, guidance, or a pattern the
 	// model found. The keys are finding.Route* .
-	ByRoute       map[string]int `json:"by_route"`
+	ByRoute map[string]int `json:"by_route"`
+	// Cases totals what the model did in the period, by its three cases.
+	Cases Cases `json:"model_cases"`
+	// OriginRoute crosses where a finding came from with how it was
+	// produced: "Pre-merge review/rule-fix", "Runtime/model-found" and so
+	// on. Pre-merge and runtime findings alike can come from a rule or
+	// from the model, and only the cross says which.
+	OriginRoute   map[string]int `json:"by_origin_and_route"`
 	Scans         int            `json:"scans"`
 	AgentRuns     int            `json:"agent_runs"`
 	ModelRequests int            `json:"model_requests"`
@@ -85,6 +92,7 @@ type Repo struct {
 	OpenFindings          int            `json:"open_findings"`
 	ByLabel               map[string]int `json:"by_label"`
 	ByRoute               map[string]int `json:"by_route"`
+	OriginRoute           map[string]int `json:"by_origin_and_route"`
 	ByCategory            map[string]int `json:"by_category"`
 	// Activity in the period, counted per repository so a report narrowed
 	// to one repository adds up without guessing at the rows.
@@ -119,16 +127,31 @@ type Scan struct {
 
 // AgentRun is one model-assist run.
 type AgentRun struct {
-	At          time.Time `json:"at"`
-	Mode        string    `json:"mode"`
-	Repo        string    `json:"repo,omitempty"`
-	Provider    string    `json:"provider,omitempty"`
-	Requests    int       `json:"requests"`
-	Confirmed   int       `json:"confirmed"`
-	Doubted     int       `json:"doubted"`
-	Drafted     int       `json:"fixes_drafted"`
-	NewPatterns int       `json:"new_patterns"`
-	Stopped     string    `json:"stopped,omitempty"`
+	At        time.Time `json:"at"`
+	Mode      string    `json:"mode"`
+	Repo      string    `json:"repo,omitempty"`
+	Provider  string    `json:"provider,omitempty"`
+	Requests  int       `json:"requests"`
+	Confirmed int       `json:"confirmed"`
+	Doubted   int       `json:"doubted"`
+	Drafted   int       `json:"fixes_drafted"`
+	// DraftsFailed counts drafts that did not pass verification, including
+	// repairs: case 2 and case 3 produce written guidance instead when
+	// nothing passed, and a report that showed only the successes would
+	// read as if the model always succeeded.
+	DraftsFailed int `json:"drafts_failed"`
+	// FixUnsuitable is case 1 handing a finding to case 2: the model judged
+	// the template fix a poor match and an alternative was drafted.
+	FixUnsuitable int `json:"fix_unsuitable"`
+	// Reused counts verdicts taken from local memory, with no request made.
+	Reused      int `json:"reused"`
+	NewPatterns int `json:"new_patterns"`
+	// Shadow and Ungrounded are case 3's own: patterns kept out of sight
+	// until their bar is passed, and claims the engine could not ground in
+	// the indexed facts and therefore dropped.
+	Shadow     int    `json:"shadow"`
+	Ungrounded int    `json:"ungrounded"`
+	Stopped    string `json:"stopped,omitempty"`
 }
 
 // Activity is one decision or change.
@@ -139,6 +162,21 @@ type Activity struct {
 	Repo   string    `json:"repo,omitempty"`
 	What   string    `json:"what"`
 	Source string    `json:"source,omitempty"`
+}
+
+// Cases totals model assist's work over the period, in the three cases it
+// routes through. Case 1 checks a rule's own fix, case 2 writes one where
+// the rule has none, case 3 looks where no rule matched.
+type Cases struct {
+	Confirmed     int `json:"case1_confirmed"`
+	Doubted       int `json:"case1_doubted"`
+	FixUnsuitable int `json:"case1_fix_unsuitable"`
+	Reused        int `json:"case1_reused_from_memory"`
+	Drafted       int `json:"case23_fixes_drafted"`
+	DraftsFailed  int `json:"case23_drafts_failed"`
+	NewPatterns   int `json:"case3_patterns_found"`
+	Shadow        int `json:"case3_kept_in_shadow"`
+	Ungrounded    int `json:"case3_dropped_ungrounded"`
 }
 
 // Report is an audit report.
@@ -167,10 +205,11 @@ func label(o finding.Origin) string { return o.Label() }
 func Build(in Input) Report {
 	r := Report{GeneratedAt: time.Now().UTC(), Since: in.Since, Until: in.Until, Repos: []Repo{}, Files: []File{}, Scans: []Scan{}, AgentRuns: []AgentRun{}, Activity: []Activity{}}
 	r.Summary.ByLabel, r.Summary.ByRoute = map[string]int{}, map[string]int{}
+	r.Summary.OriginRoute = map[string]int{}
 	repos := map[string]*Repo{}
 	get := func(name string) *Repo {
 		if repos[name] == nil {
-			repos[name] = &Repo{Repo: name, ByLabel: map[string]int{}, ByRoute: map[string]int{}, ByCategory: map[string]int{}}
+			repos[name] = &Repo{Repo: name, ByLabel: map[string]int{}, ByRoute: map[string]int{}, OriginRoute: map[string]int{}, ByCategory: map[string]int{}}
 		}
 		return repos[name]
 	}
@@ -206,9 +245,11 @@ func Build(in Input) Report {
 		rp.OpenFindings++
 		rp.ByLabel[label(f.Origin)]++
 		rp.ByRoute[finding.RouteOf(f).Key]++
+		rp.OriginRoute[label(f.Origin)+"/"+finding.RouteOf(f).Key]++
 		rp.ByCategory[f.Category]++
 		r.Summary.ByLabel[label(f.Origin)]++
 		r.Summary.ByRoute[finding.RouteOf(f).Key]++
+		r.Summary.OriginRoute[label(f.Origin)+"/"+finding.RouteOf(f).Key]++
 		if f.Location.File == "" {
 			continue
 		}
@@ -259,8 +300,20 @@ func Build(in Input) Report {
 		case events.KindModelRun:
 			r.AgentRuns = append(r.AgentRuns, AgentRun{At: e.At, Mode: e.Source, Repo: e.Repo, Provider: e.Label, Requests: num(e.Data, "requests"),
 				Confirmed: num(e.Data, "confirmed"), Doubted: num(e.Data, "doubted"), Drafted: num(e.Data, "fixes_drafted"),
-				NewPatterns: num(e.Data, "new_patterns"), Stopped: str(e.Data, "stopped")})
+				DraftsFailed: num(e.Data, "drafts_failed"), FixUnsuitable: num(e.Data, "fix_unsuitable"), Reused: num(e.Data, "reused"),
+				NewPatterns: num(e.Data, "new_patterns"), Shadow: num(e.Data, "shadow"), Ungrounded: num(e.Data, "ungrounded"),
+				Stopped: str(e.Data, "stopped")})
 			r.Summary.ModelRequests += num(e.Data, "requests")
+			c := &r.Summary.Cases
+			c.Confirmed += num(e.Data, "confirmed")
+			c.Doubted += num(e.Data, "doubted")
+			c.FixUnsuitable += num(e.Data, "fix_unsuitable")
+			c.Reused += num(e.Data, "reused")
+			c.Drafted += num(e.Data, "fixes_drafted")
+			c.DraftsFailed += num(e.Data, "drafts_failed")
+			c.NewPatterns += num(e.Data, "new_patterns")
+			c.Shadow += num(e.Data, "shadow")
+			c.Ungrounded += num(e.Data, "ungrounded")
 			if e.Repo != "" {
 				rp := get(e.Repo)
 				rp.AgentRuns++
@@ -457,9 +510,11 @@ func (r Report) CSV(w io.Writer, table string) error {
 			rows = append(rows, []string{x.At.UTC().Format(time.RFC3339), x.Source, x.Repo, itoa(x.Findings)})
 		}
 	case "agents":
-		rows = append(rows, []string{"at", "mode", "repo", "provider", "requests", "confirmed", "doubted", "fixes_drafted", "new_patterns", "stopped"})
+		rows = append(rows, []string{"at", "mode", "repo", "provider", "requests", "confirmed", "doubted", "fix_unsuitable", "reused",
+			"fixes_drafted", "drafts_failed", "new_patterns", "shadow", "ungrounded", "stopped"})
 		for _, x := range r.AgentRuns {
-			rows = append(rows, []string{x.At.UTC().Format(time.RFC3339), x.Mode, x.Repo, x.Provider, itoa(x.Requests), itoa(x.Confirmed), itoa(x.Doubted), itoa(x.Drafted), itoa(x.NewPatterns), x.Stopped})
+			rows = append(rows, []string{x.At.UTC().Format(time.RFC3339), x.Mode, x.Repo, x.Provider, itoa(x.Requests), itoa(x.Confirmed), itoa(x.Doubted),
+				itoa(x.FixUnsuitable), itoa(x.Reused), itoa(x.Drafted), itoa(x.DraftsFailed), itoa(x.NewPatterns), itoa(x.Shadow), itoa(x.Ungrounded), x.Stopped})
 		}
 	case "activity":
 		rows = append(rows, []string{"at", "kind", "actor", "repo", "what", "source"})
@@ -509,6 +564,28 @@ func (r Report) Text(w io.Writer) {
 		fmt.Fprint(w, "\n")
 	}
 	fmt.Fprintf(w, "Scans:                 %d\nAgent runs:            %d (%d model requests)\n", s.Scans, s.AgentRuns, s.ModelRequests)
+	if cols, names, rows := s.OriginRouteRows(); len(rows) > 0 {
+		fmt.Fprintf(w, "\nWhere they came from, and how\n")
+		fmt.Fprintf(w, "  %-22s", "")
+		for _, n := range names {
+			fmt.Fprintf(w, " %14s", n)
+		}
+		fmt.Fprintf(w, " %10s\n", "total")
+		for _, r := range rows {
+			fmt.Fprintf(w, "  %-22s", r[0])
+			for i := 1; i < len(r)-1; i++ {
+				fmt.Fprintf(w, " %14d", r[i])
+			}
+			fmt.Fprintf(w, " %10d\n", r[len(r)-1])
+		}
+		_ = cols
+		fmt.Fprint(w, "\n")
+	}
+	if c := s.Cases; c != (Cases{}) {
+		fmt.Fprintf(w, "  case 1, rule fix checked:  %d confirmed, %d doubted, %d unsuitable, %d reused from memory\n", c.Confirmed, c.Doubted, c.FixUnsuitable, c.Reused)
+		fmt.Fprintf(w, "  cases 2-3, model wrote it: %d draft(s) passed, %d refused\n", c.Drafted, c.DraftsFailed)
+		fmt.Fprintf(w, "  case 3, no rule matched:   %d found, %d in shadow, %d dropped as ungrounded\n", c.NewPatterns, c.Shadow, c.Ungrounded)
+	}
 	fmt.Fprintf(w, "Decisions:             %d accepted, %d rejected\nFix pull requests:     %d opened, %d merged\nChanges:               %d\n", s.Accepted, s.Rejected, s.PRsOpened, s.PRsMerged, s.Changes)
 	if len(r.Repos) > 0 {
 		fmt.Fprintf(w, "\nBy repository\n")
@@ -632,16 +709,30 @@ func (r Report) Only(repo string) Report {
 			out.Activity = append(out.Activity, x)
 		}
 	}
-	out.Summary = Summary{ByLabel: map[string]int{}, ByRoute: map[string]int{}}
+	out.Summary = Summary{ByLabel: map[string]int{}, ByRoute: map[string]int{}, OriginRoute: map[string]int{}}
 	if rp == nil {
 		return out
 	}
 	out.Summary = Summary{
 		Repos: 1, Files: rp.Files, FilesWithFindings: rp.FilesWithFindings, FileWeaknessRate: rp.FileWeaknessRate,
 		Functions: rp.Functions, FunctionsWithFindings: rp.FunctionsWithFindings, FunctionWeaknessRate: rp.FunctionWeaknessRate,
-		OpenFindings: rp.OpenFindings, ByLabel: rp.ByLabel, ByRoute: rp.ByRoute,
+		OpenFindings: rp.OpenFindings, ByLabel: rp.ByLabel, ByRoute: rp.ByRoute, OriginRoute: rp.OriginRoute,
 		Scans: rp.Scans, AgentRuns: rp.AgentRuns, ModelRequests: rp.ModelRequests,
 		Accepted: rp.Accepted, Rejected: rp.Rejected, PRsOpened: rp.PRsOpened, PRsMerged: rp.PRsMerged, Changes: rp.Changes,
+	}
+	// The cases are re-totalled from this repository's own runs, so the
+	// figures belong to the repository being read about.
+	for _, x := range out.AgentRuns {
+		c := &out.Summary.Cases
+		c.Confirmed += x.Confirmed
+		c.Doubted += x.Doubted
+		c.FixUnsuitable += x.FixUnsuitable
+		c.Reused += x.Reused
+		c.Drafted += x.Drafted
+		c.DraftsFailed += x.DraftsFailed
+		c.NewPatterns += x.NewPatterns
+		c.Shadow += x.Shadow
+		c.Ungrounded += x.Ungrounded
 	}
 	return out
 }
@@ -653,4 +744,35 @@ func (r Report) RepoCounts() map[string]int {
 		out[x.Repo] = x.OpenFindings
 	}
 	return out
+}
+
+// OriginRouteRows lays the origin-and-route cross out as a table: one row
+// per origin, one column per route, in the fixed orders, leaving out a
+// route nothing took. It is what the audit page and the text report both
+// print, so they cannot disagree.
+func (s Summary) OriginRouteRows() (cols []string, names []string, rows [][]any) {
+	for _, k := range finding.RouteOrder {
+		used := false
+		for _, o := range []finding.Origin{finding.OriginBoth, finding.OriginRuntime, finding.OriginPreMerge} {
+			used = used || s.OriginRoute[o.Label()+"/"+k] > 0
+		}
+		if used {
+			cols = append(cols, k)
+			names = append(names, finding.RouteName[k])
+		}
+	}
+	for _, o := range []finding.Origin{finding.OriginBoth, finding.OriginRuntime, finding.OriginPreMerge} {
+		total := 0
+		cells := make([]any, 0, len(cols))
+		for _, k := range cols {
+			n := s.OriginRoute[o.Label()+"/"+k]
+			total += n
+			cells = append(cells, n)
+		}
+		if total == 0 {
+			continue
+		}
+		rows = append(rows, append([]any{o.Label()}, append(cells, total)...))
+	}
+	return cols, names, rows
 }

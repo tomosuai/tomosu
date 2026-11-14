@@ -272,6 +272,30 @@ func findingDraft(f finding.Finding, reason, code, target string) *ui.Contributi
 	d := &ui.ContributionDraft{Source: "finding:" + f.ID, Target: target, Files: map[string]string{}}
 	dir := "contributions/" + f.CheckID + "/"
 	ext := filepath.Ext(f.Location.File)
+	// What the model produced and someone accepted goes upstream as a
+	// proposal, not as a complaint about an existing check.
+	switch ui.ModelKind(f) {
+	case "candidate-rule":
+		name := firstNonEmpty(f.Title, f.CheckID)
+		d.Kind, d.Title = "candidate-rule", "New pattern: "+name
+		d.Body = "No rule matched this code. The model named the pattern below and a person accepted the finding, so it may be worth a deterministic rule.\n\nPattern: " + name +
+			"\nRisk: " + f.Risk + "\nCategory: " + f.Category
+		if f.Model != nil && len(f.Model.Grounding) > 0 {
+			d.Body += "\n\nGrounded in these indexed facts:\n  - " + strings.Join(f.Model.Grounding, "\n  - ")
+		}
+		d.Body += "\n\nThe example below is the code it was found in. Neutralise it before sending: it should become a positive example that a new rule must flag."
+		d.Files[dir+"tests/positive/"+f.ID+ext] = code
+		return d
+	case "fix-template":
+		d.Kind, d.Title = "fix-template", "Fix template for "+f.CheckID
+		d.Body = "This check has no drop-in fix, so the model wrote one and a person accepted it. That is the evidence for writing a template, so every install gets the fix without a model.\n\nCheck: " + f.CheckID + "\nCategory: " + f.Category
+		if f.Fix != nil && f.Fix.Patch != "" {
+			d.Body += "\n\nThe change that was accepted:\n\n" + f.Fix.Patch
+		}
+		d.Body += "\nNeutralise the example below before sending."
+		d.Files[dir+"tests/fixes/"+f.ID+ext] = code
+		return d
+	}
 	switch reason {
 	case "fix-wrong":
 		d.Kind, d.Title = "precision-report", "Wrong fix: "+f.CheckID

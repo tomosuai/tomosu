@@ -36,21 +36,25 @@ type Dashboard struct {
 	ByService       []Bar          `json:"by_service"`
 	ByRule          []Bar          `json:"by_rule"`     // by check id (the page shows rule names)
 	BySeverity      map[string]int `json:"by_severity"` // open findings now
-	Reactions       []Series       `json:"reactions"`   // accepted, rejected per day
-	RejectReasons   map[string]int `json:"reject_reasons"`
-	KeptReverted    map[string]int `json:"kept_reverted"` // empty until the feedback tracker records them
-	TimeToFix       map[string]int `json:"time_to_fix"`   // buckets
-	FixSources      map[string]int `json:"fix_sources"`   // accepted fixes by source
-	Signals         []Series       `json:"signals"`       // runtime signals firing per day
-	Impact          map[string]int `json:"impact"`        // impact buckets, when measured
-	ModelRequests   []Series       `json:"model_requests"`
-	ModelBudget     int            `json:"model_budget_per_run"`
-	ModelTokens     int            `json:"model_tokens_estimate"`
-	AgentOutcomes   map[string]int `json:"agent_outcomes"`
-	IndexPulls      []Series       `json:"index_pulls"`
-	PullRequests    []Series       `json:"pull_requests"` // fix pull requests opened, merged, closed per day
-	LastIndexPull   *time.Time     `json:"last_index_pull,omitempty"`
-	Recent          []Event        `json:"recent"`
+	// ByRoute is open findings by how each was produced: a rule with its
+	// own fix, a fix the model drafted, guidance, a pattern the model
+	// found, or a runtime signal.
+	ByRoute       map[string]int `json:"by_route"`
+	Reactions     []Series       `json:"reactions"` // accepted, rejected per day
+	RejectReasons map[string]int `json:"reject_reasons"`
+	KeptReverted  map[string]int `json:"kept_reverted"` // empty until the feedback tracker records them
+	TimeToFix     map[string]int `json:"time_to_fix"`   // buckets
+	FixSources    map[string]int `json:"fix_sources"`   // accepted fixes by source
+	Signals       []Series       `json:"signals"`       // runtime signals firing per day
+	Impact        map[string]int `json:"impact"`        // impact buckets, when measured
+	ModelRequests []Series       `json:"model_requests"`
+	ModelBudget   int            `json:"model_budget_per_run"`
+	ModelTokens   int            `json:"model_tokens_estimate"`
+	AgentOutcomes map[string]int `json:"agent_outcomes"`
+	IndexPulls    []Series       `json:"index_pulls"`
+	PullRequests  []Series       `json:"pull_requests"` // fix pull requests opened, merged, closed per day
+	LastIndexPull *time.Time     `json:"last_index_pull,omitempty"`
+	Recent        []Event        `json:"recent"`
 }
 
 func num(m map[string]any, k string) int {
@@ -205,7 +209,7 @@ func Build(es []Event, since, until time.Time) Dashboard {
 	// Open findings now: the latest snapshot per repository (the running
 	// engine's when present, else the latest scan).
 	openCat, openSvc, openRule := map[string]int{}, map[string]int{}, map[string]int{}
-	d.BySeverity = map[string]int{}
+	d.BySeverity, d.ByRoute = map[string]int{}, map[string]int{}
 	repos := map[string]Event{}
 	for k, e := range lastSnap {
 		repo, kind, _ := cut(k)
@@ -227,6 +231,9 @@ func Build(es []Event, since, until time.Time) Dashboard {
 		}
 		for c, v := range counts(e.Data, "by_severity") {
 			d.BySeverity[c] += v
+		}
+		for c, v := range counts(e.Data, "by_route") {
+			d.ByRoute[c] += v
 		}
 	}
 	d.ByCategory = bars(openCat, fixedCat)

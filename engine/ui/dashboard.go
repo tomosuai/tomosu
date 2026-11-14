@@ -207,6 +207,8 @@ var dashTmpl = template.Must(template.Must(pageTmpl.Clone()).Funcs(template.Func
 <div class="card chart" id="c-reasons"><h3>Why findings were rejected</h3></div>
 <div class="card chart" id="c-kept"><h3>Fixes kept or reverted</h3></div>
 <div class="card chart" id="c-ttf"><h3>Time to fix</h3></div>
+<div class="card chart" id="c-route"><h3>How open findings were found</h3></div>
+<div class="card chart" id="c-cases"><h3>What the model did, by case</h3></div>
 <div class="card chart" id="c-sources"><h3>Accepted fixes, by source</h3></div>
 <div class="card chart" id="c-signals"><h3>Runtime signals firing</h3></div>
 <div class="card chart" id="c-impact"><h3>Impact of applied fixes</h3></div>
