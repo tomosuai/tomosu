@@ -593,7 +593,7 @@ func (c *console) Indexes() ui.IndexesView {
 			age = time.Since(ix.Loaded).Round(time.Minute).String()
 		}
 		row := ui.IndexRow{Repo: ix.Repo, Commit: ix.Commit, Version: ix.Version, Services: strings.Join(ix.Services, ", "),
-			Files: ix.Files, Path: ix.File, Age: age, Size: humanBytes(ix.Bytes),
+			Files: ix.Files, Path: firstNonEmpty(ix.Path, ix.File), Age: age, Size: humanBytes(ix.Bytes),
 			Languages: strings.Join(ix.Languages, ", "), Lines: ix.Lines, Sites: ix.Sites, Kinds: kindCounts(ix.ByKind)}
 		for _, f := range ix.Contents {
 			row.Contents = append(row.Contents, ui.IndexFileRow{Path: f.Path, Language: f.Language, Lines: f.Lines,
