@@ -115,10 +115,13 @@ func (h Hosts) NewURL(org, state string) string {
 // App is the customer's app as GitHub returned it. Secret fields are kept in
 // the data folder only.
 type App struct {
-	ID           int64     `json:"id"`
-	Slug         string    `json:"slug"`
-	Name         string    `json:"name"`
-	Owner        string    `json:"owner"`
+	ID    int64  `json:"id"`
+	Slug  string `json:"slug"`
+	Name  string `json:"name"`
+	Owner string `json:"owner"`
+	// OwnerType is "Organization" or "User". A private app can only be
+	// installed on the account that owns it.
+	OwnerType    string    `json:"owner_type,omitempty"`
 	HTMLURL      string    `json:"html_url"`
 	ClientID     string    `json:"client_id"`
 	ClientSecret string    `json:"client_secret"`
@@ -136,6 +139,10 @@ func (a *App) Hosts() Hosts { return HostsFor(a.API, a.Web) }
 func (a *App) InstallURL() string {
 	return a.Hosts().Web + "/apps/" + url.PathEscape(a.Slug) + "/installations/new"
 }
+
+// PersonalOwner says the app belongs to a person, not an organisation, so
+// GitHub only lets it be installed on that person's own repositories.
+func (a *App) PersonalOwner() bool { return a.OwnerType == "User" }
 
 // SettingsURL is the app's own settings page on GitHub.
 func (a *App) SettingsURL() string {
@@ -223,6 +230,7 @@ func (c *Client) Convert(ctx context.Context, code, base string) (*App, error) {
 		PEM          string `json:"pem"`
 		Owner        struct {
 			Login string `json:"login"`
+			Type  string `json:"type"`
 		} `json:"owner"`
 	}
 	if err := c.send(ctx, "POST", c.Hosts.API+"/app-manifests/"+url.PathEscape(code)+"/conversions", "", nil, nil, &r); err != nil {
@@ -231,7 +239,7 @@ func (c *Client) Convert(ctx context.Context, code, base string) (*App, error) {
 	if r.ClientID == "" || r.PEM == "" {
 		return nil, errors.New("GitHub did not return the app's keys")
 	}
-	return &App{ID: r.ID, Slug: r.Slug, Name: r.Name, Owner: r.Owner.Login, HTMLURL: r.HTMLURL, ClientID: r.ClientID,
+	return &App{ID: r.ID, Slug: r.Slug, Name: r.Name, Owner: r.Owner.Login, OwnerType: r.Owner.Type, HTMLURL: r.HTMLURL, ClientID: r.ClientID,
 		ClientSecret: r.ClientSecret, PEM: r.PEM, Base: strings.TrimRight(base, "/"), Web: c.Hosts.Web, API: c.Hosts.API, CreatedAt: time.Now().UTC()}, nil
 }
 

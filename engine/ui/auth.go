@@ -565,12 +565,15 @@ var authTmpl = template.Must(template.Must(pageTmpl.Clone()).Parse(`
 <dt>App</dt><dd><a href="{{.SettingsURL}}">{{.Name}}</a> ({{.Slug}}), owned by <strong>{{.Owner}}</strong></dd>
 <dt>Connected</dt><dd>{{when .CreatedAt}}</dd><dt>Sign-in address</dt><dd class="code">{{.Base}}/auth/github/callback</dd></dl>
 <p>Its keys are kept in this engine's data folder only. {{if $.User}}You are signed in as <strong>{{$.User}}</strong>.{{else}}<a href="/auth/github/login">Sign in with GitHub</a> to make changes.{{end}}</p>
-<p><a href="{{.InstallURL}}">Choose repositories for the app</a> · <a href="{{.SettingsURL}}">App settings on GitHub</a> (tick "Enable Device Flow" there to sign in from a terminal without a browser)</p>
+{{if .PersonalOwner}}<div class="banner bad"><strong>This app belongs to your personal account {{.Owner}}, so GitHub only lets you install it on {{.Owner}}'s own repositories, not on an organisation's.</strong> To scan an organisation's repositories: click <em>Disconnect</em> below, connect again and type the organisation's name (as it appears on GitHub), then delete this old app in <a href="{{.SettingsURL}}">its settings on GitHub</a> (Advanced → Delete GitHub App).</div>{{end}}
+<p><a class="btn" href="{{.InstallURL}}">Choose repositories in {{.Owner}}</a> · <a href="{{.SettingsURL}}">App settings on GitHub</a> (tick "Enable Device Flow" there to sign in from a terminal without a browser)</p>
+<div class="muted">Open it in the browser where you are signed in to GitHub{{if not .PersonalOwner}} as an owner of {{.Owner}}{{end}}; GitHub asks you to sign in first if you are not. Pick <em>Only select repositories</em> to choose private repositories one by one. Then come back and click <em>Sign in with GitHub</em> once; GitHub asks you to authorise the app the first time only.</div>
 <form method="post" action="/connect/github/disconnect"><button class="secondary" type="submit">Disconnect</button></form></div>
 {{else}}<div class="card"><p>This creates a <strong>private GitHub App in your own account or organisation</strong>. GitHub returns its keys to this engine only; they are never sent to us. The app asks for:</p>
 <ul>{{range $k, $v := .Perms}}<li>{{$k}}: {{$v}}</li>{{end}}</ul><p>Its webhook is off, so GitHub sends nothing anywhere. After it is created you choose which repositories it may use, then people sign in with GitHub instead of using the start-up key.</p>
 <form method="post" action="/connect/github/start">
-<label>Organisation (leave empty to create it in your personal account)<input type="text" name="org" placeholder="your-org"></label>
+<label>GitHub organisation that owns the repositories<input type="text" name="org" placeholder="your-org"></label>
+<div class="muted" style="margin:-4px 0 10px">The app is private, so GitHub only lets it be installed where it is created: type the organisation to scan its repositories (you need to be an owner, or have one approve). Leave it empty only for your personal repositories.</div>
 <label>App name (must be unique on GitHub)<input type="text" name="name" value="{{.Name}}" maxlength="34"></label>
 <label>Address of this console, as people open it<input type="text" name="base" value="{{.Base}}"></label>
 

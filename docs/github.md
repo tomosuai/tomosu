@@ -97,3 +97,19 @@ The page lists the scanned branches, with buttons to scan again or remove a scan
 - Serve the console over HTTPS when it is not on localhost. Cookies are marked `Secure` behind HTTPS, including behind a proxy that sets `X-Forwarded-Proto: https`.
 
 GitLab and Bitbucket keep using tokens for now (see [integrations](integrations.md)).
+
+## If GitHub does not show your organisation or its repositories
+
+The app is **private**, and GitHub only lets a private app be installed on the account that created it:
+
+- **Created with an organisation name** (`connect github --org ORG`, or the *GitHub organisation* field in the console): it can be installed on that organisation's repositories, including private ones. You need to be an owner of the organisation, or an owner approves the request.
+- **Created in your personal account** (the field left empty): it can only be installed on your own repositories. Your organisations don't appear in the list.
+
+To move from a personal app to an organisation's app:
+1. Click **Disconnect** on *Connect GitHub* (or run `tomosu disconnect github`).
+2. Connect again with the organisation's name.
+3. Delete the old app on GitHub, under its settings → *Advanced* → *Delete GitHub App*.
+
+The console warns you when the connected app belongs to a personal account, and so do `connect github` and `auth status`.
+
+**Choose repositories** opens GitHub's own page. Open it in a browser where you're signed in to GitHub; if you aren't, GitHub asks you to sign in first. Pick *Only select repositories* to tick private repositories one by one. Back in the console, **Sign in with GitHub** asks you to authorise the app only the first time.
