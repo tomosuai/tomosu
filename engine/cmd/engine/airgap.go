@@ -359,7 +359,8 @@ func runUI(args []string, out, errw io.Writer) error {
 	if oneTime {
 		token = ui.NewToken()
 	}
-	h, err := ui.Handler(ui.Config{Installer: inst, Token: token, InboxDir: *inbox})
+	unlock := ui.NewUnlockCode()
+	h, err := ui.Handler(ui.Config{Installer: inst, Token: token, InboxDir: *inbox, UnlockCode: unlock})
 	if err != nil {
 		return err
 	}
@@ -374,6 +375,7 @@ func runUI(args []string, out, errw io.Writer) error {
 	if oneTime {
 		fmt.Fprintf(out, "upload token (valid while this process runs): %s\n", token)
 	}
+	fmt.Fprintf(out, "unlock     %s/unlock/%s  (opens the UI ready to upload; one use, %d minutes)\n", consoleURL(ln.Addr().String()), unlock, int(ui.UnlockTTL.Minutes()))
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	if *inbox != "" {

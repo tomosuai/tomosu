@@ -28,12 +28,12 @@ docker compose -f demo/docker-compose.yml -f demo/docker-compose.github.yml up -
 
 Wait one minute, then open <http://127.0.0.1:7600/integrations>.
 
-**What to look at:** the first box, *Sign-in and fix pull requests (GitHub)*, says **Not connected**. Until you connect, changes need the demo's start-up key, `demo-token-change-me`.
+**What to look at:** the first box, *Sign-in and fix pull requests (GitHub)*, says **Not connected**. Until you connect, you make changes by unlocking the browser with the demo's start-up key, `demo-token-change-me`.
 
 ## 3. Create the app (one click)
 
 1. Click **Connect GitHub**.
-2. Leave *Organisation* empty and *Address of this console* as it is. Enter the start-up key `demo-token-change-me` and click **Continue**.
+2. If the top of the page says **View only**, click **Unlock to make changes** and type `demo-token-change-me` first. Then leave *Organisation* empty and *Address of this console* as it is, and click **Continue**.
 3. The next page lists exactly what the app may do: **contents: write, pull requests: write, metadata: read**. Click **Create the app on GitHub**.
 4. The stand-in GitHub asks where to install the app. It offers `demo/shop` and `demo/partners`. Click **Install**.
 
@@ -45,14 +45,14 @@ On the real GitHub, step 3 shows GitHub's own page with a green **Create GitHub 
 
 1. Click **Sign in with GitHub**. The stand-in GitHub signs you in straight away as **octo**.
 2. Look at the bottom of the left menu (point at it to open it). It shows **octo** and a **Sign out** button.
-3. Open **Findings** and any finding of the `demo/shop` service. The token box is gone: you're signed in, so **Accept** and **Reject** just work. Reject one with the reason *False positive*.
+3. Open **Findings**. You're signed in, so the small **✓** (accept) and **✗** (reject) buttons work straight away. On a `demo/shop` finding, click **✗** and pick *False positive*.
 
 ## 5. Write access matters
 
 In this demo, octo can change `demo/shop` but can only read `demo/partners`.
 
-1. Open a finding of the `partners` service and click **Reject**. These are problems seen in production, so they appear a few minutes after the demo starts.
-2. The page says **octo has no write access to demo/partners**, and nothing changes.
+1. On a finding of the `partners` service, click **✗** and pick a reason. These are problems seen in production, so they appear a few minutes after the demo starts.
+2. A red message says **octo has no write access to demo/partners**, and nothing changes.
 
 Open **Settings** too. octo can save settings, because no admin list is set and octo has write access to a repository. Add `run.admins` with another name, such as `ana`, and save. From then on, only ana can change settings.
 

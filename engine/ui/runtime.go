@@ -62,7 +62,8 @@ func (s *server) home(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	svcs, err := s.cfg.Runtime.Services()
-	data := map[string]any{"Product": brand.DisplayName, "Services": svcs, "Status": s.cfg.Runtime.Status(), "Error": errString(err)}
+	pg := paginate(r.URL.Query(), "page", len(svcs), 25)
+	data := map[string]any{"Product": brand.DisplayName, "Services": pageOf(svcs, pg), "Pager": pg, "Status": s.cfg.Runtime.Status(), "Error": errString(err)}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	_ = pageTmpl.ExecuteTemplate(w, "services", data)
 }
@@ -157,10 +158,9 @@ const linkCell = `{{define "link"}}{{if .}}{{if .File}}<span class="code">{{base
 
 var servicesHTML = statusBar + linkCell + `{{define "services"}}<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta http-equiv="refresh" content="15"><title>{{.Product}} services</title>{{template "style"}}</head><body><main style="max-width:1100px">
+<title>Runtime · {{.Product}}</title>{{template "style"}}</head><body data-autorefresh="15"><main class="wide">
 {{template "nav" "services"}}
-<h1>Services</h1>
-<div class="muted">Live from OpenTelemetry. Last 15 minutes. Refreshes every 15 seconds.</div>
+<div class="pagehead"><div><h1>Runtime</h1><div class="sub">Services seen in production through OpenTelemetry, over the last 15 minutes, and how their endpoints link to your code.</div></div></div>
 {{template "statusbar" .Status}}
 {{with .Error}}<div class="banner bad">{{.}}</div>{{end}}
 <div class="card table">{{if .Services}}<table>
@@ -173,6 +173,7 @@ var servicesHTML = statusBar + linkCell + `{{define "services"}}<!doctype html>
 <td>{{if .Code.Indexed}}<span class="code">{{base .Code.Repo}}@{{printf "%.7s" .Code.Commit}}</span><div class="conf">{{.Code.Match}}</div>{{else}}<span class="conf warn">{{.Code.Reason}}</span>{{end}}</td>
 </tr>{{end}}</table>
 {{else}}<span class="muted">No telemetry yet. Point an OpenTelemetry Collector or SDK at this engine's OTLP ports.</span>{{end}}</div>
+{{template "pager" .Pager}}
 </main></body></html>{{end}}`
 
 var serviceHTML = `{{define "optable"}}{{if .}}<table><tr><th>Operation</th><th class="num">Calls</th><th class="num">Errors</th><th class="num">p50</th><th class="num">p95</th><th class="num">p99</th><th>Status codes</th><th>Code</th></tr>

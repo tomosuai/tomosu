@@ -48,6 +48,10 @@ type Config struct {
 	// GitHub, when set, offers Connect GitHub (the customer's own app) and
 	// sign-in with GitHub instead of the start-up key.
 	GitHub *GitHub
+	// Names returns category and rule display names by id.
+	Names func() (categories, checks map[string]string)
+	// UnlockCode is a one-time code for the unlock link printed at start.
+	UnlockCode string
 	// FixPRs, when set, opens fix pull requests on Accept (needs GitHub).
 	FixPRs FixPRs
 	// Memory is model assist's local memory, for the Agent memory page.
@@ -80,7 +84,10 @@ func Handler(cfg Config) (http.Handler, error) {
 	if len(cfg.Token) < MinTokenLen {
 		return nil, errors.New("ui: token must be at least 16 characters")
 	}
-	s := &server{cfg: cfg, sess: &sessions{m: map[string]*session{}}, conn: &connecting{m: map[string]time.Time{}}}
+	s := &server{cfg: cfg, sess: &sessions{m: map[string]*session{}}, conn: &connecting{m: map[string]time.Time{}}, unlock: &unlockCodes{m: map[string]time.Time{}}}
+	if cfg.UnlockCode != "" {
+		s.unlock.add(cfg.UnlockCode)
+	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", s.home)
 	mux.HandleFunc("GET /rules", s.page)
@@ -106,6 +113,8 @@ func Handler(cfg Config) (http.Handler, error) {
 	mux.HandleFunc("GET /static/", serveStatic)
 	s.consoleRoutes(mux)
 	s.authRoutes(mux)
+	s.unlockRoutes(mux)
+	s.ruleNewRoutes(mux)
 	s.fixPRRoutes(mux)
 	s.memoryRoutes(mux)
 	s.auditRoutes(mux)
@@ -118,9 +127,10 @@ func Handler(cfg Config) (http.Handler, error) {
 }
 
 type server struct {
-	cfg  Config
-	sess *sessions
-	conn *connecting
+	cfg    Config
+	sess   *sessions
+	conn   *connecting
+	unlock *unlockCodes
 }
 
 func secure(h http.Handler) http.Handler {
@@ -170,7 +180,7 @@ func (s *server) upload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !s.authorized(r) {
-		s.respond(w, r, http.StatusUnauthorized, nil, "the UI token is missing or wrong (it is printed when the UI starts)")
+		s.respond(w, r, http.StatusUnauthorized, nil, "unlock this browser first (/unlock), or send the start-up key")
 		return
 	}
 	in := install.Input{Source: "ui"}
@@ -204,7 +214,7 @@ func (s *server) rollback(w http.ResponseWriter, r *http.Request) {
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 1<<16)
 	if !s.authorized(r) {
-		s.respond(w, r, http.StatusUnauthorized, nil, "the UI token is missing or wrong")
+		s.respond(w, r, http.StatusUnauthorized, nil, "unlock this browser first (/unlock), or send the start-up key")
 		return
 	}
 	res, err := s.cfg.Installer.Rollback("ui")
@@ -309,11 +319,12 @@ var pageTmpl = template.Must(template.New("page").Funcs(template.FuncMap{
 	"logo":          func() template.HTML { return template.HTML(logoSVG()) },
 	"product":       func() string { return brand.DisplayName },
 	"list":          func(v ...string) []string { return v },
+	"lower":         strings.ToLower,
 	"json": func(v any) string {
 		b, _ := json.Marshal(v)
 		return string(b)
 	},
-}).Parse(navHTML + pageHTML + styleHTML + servicesHTML + serviceHTML + findingsHTML + recsHTML))
+}).Parse(navHTML + pagerHTML + pageHTML + styleHTML + servicesHTML + serviceHTML + findingsHTML + recsHTML))
 
 const pageHTML = `{{define "rules"}}<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -342,14 +353,14 @@ const pageHTML = `{{define "rules"}}<!doctype html>
 <label>Bundle (.json)<input type="file" name="bundle" required></label>
 <label>Signature (.json.sig)<input type="file" name="signature" required></label>
 <label>Transfer manifest (.transfer.json, optional — adds checksum verification)<input type="file" name="manifest"></label>
-<label>UI token<input type="password" name="token" autocomplete="off" required></label>
+
 <button type="submit">Verify and install</button>
 </form></div>
 
 {{if .Status.Previous}}<h2>Roll back</h2>
 <div class="card"><form method="post" action="/api/rules/rollback">
 <input type="hidden" name="format" value="html">
-<label>UI token<input type="password" name="token" autocomplete="off" required></label>
+
 <button class="secondary" type="submit">Make the previous bundle active</button>
 </form></div>{{end}}
 
@@ -363,7 +374,7 @@ const pageHTML = `{{define "rules"}}<!doctype html>
 const styleHTML = `{{define "style"}}<style>
 :root{--bg:#fafaf8;--fg:#1d1d1b;--muted:#6b6b66;--line:#e2e1dc;--card:#fff;--ok:#1f7a4d;--bad:#b3261e;--accent:#2f5bd3;--on-accent:#fff}
 @media (prefers-color-scheme:dark){:root{--bg:#161615;--fg:#ecebe7;--muted:#a3a29c;--line:#33322f;--card:#1f1f1d;--ok:#5cc28f;--bad:#f2867d;--accent:#8aa8ff;--on-accent:#10162b}}
-*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.5 system-ui,sans-serif}
+[hidden]{display:none!important}*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.5 system-ui,sans-serif}
 main{max-width:860px;margin:0 auto;padding:24px 16px 48px}h1{font-size:20px;margin:0 0 4px}h2{font-size:15px;margin:28px 0 8px}
 .muted{color:var(--muted)}.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:16px}
 dl{display:grid;grid-template-columns:max-content 1fr;gap:4px 16px;margin:0}dt{color:var(--muted)}dd{margin:0;overflow-wrap:anywhere}
@@ -389,5 +400,34 @@ pre.diff .del{background:color-mix(in srgb,var(--bad) 14%,transparent)}pre.diff 
 .tabs{gap:12px;border-bottom:1px solid var(--line);padding-bottom:8px}.grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:12px}
 input[type=text],select{font:inherit;padding:8px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--fg)}
 ol.trail{margin:0;padding-left:20px;display:grid;gap:10px}ol.trail div{overflow-wrap:anywhere}
+.pagehead{display:flex;align-items:flex-end;justify-content:space-between;gap:16px;flex-wrap:wrap;margin-bottom:12px}.pagehead .sub{color:var(--muted);font-size:14px;max-width:70ch}
+.sev{display:inline-block;font-size:11px;font-weight:700;letter-spacing:.02em;text-transform:uppercase;border-radius:4px;padding:1px 6px;border:1px solid;white-space:nowrap}
+.sev.critical{color:var(--bad);border-color:var(--bad);background:color-mix(in srgb,var(--bad) 10%,transparent)}
+.sev.high{color:#b36b00;border-color:#b36b00;background:color-mix(in srgb,#b36b00 10%,transparent)}
+@media (prefers-color-scheme:dark){.sev.high{color:#f0b35a;border-color:#f0b35a}}
+.sev.low{color:var(--muted);border-color:var(--line)}
+.rows{background:var(--card);border:1px solid var(--line);border-radius:10px}
+.row{display:grid;grid-template-columns:76px 1fr auto;gap:12px;align-items:start;padding:12px 14px;border-top:1px solid var(--line)}.row:first-child{border-top:0}
+.row:hover{background:color-mix(in srgb,var(--accent) 4%,transparent)}
+.row .t{font-weight:600;color:var(--fg);text-decoration:none}.row .t:hover{text-decoration:underline}
+.row .meta{font-size:13px;color:var(--muted);margin-top:2px;overflow-wrap:anywhere}.row .risk{font-size:13px;margin-top:4px}
+.row .tags{display:flex;gap:6px;flex-wrap:wrap;margin-top:6px}.tag{font-size:12px;border:1px solid var(--line);border-radius:999px;padding:0 8px;color:var(--muted)}
+.tag.both{color:var(--bad);border-color:var(--bad)}.tag.rt{color:var(--accent);border-color:var(--accent)}.tag.state{color:var(--fg)}
+.icons{display:flex;gap:4px;align-items:center}.icons form{display:inline;margin:0}
+.ib{display:inline-grid;place-items:center;width:30px;height:30px;padding:0;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--muted);cursor:pointer}
+.ib svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}
+.ib.ok:hover{color:var(--ok);border-color:var(--ok)}.ib.no:hover{color:var(--bad);border-color:var(--bad)}.ib:focus-visible{outline:2px solid var(--accent)}
+details.pop{position:relative;display:inline-block}details.pop>summary{list-style:none}details.pop>summary::-webkit-details-marker{display:none}
+details.pop .menu{position:absolute;right:0;top:34px;z-index:5;background:var(--card);border:1px solid var(--line);border-radius:10px;box-shadow:0 6px 24px rgba(0,0,0,.12);padding:6px;min-width:230px;display:grid;gap:2px}
+details.pop .menu button{background:none;border:0;color:var(--fg);text-align:left;padding:7px 10px;border-radius:6px;font-size:14px;width:100%}details.pop .menu button:hover{background:var(--bg)}
+details.pop .menu .h{font-size:12px;color:var(--muted);padding:4px 10px}
+.pager{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin:14px 0;font-size:14px}.pager a,.pager span{padding:4px 10px;border-radius:6px;text-decoration:none}
+.pager a{border:1px solid var(--line)}.pager .on{background:var(--accent);color:var(--on-accent)}.pager .off{color:var(--muted)}.pager .count{margin-left:auto}
+.filterbar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:8px 0 12px}.filterbar a{font-size:13px;border:1px solid var(--line);border-radius:999px;padding:3px 12px;text-decoration:none;color:var(--fg)}
+.filterbar a.on{background:var(--fg);color:var(--bg);border-color:var(--fg)}
+.lockbar{position:sticky;top:0;z-index:15;display:flex;gap:12px;align-items:center;justify-content:center;flex-wrap:wrap;padding:8px 16px;background:color-mix(in srgb,var(--accent) 10%,var(--bg));border-bottom:1px solid var(--line);font-size:14px}
+.lockbar a{font-weight:600}.btn{display:inline-block;border:1px solid var(--accent);padding:8px 14px;border-radius:6px;background:var(--accent);color:var(--on-accent);text-decoration:none}.btn.secondary{background:transparent;color:var(--accent)}
+form.rulenew{gap:12px}form.rulenew textarea,form.rulenew input[type=text]{width:100%}textarea{font:13px/1.5 ui-monospace,Menlo,monospace;padding:8px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--fg)}
+.empty{padding:28px;text-align:center;color:var(--muted)}
 ` + layoutCSS + `</style><link rel="icon" href="/favicon.svg" type="image/svg+xml">{{end}}
 `

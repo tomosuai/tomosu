@@ -6,8 +6,10 @@ package ui
 
 import (
 	"context"
+	"github.com/tomosuai/tomosu/engine/finding"
 	"net/http"
 	"net/url"
+	"sort"
 	"strings"
 
 	"github.com/tomosuai/tomosu/engine/book"
@@ -33,12 +35,28 @@ var views = []struct{ Key, Label string }{
 }
 
 func (s *server) recsPage(w http.ResponseWriter, r *http.Request) {
-	view := firstOr(r.URL.Query().Get("view"), "open")
-	ctx := r.Context()
-	items, err := s.cfg.Recs.List(ctx, book.Filter{View: view})
-	counts, _ := s.cfg.Recs.Count(ctx)
 	q := r.URL.Query()
-	data := map[string]any{"Product": brand.DisplayName, "Items": items, "View": view, "Views": views, "Counts": counts,
+	view := firstOr(q.Get("view"), "open")
+	sev := q.Get("sev")
+	ctx := r.Context()
+	all, err := s.cfg.Recs.List(ctx, book.Filter{View: view})
+	counts, _ := s.cfg.Recs.Count(ctx)
+	bySev := map[string]int{}
+	var items []book.Item
+	for _, it := range all {
+		bySev[strings.ToLower(it.Severity)]++
+		if sev == "" || strings.EqualFold(it.Severity, sev) {
+			items = append(items, it)
+		}
+	}
+	// Most urgent first; the book's own order (seen in production, weight)
+	// is kept within each severity.
+	sort.SliceStable(items, func(i, j int) bool {
+		return finding.SeverityRank(items[i].Severity) < finding.SeverityRank(items[j].Severity)
+	})
+	pg := paginate(q, "page", len(items), 20)
+	data := map[string]any{"Product": brand.DisplayName, "Items": pageOf(items, pg), "Pager": pg, "View": view, "Views": views, "Counts": counts,
+		"Sev": sev, "BySev": bySev, "All": len(all), "GitHubOn": s.app() != nil, "Reasons": graph.RejectReasons,
 		"Checks": s.cfg.Recs.Checks(), "Error": errString(err), "Done": q.Get("done"), "DoneID": q.Get("id"),
 		"Problem": q.Get("problem"), "PR": safeURL(q.Get("pr")), "PRNote": q.Get("prnote")}
 	if s.cfg.Runtime != nil {
@@ -203,7 +221,7 @@ func (s *server) react(reaction string) http.HandlerFunc {
 					fail(http.StatusInternalServerError, err.Error())
 					return
 				}
-			case r.FormValue("pr") != "0" && cur.Fix.DropIn() && s.session(r) != nil:
+			case r.FormValue("pr") != "0" && cur.Fix.DropIn() && s.githubSession(r) != nil:
 				tok, user, err := s.GitHubToken(r.Context(), r)
 				if err != nil {
 					fail(http.StatusUnauthorized, "sign in with GitHub again: "+err.Error())
@@ -322,24 +340,36 @@ var recsHTML = `{{define "diff"}}<pre class="diff">{{range diffrows .}}<span cla
 </div>{{end}}
 {{define "recactions"}}<div class="actions">
 {{if not .Reaction}}<form method="post" action="/api/findings/{{.ID}}/accept" class="inline"><input type="hidden" name="format" value="html"><input type="hidden" name="back" value="/findings">
-<input type="password" name="token" autocomplete="off" placeholder="UI token" aria-label="UI token" required>
+
 <button type="submit">{{if .Fix.DropIn}}Accept{{else}}Accept guidance{{end}}</button></form>
 <form method="post" action="/api/findings/{{.ID}}/reject" class="inline"><input type="hidden" name="format" value="html"><input type="hidden" name="back" value="/findings">
 <select name="reason" aria-label="Reason">{{range rejectreasons}}<option value="{{.}}">{{reasonlabel .}}</option>{{end}}</select>
-<input type="password" name="token" autocomplete="off" placeholder="UI token" aria-label="UI token" required>
+
 <button class="secondary" type="submit">Reject</button></form>{{end}}
 <a href="/findings/{{.ID}}">Why →</a></div>{{end}}
 {{define "recs"}}<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>{{.Product}} findings</title>{{template "style"}}</head><body data-autorefresh="30"><main style="max-width:1100px">
+<title>Findings · {{.Product}}</title>{{template "style"}}</head><body data-autorefresh="30"><main class="wide">
 {{template "nav" "findings"}}
-<h1>Findings</h1>
-<div class="muted">Problems in your code and in production, from your rules matrix. Seen-in-production findings come first. Refreshes every 30 seconds.</div>
+<div class="pagehead"><div><h1>Findings</h1><div class="sub">Reliability problems in your code and in production, most urgent first.</div></div></div>
 {{with .Status}}{{template "statusbar" .}}{{end}}
 {{template "actionbanner" .}}
 <nav class="tabs">{{$v := .View}}{{$c := .Counts}}{{range .Views}}<a href="/findings?view={{.Key}}" {{if eq $v .Key}}class="on"{{end}}>{{.Label}}{{with count $c .Key}} ({{.}}){{end}}</a>{{end}}</nav>
+<div class="filterbar"><span class="muted" style="font-size:13px">Severity</span><a href="?view={{.View}}" {{if eq .Sev ""}}class="on"{{end}}>All {{.All}}</a>{{range $s := list "Critical" "High" "Low"}}<a href="?view={{$.View}}&sev={{lower $s}}" {{if eq (lower $s) (lower $.Sev)}}class="on"{{end}}>{{$s}} {{index $.BySev (lower $s)}}</a>{{end}}</div>
 {{with .Error}}<div class="banner bad">{{.}}</div>{{end}}
-{{range .Items}}{{template "reccard" .}}{{else}}<div class="card"><span class="muted">Nothing here. Code findings appear once a code index is loaded; production findings need a few minutes of traffic.</span></div>{{end}}
+<div class="rows">{{range .Items}}{{$e := ev0 .Finding}}<div class="row">
+<div><span class="sev {{lower .Severity}}">{{.Severity}}</span></div>
+<div><a class="t" href="/findings/{{.ID}}">{{.Name}}</a>
+<div class="meta">{{if .Location.File}}<span class="code">{{.Location.File}}:{{.Location.StartLine}}</span>{{with .Location.Symbol}} in <strong>{{.}}</strong>{{end}}{{else}}{{$e.LinkDetail}}{{end}}{{with .Location.Repo}} · {{.}}{{end}}</div>
+<div class="risk">{{.Risk}}</div>
+<div class="tags"><span class="tag {{originclass (print .Origin)}}">{{.Origin.Label}}</span>{{if .Fix.DropIn}}<span class="tag">fix ready</span>{{else if .Fix}}<span class="tag">guidance</span>{{end}}{{with .Reaction}}<span class="tag state">{{.Reaction}}{{with .Reason}} · {{reasonlabel .}}{{end}}</span>{{end}}{{with $e}}{{with .Summary}}<span class="tag">seen in production: {{.}}</span>{{end}}{{end}}</div></div>
+<div class="icons">{{if not .Reaction}}<form method="post" action="/api/findings/{{.ID}}/accept"><input type="hidden" name="format" value="html"><input type="hidden" name="back" value="/findings">
+<button class="ib ok" type="submit" title="{{if and $.GitHubOn .Fix.DropIn}}Accept: opens a fix pull request as you{{else}}Accept{{end}}" aria-label="Accept"><svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></button></form>
+<details class="pop"><summary class="ib no" title="Reject" aria-label="Reject"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></summary>
+<form method="post" action="/api/findings/{{.ID}}/reject" class="menu"><input type="hidden" name="format" value="html"><input type="hidden" name="back" value="/findings"><div class="h">Reject because…</div>{{range $.Reasons}}<button type="submit" name="reason" value="{{.}}">{{reasonlabel .}}</button>{{end}}</form></details>{{end}}
+<a class="ib" href="/findings/{{.ID}}" title="Why, and the full change" aria-label="Details"><svg viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></a></div>
+</div>{{else}}<div class="empty">Nothing here. Code findings appear once a code index is loaded; production findings need a few minutes of traffic.</div>{{end}}</div>
+{{template "pager" .Pager}}
 </main></body></html>{{end}}
 {{define "actionbanner"}}{{with .Problem}}<div class="banner bad">{{.}}</div>{{end}}
 {{if eq .Done "accepted"}}<div class="banner good"><strong>Accepted{{with .DoneID}} <a href="/findings/{{.}}" class="code">{{.}}</a>{{end}}.</strong> {{with .PR}}<a href="{{.}}">Pull request opened</a>{{with $.PRNote}}: {{.}}{{end}}.{{else}}See the finding for the change to apply.{{end}}</div>{{end}}
@@ -356,7 +386,7 @@ var recsHTML = `{{define "diff"}}<pre class="diff">{{range diffrows .}}<span cla
 {{with $.FixPR}}<div class="banner">Fix pull request <a href="{{.URL}}">{{.Repo}}#{{.Number}}</a>: <strong>{{.State}}</strong>{{if eq .State "open"}}{{if .AutoMerge}}, merges by itself once the repository's checks pass{{else}}, waiting for review{{end}}{{end}}{{with .OpenedBy}} · opened by {{.}}{{end}}.</div>{{end}}
 {{if eq $.Done "rejected"}}<div class="banner good"><strong>Rejected.</strong> It is hidden from the open list and comes back only if this code changes. It is listed under Rejected.</div>{{end}}
 {{with .Reaction}}{{if eq .Reaction "rejected"}}{{if or (eq .Reason "false-positive") (eq .Reason "fix-wrong") (eq .Reason "not-applicable") (eq .Reason "handled-elsewhere")}}<div class="banner">You rejected this finding. Help make the rule more precise: <a href="/contributions/new?from=finding:{{$.Item.ID}}">contribute it as {{if eq .Reason "fix-wrong"}}a wrong-fix report{{else}}a negative example{{end}}</a>. You review and edit everything before anything is sent.</div>{{end}}{{end}}{{end}}
-<div class="chips">{{template "originchip" .Origin}}{{with .Reaction}}<span class="chip">{{.Reaction}}{{with .Reason}} · {{.}}{{end}}</span>{{end}}<span class="chip code">{{.ID}}</span></div>
+<div class="chips"><span class="sev {{lower .Severity}}">{{.Severity}}</span>{{template "originchip" .Origin}}{{with .Reaction}}<span class="chip">{{.Reaction}}{{with .Reason}} · {{.}}{{end}}</span>{{end}}<span class="chip code">{{.ID}}</span></div>
 <h1>{{.Name}}</h1>
 <div class="muted">{{if .Location.File}}<span class="code">{{.Location.File}}:{{.Location.StartLine}}</span> in <strong>{{.Location.Symbol}}</strong>{{end}}{{if .Location.Repo}} · {{.Location.Repo}}{{end}}</div>
 {{with $.Elsewhere}}<div class="banner">Seen elsewhere: the same check flags code in {{range $i, $n := .}}{{if $i}}, {{end}}<strong>{{$n}}</strong>{{end}}.</div>{{end}}
@@ -366,17 +396,12 @@ var recsHTML = `{{define "diff"}}<pre class="diff">{{range diffrows .}}<span cla
 {{with .Model}}{{with .AlternativeFix}}<h2>Alternative AI-drafted change</h2>{{template "diff" .Patch}}<p class="muted">Your model judged the template fix unsuitable here. The template fix above is unchanged.</p>{{end}}{{end}}
 <h2>Why</h2>
 <div class="card"><ol class="trail">{{range $.Trail}}<li><strong>{{.Title}}</strong>{{range .Lines}}<div>{{.}}</div>{{end}}</li>{{end}}</ol></div>
-<h2>Accept or reject</h2>
-<div class="grid2">
-<div class="card"><form method="post" action="/api/findings/{{.ID}}/accept"><input type="hidden" name="format" value="html">
-<div>{{if .Fix.DropIn}}{{if $.GitHubOn}}Accept the change. Signed in with GitHub, this opens a pull request as you, with auto-merge: it merges once the repository's own checks pass. With the start-up key instead, you get the change to apply yourself.{{else}}Accept the change. You then apply it from your checkout or the patch. Connect GitHub (Integrations) and Accept opens a pull request for you instead.{{end}}{{else}}Accept the recommendation and follow the guidance.{{end}}</div>
-<label>UI token<input type="password" name="token" autocomplete="off" required></label>
-<button type="submit">Accept</button></form></div>
-<div class="card"><form method="post" action="/api/findings/{{.ID}}/reject"><input type="hidden" name="format" value="html">
-<label>Reason<select name="reason">{{range $.Reasons}}<option value="{{.}}">{{reasonlabel .}}</option>{{end}}</select></label>
-<label>Note (stays in this engine; never sent anywhere)<input type="text" name="note" maxlength="500"></label>
-<label>UI token<input type="password" name="token" autocomplete="off" required></label>
-<button class="secondary" type="submit">Reject</button></form></div>
+{{if not .Reaction}}<h2>Your decision</h2>
+<div class="card"><div class="muted" style="margin-bottom:10px">{{if .Fix.DropIn}}{{if $.GitHubOn}}Accept opens a pull request with this change, as you, with auto-merge: it merges once the repository's own checks pass. Unlocked with the start-up key instead, you get the change to apply yourself.{{else}}Accept gives you the change to apply (or <span class="code">{{$.Binary}} fix accept {{.ID}}</span>). Connect GitHub and Accept opens a pull request for you instead.{{end}}{{else}}Accept the recommendation and follow the guidance.{{end}}</div>
+<div class="icons" style="gap:8px"><form method="post" action="/api/findings/{{.ID}}/accept"><input type="hidden" name="format" value="html"><button type="submit">{{if and $.GitHubOn .Fix.DropIn}}Accept and open pull request{{else}}Accept{{end}}</button></form>
+<details class="pop"><summary class="btn secondary" style="cursor:pointer">Reject…</summary>
+<form method="post" action="/api/findings/{{.ID}}/reject" class="menu" style="left:0;right:auto"><input type="hidden" name="format" value="html"><div class="h">Reject because…</div>{{range $.Reasons}}<button type="submit" name="reason" value="{{.}}">{{reasonlabel .}}</button>{{end}}
+<input type="text" name="note" maxlength="500" placeholder="Note (optional, stays here)" aria-label="Note"></form></details></div></div>{{end}}
 </div>
 {{end}}
 </main></body></html>{{end}}`

@@ -87,7 +87,7 @@ tomosu rules import /media/usb/outbox/                         # every set in a 
 
 `tomosu ui` serves the local engine UI on `127.0.0.1:7600` (change it with `--addr`). The page shows the active and previous bundles and recent attempts from every path. It also has an **Upload a bundle** form: choose the bundle, its signature and, optionally, the transfer manifest, which adds the checksum check.
 
-Uploading and rolling back need the **UI token**:
+Uploading and rolling back need the **UI token** (the start-up key). Type it once on the unlock page (`/unlock`), or open the one-time unlock link printed when the UI starts; the browser then stays unlocked. Scripts send it as `Authorization: Bearer <token>`. The upload page is not in the console's menu; open `/rules` directly.
 
 - By default a new one-time token is printed when the UI starts and works until that process exits.
 - For a fixed token, use `--token-file` or `TOMOSU_UI_TOKEN`, at least 16 characters.

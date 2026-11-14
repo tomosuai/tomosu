@@ -75,7 +75,7 @@ func Text(w io.Writer, r *Report) error {
 		if f.ThirdParty != "" {
 			loc += "  [third-party: " + f.ThirdParty + " code]"
 		}
-		fmt.Fprintf(w, "%d. [%s] %s (%s)\n", i+1, f.Origin.Label(), name, f.CheckID)
+		fmt.Fprintf(w, "%d. %s · [%s] %s (%s)\n", i+1, firstNonEmpty(f.Severity, finding.SeverityOf(f)), f.Origin.Label(), name, f.CheckID)
 		fmt.Fprintf(w, "   %s\n", loc)
 		if f.Fix != nil && f.Fix.Before != "" && !f.Fix.DropIn() {
 			for _, l := range strings.Split(strings.TrimRight(f.Fix.Before, "\n"), "\n") {
@@ -283,6 +283,17 @@ func Level(weight float64) string {
 	return "note"
 }
 
+// severityLevel maps a finding's severity to a SARIF level.
+func severityLevel(f finding.Finding) string {
+	switch finding.SeverityOf(f) {
+	case finding.SeverityCritical:
+		return "error"
+	case finding.SeverityHigh:
+		return "warning"
+	}
+	return "note"
+}
+
 // SARIF writes a SARIF 2.1.0 log that GitHub code scanning and IDEs accept.
 func SARIF(w io.Writer, r *Report) error {
 	ruleIdx := map[string]int{}
@@ -327,7 +338,7 @@ func SARIF(w io.Writer, r *Report) error {
 			msg += " Fix: " + f.Reasoning.WhyThisFix
 		}
 		results = append(results, sarifResult{
-			RuleID: f.CheckID, RuleIndex: ruleIdx[f.CheckID], Level: Level(f.Weight),
+			RuleID: f.CheckID, RuleIndex: ruleIdx[f.CheckID], Level: severityLevel(f),
 			Message: sarifText{Text: fmt.Sprintf("[%s] %s", f.Origin.Label(), msg)},
 			Locations: []sarifLocation{{PhysicalLocation: sarifPhysical{
 				ArtifactLocation: sarifArtifact{URI: f.Location.File, URIBaseID: "%SRCROOT%"},
@@ -402,4 +413,13 @@ func sarifName(s string) string {
 		}
 	}
 	return b.String()
+}
+
+func firstNonEmpty(v ...string) string {
+	for _, s := range v {
+		if s != "" {
+			return s
+		}
+	}
+	return ""
 }

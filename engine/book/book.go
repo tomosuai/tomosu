@@ -210,6 +210,7 @@ func (b *Book) List(ctx context.Context, f Filter) ([]Item, error) {
 func wrap(fs []finding.Finding, reacts map[string]graph.Reaction, checks map[string]*rules.Check, keep func(Item) bool) []Item {
 	out := make([]Item, 0, len(fs))
 	for _, f := range fs {
+		f.Severity = finding.SeverityOf(f)
 		it := Item{Finding: f, Name: f.CheckID}
 		if c := checks[f.CheckID]; c != nil && c.Name != "" {
 			it.Name = c.Name

@@ -199,6 +199,7 @@ func runEngineCtx(ctx context.Context, args []string, out, errw io.Writer) error
 	grpcPort := fs.String("otlp-grpc-port", defaultGRPCPort, "OTLP/gRPC port (empty disables)")
 	httpPort := fs.String("otlp-http-port", defaultHTTPPort, "OTLP/HTTP port (empty disables)")
 	uiAddr := fs.String("ui", defaultUIAddr, "local UI address (empty disables)")
+	openUI := fs.Bool("open", false, "open the console in this computer's browser, already unlocked")
 	indexDir := fs.String("index-dir", "", "folder of code indexes (default <data-dir>/indexes)")
 	var indexKeys listFlag
 	fs.Var(&indexKeys, "index-key", "public key file that signs code index packages (repeatable)")
@@ -498,6 +499,22 @@ func runEngineCtx(ctx context.Context, args []string, out, errw io.Writer) error
 		cfg.Memory = memoryView{mem: agentmem.Open(dataDir, memDays)}
 		cfg.Audit = auditView{code: code, recs: recs, evlog: evlog, prs: prs.store}
 		go prs.watch(ctx, 5*time.Minute)
+		cfg.UnlockCode = ui.NewUnlockCode()
+		cfg.Names = func() (map[string]string, map[string]string) {
+			cats, checks := map[string]string{}, map[string]string{}
+			if src := live.p.Load(); src != nil {
+				for _, c := range src.categories {
+					cats[c.ID] = c.Name
+				}
+			}
+			all, _ := live.Current()
+			for _, c := range all {
+				if c.Name != "" {
+					checks[c.ID] = c.Name
+				}
+			}
+			return cats, checks
+		}
 		h, err := ui.Handler(cfg)
 		if err != nil {
 			return err
@@ -507,6 +524,11 @@ func runEngineCtx(ctx context.Context, args []string, out, errw io.Writer) error
 		}
 		if oneTime && os.Getenv(brand.Env("UI_TOKEN")) == "" {
 			fmt.Fprintf(out, "UI token for accept/reject and rule uploads (valid while this process runs): %s\n", tok)
+		}
+		link := consoleURL(*uiAddr) + "/unlock/" + cfg.UnlockCode
+		fmt.Fprintf(out, "console    %s\nunlock     %s  (opens the console ready to make changes; one use, %d minutes)\n", consoleURL(*uiAddr), link, int(ui.UnlockTTL.Minutes()))
+		if *openUI {
+			browserOpener(link)
 		}
 	}
 	_, rv := live.Current()
@@ -571,9 +593,21 @@ func findingsSnapshots(items []book.Item) ([]events.Event, string) {
 	var key strings.Builder
 	for _, r := range repos {
 		fs := byRepo[r]
-		l, c, s := findingCounts(fs)
-		es = append(es, events.Event{Kind: events.KindFindings, Repo: r, Source: "run", Count: len(fs), Data: events.Snapshot(l, c, s)})
+		es = append(es, events.Event{Kind: events.KindFindings, Repo: r, Source: "run", Count: len(fs), Data: snapshotOf(fs)})
+		l, _, _ := findingCounts(fs)
 		fmt.Fprintf(&key, "%s=%d:%v;", r, len(fs), l)
 	}
 	return es, key.String()
+}
+
+// consoleURL is how a browser on this machine reaches the console.
+func consoleURL(addr string) string {
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return "http://" + addr
+	}
+	if host == "" || host == "0.0.0.0" || host == "::" {
+		host = "127.0.0.1"
+	}
+	return "http://" + net.JoinHostPort(host, port)
 }

@@ -160,14 +160,16 @@ type Finding struct {
 	CheckID string `json:"check_id"`
 	// Title is a short name for findings a model suggested (rule findings are
 	// named by their check). Empty for rule findings.
-	Title        string     `json:"title,omitempty"`
-	CheckVersion int        `json:"check_version"`
-	Category     string     `json:"category"`
-	Origin       Origin     `json:"origin"`
-	Risk         string     `json:"risk"`
-	Location     Location   `json:"location"`
-	Fix          *Fix       `json:"fix,omitempty"`
-	Weight       float64    `json:"weight"`
+	Title        string   `json:"title,omitempty"`
+	CheckVersion int      `json:"check_version"`
+	Category     string   `json:"category"`
+	Origin       Origin   `json:"origin"`
+	Risk         string   `json:"risk"`
+	Location     Location `json:"location"`
+	Fix          *Fix     `json:"fix,omitempty"`
+	Weight       float64  `json:"weight"`
+	// Severity is Critical, High or Low (see SeverityOf).
+	Severity     string     `json:"severity,omitempty"`
 	Evidence     []Evidence `json:"evidence,omitempty"`
 	Reasoning    Reasoning  `json:"reasoning"`
 	RulesVersion string     `json:"rules_version"`
@@ -219,4 +221,45 @@ func (f Finding) RankWeight() float64 {
 		return f.Weight - doubtPenalty
 	}
 	return f.Weight
+}
+
+// Severities, most urgent first.
+const (
+	SeverityCritical = "Critical"
+	SeverityHigh     = "High"
+	SeverityLow      = "Low"
+)
+
+// SeverityOf ranks a finding for people: Critical when the problem is seen
+// in production on code the matrix weighs as risky (or the check itself is
+// among the riskiest), High when either is true, Low otherwise. It depends
+// only on the check's weight and the origin label, so the same finding has
+// the same severity in every surface.
+func SeverityOf(f Finding) string {
+	prod := f.Origin == OriginBoth || f.Origin == OriginRuntime
+	switch {
+	case f.Weight >= 0.9 || (prod && f.Weight >= 0.7):
+		return SeverityCritical
+	case f.Weight >= 0.75 || prod:
+		return SeverityHigh
+	}
+	return SeverityLow
+}
+
+// SetSeverity fills Severity on every finding.
+func SetSeverity(fs []Finding) {
+	for i := range fs {
+		fs[i].Severity = SeverityOf(fs[i])
+	}
+}
+
+// SeverityRank orders severities: 0 Critical, 1 High, 2 Low.
+func SeverityRank(s string) int {
+	switch s {
+	case SeverityCritical:
+		return 0
+	case SeverityHigh:
+		return 1
+	}
+	return 2
 }

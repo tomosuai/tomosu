@@ -201,9 +201,14 @@ func TestConsoleIntegrationsAndContributions(t *testing.T) {
 	srv := f.serve(t, "github")
 	e := startConsole(t, fmt.Sprintf("integrations:\n  github:\n    api: %s\n    repo: acme/svc\n    token: t\ncontrib:\n  api: %s\n  repo: acme/rules\n  token: t\n", srv.URL, srv.URL))
 	page := e.get(t, "/integrations")
-	for _, want := range []string{".gitlab-ci.yml", "bitbucket-pipelines.yml", "publish --to gitlab", "codequality"} {
+	for _, want := range []string{".github/workflows/reliability.yml", "Connect GitHub"} {
 		if !strings.Contains(page, want) {
 			t.Errorf("integrations page lacks %q", want)
+		}
+	}
+	for _, gone := range []string{"GitLab", "Bitbucket"} {
+		if strings.Contains(page, gone) {
+			t.Errorf("integrations page still shows %s", gone)
 		}
 	}
 	if code, out := e.post(t, "/api/integrations/github/test", url.Values{}); code != 200 || !strings.Contains(fmt.Sprint(out), "acme/shop (private") {

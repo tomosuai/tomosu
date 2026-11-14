@@ -318,6 +318,7 @@ func runScan(args []string, out, errw io.Writer) error {
 	if res.Findings = stage.apply(ctx, matched, res.Findings); stage.cfg != nil && stage.cfg.LLM.Enabled {
 		premerge.Sort(res.Findings)
 	}
+	finding.SetSeverity(res.Findings)
 	rep := &report.Report{Findings: res.Findings, Checks: byID, RulesVersion: src.version, Repo: idx.Repo, Commit: idx.Commit,
 		Summary: report.Summary{Files: res.Stats.Files, ChecksRun: res.Stats.ChecksRun, SkippedFiles: res.Stats.SkippedFiles,
 			TestFiles: res.Stats.TestFiles, Diff: *diff}, Model: stage.Summary()}

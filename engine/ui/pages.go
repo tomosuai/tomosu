@@ -40,9 +40,17 @@ func (s *server) settingsPage(w http.ResponseWriter, r *http.Request) {
 	if s.consoleOff(w, "settings", "Settings") {
 		return
 	}
+	all := r.URL.Query().Get("all") == "1"
 	groups := map[string][]Setting{}
 	var order []string
 	for _, st := range s.cfg.Console.Settings() {
+		if !all {
+			e, ok := essentialSettings[st.Key]
+			if !ok {
+				continue
+			}
+			st.Group, st.About = e.group, e.about
+		}
 		if _, ok := groups[st.Group]; !ok {
 			order = append(order, st.Group)
 		}
@@ -57,8 +65,36 @@ func (s *server) settingsPage(w http.ResponseWriter, r *http.Request) {
 		gs = append(gs, group{g, groups[g]})
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	_ = pagesTmpl.ExecuteTemplate(w, "settings", map[string]any{"Groups": gs, "Done": r.URL.Query().Get("done"), "Problem": r.URL.Query().Get("problem")})
+	if !all {
+		// Essentials in a fixed, friendly order.
+		sort.SliceStable(gs, func(i, j int) bool { return groupRank[gs[i].Name] < groupRank[gs[j].Name] })
+		for _, g := range gs {
+			sort.SliceStable(g.Settings, func(i, j int) bool {
+				return essentialSettings[g.Settings[i].Key].order < essentialSettings[g.Settings[j].Key].order
+			})
+		}
+	}
+	_ = pagesTmpl.ExecuteTemplate(w, "settings", map[string]any{"Groups": gs, "All": all, "Done": r.URL.Query().Get("done"), "Problem": r.URL.Query().Get("problem")})
 }
+
+// essentialSettings are the settings the Settings page shows by default;
+// the rest are under "All settings" (and in config.yaml, .env and the
+// environment, as always).
+var essentialSettings = map[string]struct {
+	group, about string
+	order        int
+}{
+	"llm.enabled":  {"Your own AI model (optional)", "Turn model assist on. Off by default; nothing is sent to any model while it is off.", 1},
+	"llm.provider": {"Your own AI model (optional)", "openai, anthropic, gemini or openai-compatible.", 2},
+	"llm.model":    {"Your own AI model (optional)", "The model name, for example the provider's current default.", 3},
+	"llm.api_key":  {"Your own AI model (optional)", "Your provider key. Saved to .env and never shown again.", 4},
+	"llm.base_url": {"Your own AI model (optional)", "Only for openai-compatible endpoints (self-hosted models, gateways).", 5},
+	"run.admins":   {"People", "GitHub logins allowed to change settings (comma-separated). Empty: repository admins.", 1},
+	"contrib.repo": {"Contributions", "Where contributions go: the rules repository (owner/name), or empty to save them as files.", 1},
+	"events_days":  {"History", "How many days the activity log and audit reports keep.", 1},
+}
+
+var groupRank = map[string]int{"People": 1, "Your own AI model (optional)": 2, "Contributions": 3, "History": 4}
 
 func (s *server) apiSettings(w http.ResponseWriter, r *http.Request) {
 	if s.cfg.Console == nil {
@@ -136,7 +172,9 @@ func (s *server) catalogPage(w http.ResponseWriter, r *http.Request) {
 		rows = rows[:400]
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	_ = pagesTmpl.ExecuteTemplate(w, "catalog", map[string]any{"Rows": rows, "Origin": origin, "Q": q.Get("q"), "Category": cat, "Categories": cl})
+	pg := paginate(q, "page", len(rows), 25)
+	_ = pagesTmpl.ExecuteTemplate(w, "catalog", map[string]any{"Rows": pageOf(rows, pg), "Pager": pg, "Origin": origin, "Q": q.Get("q"), "Category": cat, "Categories": cl,
+		"Done": q.Get("done"), "Problem": q.Get("problem")})
 }
 
 func (s *server) apiCatalog(w http.ResponseWriter, r *http.Request) {
@@ -250,7 +288,15 @@ func (s *server) integrationsPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	_ = pagesTmpl.ExecuteTemplate(w, "integrations", map[string]any{"Hosts": s.cfg.Console.Integrations(), "GitHubApp": s.githubApp(), "Done": r.URL.Query().Get("done"), "Problem": r.URL.Query().Get("problem")})
+	// GitHub only in the console for now; GitLab and Bitbucket stay
+	// available from the command line (`publish`).
+	var hosts []Integration
+	for _, h := range s.cfg.Console.Integrations() {
+		if h.Host == "github" {
+			hosts = append(hosts, h)
+		}
+	}
+	_ = pagesTmpl.ExecuteTemplate(w, "integrations", map[string]any{"Hosts": hosts, "GitHubApp": s.githubApp(), "Done": r.URL.Query().Get("done"), "Problem": r.URL.Query().Get("problem")})
 }
 
 func (s *server) testIntegration(w http.ResponseWriter, r *http.Request) {
@@ -277,7 +323,10 @@ func (s *server) contributionsPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	_ = pagesTmpl.ExecuteTemplate(w, "contributions", map[string]any{"List": s.cfg.Console.Contributions(), "Queue": s.queue(r), "Done": r.URL.Query().Get("done"), "Problem": r.URL.Query().Get("problem")})
+	q := r.URL.Query()
+	queue, list := s.queue(r), s.cfg.Console.Contributions()
+	qp, lp := paginate(q, "qpage", len(queue), 15), paginate(q, "page", len(list), 20)
+	_ = pagesTmpl.ExecuteTemplate(w, "contributions", map[string]any{"List": pageOf(list, lp), "ListPager": lp, "Queue": pageOf(queue, qp), "QueuePager": qp, "QueueTotal": len(queue), "Done": r.URL.Query().Get("done"), "Problem": r.URL.Query().Get("problem")})
 }
 
 func (s *server) apiContributions(w http.ResponseWriter, r *http.Request) {
@@ -344,30 +393,33 @@ const head = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta n
 var pagesTmpl = template.Must(template.Must(pageTmpl.Clone()).Parse(`
 {{define "msgs"}}{{with .Done}}<div class="banner good">{{.}}</div>{{end}}{{with .Problem}}<div class="banner bad">{{.}}</div>{{end}}{{end}}
 {{define "settings"}}` + head + `<title>Settings</title>{{template "style"}}</head><body><main class="wide">
-{{template "nav" "settings"}}<h1>Settings</h1>
-<div class="muted">Every setting, its value and where it came from. Precedence: command-line flag &gt; environment variable &gt; .env &gt; config file &gt; default. Secrets are saved to <span class="code">.env</span> and never shown again. Changes apply when the engine restarts, and are recorded in the operations log.</div>
+{{template "nav" "settings"}}<div class="pagehead"><div><h1>Settings</h1><div class="sub">{{if .All}}Every setting, its value and where it came from. Precedence: command-line flag &gt; environment variable &gt; .env &gt; config file &gt; default.{{else}}The few things worth setting here. Everything else has a sensible default.{{end}} Secrets go to <span class="code">.env</span> and are never shown again; changes apply when the engine restarts and are recorded in the activity log.</div></div>
+<div>{{if .All}}<a href="/settings">← Essentials only</a>{{else}}<a href="/settings?all=1">All settings</a>{{end}}</div></div>
 {{template "msgs" .}}
 <form method="post" action="/api/settings"><input type="hidden" name="format" value="html">
-{{range .Groups}}<h2>{{.Name}}</h2><div class="card table"><table><tr><th>Setting</th><th>Value</th><th>From</th></tr>
-{{range .Settings}}<tr><td><strong>{{.Key}}</strong><div class="muted" style="font-size:12px">{{.About}}</div><div class="code muted">{{.Variable}}</div></td>
+{{range .Groups}}<h2>{{.Name}}</h2><div class="card table"><table><tr><th>Setting</th><th>Value</th>{{if $.All}}<th>From</th>{{end}}</tr>
+{{range .Settings}}<tr><td><strong>{{.Key}}</strong><div class="muted" style="font-size:12px">{{.About}}</div>{{if $.All}}<div class="code muted">{{.Variable}}</div>{{end}}</td>
 <td>{{if .FromEnv}}<span class="code">{{.Value}}</span><div class="chip" title="Set by an environment variable; change it where the engine is started">environment override</div>
 {{else if .Secret}}<input type="password" name="set.{{.Key}}" placeholder="{{if .Value}}{{.Value}} (leave empty to keep){{else}}not set{{end}}" autocomplete="off"><input type="hidden" name="secret.{{.Key}}" value="1">
+{{else if eq .Key "llm.enabled"}}<select name="set.{{.Key}}"><option value="false"{{if ne .Value "true"}} selected{{end}}>Off</option><option value="true"{{if eq .Value "true"}} selected{{end}}>On</option></select>
+{{else if eq .Key "llm.provider"}}<select name="set.{{.Key}}"><option value=""{{if eq .Value ""}} selected{{end}}>—</option>{{$v := .Value}}{{range $p := list "openai" "anthropic" "gemini" "openai-compatible"}}<option{{if eq $p $v}} selected{{end}}>{{$p}}</option>{{end}}</select>
 {{else}}<input type="text" name="set.{{.Key}}" value="{{.Value}}">{{end}}</td>
-<td class="muted">{{.Source}}</td></tr>{{end}}</table></div>{{end}}
-<div class="card" style="margin-top:12px"><label>UI token<input type="password" name="token" autocomplete="off" required></label>
+{{if $.All}}<td class="muted">{{.Source}}</td>{{end}}</tr>{{end}}</table></div>{{end}}
+<div class="card" style="margin-top:12px">
 <label>Your name, for the audit log (optional)<input type="text" name="actor" maxlength="80"></label>
 <button type="submit">Validate and save</button><div class="muted" style="font-size:12px">Nothing is saved unless every value is valid.</div></div>
 </form></main></body></html>{{end}}
 
 {{define "catalog"}}` + head + `<title>Rules</title>{{template "style"}}</head><body><main class="wide">
-{{template "nav" "rules"}}<h1>Rules</h1>
-<div class="muted">Shipped rules, your custom rules and rules proposed from accepted AI suggestions. <a href="/rules">Bundles, upload and rollback</a></div>
+{{template "nav" "rules"}}<div class="pagehead"><div><h1>Rules</h1><div class="sub">Shipped rules, your own rules and rules proposed from accepted AI suggestions.</div></div><div><a class="btn" href="/rules/new">+ New rule</a></div></div>
+{{template "msgs" .}}
 <form class="chips" method="get"><select name="origin" data-autosubmit><option value="">All origins</option>{{range $o := list "shipped" "custom" "proposed"}}<option{{if eq $o $.Origin}} selected{{end}}>{{$o}}</option>{{end}}</select>
 <select name="category" data-autosubmit><option value="">All categories</option>{{range .Categories}}<option{{if eq . $.Category}} selected{{end}}>{{.}}</option>{{end}}</select>
 <input type="text" name="q" value="{{.Q}}" placeholder="Search id or name"><button class="secondary" type="submit">Filter</button></form>
 <div class="card table"><table><tr><th>Rule</th><th>Category</th><th>Origin</th><th>Status</th><th class="num">Shown</th><th class="num">Accepted</th><th class="num">Rejected</th></tr>
 {{range .Rows}}<tr><td><a href="/rules/catalog/{{.ID}}">{{.ID}}</a><div class="muted">{{.Name}}{{if .Pro}} · Pro (logic hidden){{end}}</div></td><td>{{.Category}}</td><td>{{.Origin}}</td><td>{{.Status}}{{if not .Implemented}} · not implemented{{end}}</td>
 <td class="num">{{.Shown}}</td><td class="num">{{.Accepted}}</td><td class="num">{{.Rejected}}</td></tr>{{else}}<tr><td colspan="7" class="muted">No rule matches.</td></tr>{{end}}</table></div>
+{{template "pager" .Pager}}
 </main></body></html>{{end}}
 
 {{define "rule"}}` + head + `<title>Rule</title>{{template "style"}}</head><body><main class="wide">
@@ -380,39 +432,41 @@ var pagesTmpl = template.Must(template.Must(pageTmpl.Clone()).Parse(`
 {{else if .Editable}}<h2>Edit (saved in shadow; making it active is your decision)</h2>
 <form method="post" action="/api/rules/catalog/{{.ID}}/test"><input type="hidden" name="format" value="html">
 <textarea name="yaml" rows="24" style="width:100%;font:12px/1.5 ui-monospace,Menlo,monospace">{{.YAML}}</textarea>
-<label>UI token<input type="password" name="token" autocomplete="off" required></label>
+
 <div class="chips"><button type="submit">Test on its examples and my code</button><button class="secondary" type="submit" formaction="/api/rules/catalog/{{.ID}}/save">Validate, test and save</button></div></form>
-{{with .Versions}}<h2>Versions</h2><div class="card table"><table>{{range .}}<tr><td>v{{.Version}}</td><td>{{when .At}}</td><td>{{.Actor}}</td><td><form method="post" action="/api/rules/catalog/{{$.Rule.ID}}/rollback" style="display:flex;gap:6px"><input type="hidden" name="format" value="html"><input type="hidden" name="version" value="{{.Version}}"><input type="password" name="token" placeholder="UI token" required><button class="secondary" type="submit">Roll back</button></form></td></tr>{{end}}</table></div>{{end}}
+{{with .Versions}}<h2>Versions</h2><div class="card table"><table>{{range .}}<tr><td>v{{.Version}}</td><td>{{when .At}}</td><td>{{.Actor}}</td><td><form method="post" action="/api/rules/catalog/{{$.Rule.ID}}/rollback" style="display:flex;gap:6px"><input type="hidden" name="format" value="html"><input type="hidden" name="version" value="{{.Version}}"><button class="secondary" type="submit">Roll back</button></form></td></tr>{{end}}</table></div>{{end}}
 <p><a href="/contributions/new?from=rule:{{.ID}}">Contribute this rule</a></p>
 {{else}}<h2>Definition</h2><pre class="diff"><span>{{.YAML}}</span></pre>
-<form method="post" action="/api/rules/catalog/{{.ID}}/customize"><input type="hidden" name="format" value="html"><label>UI token<input type="password" name="token" autocomplete="off" required></label><button type="submit">Customize (copy to my rules)</button></form>{{end}}
+<form method="post" action="/api/rules/catalog/{{.ID}}/customize"><input type="hidden" name="format" value="html"><button type="submit">Customize (copy to my rules)</button></form>{{end}}
 {{end}}</main></body></html>{{end}}
 
 {{define "integrations"}}` + head + `<title>Integrations</title>{{template "style"}}</head><body><main class="wide">
 {{template "nav" "integrations"}}<h1>Integrations</h1>
-<div class="muted">Pull and merge request comments and native scan reports on GitHub, GitLab and Bitbucket. Comments are updated in place, never duplicated. Runtime evidence is never posted to a public repository. Tokens live in <span class="code">.env</span> (Settings) and are never shown.</div>
+<div class="muted">Connect GitHub so people sign in with their GitHub account and Accept opens fix pull requests, and add the scan to your CI so pull requests get a comment. Runtime evidence is never posted to a public repository.</div>
 {{template "msgs" .}}
 <h2>Sign-in and fix pull requests (GitHub)</h2><div class="card">{{with .GitHubApp}}<dl><dt>GitHub App</dt><dd><a href="{{.SettingsURL}}">{{.Slug}}</a>, owned by {{.Owner}} — your own app; its keys stay on this engine</dd></dl><p><a href="{{.InstallURL}}">Choose repositories</a> · <a href="/connect/github">Manage</a></p>{{else}}<p>Not connected. People change things here with the start-up key. <a href="/connect/github">Connect GitHub</a> to let people sign in with their GitHub account and to open fix pull requests as them.</p>{{end}}</div>
-{{range .Hosts}}<h2>{{.Name}}</h2><div class="card"><dl>
+{{range .Hosts}}<h2>Pull request comments from CI ({{.Name}})</h2><div class="card"><dl>
 <dt>Posts</dt><dd>{{.Reports}}</dd><dt>Repository</dt><dd>{{or .Repo "—"}}</dd>
 <dt>Token</dt><dd>{{if .TokenSet}}set ({{.TokenVar}}){{else}}not set: add {{.TokenVar}} in Settings or your CI secrets{{end}}</dd>{{with .LastActivity}}<dt>Last activity</dt><dd>{{.}}</dd>{{end}}</dl>
 <h3 style="font-size:14px">Add to your CI: <span class="code">{{.SnippetFile}}</span></h3><pre class="diff"><span>{{.Snippet}}</span></pre>
-<form method="post" action="/api/integrations/{{.Host}}/test" style="display:flex;gap:8px;align-items:end"><input type="hidden" name="format" value="html"><label>UI token<input type="password" name="token" autocomplete="off" required></label><button class="secondary" type="submit">Test connection</button></form></div>{{end}}
+<form method="post" action="/api/integrations/{{.Host}}/test" style="display:flex;gap:8px;align-items:end"><input type="hidden" name="format" value="html"><button class="secondary" type="submit">Test connection</button></form></div>{{end}}
 </main></body></html>{{end}}
 
 {{define "contributions"}}` + head + `<title>Contributions</title>{{template "style"}}</head><body><main class="wide">
 {{template "nav" "contributions"}}<h1>Contributions</h1>
 <div class="muted">Turn a rejected finding (a false positive, or a wrong fix) or one of your rules into a contribution to the rules matrix. You review exactly what is sent, edit the examples, and sign off (DCO). Nothing is sent automatically, and nothing goes to a public repository while rule tiers are unassigned.</div>
 {{template "msgs" .}}
-<h2>Ready to contribute{{with .Queue}} ({{len .}}){{end}}</h2>
+<h2>Ready to contribute{{with .QueueTotal}} ({{.}}){{end}}</h2>
 <div class="muted">Findings rejected as a false positive, not applicable, handled elsewhere or with a wrong fix. Each one can make its rule more precise for everyone. Open it to review exactly what would be sent.</div>
 <div class="card table"><table><tr><th>Rejected</th><th>Finding</th><th>Why</th><th>Becomes</th><th></th></tr>
 {{range .Queue}}<tr><td style="white-space:nowrap">{{when .At}}{{with .By}}<div class="muted">{{.}}</div>{{end}}</td><td><a href="/findings/{{.FindingID}}">{{or .Name .CheckID}}</a><div class="muted code">{{.CheckID}}{{with .File}} · {{.}}{{end}}{{if .Line}}:{{.Line}}{{end}}</div></td><td>{{reasonlabel .Reason}}{{with .Note}}<div class="muted">{{.}}</div>{{end}}</td><td>{{if eq .Kind "precision-report"}}a wrong-fix report{{else}}a negative example{{end}}</td><td><a href="/contributions/new?from=finding:{{.FindingID}}">Review and send →</a></td></tr>
 {{else}}<tr><td colspan="5" class="muted">Nothing waiting. Reject a finding as a false positive or with a wrong fix and it appears here.</td></tr>{{end}}</table></div>
+{{template "pager" .QueuePager}}
 <h2>Sent and saved</h2>
 <p>You can also start from a <a href="/rules/catalog?origin=custom">custom</a> or <a href="/rules/catalog?origin=proposed">proposed</a> rule.</p>
 <div class="card table"><table><tr><th>When</th><th>What</th><th>Status</th><th>Where</th></tr>
 {{range .List}}<tr><td>{{when .At}}</td><td>{{.Kind}}: {{.Title}}<div class="muted">{{.Actor}}</div></td><td>{{.Status}}</td><td>{{if .URL}}<a href="{{.URL}}">{{.Target}}</a>{{else}}{{.Target}}{{end}}</td></tr>{{else}}<tr><td colspan="4" class="muted">None yet.</td></tr>{{end}}</table></div>
+{{template "pager" .ListPager}}
 </main></body></html>{{end}}
 
 {{define "newcontribution"}}` + head + `<title>New contribution</title>{{template "style"}}</head><body><main class="wide">
@@ -427,6 +481,6 @@ var pagesTmpl = template.Must(template.Must(pageTmpl.Clone()).Parse(`
 <label>Credit (name shown as contributor)<input type="text" name="credit" value="{{.Credit}}"></label>
 <label>Sign-off (Name &lt;email&gt;)<input type="text" name="signoff" value="{{.SignOff}}" required></label>
 <label style="display:flex;gap:8px;align-items:center;color:var(--fg)"><input type="checkbox" name="dco" value="1" required> I certify the Developer Certificate of Origin (developercertificate.org) for this contribution.</label>
-<label>UI token<input type="password" name="token" autocomplete="off" required></label>
+
 <button type="submit">Send contribution</button></form>{{end}}
 </main></body></html>{{end}}`))

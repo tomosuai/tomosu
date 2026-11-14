@@ -41,6 +41,20 @@ func logEvents(dataDir string, cfg *config.Config, es ...events.Event) {
 	_ = st.Add(es...)
 }
 
+// snapshotOf counts findings by label, category, service, check and
+// severity, for the dashboard.
+func snapshotOf(fs []finding.Finding) map[string]any {
+	l, c, s := findingCounts(fs)
+	d := events.Snapshot(l, c, s)
+	byCheck, bySev := map[string]int{}, map[string]int{}
+	for _, f := range fs {
+		byCheck[f.CheckID]++
+		bySev[finding.SeverityOf(f)]++
+	}
+	d["by_check"], d["by_severity"] = byCheck, bySev
+	return d
+}
+
 // findingCounts counts findings by label, category and service.
 func findingCounts(fs []finding.Finding) (byLabel, byCategory, byService map[string]int) {
 	byLabel, byCategory, byService = map[string]int{}, map[string]int{}, map[string]int{}
@@ -67,8 +81,7 @@ func categoryOf(checkID string) string {
 
 // scanEvent records one scan and, when the model ran, its run.
 func scanEvent(rep *report.Report) []events.Event {
-	l, c, s := findingCounts(rep.Findings)
-	es := []events.Event{{Kind: events.KindScan, Repo: rep.Repo, Source: "cli", Count: len(rep.Findings), Data: events.Snapshot(l, c, s)}}
+	es := []events.Event{{Kind: events.KindScan, Repo: rep.Repo, Source: "cli", Count: len(rep.Findings), Data: snapshotOf(rep.Findings)}}
 	if rep.Model != nil {
 		es = append(es, modelRunEvent(rep.Repo, "scan", rep.Model))
 	}

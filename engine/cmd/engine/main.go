@@ -64,6 +64,7 @@ Usage:
   %[1]s rules test [dirs...]             run checks against their examples
   %[1]s rules new <id> [flags]           scaffold a new check with test folders
   %[1]s rules try <check-dir> <path>     run a rule on your own code
+  %[1]s rules create --name .. --calls .. --when .. --bad file   make a rule from a few answers (the console's New rule)
   %[1]s rules bundle [flags]             build and sign a rule bundle
   %[1]s rules verify [flags] <bundle>    verify a signed bundle
   %[1]s keys generate --out <dir>        create a development signing key
@@ -81,6 +82,7 @@ Model assist (your own model, off by default; see docs/model-assist.md):
                                          audit report: repositories, files, when, agents run, weakness rate, decisions
   %[1]s contrib queue [--engine URL]     rejected findings ready to contribute
   %[1]s health [--engine URL]            a running engine's setup health, with fixes
+  %[1]s unlock-link [--open]             a one-time link that opens the console ready to make changes
   %[1]s runtime [--engine URL]           services a running engine sees in production
   %[1]s digest [--since 7d] [--json]     summary of the agent's work: verdicts, drafts, patterns, reactions
   %[1]s rules propose [--min N]          turn often-accepted AI-suggested patterns into candidate rules (shadow)
@@ -179,6 +181,8 @@ func run(args []string, out, errw io.Writer) error {
 		return runContrib(args[1:], out, errw)
 	case "audit":
 		return runAudit(args[1:], out, errw)
+	case "unlock-link":
+		return runUnlockLink(args[1:], out, errw)
 	case "health":
 		return runHealth(args[1:], out, errw)
 	case "runtime":
@@ -282,6 +286,8 @@ func runRules(sub string, args []string, out, errw io.Writer) error {
 			return errors.New("rule tests failed")
 		}
 		return nil
+	case "create":
+		return rulesCreate(args, out, errw)
 	case "try":
 		// rules try <check-dir> <path>: run one rule (or a folder of rules)
 		// on your own code, as a scan with only those rules.

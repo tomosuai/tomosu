@@ -93,7 +93,7 @@ opens on hover and **Keep open** pins it) leads to every page:
 | Settings | Every setting with its value and source. Secrets go to `.env` and every change is audited |
 | Setup health | What is missing, with the fix |
 
-Viewing needs nothing; every change needs the UI token. The dashboard's data is a local operations
+Viewing needs nothing. To make changes, unlock the browser once with the start-up key (or the one-click link the engine prints), or sign in with GitHub. The dashboard's data is a local operations
 log in the data folder that never leaves the machine. Details: [`docs/console.md`](docs/console.md).
 Walkthrough: [`docs/try-it/06-console.md`](docs/try-it/06-console.md).
 
