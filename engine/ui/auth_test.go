@@ -285,7 +285,7 @@ func TestAcceptOpensAFixPullRequestAsTheUser(t *testing.T) {
 
 	// Every open card in the list carries Accept and Reject.
 	list := get(t, srv.URL+"/findings")
-	if a, c := strings.Count(list, "/accept\" class=\"inline\""), strings.Count(list, "class=\"card rec\""); a == 0 || a != c {
+	if a, c := strings.Count(list, `aria-label="Accept"`), strings.Count(list, `<div class="row">`); a == 0 || a != c || strings.Count(list, `aria-label="Reject"`) != c {
 		t.Fatalf("accept forms %d for %d cards", a, c)
 	}
 

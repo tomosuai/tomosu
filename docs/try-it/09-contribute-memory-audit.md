@@ -23,12 +23,12 @@ If you followed an earlier guide, you're set up. Otherwise, do **section 1 of [g
 docker compose -f demo/docker-compose.yml up -d --build
 ```
 
-Wait two minutes. The demo's start-up key is `demo-token-change-me`.
+Wait two minutes. When you first make a change, click **Unlock to make changes** and type the demo's key, `demo-token-change-me`.
 
 ## 3. Reject a finding, and find it waiting
 
 1. Open <http://127.0.0.1:7600/findings?view=pre-merge>.
-2. On any finding, choose the reason **False positive: the code is fine**, enter the key and click **Reject**.
+2. On any finding, click the small **✗** and pick **False positive: the code is fine**.
 3. Open **Contributions** in the left menu.
 
 **What "working" looks like:** at the top, **Ready to contribute (1)** lists the finding you rejected, why, and that it would become *a negative example*. Click **Review and send →** to see exactly what would be sent. Nothing is sent until you tick the sign-off box and press Send, as in [guide 6](06-console.md#5-reject-a-finding-and-offer-it-as-a-contribution). Once it's sent or saved, it leaves the list.
@@ -44,7 +44,7 @@ Open **Agent memory** in the left menu.
 - **What it stores, and why:** one row for each kind of memory. That's the model's verdicts on findings, its suggestions where no rule matched, and a summary of each run, plus your accept and reject decisions.
 - **How much:** the number of entries, the size on disk, how many days they're kept, the oldest entry, model runs and suggested patterns. Below that: verdicts, drafted fixes, the checks remembered most, and entries per day.
 - **Entries:** the latest ones, with tabs for each kind.
-- **Delete it:** type `reset` and the key to start again from nothing.
+- **Delete it:** type `reset` to start again from nothing.
 
 In the plain demo, model assist is off, so the memory is empty and the page says so. To see it filled, run the demo with the practice model from [guide 5](05-model-assist.md) and come back.
 

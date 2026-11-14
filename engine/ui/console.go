@@ -7,6 +7,7 @@ package ui
 // the operations log (CLAUDE.md §5.2 item 14).
 
 import (
+	"github.com/tomosuai/tomosu/engine/rulegen"
 	"html/template"
 	"net/http"
 	"time"
@@ -35,6 +36,10 @@ type Console interface {
 	TestIntegration(host string) (string, error)
 
 	Contributions() []Contribution
+	// PreviewRule builds a rule from the rule builder's answers and tests
+	// it; CreateRule saves it as one of the user's rules (in shadow).
+	PreviewRule(spec rulegen.Spec) (*RuleDraft, error)
+	CreateRule(spec rulegen.Spec, actor string) (string, error)
 	PrepareContribution(source string) (*ContributionDraft, error)
 	SubmitContribution(d ContributionDraft, actor string) (*Contribution, error)
 
@@ -105,6 +110,14 @@ type Integration struct {
 	Snippet      string // CI file to add
 	SnippetFile  string
 	LastActivity string
+}
+
+// RuleDraft is a rule the builder made, before it is saved.
+type RuleDraft struct {
+	ID       string
+	YAML     string
+	BadLines []int
+	Test     *RuleTest
 }
 
 // Contribution is one contribution and its status.

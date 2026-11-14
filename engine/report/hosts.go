@@ -38,14 +38,16 @@ func Markdown(r *Report, name string, public bool) string {
 			break
 		}
 		label := f.Origin.Label()
+		sf := f
 		if public {
 			label = finding.OriginPreMerge.Label()
+			sf.Origin = finding.OriginPreMerge // severity must not reveal production either
 		}
 		where := fmt.Sprintf("`%s:%d`", f.Location.File, f.Location.StartLine)
 		if f.Location.Symbol != "" {
 			where += " in `" + f.Location.Symbol + "`"
 		}
-		fmt.Fprintf(&b, "<details><summary><b>%s</b> · %s · %s</summary>\n\n", f.CheckID, where, label)
+		fmt.Fprintf(&b, "<details><summary><b>%s</b> · <b>%s</b> · %s · %s</summary>\n\n", finding.SeverityOf(sf), f.CheckID, where, label)
 		if f.AISuggested() {
 			b.WriteString("_AI-suggested by your own model, not by a rule; unverified._\n\n")
 		}
@@ -92,17 +94,16 @@ func fingerprint(f finding.Finding) string {
 	return hex.EncodeToString(h[:16])
 }
 
-// severityOf maps a finding's weight to a host severity scale.
-func severityOf(w float64) string {
-	switch {
-	case w >= 0.8:
+// severityOf maps a finding's severity (Critical, High, Low) to a host's
+// severity scale.
+func severityOf(f finding.Finding) string {
+	switch finding.SeverityOf(f) {
+	case finding.SeverityCritical:
 		return "critical"
-	case w >= 0.6:
+	case finding.SeverityHigh:
 		return "major"
-	case w >= 0.4:
-		return "minor"
 	}
-	return "info"
+	return "minor"
 }
 
 // GitLabCodeQuality writes GitLab's Code Quality report (a CI artifact shown
@@ -132,7 +133,7 @@ func GitLabCodeQuality(w io.Writer, r *Report) error {
 		if f.AISuggested() {
 			desc += " (AI-suggested, unverified)"
 		}
-		out = append(out, issue{Description: desc, CheckName: f.CheckID, Fingerprint: fingerprint(f), Severity: severityOf(f.Weight),
+		out = append(out, issue{Description: desc, CheckName: f.CheckID, Fingerprint: fingerprint(f), Severity: severityOf(f),
 			Location: loc{Path: f.Location.File, Lines: lines{Begin: max(f.Location.StartLine, 1)}}})
 	}
 	enc := json.NewEncoder(w)
@@ -166,7 +167,7 @@ func BitbucketInsights(r *Report) (result string, details string, anns []Insight
 		if f.Fix != nil {
 			det = f.Fix.Guidance
 		}
-		anns = append(anns, InsightsAnnotation{ExternalID: f.ID, Summary: sum, Details: det, Path: f.Location.File, Line: max(f.Location.StartLine, 1), Severity: sev[severityOf(f.Weight)]})
+		anns = append(anns, InsightsAnnotation{ExternalID: f.ID, Summary: sum, Details: det, Path: f.Location.File, Line: max(f.Location.StartLine, 1), Severity: sev[severityOf(f)]})
 	}
 	return
 }

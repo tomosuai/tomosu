@@ -38,7 +38,11 @@ func (s *server) auditReport(r *http.Request) (audit.Report, string, error) {
 func (s *server) auditPage(w http.ResponseWriter, r *http.Request) {
 	rep, since, err := s.auditReport(r)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	q := r.URL.Query()
+	fp, ap := paginate(q, "fpage", len(rep.Files), 25), paginate(q, "apage", len(rep.Activity), 25)
+	sp, gp := paginate(q, "spage", len(rep.Scans), 10), paginate(q, "gpage", len(rep.AgentRuns), 10)
 	_ = auditTmpl.ExecuteTemplate(w, "audit", map[string]any{"Product": brand.DisplayName, "Binary": brand.BinaryName, "R": rep, "Since": since,
+		"Files": pageOf(rep.Files, fp), "FP": fp, "Activity": pageOf(rep.Activity, ap), "AP": ap, "Scans": pageOf(rep.Scans, sp), "SP": sp, "Agents": pageOf(rep.AgentRuns, gp), "GP": gp,
 		"Error": errString(err), "Tables": audit.Tables, "On": s.cfg.Audit != nil})
 }
 
@@ -103,16 +107,16 @@ Download: <a href="/api/audit?since={{$.Since}}&format=json&download=1">JSON</a>
 {{else}}<tr><td colspan="9" class="muted">No repositories yet: load a code index or run a scan.</td></tr>{{end}}</table></div>
 <h2>Files with open findings</h2>
 <div class="card table"><table><tr><th>Repository</th><th>File</th><th class="num">Findings</th><th>Functions</th><th>Checks</th></tr>
-{{range $i, $f := .Files}}{{if lt $i 100}}<tr><td>{{.Repo}}</td><td class="code">{{.File}}</td><td class="num">{{.Findings}}</td><td class="code">{{range $j, $s := .Functions}}{{if $j}}, {{end}}{{$s}}{{end}}</td><td class="code">{{range $j, $s := .Checks}}{{if $j}}, {{end}}{{$s}}{{end}}</td></tr>{{end}}
-{{else}}<tr><td colspan="5" class="muted">None.</td></tr>{{end}}</table></div>
+{{range $.Files}}<tr><td>{{.Repo}}</td><td class="code">{{.File}}</td><td class="num">{{.Findings}}</td><td class="code">{{range $j, $s := .Functions}}{{if $j}}, {{end}}{{$s}}{{end}}</td><td class="code">{{range $j, $s := .Checks}}{{if $j}}, {{end}}{{$s}}{{end}}</td></tr>
+{{else}}<tr><td colspan="5" class="muted">None.</td></tr>{{end}}</table></div>{{template "pager" $.FP}}
 <div class="grid2">
 <div><h2>Scans</h2><div class="card table"><table><tr><th>When</th><th>By</th><th>Repository</th><th class="num">Findings</th></tr>
-{{range $i, $x := .Scans}}{{if lt $i 50}}<tr><td style="white-space:nowrap">{{stamp .At}}</td><td>{{.Source}}</td><td>{{.Repo}}</td><td class="num">{{.Findings}}</td></tr>{{end}}{{else}}<tr><td colspan="4" class="muted">None in this period.</td></tr>{{end}}</table></div></div>
+{{range $.Scans}}<tr><td style="white-space:nowrap">{{stamp .At}}</td><td>{{.Source}}</td><td>{{.Repo}}</td><td class="num">{{.Findings}}</td></tr>{{else}}<tr><td colspan="4" class="muted">None in this period.</td></tr>{{end}}</table></div>{{template "pager" $.SP}}</div>
 <div><h2>Agents that ran</h2><div class="card table"><table><tr><th>When</th><th>Mode</th><th>Repository</th><th>Result</th></tr>
-{{range $i, $x := .AgentRuns}}{{if lt $i 50}}<tr><td style="white-space:nowrap">{{stamp .At}}</td><td>{{.Mode}}{{with .Provider}}<div class="muted">{{.}}</div>{{end}}</td><td>{{.Repo}}</td><td>{{.Requests}} requests · {{.Confirmed}} confirmed, {{.Doubted}} doubted, {{.Drafted}} drafted, {{.NewPatterns}} new{{with .Stopped}} · stopped: {{.}}{{end}}</td></tr>{{end}}{{else}}<tr><td colspan="4" class="muted">No model-assist runs in this period.</td></tr>{{end}}</table></div></div>
+{{range $.Agents}}<tr><td style="white-space:nowrap">{{stamp .At}}</td><td>{{.Mode}}{{with .Provider}}<div class="muted">{{.}}</div>{{end}}</td><td>{{.Repo}}</td><td>{{.Requests}} requests · {{.Confirmed}} confirmed, {{.Doubted}} doubted, {{.Drafted}} drafted, {{.NewPatterns}} new{{with .Stopped}} · stopped: {{.}}{{end}}</td></tr>{{else}}<tr><td colspan="4" class="muted">No model-assist runs in this period.</td></tr>{{end}}</table></div>{{template "pager" $.GP}}</div>
 </div>
 <h2>Decisions and changes</h2>
 <div class="card table"><table><tr><th>When</th><th>What</th><th>Who</th><th>Detail</th></tr>
-{{range $i, $x := .Activity}}{{if lt $i 200}}<tr><td style="white-space:nowrap">{{stamp .At}}</td><td>{{.Kind}}</td><td>{{.Actor}}</td><td>{{.Repo}}{{if .Repo}} · {{end}}{{.What}}</td></tr>{{end}}{{else}}<tr><td colspan="4" class="muted">None in this period.</td></tr>{{end}}</table></div>
+{{range $.Activity}}<tr><td style="white-space:nowrap">{{stamp .At}}</td><td>{{.Kind}}</td><td>{{.Actor}}</td><td>{{.Repo}}{{if .Repo}} · {{end}}{{.What}}</td></tr>{{else}}<tr><td colspan="4" class="muted">None in this period.</td></tr>{{end}}</table></div>{{template "pager" $.AP}}
 {{end}}
 </main></body></html>{{end}}`))

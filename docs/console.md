@@ -1,6 +1,10 @@
 # The console (local UI)
 
-`tomosu run` serves a web console at `http://localhost:7600` (`--ui`). It needs no account and no cloud connection, and it is bound to localhost by default. Looking needs nothing. **Every change needs sign-in with GitHub** (once GitHub is connected, see [github.md](github.md)) **or the machine key** (the UI token printed when the engine starts, or set with `TOMOSU_UI_TOKEN` / `--ui-token-file`). Every change is recorded in the operations log with who made it.
+`tomosu run` serves a web console at `http://localhost:7600` (`--ui`). It needs no account and no cloud connection, and it is bound to localhost by default. Looking needs nothing. **To make changes, unlock the browser once** or **sign in with GitHub** (once GitHub is connected, see [github.md](github.md)):
+
+- **Unlock:** click *Unlock to make changes*, type the start-up key (printed when the engine starts, or set with `TOMOSU_UI_TOKEN` / `--ui-token-file`), and the browser stays unlocked for 12 hours or until you lock it. No form asks for the key again.
+- **One-click link:** the engine prints `unlock http://127.0.0.1:7600/unlock/…` when it starts (one use, 15 minutes); `tomosu run --open` opens it for you, and `tomosu unlock-link` makes a new one.
+- **Scripts and CI** send the key as `Authorization: Bearer <key>` (the machine key). Every change is recorded in the operations log with who made it.
 
 ## Navigation
 
@@ -9,11 +13,11 @@ A menu on the left shows icons only and opens when you point at it. **Keep open*
 | Page | What it shows |
 |---|---|
 | Dashboard | What the engine and your scans did, from the operations log |
-| Findings | Every open recommendation with labels, reasoning, fixes and Accept / Reject (on every card in the list too) |
+| Findings | Every open recommendation with its severity (Critical, High, Low), label, reasoning and fix; small ✓ / ✗ buttons accept or reject straight from the list; filter by severity; 20 per page |
 | Agent memory | What model assist remembers locally, why, statistics, and a reset |
 | Audit reports | Repositories, files, when they were checked, agents run, decisions and changes, and the reliability weakness rate; JSON, text and CSV downloads |
 | Runtime | Services, endpoints and their links to code |
-| Rules | The rules catalogue, your custom rules and the custom-rule editor |
+| Rules | The rules catalogue, your own rules and their editor, and **+ New rule**: a rule made from a few answers (see below) |
 | Agent | Model assist's recent work and the week's digest (see [model-assist.md](model-assist.md)) |
 | Contributions | *Ready to contribute* (rejected findings waiting to become contributions), and the contributions you sent and their status |
 | Integrations | GitHub, GitLab and Bitbucket (see [integrations.md](integrations.md)) |
@@ -99,3 +103,23 @@ This page checks:
 - each configured code host has a token
 
 Each check that is not fine comes with the fix.
+
+## Severity
+
+Every finding is **Critical**, **High** or **Low**, the same in the console, the API, `scan`, SARIF and pull request comments:
+
+- **Critical:** seen in production on code the rules matrix weighs as risky (weight 0.7 or more), or a check weighed 0.9 or more.
+- **High:** weight 0.75 or more, or seen in production.
+- **Low:** everything else.
+
+On public repositories the pull request comment ranks as if nothing was seen in production, so the severity reveals no runtime data.
+
+## New rule (the rule builder)
+
+**Rules → + New rule** makes a rule from a few answers: its name, category and severity; the functions it looks at and when a call is a problem (without a certain argument, inside a loop, with its result ignored, outside a try block, always, or your own CEL condition); what can go wrong and how to fix it; and one example of code to flag and, optionally, one to leave alone. **Preview and test** shows the rule exactly as it will be saved (the usual `check.yaml`), which lines of your example it flags, and where it would flag your code. **Create rule** saves it as one of your rules in shadow, with your examples as its tests. From the terminal: `tomosu rules create --name … --category 01 --calls requests.post --when missing-arg --arg timeout --risk … --fix … --bad bad.py [--good good.py]`.
+
+Bundle upload and rollback (for air-gapped installs) are not in the menu any more; they are still at `/rules` and in `tomosu rules import|status|rollback`.
+
+## Settings
+
+The Settings page shows the essentials: who may change settings (`run.admins`), your own AI model, where contributions go, and how long history is kept. **All settings** shows every setting with where its value came from.

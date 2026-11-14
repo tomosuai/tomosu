@@ -227,7 +227,7 @@ jobs:
           curl -fsS $UI/api/dashboard | grep -q '"detail": *"llm.max_calls"'
       - name: Integrations, indexes and setup health (step 8)
         run: |
-          curl -fsS $UI/integrations | grep -q 'gitlab-ci.yml'
+          curl -fsS $UI/integrations | grep -q 'reliability.yml'
           curl -fsS $UI/indexes | grep -q 'demo/shop'
           curl -fsS $UI/api/health | grep -q 'Rules loaded'
       - name: Show logs if anything failed
@@ -399,5 +399,60 @@ jobs:
         if: failure()
         run: $COMPOSE logs --tail 100
       - name: Remove everything (reset, step 7)
+        if: always()
+        run: $COMPOSE down -v
+
+  try-it-ux:
+    runs-on: ubuntu-latest
+    env:
+      COMPOSE: docker compose -f demo/docker-compose.yml
+      UI: http://127.0.0.1:7600
+      JAR: /tmp/jar.txt
+    steps:
+      - uses: actions/checkout@v4
+      - name: Start the demo (guide 10, step 2)
+        run: |
+          $COMPOSE up -d --build
+          for i in $(seq 1 60); do curl -fsS $UI/api/runtime/status > /dev/null && break; sleep 2; done
+          curl -fsS $UI/dashboard | grep -q 'Get started'
+      - name: Unlock once (step 3)
+        run: |
+          curl -fsS -b $JAR -c $JAR $UI/api/auth/me | grep -q '"can_change": *false'
+          curl -fsS -L -b $JAR -c $JAR -d key=demo-token-change-me -d next=/findings $UI/unlock > /dev/null
+          curl -fsS -b $JAR $UI/api/auth/me | grep -q '"unlocked": *true'
+          ! curl -fsS $UI/findings | grep -q 'name="token"'
+          $COMPOSE logs engine | grep -q 'unlock     http://127.0.0.1:7600/unlock/'
+      - name: Severity, buttons and pages (step 4)
+        run: |
+          for i in $(seq 1 60); do curl -fsS $UI/findings | grep -q 'class="sev ' && break; sleep 3; done
+          page=$(curl -fsS $UI/findings)
+          for w in 'class="sev ' 'aria-label="Accept"' 'aria-label="Reject"' 'Severity'; do echo "$page" | grep -q "$w" || { echo "missing $w"; exit 1; }; done
+          curl -fsS $UI/api/findings | python3 -c 'import json,sys; f=json.load(sys.stdin)["findings"]; assert f and all(x["severity"] in ("Critical","High","Low") for x in f)'
+          csrf=$(awk '$6=="eng_csrf"{print $7}' $JAR)
+          id=$(curl -fsS "$UI/api/findings?view=pre-merge" | python3 -c 'import json,sys; print(json.load(sys.stdin)["findings"][0]["id"])')
+          curl -fsS -b $JAR -X POST -d reason=false-positive -d csrf=$csrf $UI/api/findings/$id/reject > /dev/null
+      - name: Dashboard, settings, integrations (steps 5 and 6)
+        run: |
+          curl -fsS $UI/dashboard | grep -q 'critical · high · low'
+          curl -fsS $UI/dashboard | grep -q 'Open and fixed, by rule'
+          curl -fsS $UI/settings | grep -q 'Your own AI model'
+          ! curl -fsS $UI/settings | grep -q 'otlp_grpc_port'
+          curl -fsS "$UI/settings?all=1" | grep -q 'otlp_grpc_port'
+          ! curl -fsS $UI/integrations | grep -q 'Bitbucket'
+      - name: Make a rule from a few answers (step 7)
+        run: |
+          csrf=$(awk '$6=="eng_csrf"{print $7}' $JAR)
+          args=(-fsS -b $JAR --data-urlencode "csrf=$csrf" --data-urlencode "name=Downloads without a timeout" --data-urlencode category=01 --data-urlencode severity=High
+            --data-urlencode pattern=missing-arg --data-urlencode calls=urllib.request.urlopen --data-urlencode arg=timeout
+            --data-urlencode "risk=The download can wait forever." --data-urlencode "fix=Pass timeout=10."
+            --data-urlencode "bad=$(printf 'import urllib.request\n\ndef load(u):\n    return urllib.request.urlopen(u)\n')"
+            --data-urlencode "good=$(printf 'import urllib.request\n\ndef load(u):\n    return urllib.request.urlopen(u, timeout=10)\n')")
+          curl "${args[@]}" --data-urlencode action=preview $UI/rules/new | grep -q 'Flags your bad example on line 4'
+          curl -L "${args[@]}" --data-urlencode action=save $UI/rules/new | grep -q 'Rule created'
+          curl -fsS "$UI/rules/catalog?origin=custom" | grep -q '01.downloads-without-a-timeout'
+      - name: Show logs if anything failed
+        if: failure()
+        run: $COMPOSE logs --tail 100
+      - name: Remove everything (reset, step 8)
         if: always()
         run: $COMPOSE down -v

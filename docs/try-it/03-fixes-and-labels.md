@@ -70,17 +70,19 @@ Click **Retry policy with backoff** (the one in `checkout`). Its page shows:
 
 ## 5. Accept one, reject one
 
-**Accept:** on the same page, under **Accept or reject**, type the demo's token in the left box:
+**Unlock once:** the first time you make a change, the page shows **View only** at the top. Click **Unlock to make changes**, type the demo's key and click **Unlock this browser**:
 
 ```
 demo-token-change-me
 ```
 
-and click **Accept**. A green message confirms it. The finding now shows an **accepted** tag and appears under the **Accepted** tab. Accepting records your decision and gives you the change. Applying it for you through a pull request comes in a later milestone; the next guide shows applying it to the demo and watching the problem disappear.
+The browser stays unlocked for 12 hours, so you never type it again. (A real engine also prints a one-click unlock link when it starts.)
 
-**Reject:** go back to **All findings**, open **Popular cache entry expiry causes recompute stampede** (in `top_products`), pick a reason such as *Handled elsewhere*, type the same token in the right box, and click **Reject**. It disappears from the open list and shows up under **Rejected**, with your reason. It would come back only if that code changed.
+**Accept:** on the same page, under **Your decision**, click **Accept**. A green message confirms it. The finding now shows an **accepted** tag and appears under the **Accepted** tab. Accepting records your decision and gives you the change. With GitHub connected it opens a pull request instead ([guide 8](08-accept-opens-a-pull-request.md)).
 
-The token stops anyone who can merely see the page from making decisions. Real installs print a fresh token when the engine starts, or use one you set.
+**Reject:** go back to **Findings**. On **Popular cache entry expiry causes recompute stampede** (in `top_products`), click the small **✗** at the right and pick a reason such as *Handled elsewhere*. It disappears from the open list and shows up under **Rejected**, with your reason. It would come back only if that code changed.
+
+The small **✓** next to each finding accepts it straight from the list.
 
 ## 6. Optional: the same from the terminal
 
@@ -115,7 +117,7 @@ On the **Runtime** tab you'll also see **extreme tail latency** on `GET /quote/{
 | "Nothing here" on Findings | Wait: production findings need about 3–4 minutes of traffic. Code findings (Pre-merge review) appear within seconds of starting. |
 | The Pre-merge + Runtime tab stays at 0 | Wait another 2 minutes. If it stays empty, check the Services page shows request counts going up. |
 | No "drop-in fix ready" cards at all | You may have old code. Download it again and rerun step 2. |
-| "the UI token is missing or wrong" | Type exactly `demo-token-change-me`, with no spaces. |
+| "That key is not right" on the unlock page | Type exactly `demo-token-change-me`, with no spaces. |
 | Anything else | Send me the output of `docker compose -f demo/docker-compose.yml logs engine`. |
 
 This guide is checked automatically on a fresh machine for every change: GitHub starts the demo and fails unless the labels, fixes, Accept and Reject above all work.

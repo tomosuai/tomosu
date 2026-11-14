@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 
 	"github.com/tomosuai/tomosu/engine/graph"
 	"github.com/tomosuai/tomosu/engine/internal/brand"
@@ -77,6 +78,31 @@ func runRuntime(args []string, out, errw io.Writer) error {
 	fmt.Fprintf(out, "%-24s %-12s %9s %8s %8s %9s\n", "service", "env", "requests", "errors", "p95 ms", "endpoints")
 	for _, s := range resp.Services {
 		fmt.Fprintf(out, "%-24s %-12s %9d %8d %8.0f %9d\n", s.Name, s.Env, s.Requests, s.Errors, s.P95Ms, s.Endpoints)
+	}
+	return nil
+}
+
+// unlock-link: a fresh one-time link that opens a running engine's console
+// ready to make changes (needs the start-up key).
+func runUnlockLink(args []string, out, errw io.Writer) error {
+	fs := flag.NewFlagSet("unlock-link", flag.ContinueOnError)
+	engine := fs.String("engine", defaultEngine(), "running engine (env "+brand.Env("ENGINE")+")")
+	token := fs.String("token", "", "the start-up key (env "+brand.Env("UI_TOKEN")+")")
+	open := fs.Bool("open", false, "open it in this computer's browser")
+	if _, err := parseAnywhere(fs, args); err != nil {
+		return err
+	}
+	var resp struct {
+		Path    string `json:"path"`
+		Minutes int    `json:"expires_in_minutes"`
+	}
+	if err := newEngineClient(*engine, firstNonEmpty(*token, os.Getenv(brand.Env("UI_TOKEN")))).post("/api/unlock-link", nil, &resp); err != nil {
+		return err
+	}
+	link := strings.TrimRight(*engine, "/") + resp.Path
+	fmt.Fprintf(out, "%s\n(one use, %d minutes)\n", link, resp.Minutes)
+	if *open {
+		browserOpener(link)
 	}
 	return nil
 }

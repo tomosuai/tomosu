@@ -21,28 +21,28 @@
       f.appendChild(i);
     });
     fetch("/api/auth/me", { credentials: "same-origin" }).then(function (r) { return r.json(); }).then(function (me) {
-      if (!me.github_connected) return; // the start-up key is used, as before
+      var next = encodeURIComponent(location.pathname + location.search);
       var who = document.querySelector(".side .who");
       if (who) {
         who.hidden = false;
-        if (me.signed_in) {
-          who.innerHTML = '<span class="dot"></span><span class="label">' + '<span class="u"></span> · <form method="post" action="/auth/logout" style="display:inline"><button type="submit">Sign out</button></form></span>';
-          who.querySelector(".dot").textContent = (me.user || "?").slice(0, 1).toUpperCase();
-          who.querySelector(".u").textContent = me.user;
+        if (me.can_change) {
+          who.innerHTML = '<span class="dot"></span><span class="label"><span class="u"></span> · <form method="post" action="/auth/logout" style="display:inline"><button type="submit">' + (me.signed_in ? "Sign out" : "Lock") + '</button></form></span>';
+          who.querySelector(".dot").textContent = me.signed_in ? (me.user || "?").slice(0, 1).toUpperCase() : "🔓";
+          who.querySelector(".u").textContent = me.signed_in ? me.user : "Unlocked";
         } else {
-          who.innerHTML = '<span class="dot">G</span><span class="label"><a href="/auth/github/login?next=' + encodeURIComponent(location.pathname + location.search) + '">Sign in with GitHub</a></span>';
+          who.innerHTML = '<span class="dot">🔒</span><span class="label"><a href="/unlock?next=' + next + '">Unlock</a>' + (me.github_connected ? ' · <a href="/auth/github/login?next=' + next + '">Sign in</a>' : "") + '</span>';
         }
       }
-      // With GitHub connected, people sign in instead of typing the key.
-      document.querySelectorAll('input[name="token"]').forEach(function (inp) {
-        if (inp.closest('form[action^="/connect/github"]')) return;
-        var label = inp.closest("label") || inp;
-        inp.required = false;
-        if (me.signed_in || inp.closest("form.inline")) { label.hidden = true; return; }
-        var note = document.createElement("div");
-        note.className = "signin-note";
-        note.innerHTML = '<a href="/auth/github/login?next=' + encodeURIComponent(location.pathname + location.search) + '">Sign in with GitHub</a> to make changes.';
-        label.replaceWith(note);
+      if (me.can_change || /^\/unlock/.test(location.pathname)) return;
+      // View only: say so once at the top, and send any change to the unlock page.
+      var bar = document.createElement("div");
+      bar.className = "lockbar";
+      bar.innerHTML = '<span>View only.</span>' + (me.github_connected ? '<a href="/auth/github/login?next=' + next + '">Sign in with GitHub</a><span class="muted">or</span>' : "") + '<a href="/unlock?next=' + next + '">Unlock to make changes</a>';
+      document.body.insertBefore(bar, document.body.firstChild);
+      document.querySelectorAll('form[method="post"]').forEach(function (f) {
+        var a = f.getAttribute("action") || "";
+        if (/^\/(unlock|auth\/)/.test(a) || f.action.indexOf(location.origin) !== 0) return;
+        f.addEventListener("submit", function (ev) { ev.preventDefault(); location.href = "/unlock?next=" + next; });
       });
     }).catch(function () {});
     // List actions come back to the same list (tab and filters kept).
@@ -60,6 +60,11 @@
         location.reload();
       }, every * 1000);
     }
+    // Show only the fields that go with the chosen option.
+    document.querySelectorAll("select[data-toggle]").forEach(function (sel) {
+      function apply() { document.querySelectorAll("[data-show]").forEach(function (el) { el.hidden = el.getAttribute("data-show") !== sel.value; }); }
+      sel.addEventListener("change", apply); apply();
+    });
     document.querySelectorAll("select[data-autosubmit]").forEach(function (s) {
       s.addEventListener("change", function () { s.form.submit(); });
     });
@@ -73,6 +78,7 @@
     draw("c-prs", function (b) { C.line(b, d.days, d.pull_requests || [], { title: "fix pull requests", empty: "No fix pull requests in this period." }); });
     draw("c-reactions", function (b) { C.line(b, d.days, d.reactions || [], { title: "accepted and rejected", empty: "No accepts or rejects in this period." }); });
     draw("c-category", function (b) { C.stacked(b, (d.by_category || []).map(bar), ["open", "fixed"], { title: "by category" }); });
+    draw("c-rule", function (b) { C.stacked(b, (d.by_rule || []).map(bar), ["open", "fixed"], { title: "by rule" }); });
     draw("c-service", function (b) { C.stacked(b, (d.by_service || []).map(bar), ["open", "fixed"], { title: "by service", empty: "No service linked to findings yet (needs live telemetry)." }); });
     draw("c-reasons", function (b) { C.bars(b, d.reject_reasons, { empty: "No rejections in this period." }); });
     draw("c-kept", function (b) { C.bars(b, d.kept_reverted, { empty: "Kept and reverted are measured once applied fixes are tracked." }); });

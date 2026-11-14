@@ -30,14 +30,16 @@ func (s *server) memoryRoutes(mux *http.ServeMux) {
 func (s *server) memoryData(r *http.Request) map[string]any {
 	kind := r.URL.Query().Get("kind")
 	n, _ := strconv.Atoi(r.URL.Query().Get("n"))
-	if n <= 0 || n > 500 {
-		n = 50
+	if n <= 0 || n > 5000 {
+		n = 5000
 	}
 	data := map[string]any{"Product": brand.DisplayName, "Binary": brand.BinaryName, "On": s.cfg.Agent != nil, "Explained": agentmem.Explained,
 		"Kind": kind, "Done": r.URL.Query().Get("done"), "Problem": r.URL.Query().Get("problem")}
 	if s.cfg.Memory != nil {
 		data["Stats"] = s.cfg.Memory.Stats()
-		data["Entries"] = s.cfg.Memory.Entries(kind, n)
+		es := s.cfg.Memory.Entries(kind, n)
+		pg := paginate(r.URL.Query(), "page", len(es), 25)
+		data["Entries"], data["Pager"] = pageOf(es, pg), pg
 	}
 	return data
 }
@@ -49,7 +51,7 @@ func (s *server) memoryPage(w http.ResponseWriter, r *http.Request) {
 
 func (s *server) apiMemory(w http.ResponseWriter, r *http.Request) {
 	d := s.memoryData(r)
-	for _, k := range []string{"Product", "Binary", "Done", "Problem"} {
+	for _, k := range []string{"Product", "Binary", "Done", "Problem", "Pager"} {
 		delete(d, k)
 	}
 	writeJSON(w, http.StatusOK, d)
@@ -139,10 +141,11 @@ var memoryTmpl = template.Must(template.Must(pageTmpl.Clone()).Funcs(template.Fu
 <div class="card table"><table><tr><th>When</th><th>Kind</th><th>About</th><th>Kept</th></tr>
 {{range .Entries}}<tr><td style="white-space:nowrap">{{stamp .At}}</td><td class="code">{{.Kind}}</td><td>{{with .FindingID}}<a href="/findings/{{.}}">{{.}}</a> {{end}}{{.CheckID}}{{with .Title}} · {{.}}{{end}}{{with .File}}<div class="muted">{{.}}{{with $.Kind}}{{end}}</div>{{end}}{{with .Run}}{{.Provider}}: {{.Requests}} requests{{end}}</td><td>{{with .Verdict}}verdict: {{.}}{{end}}{{with .Reason}}<div class="muted">{{.}}</div>{{end}}{{if .DraftOK}}<div>{{.FixSource}} draft verified</div>{{end}}{{if .Shadow}}<div>in shadow</div>{{end}}</td></tr>
 {{else}}<tr><td colspan="4" class="muted">Nothing remembered.</td></tr>{{end}}</table></div>
+{{with .Pager}}{{template "pager" .}}{{end}}
 <h2>Delete it</h2>
 <div class="card"><form method="post" action="/api/memory/reset"><input type="hidden" name="format" value="html">
 <div>Deletes everything above. Model assist then starts from nothing; your Accept and Reject decisions are not affected. Same as <span class="code">{{.Binary}} memory reset</span>.</div>
 <label>Type <strong>reset</strong> to confirm<input type="text" name="confirm" autocomplete="off" required></label>
-<label>UI token<input type="password" name="token" autocomplete="off" required></label>
+
 <button class="secondary" type="submit">Delete agent memory</button></form></div>
 </main></body></html>{{end}}`))

@@ -120,14 +120,20 @@
     opts = opts || {};
     host.innerHTML = "";
     if (!rows.length) return empty(host, opts.empty);
-    const W = host.clientWidth || 520, rowH = 22, gap = 8, L = 120, R = 40;
+    const W = host.clientWidth || 520, rowH = 22, gap = 8, R = 40;
+    const names = rows.map((r) => String(opts.label ? opts.label(r.name) : r.name));
+    const longest = Math.max(...names.map((n) => n.length));
+    const L = Math.max(90, Math.min(Math.round(W * 0.48), 16 + longest * 6.4));
+    const fit = Math.max(8, Math.floor((L - 14) / 6.4));
     const H = rows.length * (rowH + gap) + 4;
     const max = Math.max(1, ...rows.map((r) => keys.reduce((a, k) => a + (r[k] || 0), 0)));
     const svg = el("svg", { viewBox: "0 0 " + W + " " + H, width: "100%", height: H, role: "img", "aria-label": opts.title || "bar chart" }, host);
     const tip = tooltip(host);
     rows.forEach((r, ri) => {
       const top = ri * (rowH + gap);
-      el("text", { x: L - 8, y: top + rowH / 2 + 4, "text-anchor": "end", class: "axis" }, svg).textContent = (opts.label ? opts.label(r.name) : r.name).slice(0, 18);
+      const name = names[ri], lab = el("text", { x: L - 8, y: top + rowH / 2 + 4, "text-anchor": "end", class: "axis" }, svg);
+      lab.textContent = name.length > fit ? name.slice(0, fit - 1) + "…" : name;
+      el("title", {}, lab).textContent = name;
       let x0 = L;
       let total = 0;
       keys.forEach((k, ki) => {

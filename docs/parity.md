@@ -22,7 +22,9 @@ Commands that read a running engine take `--engine http://host:7600` (or `TOMOSU
 | Contribute your own rule | `rules contribute <rule-id>` | `/rules/catalog` | Custom and proposed rules. |
 | Rules catalogue | `rules stats` | `/rules/catalog` | Every check, its status and scorecard. |
 | Write and test a rule | `rules new|test|try` | `/rules/catalog` | Scaffold, run on its examples and on your code. |
-| Install, check and roll back rule bundles | `rules import|status|rollback` | `/rules` | Signed bundles; air-gapped installs. |
+| Create a rule from a few answers | `rules create` | `/rules/new` | Name, functions, when they are a problem, the fix and two examples; written in the usual rule format, tested, saved in shadow. |
+| Unlock the console for changes | `unlock-link` | `/unlock` | Type the start-up key once, or open the one-time link printed at start; or sign in with GitHub. |
+| Install, check and roll back rule bundles | `rules import|status|rollback` | `/rules` | Signed bundles for air-gapped installs. Not in the menu: open `/rules` directly, or use the commands. |
 | Settings | `config init|check` | `/settings` | Also `.env` and `TOMOSU_*` variables. |
 | Code hosts: comments and reports | `publish` | `/integrations` | GitHub, GitLab and Bitbucket. |
 | Code indexes | `index push|pull` | `/indexes` | Built in CI, delivered through your own storage. |

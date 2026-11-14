@@ -27,8 +27,8 @@ If you did guide 7 and didn't reset, you're already connected: just sign in. Oth
 ## 4. Accept from the list
 
 1. Open <http://127.0.0.1:7600/findings?view=pre-merge>.
-2. Every finding now ends with **Accept**, a reason menu, **Reject** and **Why →**. Pick a finding of `demo/shop` whose tag says **drop-in fix ready**, for example *Retry policy with backoff* in `checkout`.
-3. Click **Accept**.
+2. Every finding now shows its severity (**Critical**, **High** or **Low**) on the left, and ends with two small buttons: **✓** (accept) and **✗** (reject, with a reason), plus **›** for the details. Pick a finding of `demo/shop` whose tag says **drop-in fix ready**, for example *Retry policy with backoff* in `checkout`.
+3. Click its **✓**.
 
 **What "working" looks like:** you stay on the list, and a green banner says **Accepted … Pull request opened: auto-merge is on**. Click **Pull request opened**. The stand-in GitHub shows the pull request:
 
@@ -49,9 +49,9 @@ Open the finding itself (click **Why →**): it now shows **Fix pull request dem
 
 ## 6. Reject from the list
 
-Pick another finding, choose a reason such as *False positive: the code is fine*, and click **Reject**. The banner confirms it, and the finding moves to the **Rejected** tab.
+On another finding, click **✗** and pick a reason such as *False positive: the code is fine*. The banner confirms it, and the finding moves to the **Rejected** tab.
 
-Without signing in, the start-up key still works for both buttons. Accept then gives you the change to apply yourself (a patch) instead of a pull request.
+Unlocked with the start-up key instead of signed in, both buttons still work; Accept then gives you the change to apply yourself (a patch) instead of a pull request.
 
 ## 7. Reset
 
@@ -93,7 +93,7 @@ This tries the same thing on a real GitHub organisation, for example **your-org*
 
    On Windows PowerShell: `$env:SHOP_REPO="your-org/tomosu-demo-shop"; docker compose -f demo/docker-compose.yml -f demo/docker-compose.real-github.yml up -d --build`
 
-2. Open <http://127.0.0.1:7600/connect/github>, type the organisation `your-org`, enter the key `demo-token-change-me` and click **Continue**, then **Create the app on GitHub**. On GitHub, click **Create GitHub App**, then install it **only on `tomosu-demo-shop`**. You need to be an owner of the organisation, or ask one to approve the installation.
+2. Open <http://127.0.0.1:7600/connect/github>, unlock the browser with `demo-token-change-me` if asked, type the organisation `your-org` and click **Continue**, then **Create the app on GitHub**. On GitHub, click **Create GitHub App**, then install it **only on `tomosu-demo-shop`**. You need to be an owner of the organisation, or ask one to approve the installation.
 3. Click **Sign in with GitHub** and approve.
 4. Open **Findings**, pick a `your-org/tomosu-demo-shop` finding marked **drop-in fix ready**, and click **Accept**.
 

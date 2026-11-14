@@ -34,7 +34,9 @@ type Dashboard struct {
 	FindingsByLabel []Series       `json:"findings_by_label"`
 	ByCategory      []Bar          `json:"by_category"`
 	ByService       []Bar          `json:"by_service"`
-	Reactions       []Series       `json:"reactions"` // accepted, rejected per day
+	ByRule          []Bar          `json:"by_rule"`     // by check id (the page shows rule names)
+	BySeverity      map[string]int `json:"by_severity"` // open findings now
+	Reactions       []Series       `json:"reactions"`   // accepted, rejected per day
 	RejectReasons   map[string]int `json:"reject_reasons"`
 	KeptReverted    map[string]int `json:"kept_reverted"` // empty until the feedback tracker records them
 	TimeToFix       map[string]int `json:"time_to_fix"`   // buckets
@@ -105,7 +107,7 @@ func Build(es []Event, since, until time.Time) Dashboard {
 	}
 	d.RejectReasons, d.KeptReverted, d.TimeToFix = map[string]int{}, map[string]int{}, map[string]int{}
 	d.FixSources, d.Impact, d.AgentOutcomes = map[string]int{}, map[string]int{}, map[string]int{}
-	fixedCat, fixedSvc := map[string]int{}, map[string]int{}
+	fixedCat, fixedSvc, fixedRule := map[string]int{}, map[string]int{}, map[string]int{}
 	var lastSnap = map[string]Event{} // latest findings snapshot per repo
 	var ttf []float64
 	for _, e := range es {
@@ -127,6 +129,9 @@ func Build(es []Event, since, until time.Time) Dashboard {
 			case "accepted":
 				d.Headline.Accepted++
 				fixedCat[e.Category]++
+				if e.CheckID != "" {
+					fixedRule[e.CheckID]++
+				}
 				if e.Service != "" {
 					fixedSvc[e.Service]++
 				}
@@ -199,7 +204,8 @@ func Build(es []Event, since, until time.Time) Dashboard {
 	d.PullRequests = collect("pr", "opened", "merged", "closed")
 	// Open findings now: the latest snapshot per repository (the running
 	// engine's when present, else the latest scan).
-	openCat, openSvc := map[string]int{}, map[string]int{}
+	openCat, openSvc, openRule := map[string]int{}, map[string]int{}, map[string]int{}
+	d.BySeverity = map[string]int{}
 	repos := map[string]Event{}
 	for k, e := range lastSnap {
 		repo, kind, _ := cut(k)
@@ -216,9 +222,16 @@ func Build(es []Event, since, until time.Time) Dashboard {
 		for s, v := range counts(e.Data, "by_service") {
 			openSvc[s] += v
 		}
+		for c, v := range counts(e.Data, "by_check") {
+			openRule[c] += v
+		}
+		for c, v := range counts(e.Data, "by_severity") {
+			d.BySeverity[c] += v
+		}
 	}
 	d.ByCategory = bars(openCat, fixedCat)
 	d.ByService = bars(openSvc, fixedSvc)
+	d.ByRule = bars(openRule, fixedRule)
 	if t := d.Headline.Accepted + d.Headline.Rejected; t > 0 {
 		d.Headline.AcceptRate = float64(d.Headline.Accepted) / float64(t)
 	}
