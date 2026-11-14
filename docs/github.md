@@ -113,3 +113,5 @@ To move from a personal app to an organisation's app:
 The console warns you when the connected app belongs to a personal account, and so do `connect github` and `auth status`.
 
 **Choose repositories** opens GitHub's own page. Open it in a browser where you're signed in to GitHub; if you aren't, GitHub asks you to sign in first. Pick *Only select repositories* to tick private repositories one by one. Back in the console, **Sign in with GitHub** asks you to authorise the app only the first time.
+
+**Coming back to the console.** After you install the app or change its repositories, GitHub sends you back to the console's `/connect/github` page. The console opens GitHub's page in a new tab, so the console stays open either way. Apps created before 2026-11-13 come back only after the first install, not after later changes. To fix that, tick *Redirect on update* in the app's settings on GitHub, or simply close GitHub's tab and reload the console.

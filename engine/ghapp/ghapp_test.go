@@ -18,6 +18,9 @@ func TestManifest(t *testing.T) {
 	if b, _ := json.Marshal(m); strings.Contains(string(b), "hook_attributes") {
 		t.Fatalf("the manifest must not describe a webhook (GitHub rejects private or missing addresses): %s", b)
 	}
+	if !m.SetupOnUpdate {
+		t.Fatal("GitHub must come back to the console after the repositories are changed")
+	}
 	if m.Public {
 		t.Fatalf("private app without webhook: %+v", m)
 	}
