@@ -24,7 +24,8 @@ Commands that read a running engine take `--engine http://host:7600` (or `TOMOSU
 | Rules catalogue | `rules stats` | `/rules/catalog` | Every check, its status and scorecard. |
 | Write and test a rule | `rules new|test|try` | `/rules/catalog` | Scaffold, run on its examples and on your code. |
 | Create a rule from a few answers | `rules create` | `/rules/new` | Name, functions, when they are a problem, the fix and two examples; written in the usual rule format, tested, saved in shadow. |
-| Unlock the console for changes | `unlock-link` | `/unlock` | Type the start-up key once, or open the one-time link printed at start; or sign in with GitHub. |
+| Access keys for scripts, CI and installs | `keys create|list|revoke` | `/settings/keys` | Named keys an admin creates; each is shown once, can be revoked at any time, and is recorded in the activity log. |
+| Unlock the console for changes | `unlock-link` | `/unlock` | Type the start-up key or an access key once, or open the one-time link printed at start; or sign in with GitHub. Before anyone can sign in, the engine's own computer can start first-time setup with no key. |
 | Install, check and roll back rule bundles | `rules import|status|rollback` | `/rules` | Signed bundles for air-gapped installs. Not in the menu: open `/rules` directly, or use the commands. |
 | Settings | `config init|check` | `/settings` | Also `.env` and `TOMOSU_*` variables. |
 | Code hosts: comments and reports | `publish` | `/integrations` | GitHub, GitLab and Bitbucket. |

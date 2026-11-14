@@ -30,6 +30,7 @@ var parity = []struct{ Feature, CLI, UI string }{
 	{"Write and test a rule", "rules new|test|try", "/rules/catalog"},
 	{"Create a rule from a few answers", "rules create", "/rules/new"},
 	{"Unlock the console for changes", "unlock-link", "/unlock"},
+	{"Access keys for scripts, CI and installs", "keys create|list|revoke", "/settings/keys"},
 	{"Install, check and roll back rule bundles", "rules import|status|rollback", "/rules"},
 	{"Settings", "config init|check", "/settings"},
 	{"Code hosts: comments and reports", "publish", "/integrations"},

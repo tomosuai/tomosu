@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/tomosuai/tomosu/engine/accesskeys"
 	"html/template"
 	"mime/multipart"
 	"net/http"
@@ -60,6 +61,13 @@ type Config struct {
 	Memory MemoryStore
 	// Audit builds audit reports.
 	Audit AuditSource
+	// Keys are the access keys admins create (Settings → Access keys or the
+	// `keys` command). Each works like the start-up key.
+	Keys *accesskeys.Store
+	// LocalConsole says the console is reachable only from this computer
+	// (for example a container published on 127.0.0.1). Like a visit from
+	// 127.0.0.1, it allows first-time setup without a key.
+	LocalConsole bool
 }
 
 // Agent supplies model assist's recent work and digest.
@@ -121,6 +129,7 @@ func Handler(cfg Config) (http.Handler, error) {
 	s.fixPRRoutes(mux)
 	s.memoryRoutes(mux)
 	s.auditRoutes(mux)
+	s.keyRoutes(mux)
 	mux.HandleFunc("GET /agent", s.agentPage)
 	mux.HandleFunc("GET /api/agent", s.apiAgent)
 	mux.HandleFunc("GET /api/rules/status", s.status)

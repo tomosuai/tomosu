@@ -83,6 +83,7 @@ Model assist (your own model, off by default; see docs/model-assist.md):
   %[1]s contrib queue [--engine URL]     rejected findings ready to contribute
   %[1]s health [--engine URL]            a running engine's setup health, with fixes
   %[1]s unlock-link [--open]             a one-time link that opens the console ready to make changes
+  %[1]s keys create --name NAME          an access key for scripts, CI and installs (also: keys list, keys revoke ID)
   %[1]s runtime [--engine URL]           services a running engine sees in production
   %[1]s digest [--since 7d] [--json]     summary of the agent's work: verdicts, drafts, patterns, reactions
   %[1]s rules propose [--min N]          turn often-accepted AI-suggested patterns into candidate rules (shadow)
@@ -184,6 +185,8 @@ func run(args []string, out, errw io.Writer) error {
 		return runAudit(args[1:], out, errw)
 	case "unlock-link":
 		return runUnlockLink(args[1:], out, errw)
+	case "keys":
+		return runKeys(args[1:], out, errw)
 	case "health":
 		return runHealth(args[1:], out, errw)
 	case "runtime":
@@ -209,11 +212,6 @@ func run(args []string, out, errw io.Writer) error {
 			return usageError{usage()}
 		}
 		return devRegistry(args[2:], out)
-	case "keys":
-		if len(args) < 2 || args[1] != "generate" {
-			return usageError{usage()}
-		}
-		return keysGenerate(args[2:], out)
 	}
 	return usageError{fmt.Sprintf("unknown command %q\n\n%s", args[0], usage())}
 }

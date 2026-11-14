@@ -12,4 +12,4 @@ services:
       - >-
         tomosu index /src/shop --repo ${SHOP_REPO:?set SHOP_REPO to owner/name} --commit demo-1 --service shop --version demo-1 --out /data/indexes/shop.json &&
         tomosu index /src/partners --repo demo/partners --commit demo-1 --service partners --version demo-1 --out /data/indexes/partners.json &&
-        exec tomosu run --listen 0.0.0.0 --ui 0.0.0.0:7600 --data-dir /data --eval-interval 30s --source ${SHOP_REPO}=/src/shop --source demo/partners=/src/partners
+        exec tomosu run --listen 0.0.0.0 --ui 0.0.0.0:7600 --local-console --data-dir /data --eval-interval 30s --source ${SHOP_REPO}=/src/shop --source demo/partners=/src/partners

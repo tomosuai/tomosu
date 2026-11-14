@@ -394,7 +394,7 @@ var pagesTmpl = template.Must(template.Must(pageTmpl.Clone()).Parse(`
 {{define "msgs"}}{{with .Done}}<div class="banner good">{{.}}</div>{{end}}{{with .Problem}}<div class="banner bad">{{.}}</div>{{end}}{{end}}
 {{define "settings"}}` + head + `<title>Settings</title>{{template "style"}}</head><body><main class="wide">
 {{template "nav" "settings"}}<div class="pagehead"><div><h1>Settings</h1><div class="sub">{{if .All}}Every setting, its value and where it came from. Precedence: command-line flag &gt; environment variable &gt; .env &gt; config file &gt; default.{{else}}The few things worth setting here. Everything else has a sensible default.{{end}} Secrets go to <span class="code">.env</span> and are never shown again; changes apply when the engine restarts and are recorded in the activity log.</div></div>
-<div>{{if .All}}<a href="/settings">← Essentials only</a>{{else}}<a href="/settings?all=1">All settings</a>{{end}}</div></div>
+<div style="display:flex;gap:14px"><a href="/settings/keys">Access keys</a>{{if .All}}<a href="/settings">← Essentials only</a>{{else}}<a href="/settings?all=1">All settings</a>{{end}}</div></div>
 {{template "msgs" .}}
 <form method="post" action="/api/settings"><input type="hidden" name="format" value="html">
 {{range .Groups}}<h2>{{.Name}}</h2><div class="card table"><table><tr><th>Setting</th><th>Value</th>{{if $.All}}<th>From</th>{{end}}</tr>

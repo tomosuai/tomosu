@@ -55,11 +55,17 @@ type session struct {
 	id, csrf string
 	// key marks a browser unlocked with the start-up key (or a one-time
 	// unlock link) rather than signed in with GitHub.
-	key     bool
-	user    ghapp.User
-	token   ghapp.Token
-	repos   map[string]ghapp.Repo
-	expires time.Time
+	key bool
+	// keyName says which key unlocked it: "start-up key", "first-time
+	// setup" or "key: <name>".
+	keyName string
+	// accessKey is the id of the access key that unlocked it; revoking the
+	// key locks the browser again.
+	accessKey string
+	user      ghapp.User
+	token     ghapp.Token
+	repos     map[string]ghapp.Repo
+	expires   time.Time
 }
 
 type sessions struct {
@@ -131,6 +137,10 @@ func (s *server) session(r *http.Request) *session {
 	if se == nil || (!se.key && s.app() == nil) {
 		return nil
 	}
+	if se.accessKey != "" && (s.cfg.Keys == nil || !s.cfg.Keys.Has(se.accessKey)) {
+		s.sess.drop(se.id)
+		return nil
+	}
 	return se
 }
 
@@ -143,11 +153,49 @@ func (s *server) githubSession(r *http.Request) *session {
 }
 
 func (s *server) machineKey(r *http.Request) bool {
+	_, ok := s.machineKeyName(r)
+	return ok
+}
+
+// machineKeyName checks a key sent with the request (Authorization: Bearer
+// or a token form field): the start-up key or an access key.
+func (s *server) machineKeyName(r *http.Request) (string, bool) {
 	tok := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
 	if tok == "" {
 		tok = r.FormValue("token")
 	}
-	return tok != "" && subtle.ConstantTimeCompare([]byte(tok), []byte(s.cfg.Token)) == 1
+	return s.keyName(tok)
+}
+
+// keyName says whose key tok is.
+func (s *server) keyName(tok string) (string, bool) {
+	name, _, ok := s.keyWho(tok)
+	return name, ok
+}
+
+// keyWho also returns the access key's id ("" for the start-up key).
+func (s *server) keyWho(tok string) (string, string, bool) {
+	tok = strings.TrimSpace(tok)
+	if tok == "" {
+		return "", "", false
+	}
+	if s.cfg.Token != "" && subtle.ConstantTimeCompare([]byte(tok), []byte(s.cfg.Token)) == 1 {
+		return "machine key", "", true
+	}
+	if s.cfg.Keys != nil {
+		if k, ok := s.cfg.Keys.Check(tok); ok {
+			return "key: " + k.Name, k.ID, true
+		}
+	}
+	return "", "", false
+}
+
+// sessionActor names who unlocked a key session.
+func sessionActor(se *session) string {
+	if se.keyName != "" {
+		return se.keyName
+	}
+	return "start-up key"
 }
 
 func (s *server) isAdmin(se *session) bool {
@@ -217,8 +265,8 @@ const (
 // allow decides whether this request may make a change. repo matters for
 // scopeWrite. It returns who is acting, for the audit log, or a message.
 func (s *server) allow(r *http.Request, scope, repo string) (actor string, msg string, ok bool) {
-	if s.machineKey(r) {
-		return "machine key", "", true
+	if name, ok := s.machineKeyName(r); ok {
+		return name, "", true
 	}
 	se := s.session(r)
 	if se == nil {
@@ -241,7 +289,7 @@ func (s *server) allow(r *http.Request, scope, repo string) (actor string, msg s
 		return "", se.user.Login + " has no write access to " + firstOr(repo, "a connected repository"), false
 	}
 	if se.key {
-		return "start-up key", "", true
+		return sessionActor(se), "", true
 	}
 	return se.user.Login, "", true
 }
@@ -257,15 +305,15 @@ func (s *server) authorized(r *http.Request) bool {
 func (s *server) actor(r *http.Request) string {
 	if se := s.session(r); se != nil {
 		if se.key {
-			return "start-up key"
+			return sessionActor(se)
 		}
 		return se.user.Login
 	}
 	if a := r.FormValue("actor"); a != "" {
 		return a
 	}
-	if s.machineKey(r) {
-		return "machine key"
+	if name, ok := s.machineKeyName(r); ok {
+		return name
 	}
 	return "ui"
 }
@@ -288,7 +336,7 @@ func (s *server) authRoutes(mux *http.ServeMux) {
 
 // me tells the page who is signed in, so it can show the right controls.
 func (s *server) me(w http.ResponseWriter, r *http.Request) {
-	out := map[string]any{"github_connected": s.app() != nil, "signed_in": false, "unlocked": false, "can_change": false}
+	out := map[string]any{"github_connected": s.app() != nil, "signed_in": false, "unlocked": false, "can_change": false, "setup_open": s.setupOpen(r)}
 	if a := s.app(); a != nil {
 		out["app"] = a.Slug
 		out["login_url"] = "/auth/github/login"
@@ -296,7 +344,7 @@ func (s *server) me(w http.ResponseWriter, r *http.Request) {
 	if se := s.session(r); se != nil {
 		out["can_change"] = true
 		if se.key {
-			out["unlocked"], out["user"], out["admin"] = true, "start-up key", true
+			out["unlocked"], out["user"], out["admin"] = true, sessionActor(se), true
 		} else {
 			repos := make([]string, 0, len(se.repos))
 			for _, rp := range se.repos {

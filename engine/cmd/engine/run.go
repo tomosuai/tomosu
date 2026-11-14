@@ -8,6 +8,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"github.com/tomosuai/tomosu/engine/accesskeys"
 	"github.com/tomosuai/tomosu/engine/bundle"
 	"github.com/tomosuai/tomosu/engine/fixpr"
 	"github.com/tomosuai/tomosu/engine/ghapp"
@@ -210,6 +211,7 @@ func runEngineCtx(ctx context.Context, args []string, out, errw io.Writer) error
 	indexKeep := fs.Int("index-keep", 20, "code index packages kept per repository when pulling (0 = all)")
 	tokenFile := fs.String("ingest-token-file", "", "require collectors to send this bearer token")
 	uiTokenFile := fs.String("ui-token-file", "", "fixed UI token for rule uploads (default: one-time token)")
+	localConsole := fs.Bool("local-console", os.Getenv(brand.Env("LOCAL_CONSOLE")) == "true", "the console is reachable only from this computer (for example a container published on 127.0.0.1): allows first-time setup without a key (env "+brand.Env("LOCAL_CONSOLE")+")")
 	sample := fs.Int("sample", 20, "keep 1 in N ordinary traces in detail (errors and slow traces are always kept)")
 	queue := fs.Int("queue", 2048, "ingest queue size, in batches")
 	sourceLimit := fs.Float64("source-limit", 0, "max ordinary items per second per source (0 = unlimited)")
@@ -491,6 +493,8 @@ func runEngineCtx(ctx context.Context, args []string, out, errw io.Writer) error
 			tok = firstNonEmpty(os.Getenv(brand.Env("UI_TOKEN")), ui.NewToken())
 		}
 		cfg.Token = tok
+		cfg.Keys = accesskeys.Open(dataDir)
+		cfg.LocalConsole = *localConsole
 		cfg.GitHub = con.github()
 		prs := &fixPRService{store: fixpr.OpenStore(dataDir), gh: ghapp.OpenStore(dataDir), recs: recs, eval: ev, rules: live.Current, evlog: evlog}
 		cfg.FixPRs = prs
