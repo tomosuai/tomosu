@@ -122,13 +122,13 @@ func TestAssistHookSeesTheCodeBeforeItIsDeleted(t *testing.T) {
 
 	var sawRoot string
 	var sawFindings, sawFiles int
-	req.Assist = func(_ context.Context, idx *indexer.Index, root string, fs []finding.Finding) []finding.Finding {
+	req.Assist = func(_ context.Context, idx *indexer.Index, root string, fs []finding.Finding) ([]finding.Finding, string) {
 		sawRoot, sawFindings, sawFiles = root, len(fs), len(idx.Files)
 		// The code is still on disk while the hook runs: the model needs it.
 		if _, err := os.Stat(filepath.Join(root, "app.py")); err != nil {
 			t.Errorf("the source must still be there for the model: %v", err)
 		}
-		return append(fs, finding.Finding{ID: "model-1", CheckID: "ai.suggested"})
+		return append(fs, finding.Finding{ID: "model-1", CheckID: "ai.suggested"}), "model (test): 1 drafted"
 	}
 	withModel, err := ghscan.Run(ctx, req)
 	if err != nil {
@@ -136,6 +136,12 @@ func TestAssistHookSeesTheCodeBeforeItIsDeleted(t *testing.T) {
 	}
 	if sawRoot == "" || sawFiles == 0 || sawFindings != len(plain.Findings) {
 		t.Errorf("hook saw root %q, %d files, %d findings; want the scan's own %d", sawRoot, sawFiles, sawFindings, len(plain.Findings))
+	}
+	if withModel.Model != "model (test): 1 drafted" {
+		t.Errorf("the scan must record what the model did, got %q", withModel.Model)
+	}
+	if plain.Model != "" {
+		t.Errorf("a rules-only scan must record no model line, got %q", plain.Model)
 	}
 	if len(withModel.Findings) != len(plain.Findings)+1 {
 		t.Errorf("findings = %d, want the hook's extra one on top of %d", len(withModel.Findings), len(plain.Findings))

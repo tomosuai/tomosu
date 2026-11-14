@@ -8,6 +8,12 @@ ENV_PREFIX   := $(call brand,env_prefix)
 CONFIG_DIR   := $(call brand,config_dir)
 RULES_URL    := $(call brand,rules_registry_url)
 DOCS_URL     := $(call brand,docs_url)
+# CI must not call a model provider: it has to be deterministic, free and
+# runnable offline. A developer's own .env in engine/ would otherwise turn
+# model assist on for every scan below, because the engine reads .env from
+# the working directory. Model behaviour is covered by `make eval` against
+# recorded answers, and by `make eval-live` when you ask for it explicitly.
+NO_MODEL     := $(ENV_PREFIX)LLM_ENABLED=false
 VERSION      ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 COMMIT       ?= $(shell git rev-parse --short HEAD 2>/dev/null || echo unknown)
 
@@ -42,10 +48,10 @@ dev-keys: build  ## throwaway development signing key in .dev-keys/ (gitignored)
 	./bin/$(BINARY) keys generate --out .dev-keys
 
 rules-validate: build
-	./bin/$(BINARY) rules validate rules
+	$(NO_MODEL) ./bin/$(BINARY) rules validate rules
 
 rules-test: build
-	./bin/$(BINARY) rules test engine/ruletest/testdata rules
+	$(NO_MODEL) ./bin/$(BINARY) rules test engine/ruletest/testdata rules
 
 bundle-dev: dev-keys rules-validate
 	./bin/$(BINARY) rules bundle --channel dev --version dev-$(COMMIT) --key .dev-keys/signing.json
@@ -59,8 +65,8 @@ snapshot: bundle-dev  ## embed the signed dev bundle in the binary so `scan` wor
 	$(MAKE) build
 
 scan-smoke: snapshot  ## the built binary finds the planted issues in the check examples using its embedded rules
-	cd engine && ../bin/$(BINARY) scan ../rules/v1/relpatterndetectors --include-tests --exit-code > /dev/null; test $$? -eq 1
-	cd engine && ../bin/$(BINARY) scan ../rules/v1/relpatterndetectors --include-tests --format sarif --out ../dist/examples.sarif
+	cd engine && $(NO_MODEL) ../bin/$(BINARY) scan ../rules/v1/relpatterndetectors --include-tests --exit-code > /dev/null; test $$? -eq 1
+	cd engine && $(NO_MODEL) ../bin/$(BINARY) scan ../rules/v1/relpatterndetectors --include-tests --format sarif --out ../dist/examples.sarif
 
 rename-test:     ## prove a rename is a one-step change
 	scripts/test-rename.sh

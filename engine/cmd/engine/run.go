@@ -510,13 +510,14 @@ func runEngineCtx(ctx context.Context, args []string, out, errw io.Writer) error
 		cfg.UnlockCode = ui.NewUnlockCode()
 		bs := branchScanner{store: branchScans, gh: ghapp.OpenStore(dataDir), eval: ev, rules: live.Current, evlog: evlog}
 		if econf != nil && econf.LLM.Enabled {
+			bs.modelName = econf.ModelsConfig().Name()
 			// Model assist over a branch scan, asked for per scan on the
 			// scan page: the same three cases as `scan` and `run`, under
 			// the same per-run budget.
-			bs.assist = func(actx context.Context, idx *indexer.Index, root string, fs []finding.Finding) []finding.Finding {
+			bs.assist = func(actx context.Context, idx *indexer.Index, root string, fs []finding.Finding) ([]finding.Finding, string) {
 				src := live.p.Load()
 				if src == nil {
-					return fs
+					return fs, "the rules were not loaded, so the model was not asked"
 				}
 				checks := map[string]*rules.Check{}
 				for _, c := range src.checks {
@@ -524,11 +525,13 @@ func runEngineCtx(ctx context.Context, args []string, out, errw io.Writer) error
 				}
 				st := &llmStage{cfg: econf, src: src, ev: ev, checks: checks, idx: idx, root: root, errw: errw, mode: "scan", mem: mem}
 				out := st.apply(actx, len(fs), fs)
+				line := "model assist was asked for but did not run"
 				if sum := st.Summary(); sum != nil {
-					fmt.Fprintf(errw, "%s: %s\n", idx.Repo, sum.Line())
+					line = sum.Line()
+					fmt.Fprintf(errw, "%s: %s\n", idx.Repo, line)
 					addEvents(modelRunEvent(idx.Repo, "scan", sum))
 				}
-				return out
+				return out, line
 			}
 		}
 		cfg.Branches = bs

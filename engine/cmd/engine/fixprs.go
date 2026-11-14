@@ -133,12 +133,16 @@ type branchScanner struct {
 	// assist runs model assist over a branch scan's findings. Nil when no
 	// model is configured, which is why the console offers the choice only
 	// when AssistAvailable says so.
-	assist func(ctx context.Context, idx *indexer.Index, root string, fs []finding.Finding) []finding.Finding
+	assist    func(ctx context.Context, idx *indexer.Index, root string, fs []finding.Finding) ([]finding.Finding, string)
+	modelName string
 }
 
 // AssistAvailable reports whether a model is configured, so the scan page
 // can offer model assist instead of a checkbox that would do nothing.
 func (b branchScanner) AssistAvailable() bool { return b.assist != nil }
+
+// ModelName is the provider and model a scan would ask.
+func (b branchScanner) ModelName() string { return b.modelName }
 
 func (b branchScanner) hosts() (ghapp.Hosts, error) {
 	a := b.gh.App()

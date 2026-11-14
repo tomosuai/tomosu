@@ -430,6 +430,8 @@ ol.trail{margin:0;padding-left:20px;display:grid;gap:10px}ol.trail div{overflow-
 @keyframes scanslide{0%{margin-left:-35%}100%{margin-left:100%}}
 @media (prefers-reduced-motion:reduce){.scanbar .fill{animation:none;width:100%;opacity:.5}}
 .inlinecheck{display:flex;gap:8px;align-items:center;font-size:14px}
+.askmodel{grid-column:1/-1;margin:4px 0 2px;padding:10px 12px;border:1px solid var(--line);border-radius:8px}
+.modelcell{font-size:12px;color:var(--muted);max-width:320px}
 
 .row:hover{background:color-mix(in srgb,var(--accent) 4%,transparent)}
 .row .t{font-weight:600;color:var(--fg);text-decoration:none}.row .t:hover{text-decoration:underline}

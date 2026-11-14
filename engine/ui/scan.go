@@ -27,6 +27,9 @@ type BranchScanner interface {
 	// AssistAvailable reports whether a model is configured, so the page
 	// offers model assist only when asking for it would do something.
 	AssistAvailable() bool
+	// ModelName is the provider and model the box would use, named on the
+	// page so nobody has to guess which model answered.
+	ModelName() string
 	Scans() []ghscan.Scan
 	Remove(repo, branch string) error
 }
@@ -69,6 +72,8 @@ func (s *server) scanPage(w http.ResponseWriter, r *http.Request) {
 		"Repo": q.Get("repo"), "Done": q.Get("done"), "Problem": q.Get("problem")}
 	if s.cfg.Branches != nil {
 		data["Assist"] = s.cfg.Branches.AssistAvailable()
+		data["Model"] = s.cfg.Branches.ModelName()
+		data["AssistOn"] = q.Get("assist") == "1"
 		rows := scanRows(s.cfg.Branches.Scans())
 		pg := paginate(q, "page", len(rows), 15)
 		data["Scans"], data["Pager"] = pageOf(rows, pg), pg
@@ -176,18 +181,19 @@ var scanTmpl = template.Must(template.Must(pageTmpl.Clone()).Funcs(template.Func
 {{if and .User .Repos}}<div class="card"><form method="get" action="/scan" class="grid2" style="align-items:end"><label>Repository<select name="repo" data-autosubmit><option value="">Choose…</option>{{range .Repos}}<option{{if eq . $.Repo}} selected{{end}}>{{.}}</option>{{else}}<option disabled>No repositories yet</option>{{end}}</select></label></form>
 {{with .BranchList}}<form id="scanform" method="post" action="/scan" class="grid2 scanform" style="align-items:end;margin-top:12px"><input type="hidden" name="format" value="html"><input type="hidden" name="repo" value="{{$.Repo}}">
 <label>Branch<select name="branch">{{range .}}<option value="{{.Name}}"{{if eq .Name $.Default}} selected{{end}}>{{.Name}}{{if eq .Name $.Default}} (default){{end}}{{if .Protected}} · protected{{end}}</option>{{end}}</select></label>
-<button type="submit">Scan this branch</button></form>
-<div style="margin-top:10px">{{if $.Assist}}<label class="inlinecheck"><input form="scanform" type="checkbox" name="assist" value="1"> Ask the model about these findings</label>
-<div class="muted">It checks each rule finding, drafts a fix where the rule has none, and looks at functions no rule matched. The code of those functions is sent to your model provider, with likely secrets removed. A whole repository is a lot of code, so this is off unless you tick it, and it stops at the run budget.</div>
+<div class="askmodel">{{if $.Assist}}<label class="inlinecheck"><input type="checkbox" name="assist" value="1"{{if $.AssistOn}} checked{{end}}> <strong>Ask the model about these findings</strong> <span class="muted">({{$.Model}})</span></label>
+<div class="muted">It checks each rule finding, drafts a fix where the rule has none, and looks at functions no rule matched. The code of those functions is sent to your model provider, with likely secrets removed. A whole repository is a lot of code, so this is off unless you tick it, and it stops at the run budget. Leave it unticked and the scan is the rules alone, which takes seconds.</div>
 {{else}}<div class="muted"><strong>Model assist is off.</strong> With a model configured it would check each finding, draft fixes where a rule has none, and look at functions no rule matched. Turn it on in <a href="/settings">Settings</a> (<span class="code">llm.enabled</span>).</div>{{end}}</div>
+<button type="submit">Scan this branch</button></form>
 <div class="muted" style="margin-top:8px">Takes a few seconds to a few minutes, depending on the size of the code. Accept on a finding from a branch opens a pull request into that branch.</div>{{end}}</div>{{end}}
 <h2>Scanned branches</h2>
-<div class="card table"><table><tr><th>Repository</th><th>Branch</th><th>Commit</th><th>When</th><th>By</th><th class="num">Files</th><th>Findings</th><th></th></tr>
+<div class="card table"><table><tr><th>Repository</th><th>Branch</th><th>Commit</th><th>When</th><th>By</th><th class="num">Files</th><th>Findings</th><th>Model</th><th></th></tr>
 {{range .Scans}}<tr><td>{{.Repo}}</td><td class="code">{{.Branch}}</td><td class="code">{{printf "%.7s" .Commit}}</td><td style="white-space:nowrap">{{stamp .At}}</td><td>{{.By}}</td><td class="num">{{.Files}}</td>
 <td><a href="/findings?repo={{.Repo}}&branch={{.Branch}}"><span class="sev critical">{{.Critical}}</span> <span class="sev high">{{.High}}</span> <span class="sev low">{{.Low}}</span></a></td>
-<td><div class="icons"><form method="post" action="/scan"><input type="hidden" name="format" value="html"><input type="hidden" name="repo" value="{{.Repo}}"><input type="hidden" name="branch" value="{{.Branch}}"><button class="ib" type="submit" title="Scan again" aria-label="Scan again"><svg viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.3-5.7M20 4v5h-5"/></svg></button></form>
+<td class="modelcell">{{with .Model}}{{.}}{{else}}<span class="muted">rules only</span>{{end}}</td>
+<td><div class="icons"><form method="post" action="/scan"><input type="hidden" name="format" value="html"><input type="hidden" name="repo" value="{{.Repo}}"><input type="hidden" name="branch" value="{{.Branch}}">{{if .Model}}<input type="hidden" name="assist" value="1">{{end}}<button class="ib" type="submit" title="{{if .Model}}Scan again, with the model{{else}}Scan again, rules only{{end}}" aria-label="Scan again"><svg viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.3-5.7M20 4v5h-5"/></svg></button></form>
 <form method="post" action="/scan/forget"><input type="hidden" name="format" value="html"><input type="hidden" name="repo" value="{{.Repo}}"><input type="hidden" name="branch" value="{{.Branch}}"><button class="ib no" type="submit" title="Remove this scan and its findings" aria-label="Remove"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></form></div></td></tr>
-{{else}}<tr><td colspan="8" class="muted">No branch scanned yet.</td></tr>{{end}}</table></div>
+{{else}}<tr><td colspan="9" class="muted">No branch scanned yet.</td></tr>{{end}}</table></div>
 {{with .Pager}}{{template "pager" .}}{{end}}
 <p class="muted">From a terminal: <span class="code">{{.Binary}} scan --github owner/name --branch feature/x</span></p>
 </main></body></html>{{end}}`))

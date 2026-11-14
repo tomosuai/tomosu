@@ -179,6 +179,10 @@ type Scan struct {
 	Files    int               `json:"files"`
 	Findings []finding.Finding `json:"findings"`
 	Rules    string            `json:"rules"`
+	// Model is what model assist did on this scan, or "" when the scan was
+	// rules only. The page shows it, so a scan that quietly ran without the
+	// model cannot be mistaken for one that ran with it.
+	Model string `json:"model,omitempty"`
 }
 
 // ID makes a branch finding's id distinct from the same finding on another
@@ -201,7 +205,8 @@ type Request struct {
 	// deleted, with the index and the folder it was built from. It is how
 	// model assist reaches a branch scan without this package knowing about
 	// models. Nil (the default) scans with the rules alone.
-	Assist func(ctx context.Context, idx *indexer.Index, root string, fs []finding.Finding) []finding.Finding
+	// It returns the findings to keep and one line describing what it did.
+	Assist func(ctx context.Context, idx *indexer.Index, root string, fs []finding.Finding) ([]finding.Finding, string)
 }
 
 // Run downloads the branch, runs the checks and deletes the code.
@@ -229,11 +234,11 @@ func Run(ctx context.Context, r Request) (*Scan, error) {
 	if err != nil {
 		return nil, err
 	}
-	fs := res.Findings
+	fs, modelLine := res.Findings, ""
 	if r.Assist != nil {
-		fs = r.Assist(ctx, idx, dir, fs)
+		fs, modelLine = r.Assist(ctx, idx, dir, fs)
 	}
-	out := &Scan{Repo: r.Repo, Branch: r.Branch, Commit: sha, At: time.Now().UTC(), By: r.By, Files: len(idx.Files), Rules: r.RulesVersion}
+	out := &Scan{Repo: r.Repo, Branch: r.Branch, Commit: sha, At: time.Now().UTC(), By: r.By, Files: len(idx.Files), Rules: r.RulesVersion, Model: modelLine}
 	for _, f := range fs {
 		f.ID = ID(f.ID, r.Branch)
 		f.Location.Branch = r.Branch

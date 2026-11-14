@@ -32,6 +32,7 @@ func (t *testScanner) Branches(ctx context.Context, token, repo string) ([]ghsca
 	return ghscan.Branches(ctx, t.gh.Hosts(), token, repo)
 }
 func (t *testScanner) AssistAvailable() bool { return t.assistOn }
+func (t *testScanner) ModelName() string     { return "anthropic test-model" }
 
 func (t *testScanner) Scan(ctx context.Context, token, repo, branch, by string, assist bool) (*ghscan.Scan, error) {
 	t.assisted = assist
@@ -196,5 +197,47 @@ func TestScanAsksBeforeUsingTheModel(t *testing.T) {
 				t.Errorf("assist reached the scanner = %v, want %v", sc.assisted, tc.on)
 			}
 		})
+	}
+}
+
+// A scan records whether the model ran, and the page says so, so a scan
+// that went through the rules alone cannot be mistaken for one the model
+// looked at. Scanning again repeats the choice the scan was made with.
+func TestScanPageSaysWhetherTheModelRan(t *testing.T) {
+	scans := ghscan.OpenStore(t.TempDir())
+	b, _, checks := booktest.SetupWith(t, "../..", true, func(c *book.Config) { c.Branches = scans.Findings })
+	gh := ghtest.New()
+	t.Cleanup(gh.Close)
+	gh.Repos = []ghtest.Repo{{FullName: "acme/shop", Push: true, Private: true}}
+	gh.AddFile("acme/shop", "app.py", "print('ok')\n")
+	store := ghapp.OpenStore(t.TempDir())
+	sc := &testScanner{gh: gh, store: scans, checks: checks, assistOn: true}
+	h, err := Handler(Config{Recs: b, Runtime: stubRuntime{}, Token: testToken, Branches: sc,
+		GitHub: &GitHub{Store: store, Hosts: gh.Hosts, Admins: func() []string { return nil }}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(h)
+	t.Cleanup(srv.Close)
+	rig := &authRig{srv: srv, gh: gh, store: store}
+	rig.connect(t)
+	c := rig.signIn(t)
+
+	// A rules-only scan says so, and Scan again does not quietly add the model.
+	if _, err := c.PostForm(srv.URL+"/scan", url.Values{"format": {"html"}, "repo": {"acme/shop"},
+		"branch": {"main"}, "csrf": {csrfOf(c, srv.URL)}}); err != nil {
+		t.Fatal(err)
+	}
+	r, _ := c.Get(srv.URL + "/scan")
+	page := readAll(r.Body)
+	if !strings.Contains(page, "rules only") {
+		t.Errorf("a scan without the model must be labelled:\n%s", page)
+	}
+	if strings.Contains(page, `name="assist" value="1"`) {
+		t.Error("Scan again on a rules-only scan must not ask the model")
+	}
+	// The model's name is on the page, so nobody has to guess which answered.
+	if rr, _ := c.Get(srv.URL + "/scan?repo=acme/shop"); !strings.Contains(readAll(rr.Body), "anthropic test-model") {
+		t.Error("the page must name the model the box would use")
 	}
 }
