@@ -51,6 +51,23 @@
         el.classList.remove("busy"); el.removeAttribute("aria-busy"); el.textContent = el.dataset.idle || el.textContent; el.disabled = false;
       });
     });
+    // Copy buttons (inline handlers are blocked by the page's security
+    // policy): the clipboard API where the browser allows it, otherwise the
+    // older copy command on the selected text.
+    document.querySelectorAll("button[data-copy]").forEach(function (b) {
+      b.addEventListener("click", function () {
+        var el = document.getElementById(b.getAttribute("data-copy"));
+        if (!el) return;
+        var text = el.value !== undefined ? el.value : el.textContent;
+        var done = function () { b.textContent = "Copied ✓"; setTimeout(function () { b.textContent = "Copy"; }, 2000); };
+        var fallback = function () {
+          try { el.focus(); el.select && el.select(); if (document.execCommand("copy")) return done(); } catch (e) {}
+          b.textContent = "Press ⌘C / Ctrl+C";
+        };
+        if (navigator.clipboard && window.isSecureContext) navigator.clipboard.writeText(text).then(done, fallback);
+        else fallback();
+      });
+    });
     // A page that only hands over to GitHub goes there by itself.
     document.querySelectorAll("form[data-submit-now]").forEach(function (f) { busy(f.querySelector("button[data-busy]")); f.submit(); });
     fetch("/api/auth/me", { credentials: "same-origin" }).then(function (r) { return r.json(); }).then(function (me) {

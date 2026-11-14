@@ -5,6 +5,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -170,5 +172,20 @@ func TestAccessKeys(t *testing.T) {
 	}
 	if r, _ := call("DELETE", "/api/keys/"+id, testToken, nil); r.StatusCode != http.StatusNotFound {
 		t.Fatalf("revoke twice: %s", r.Status)
+	}
+}
+
+func TestNoInlineScriptsTheSecurityPolicyWouldBlock(t *testing.T) {
+	// The console forbids inline scripts (script-src 'self'), so an
+	// onclick= in a page silently does nothing: the Copy button on a new
+	// key did exactly that.
+	for _, f := range []string{"keys.go", "auth.go", "pages.go", "scan.go", "recs.go", "dashboard.go", "ghstatus.go", "unlock.go", "layout.go"} {
+		b, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if m := regexp.MustCompile(` on(click|change|submit|input|load)="`).Find(b); m != nil {
+			t.Errorf("%s has an inline handler %q; use a data- attribute and static/console.js", f, m)
+		}
 	}
 }
