@@ -107,6 +107,9 @@ func (s *server) keysPage(w http.ResponseWriter, r *http.Request) {
 func (s *server) renderKeys(w http.ResponseWriter, r *http.Request, code int, data map[string]any) {
 	data["Product"], data["Binary"] = brand.DisplayName, brand.BinaryName
 	data["Admin"] = s.keyAdmin(r)
+	if se := s.githubSession(r); se != nil && data["Admin"] != true {
+		data["SignedInAs"] = se.user.Login
+	}
 	data["Available"] = s.cfg.Keys != nil
 	if s.cfg.Keys != nil && data["Admin"] == true {
 		data["Keys"] = s.cfg.Keys.List()
@@ -204,6 +207,9 @@ var keysTmpl = template.Must(template.Must(pageTmpl.Clone()).Funcs(template.Func
 <div style="display:flex;gap:8px;align-items:center;margin-top:8px"><input id="newkey" class="code" readonly value="{{.}}" style="flex:1"><button type="button" onclick="var i=document.getElementById('newkey');i.select();navigator.clipboard&&navigator.clipboard.writeText(i.value);this.textContent='Copied'">Copy</button></div>
 <div class="muted" style="margin-top:6px">Use it as <span class="code">Authorization: Bearer &lt;key&gt;</span>, or type it once on the unlock page.</div></div>{{end}}
 {{if not .Available}}<div class="card">Access keys are managed by the running engine (<span class="code">{{.Binary}} run</span>).</div>
+{{else if .SignedInAs}}<div class="card">You are signed in as <strong>{{.SignedInAs}}</strong>, but only admins can see and create access keys. You are an admin here if you are an admin of a repository the GitHub App is installed on, own the app, or are listed as an admin in <a href="/settings?all=1">Settings</a> (<span class="code">run.admins</span>).
+<div style="display:flex;gap:8px;margin-top:12px;flex-wrap:wrap"><a class="btn" href="/auth/github/login?next=/settings/keys">Sign in again to refresh my access</a><a class="btn secondary" href="/unlock?next=/settings/keys&amp;key=1">Use a key instead</a></div>
+<div class="muted" style="margin-top:8px">Signing in again picks up repositories added to the app since you last signed in. A key is the start-up key or an access key someone made for you.</div></div>
 {{else if not .Admin}}<div class="card">Only admins can see and create access keys. <a href="/unlock?next=/settings/keys">Sign in or unlock</a> first.</div>
 {{else}}<div class="card"><form method="post" action="/settings/keys" class="grid2" style="align-items:end"><input type="hidden" name="format" value="html">
 <label>Name<input name="name" maxlength="60" required placeholder="for example CI, or installer" value="{{.Name}}"></label><button type="submit">Create key</button></form></div>
