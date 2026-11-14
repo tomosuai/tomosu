@@ -16,7 +16,7 @@ A menu on the left shows icons only and opens when you point at it. **Keep open*
 |---|---|
 | Docs | Opens tomosu.ai/docs in a new tab. |
 | Dashboard | Recommended actions until setup is done (connect GitHub, scan a branch, send production data, model assist), then what the engine and your scans did, from the operations log |
-| Code | Findings grouped by rule: one card per rule with its severity and count, and a row for each place it was found (file and line, repository, branch, and its pull request). Accept and Reject happen in place, with a pop-up. Accepted fixes go into one pull request per repository and branch: the first opens it, later ones are added to it, agent-drafted fixes included. 15 rules per page. |
+| Findings | Grouped by rule: one card per rule with its severity and count, and a row for each place it was found (file and line, repository, branch, and its pull request). Accept and Reject happen in place, with a pop-up. Accepted fixes go into one pull request per repository and branch: the first opens it, later ones are added to it, agent-drafted fixes included. 15 rules per page. |
 | Agent memory | What model assist remembers locally, why, statistics, and a reset |
 | Audit reports | Repositories, files, when they were checked, agents run, decisions and changes, and the reliability weakness rate; JSON, text and CSV downloads |
 | Runtime | Services, endpoints and their links to code |

@@ -82,26 +82,29 @@ opens on hover and **Keep open** pins it) leads to every page:
 
 | Page | What you do there |
 |---|---|
-| Dashboard | Charts of everything the engine and your scans did: findings over time by label, open and fixed by category and service, accepted and rejected with reasons, time to fix, fixes by source, runtime signals, model requests, agent outcomes, index pulls, recent operations. Filter by period, repository, service and environment |
-| Findings | Every recommendation with its label, reasoning, fix and Accept / Reject |
+| Dashboard | Recommended actions until setup is done, then charts, fix pull requests and contributions |
+| Pre-Merge | Scan any branch of a public repository, or of your own after connecting GitHub (optionally with Tomosu Agent) |
 | Runtime | Services and endpoints, linked to code |
-| Rules | The catalogue with each rule's track record. Customize a rule, then edit, test, save and roll it back (Pro rules never show their logic) |
-| Agent | Model assist's recent work and the week's digest |
-| Contributions | Turn a rejected finding or your own rule into a contribution: review, edit, sign off, send |
-| Connect | GitHub sign-in, OpenTelemetry, and GitLab and Bitbucket: the CI file to add, the token status, **Test connection** |
-| Indexes & storage | Loaded code indexes and where they come from |
-| Settings | Every setting with its value and source. Secrets go to `.env` and every change is audited |
-| Setup health | What is missing, with the fix |
+| Findings | One card per rule with every place it matched; Accept / Reject in place. Accepted fixes go into **one pull request per repository and branch** |
+| Rules | The catalogue with each rule's track record and a report card; customize, edit, test, roll back |
+| Contributions | Make rules from accepted Tomosu Agent findings, correct a rule from a rejected finding, and propose them on GitHub |
+| Agent, Agent memory | What Tomosu Agent did and remembers |
+| Audit reports | Repositories, files, decisions and the reliability weakness rate |
+| Connect | GitHub (organisation or personal account) and OpenTelemetry |
+| Indexes & storage | Code indexes, and what each branch scan indexed |
+| Settings | Every setting with its source; **Restart now** applies changes from the console |
+| Setup health | What is set up and what is missing, with the fix |
+| Docs | tomosu.ai/docs |
 
 Viewing needs nothing. The first time, on the computer that runs the engine, **Set up** needs no key at all. After that, people sign in with GitHub; scripts, CI and installs use named access keys made in Settings → Access keys or with `tomosu keys create` (the start-up key and the one-click link the engine prints still work too). The dashboard's data is a local operations
 log in the data folder that never leaves the machine. Details: [`docs/console.md`](docs/console.md).
 Walkthrough: [`docs/try-it/06-console.md`](docs/try-it/06-console.md).
 
-**Sign in with GitHub.** Under *Connect* (or from *Pre-Merge*), the engine creates **your own private GitHub App** in one click (contents and pull requests write, no webhook, only the repositories you pick). Its keys stay in the engine's data folder. People then sign in with GitHub instead of typing the key, and GitHub's own permissions decide who may accept or reject findings in each repository. From a terminal: `tomosu connect github`, `tomosu login github`, `tomosu auth status`. How it keeps your code yours: [below](#how-the-github-connection-works-and-keeps-your-code-yours). Details: [`docs/github.md`](docs/github.md). Walkthrough with a stand-in GitHub: [`docs/try-it/07-connect-github.md`](docs/try-it/07-connect-github.md).
+**Sign in with GitHub.** On *Connect*, **Sign in with GitHub** asks one question: an organisation or your personal account. The first time, it creates **your own private GitHub App** for that account (contents and pull requests write, no webhook, only the repositories you pick); connecting the same account again reuses it. People stay signed in across restarts. From a terminal: `tomosu connect github`, `tomosu login github`. Details: [`docs/github.md`](docs/github.md).
 
-**Accept opens a fix pull request.** Signed in with GitHub, Accept (on a finding or straight from the findings list) opens a pull request with the fix **as you**, recomputed on the current default branch, with GitHub auto-merge turned on: it merges once the repository's own required checks pass, never directly. The dashboard counts opened, merged and closed fix pull requests and the time to merge. From a terminal: `tomosu fix accept --pr <id>`, `tomosu fix prs`. Walkthrough: [`docs/try-it/08-accept-opens-a-pull-request.md`](docs/try-it/08-accept-opens-a-pull-request.md).
+**Accept opens a fix pull request.** Signed in with GitHub, Accept puts the fix into the repository and branch's pull request **as you**, opening it if there is none, with auto-merge on: it merges once the repository's own checks pass. Fixes drafted by Tomosu Agent go in too. From a terminal: `tomosu fix accept --pr <id>`. Walkthrough: [`docs/try-it/08-accept-opens-a-pull-request.md`](docs/try-it/08-accept-opens-a-pull-request.md).
 
-**Ready to contribute, Agent memory, Audit reports.** Findings rejected as a false positive or with a wrong fix wait under *Contributions → Ready to contribute* (`tomosu contrib queue`, `tomosu rules contribute finding:<id>`). *Agent memory* shows what model assist remembers locally, why, and statistics (`tomosu memory stats`). *Audit reports* list repositories, files, when they were checked, agents run, decisions and changes, and the **reliability weakness rate**: the share of files and functions with open findings (`tomosu audit --since 30d --format text|json|csv`). Every feature works in both the terminal and the console: [`docs/parity.md`](docs/parity.md). Walkthrough: [`docs/try-it/09-contribute-memory-audit.md`](docs/try-it/09-contribute-memory-audit.md).
+**Contributions.** Accepted Tomosu Agent findings become rules of your own with **Make a rule**; a rejected finding corrects its rule with **Correct the rule** (with Tomosu Agent on, it rewrites and tests the condition). New and corrected rules start in shadow. **Open a pull request on GitHub** proposes a rule from your own GitHub account, in the rules folder layout (`<category>.<rule-name>`), to `contrib.github_repo`. Every feature also works from the terminal: [`docs/parity.md`](docs/parity.md).
 
 ### Build from source
 
@@ -170,25 +173,24 @@ writes it and checks it (adds code only, still parses, signatures unchanged, rul
 matches). Findings without one show guidance only — N+1 queries, `SELECT *` and similar fixes change
 logic, so no template can promise to be safe.
 
-### Optional: your own model (model assist)
+### Optional: Tomosu Agent (your own model)
 
-Off by default; nothing is sent anywhere while it is off. Turn it on in `config.yaml` (`llm:`) or
-`.env`:
+Off by default; nothing is sent anywhere while it is off. In the console: **Settings → Tomosu Agent**, choose **anthropic** or **openai** (the model list follows), paste that provider's key, save, and press **Restart now**. Each provider keeps its own key. Or in `.env` (see [`engine/.env.example`](engine/.env.example), every setting with instructions):
 
 ```bash
 TOMOSU_LLM_ENABLED=true
-TOMOSU_LLM_PROVIDER=openai          # openai, anthropic, gemini or openai-compatible
-TOMOSU_LLM_MODEL=<a model your key can use>
-TOMOSU_LLM_API_KEY=<your key>       # never printed or stored in reports
+TOMOSU_LLM_PROVIDER=anthropic                 # or openai
+TOMOSU_LLM_MODEL=claude-opus-5-5              # a model of that provider
+TOMOSU_LLM_ANTHROPIC_API_KEY=<your key>       # never printed or stored in reports
 ```
 
 One routing point decides what the model is asked, in `scan` and in `run`:
 
 | The rules found… | What the model does | What never changes |
 |---|---|---|
-| A finding with a template fix | Checks it: *confirmed*, *doubtful* (ranked lower, still shown) or *fix does not suit* (an alternative AI-drafted fix is offered) | The finding and its template fix |
+| A finding with a template fix | Checks it: *confirmed*, *doubtful* (ranked lower, still shown) or *fix does not suit* (an alternative fix is offered) | The finding and its template fix |
 | A finding with no template fix | Gives a verdict and drafts a fix in one request; the draft must pass the same checks as a template fix, failures are sent back up to `repair_attempts` times | The finding; without a passing draft the written guidance stays |
-| Nothing, in some functions | Reviews the riskiest functions (chosen from the index); each claim must name a category and exact lines and is **grounded** against the index, wrong claims are dropped. Shown as AI-suggested, ranked below rule findings; `show_suggested: false` keeps them in shadow next to rule findings | The rules' findings |
+| Nothing, in some functions | Reviews the riskiest functions (chosen from the index); each claim must name a category and exact lines and is **grounded** against the index, wrong claims are dropped. Shown as **Found by Tomosu Agent**, with its own severity rating; `show_suggested: false` keeps them in shadow next to rule findings | The rules' findings |
 
 One budget per run (requests, functions, tokens, time); a missing, slow or failing provider leaves
 the rules' findings exactly as they are. An opening note says what is sent where, and a closing line
@@ -211,7 +213,7 @@ tomosu index . --out index.json  build a code index (CI publishes these)
 tomosu index push|pull           send index packages to your storage, or fetch them
 tomosu explain <finding-id>      the full reasoning trail behind a finding
 tomosu fix accept|reject <id>    write a fix into your checkout (a drop-in, or with a model configured a
-                                 confirmed AI-drafted one), or dismiss the finding
+                                 confirmed one drafted by Tomosu Agent), or dismiss the finding
 tomosu fix draft <id>            ask your own model for a fix as a patch file (never applied for you)
 tomosu fix accept --pr <id>      open the fix as a pull request on GitHub as you, with auto-merge
 tomosu fix prs                   fix pull requests opened from Accept, and their status
@@ -220,7 +222,7 @@ tomosu memory stats              what the agent memory stores, why, and how much
 tomosu audit [--since 30d]       audit report (text, JSON or CSV): repos, files, agents, weakness rate
 tomosu health | runtime          a running engine's setup health, and the services it sees
 tomosu run                       OTLP receiver, context graph, runtime signals, local UI
-tomosu memory show|reset         what model assist remembers locally
+tomosu memory show|reset         what Tomosu Agent remembers locally
 tomosu digest [--since 7d]       summary of the model's work: verdicts, drafts, patterns, reactions
 tomosu ui                        the local UI on its own
 tomosu connect github            create your own GitHub App in one click (sign-in, fix pull requests)
@@ -454,7 +456,7 @@ SARIF), `run` (OTLP ingest, context graph, linking, runtime signals), pre-merge 
 correlation with origin labels, verified drop-in fixes with `explain` and accept/reject, the local
 UI, and the whole rule-delivery path including air-gapped transfers. Also working: a `config.yaml`
 for `scan`, `index`, `run`, `explain` and `fix` (also as `.env` and environment variables), and
-optional model assist with your own model: verdicts on rule findings, verified AI-drafted fixes with
+optional Tomosu Agent with your own model: verdicts on rule findings, checked fixes it drafts, with
 repair, grounded findings from Tomosu Agent, local memory, a digest, rule proposals and a benchmark. The
 web console has a dashboard, settings, a rules editor, GitHub/GitLab/Bitbucket integrations and
 contributions from the product.

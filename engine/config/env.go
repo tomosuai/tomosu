@@ -271,7 +271,7 @@ var envKeys = []envKey{
 	{"rules", func(c *Config, v string) error { c.Rules = v; return nil }, "rules directory or signed bundle"},
 	{"data_dir", func(c *Config, v string) error { c.DataDir = v; return nil }, "engine data directory"},
 	{"events_days", func(c *Config, v string) (err error) { c.EventsDays, err = intVal(v); return }, "days the operations log behind the dashboard is kept (default 365)"},
-	{"llm.enabled", func(c *Config, v string) (err error) { c.LLM.Enabled, err = boolVal(v); return }, "turn model assist on"},
+	{"llm.enabled", func(c *Config, v string) (err error) { c.LLM.Enabled, err = boolVal(v); return }, "turn the agent (your own model) on"},
 	{"llm.provider", func(c *Config, v string) error { c.LLM.Provider = strings.ToLower(v); return nil }, "openai, anthropic, gemini or openai-compatible"},
 	{"llm.model", func(c *Config, v string) error { c.LLM.Model = v; return nil }, "model name, matching the provider: for example claude-opus-5-5 (anthropic) or gpt-5.6-sol (openai)"},
 	{"llm.api_key", func(c *Config, v string) error { c.LLM.APIKey = v; return nil }, "API key for any provider, used when the provider has no key of its own (secret)"},
@@ -562,28 +562,114 @@ func (c *Config) valueOf(key string) string {
 	return ""
 }
 
+// envSection is one part of the .env example: a title, a few lines on
+// when to set it, and the keys it holds, in order.
+type envSection struct {
+	title string
+	intro []string
+	keys  []string
+}
+
+// envSections orders the .env example by what people set first. Keys not
+// listed here go under "Other settings", so none is ever left out.
+var envSections = []envSection{
+	{"Agent: your own model", []string{
+		"Off unless LLM_ENABLED is true. Choose a provider and a model of that provider,",
+		"and give that provider's key: each provider keeps its own key, so switching",
+		"needs none. Only the riskiest functions are sent, with secrets removed.",
+	}, []string{"llm.enabled", "llm.provider", "llm.model", "llm.anthropic_api_key", "llm.openai_api_key"}},
+	{"Running the engine (`run`)", []string{
+		"Where the console and the OpenTelemetry ports listen, and who may change",
+		"settings when people sign in with GitHub.",
+	}, []string{"run.listen", "run.ui", "run.otlp_grpc_port", "run.otlp_http_port", "run.admins", "data_dir", "events_days"}},
+	{"Scanning", []string{
+		"Defaults for `scan`; flags on the command line override them.",
+	}, []string{"path", "repo", "rules", "exclude", "include_tests", "format"}},
+	{"Code indexes (link production data to code)", []string{
+		"Build an index in CI per commit; the engine reads them from a folder.",
+	}, []string{"index.out", "index.services", "run.index_dir", "run.sources"}},
+	{"Pull request comments from CI", []string{
+		"Only for posting scan results as comments from CI. Sign-in and fix pull",
+		"requests in the console use your own GitHub App instead (Connect page).",
+	}, []string{"integrations.github.repo", "integrations.github.token", "integrations.github.api", "integrations.github.web",
+		"integrations.gitlab.repo", "integrations.gitlab.token", "integrations.gitlab.api",
+		"integrations.bitbucket.repo", "integrations.bitbucket.token", "integrations.bitbucket.api"}},
+	{"Contributions", []string{
+		"\"Open a pull request on GitHub\" proposes to github_repo from the contributor's",
+		"own account (no token). repo/token are for a private rules repository.",
+	}, []string{"contrib.github_repo", "contrib.repo", "contrib.token", "contrib.api"}},
+	{"Agent: limits and behaviour", []string{
+		"Sensible defaults; change them to spend more or less per run.",
+	}, []string{"llm.max_calls", "llm.max_functions", "llm.max_batch_tokens", "llm.max_run_tokens", "llm.max_run_time", "llm.timeout",
+		"llm.validate", "llm.draft", "llm.review", "llm.runtime", "llm.digest", "llm.repair_attempts",
+		"llm.hide_doubted", "llm.show_suggested", "llm.memory_days", "llm.api_key", "llm.base_url"}},
+}
+
+// envExampleValue is a sample value shown after the variable, so the
+// format is clear; empty means leave it as the default.
+var envExampleValue = map[string]string{
+	"llm.enabled": "true", "llm.provider": "anthropic", "llm.model": "claude-opus-5-5",
+	"llm.anthropic_api_key": "sk-ant-...", "llm.openai_api_key": "sk-...",
+	"run.listen": "0.0.0.0", "run.ui": "127.0.0.1:7600", "run.admins": "alice,bob",
+	"contrib.github_repo": "tomosuai/tomosu", "llm.max_calls": "30", "llm.timeout": "60s",
+}
+
 // EnvExample is a commented .env with every variable, for `config init --env`.
 func EnvExample() string {
 	var b strings.Builder
-	b.WriteString("# Engine settings as environment variables. Copy to .env (kept out of git) or set\n")
-	b.WriteString("# them in CI or Kubernetes. Precedence: command-line flag > environment variable\n")
-	b.WriteString("# > .env > config.yaml > default. Leave a line commented to keep the default.\n\n")
-	section := ""
-	keys := append([]envKey(nil), envKeys...)
-	for _, k := range keys {
-		s := "general"
-		if i := strings.Index(k.key, "."); i > 0 {
-			s = k.key[:i]
-		}
-		if s != section {
-			section = s
-			title := map[string]string{"general": "General (scan, index, run)", "llm": "Model assist (off unless LLM_ENABLED=true)", "index": "Index", "run": "Runtime (`run`)",
-				"integrations": "Code hosts (GitHub, GitLab, Bitbucket)", "contrib": "Contributions"}[s]
-			fmt.Fprintf(&b, "# --- %s ---\n", title)
-		}
-		fmt.Fprintf(&b, "# %s\n# %s=\n", k.about, KeyEnv(k.key))
+	rule := "# " + strings.Repeat("=", 74) + "\n"
+	b.WriteString(rule)
+	fmt.Fprintf(&b, "# %s engine settings, as environment variables\n", brand.DisplayName)
+	b.WriteString(rule)
+	b.WriteString("#\n# How to use this file:\n")
+	b.WriteString("#   1. Copy it to .env (git ignores .env), next to where you start the engine,\n")
+	fmt.Fprintf(&b, "#      or point %s at it.\n", brand.Env("ENV_FILE"))
+	b.WriteString("#   2. Uncomment only the lines you need and fill in a value; the value after\n")
+	b.WriteString("#      = shows the format. A commented line keeps the default.\n")
+	fmt.Fprintf(&b, "#   3. Check what the engine picked up: %s config check\n", brand.BinaryName)
+	b.WriteString("#   4. Restart the engine (or use Restart now in the console) to apply.\n#\n")
+	b.WriteString("# Precedence: command-line flag > environment variable > .env > config.yaml\n")
+	b.WriteString("# > default. Settings saved in the console go to config.yaml, and their\n")
+	b.WriteString("# secrets to .env. Keep keys and tokens here or in your secret store,\n")
+	b.WriteString("# never in config.yaml.\n")
+	about := map[string]string{}
+	for _, k := range envKeys {
+		about[k.key] = k.about
 	}
-	b.WriteString("\n# Any command flag can also be set as <PREFIX><COMMAND>_<FLAG>, for example\n")
+	placed := map[string]bool{}
+	section := func(n int, title string, intro []string, keys []string) {
+		if strings.HasPrefix(title, "Agent") {
+			title = brand.DisplayName + " " + title
+		}
+		fmt.Fprintf(&b, "\n# %s\n# %d. %s\n# %s\n", strings.Repeat("-", 74), n, title, strings.Repeat("-", 74))
+		for _, l := range intro {
+			fmt.Fprintf(&b, "# %s\n", l)
+		}
+		for _, k := range keys {
+			if _, ok := about[k]; !ok || placed[k] {
+				continue
+			}
+			placed[k] = true
+			secret := ""
+			if secretKeys[k] && !strings.Contains(about[k], "secret") {
+				secret = " [secret]"
+			}
+			fmt.Fprintf(&b, "\n# %s%s\n# %s=%s\n", about[k], secret, KeyEnv(k), envExampleValue[k])
+		}
+	}
+	for i, sec := range envSections {
+		section(i+1, sec.title, sec.intro, sec.keys)
+	}
+	var rest []string
+	for _, k := range envKeys {
+		if !placed[k.key] {
+			rest = append(rest, k.key)
+		}
+	}
+	if len(rest) > 0 {
+		section(len(envSections)+1, "Other settings", nil, rest)
+	}
+	fmt.Fprintf(&b, "\n# %s\n# Any command flag can also be set as <PREFIX><COMMAND>_<FLAG>, for example\n", strings.Repeat("-", 74))
 	fmt.Fprintf(&b, "# %s or %s.\n", brand.Env("SCAN_FORMAT"), brand.Env("RUN_INDEX_SOURCE"))
 	return b.String()
 }

@@ -332,8 +332,9 @@ func TestConsoleIntegrationsAndContributions(t *testing.T) {
 	}
 	loc, _ := url.Parse(r.Header.Get("Location"))
 	if r.StatusCode != 303 || loc == nil || loc.Host != "github.com" || loc.Path != "/tomosuai/tomosu/new/main" ||
-		!strings.HasPrefix(loc.Query().Get("filename"), "contributions/rule/") ||
-		!strings.Contains(loc.Query().Get("value"), "### `contributions/x/check.yaml`") || !strings.Contains(loc.Query().Get("value"), "Signed-off-by: Ana B <ana@example.com>") {
+		!strings.HasPrefix(loc.Query().Get("filename"), "contributions/01.") || strings.Contains(loc.Query().Get("filename"), "custom") ||
+		!strings.Contains(loc.Query().Get("value"), "### `rules/v1/relpatterndetectors/01.") || !strings.Contains(loc.Query().Get("value"), "/check.yaml`") ||
+		!strings.Contains(loc.Query().Get("value"), "Signed-off-by: Ana B <ana@example.com>") {
 		t.Fatalf("proposal link: %d %s", r.StatusCode, r.Header.Get("Location"))
 	}
 	if list := e.get(t, "/contributions"); !strings.Contains(list, "Proposed on GitHub") || !strings.Contains(list, "Finish on GitHub") {

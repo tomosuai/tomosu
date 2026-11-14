@@ -1,6 +1,6 @@
 package ui
 
-// The Code page lists findings by rule: one card per rule with its count,
+// The Findings page lists findings by rule: one card per rule with its count,
 // severity, what it is about, and one row per place it was found (file and
 // line, repository, branch, and what happened to it). Long cards show the
 // first rows and fold the rest.

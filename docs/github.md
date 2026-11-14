@@ -89,7 +89,7 @@ To let pull requests merge by themselves, turn on **Settings → General → All
 
 1. Sign in with GitHub and pick a repository (only those the app is installed on and you can open) and a branch.
 2. The engine downloads that branch, as you, into a temporary folder on its own machine (at most 300 MB compressed and 100,000 files; links and paths outside the folder are skipped), runs the checks, and **deletes the folder**. The code goes from GitHub to your engine and nowhere else.
-3. The findings appear on **Code**, tagged with the branch, with severities and fixes as usual; the engine keeps only the findings (file names, lines and the few lines each fix changes), in its data folder. Production signals are never joined to them, since production runs your deployed code.
+3. The findings appear on **Findings**, tagged with the branch, with severities and fixes as usual; the engine keeps only the findings (file names, lines and the few lines each fix changes), in its data folder. Production signals are never joined to them, since production runs your deployed code.
 4. **Accept** on a branch finding opens a pull request **into that branch**.
 
 The page lists the scanned branches, with buttons to scan again or remove a scan and its findings. The latest 50 branch scans are kept. From a terminal, `tomosu scan --github owner/name --branch feature/x` does the same with your `login github` sign-in and prints the report (text, JSON or SARIF) like any scan.

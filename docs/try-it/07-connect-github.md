@@ -45,7 +45,7 @@ On the real GitHub, step 3 shows GitHub's own page with a green **Create GitHub 
 
 1. You're already signed in from step 3. (If you ever sign out, **Sign in with GitHub** signs you in again as **octo** straight away.)
 2. Look at the bottom of the left menu (point at it to open it). It shows **octo** and a **Sign out** button.
-3. Open **Code**. You're signed in, so the small **✓** (accept) and **✗** (reject) buttons work straight away. On a `demo/shop` finding, click **✗** and pick *False positive*.
+3. Open **Findings**. You're signed in, so the small **✓** (accept) and **✗** (reject) buttons work straight away. On a `demo/shop` finding, click **✗** and pick *False positive*.
 
 ## 5. Write access matters
 

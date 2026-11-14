@@ -75,6 +75,13 @@ func (s *server) dashboardData(r *http.Request) (map[string]any, error) {
 			}
 		}
 	}
+	// Fix sources are stored as keys ("template", "ai-drafted"); people see
+	// what made the fix.
+	labelled := map[string]int{}
+	for k, n := range d.FixSources {
+		labelled[fixSourceLabel(k)] += n
+	}
+	d.FixSources = labelled
 	recent, _ := s.cfg.Console.Events(events.Filter{Limit: 12, Repo: f.Repo, Service: f.Service, Env: f.Env})
 	d.Recent = recent
 	repos, services, envs := s.cfg.Console.Facets()
@@ -90,7 +97,7 @@ func (s *server) dashboardData(r *http.Request) (map[string]any, error) {
 		st := fixpr.Summarise(keep, since)
 		prs = st
 	}
-	return map[string]any{"PRs": prs, "GitHubOn": s.app() != nil, "Start": s.recommended(r), "Dashboard": d, "Digest": s.cfg.Console.Digest(until.AddDate(0, 0, -7)), "Range": rng, "Repo": f.Repo, "Service": f.Service, "Env": f.Env,
+	return map[string]any{"PRs": prs, "GitHubOn": s.app() != nil, "Start": s.recommended(r), "Contrib": s.contribStats(r), "Dashboard": d, "Digest": s.cfg.Console.Digest(until.AddDate(0, 0, -7)), "Range": rng, "Repo": f.Repo, "Service": f.Service, "Env": f.Env,
 		"Repos": repos, "Services": services, "Envs": envs}, nil
 }
 
@@ -217,8 +224,9 @@ const chartCSS = `<style>
 </style><script src="{{asset "charts.js"}}"></script>`
 
 var dashTmpl = template.Must(template.Must(pageTmpl.Clone()).Funcs(template.FuncMap{
-	"stamp": func(t time.Time) string { return t.Local().Format("2006-01-02 15:04") },
-	"pct0":  fmtPct,
+	"stamp":     func(t time.Time) string { return t.Local().Format("2006-01-02 15:04") },
+	"pct0":      fmtPct,
+	"fixsource": fixSourceLabel,
 }).Parse(`{{define "dashboard"}}<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Dashboard</title>{{template "style"}}` + chartCSS + `</head><body><main class="wide viz">
 {{template "nav" "dashboard"}}
@@ -243,6 +251,15 @@ var dashTmpl = template.Must(template.Must(pageTmpl.Clone()).Funcs(template.Func
 <div class="tile"><b>{{.Headline.Scans}}</b><span>scans</span></div>
 <div class="tile"><b>{{.Headline.ModelRequests}}</b><span>model requests</span></div>
 </div>{{end}}
+{{with .Contrib}}<h2>Contributions</h2>
+<div class="tiles">
+<a class="tile" href="/contributions"><b>{{.Proposed}}</b><span>proposed on GitHub</span></a>
+<a class="tile" href="/contributions"><b>{{.Saved}}</b><span>saved as files</span></a>
+<a class="tile" href="/rules/catalog?origin=proposed"><b>{{.FromAccepted}}</b><span>rules made from accepted {{product}} Agent findings</span></a>
+<a class="tile" href="/rules/catalog?origin=custom"><b>{{.Corrected}}</b><span>rules of your own (custom or corrected)</span></a>
+<a class="tile" href="/contributions"><b>{{.Rejected}}</b><span>rejected findings that can correct a rule</span></a>
+<a class="tile" href="/contributions"><b>{{.Patterns}}</b><span>accepted patterns not yet a rule</span></a>
+</div>{{end}}
 <h2>Fix pull requests</h2>
 {{with .PRs}}<div class="tiles">
 <div class="tile"><b>{{.Opened}}</b><span>opened from Accept</span></div>
@@ -253,7 +270,7 @@ var dashTmpl = template.Must(template.Must(pageTmpl.Clone()).Funcs(template.Func
 </div>
 <div class="dash">
 <div class="card table"><h3 style="font-size:14px;margin:0 0 8px">By fix source</h3><table><tr><th>Source</th><th class="num">Opened</th><th class="num">Merged</th><th class="num">Open</th><th class="num">Closed</th></tr>
-{{range $src, $m := .BySource}}<tr><td>{{$src}}</td><td class="num">{{index $m "opened"}}</td><td class="num">{{index $m "merged"}}</td><td class="num">{{index $m "open"}}</td><td class="num">{{index $m "closed"}}</td></tr>{{else}}<tr><td colspan="5" class="muted">None yet.</td></tr>{{end}}</table>{{if $.GitHubOn}}<form method="post" action="/api/fix-prs/refresh" class="inline" style="margin-top:8px"><input type="hidden" name="format" value="html"><button class="secondary compact" type="submit">Check status on GitHub now</button></form>{{end}}</div>
+{{range $src, $m := .BySource}}<tr><td>{{fixsource $src}}</td><td class="num">{{index $m "opened"}}</td><td class="num">{{index $m "merged"}}</td><td class="num">{{index $m "open"}}</td><td class="num">{{index $m "closed"}}</td></tr>{{else}}<tr><td colspan="5" class="muted">None yet.</td></tr>{{end}}</table>{{if $.GitHubOn}}<form method="post" action="/api/fix-prs/refresh" class="inline" style="margin-top:8px"><input type="hidden" name="format" value="html"><button class="secondary compact" type="submit">Check status on GitHub now</button></form>{{end}}</div>
 <div class="card chart" id="c-prs"><h3>Fix pull requests per day</h3></div>
 </div>{{end}}
 {{with .Digest}}<div class="card" style="margin-bottom:12px"><strong>This week's agent digest.</strong> {{.Runs}} model run(s), {{.Confirmed}} confirmed, {{.Doubted}} doubted, {{.FixesDrafted}} fixes drafted, {{.NewPatterns}} new patterns, {{.Accepted}} accepted and {{.Rejected}} rejected. <a href="/agent">More</a></div>{{end}}
@@ -302,9 +319,59 @@ var dashTmpl = template.Must(template.Must(pageTmpl.Clone()).Funcs(template.Func
 <div class="muted">A branch scan indexes the code in a temporary folder and <strong>deletes it when the scan ends</strong>, so nothing is kept here. The findings are, with the commit each was found at.</div>
 {{with .Running}}<div class="card table"><table><tr><th>Scanning now</th><th>Branch</th><th>Started</th></tr>
 {{range .}}<tr><td>{{.Repo}}</td><td class="code">{{.Branch}}</td><td>{{stamp .At}}</td></tr>{{end}}</table></div>{{end}}
-<div class="card table"><table><tr><th>Repository</th><th>Branch</th><th>Commit</th><th>Scanned</th><th class="num">Files</th><th class="num">Findings</th></tr>
-{{range .Scans}}<tr><td>{{.Repo}}</td><td class="code">{{.Branch}}</td><td class="code">{{short .Commit}}</td><td>{{stamp .At}}</td><td class="num">{{.Files}}</td><td class="num"><a href="/findings?repo={{.Repo}}&branch={{.Branch}}">{{.Critical}} · {{.High}} · {{.Low}}</a></td></tr>
-{{else}}<tr><td colspan="6" class="muted">No branch scanned yet. <a href="/scan">Scan one on Pre-Merge</a>.</td></tr>{{end}}</table></div>
+<div class="card table"><table><tr><th>Repository</th><th>Branch</th><th>Commit</th><th>Scanned</th><th>Languages</th><th class="num">Files</th><th class="num">Lines</th><th class="num">Findings</th></tr>
+{{range .Scans}}<tr><td>{{.Repo}}</td><td class="code">{{.Branch}}</td><td class="code">{{short .Commit}}</td><td>{{stamp .At}}</td><td>{{range $i, $l := .Languages}}{{if $i}}, {{end}}{{$l}}{{end}}</td><td class="num">{{.Files}}</td><td class="num">{{if .Lines}}{{.Lines}}{{else}}—{{end}}</td><td class="num"><a href="/findings?repo={{.Repo}}&branch={{.Branch}}">{{.Critical}} · {{.High}} · {{.Low}}</a></td></tr>
+<tr><td colspan="8" style="padding-top:0">{{if .Indexed}}<details class="idx"><summary class="muted">What was indexed ({{len .Indexed}} file{{if ne (len .Indexed) 1}}s{{end}})</summary>
+<table class="inner"><tr><th>File</th><th>Language</th><th class="num">Lines</th><th class="num">Sites</th><th>Of which</th></tr>
+{{range .Indexed}}<tr><td class="code">{{.Path}}</td><td>{{.Language}}</td><td class="num">{{.Lines}}</td><td class="num">{{.Sites}}</td><td>{{range $k, $n := .ByKind}}<span class="tag">{{$k}} {{$n}}</span>{{end}}{{if .ParseErrors}}<span class="tag bad">{{.ParseErrors}} parse error(s)</span>{{end}}</td></tr>{{end}}</table></details>{{else}}<span class="muted" style="font-size:12px">{{if eq .Files 0}}No files were indexed: nothing in a language the checks read.{{else}}Scanned before file details were kept; scan again to see them.{{end}}</span>{{end}}</td></tr>
+{{else}}<tr><td colspan="8" class="muted">No branch scanned yet. <a href="/scan">Scan one on Pre-Merge</a>.</td></tr>{{end}}</table></div>
 </main></body></html>{{end}}`))
 
 func fmtPct(f float64) string { return fmt.Sprintf("%.0f%%", f*100) }
+
+// fixSourceLabel names where a fix came from.
+func fixSourceLabel(k string) string {
+	switch k {
+	case "template", "rule", "":
+		return "Rule fix"
+	case "ai-drafted", "ai-draft", "model":
+		return "Fix drafted by " + finding.Agent()
+	case "guidance":
+		return "Guidance"
+	}
+	return k
+}
+
+// contribStats are the Dashboard's contribution cards.
+type contribStats struct {
+	Proposed, Saved, FromAccepted, Corrected, Rejected, Patterns int
+}
+
+func (s *server) contribStats(r *http.Request) *contribStats {
+	if s.cfg.Console == nil {
+		return nil
+	}
+	st := &contribStats{Rejected: len(s.queue(r))}
+	for _, c := range s.cfg.Console.Contributions() {
+		switch {
+		case strings.HasPrefix(c.Status, "pull request"):
+			st.Proposed++
+		case strings.HasPrefix(c.Status, "saved"):
+			st.Saved++
+		}
+	}
+	for _, rr := range s.cfg.Console.Rules() {
+		switch rr.Origin {
+		case "proposed":
+			st.FromAccepted++
+		case "custom":
+			st.Corrected++
+		}
+	}
+	for _, p := range s.agentPatterns() {
+		if p.RuleID == "" {
+			st.Patterns++
+		}
+	}
+	return st
+}

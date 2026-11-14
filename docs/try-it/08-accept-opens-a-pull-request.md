@@ -95,7 +95,7 @@ This tries the same thing on a real GitHub organisation, for example **your-org*
 
 2. Open <http://127.0.0.1:7600/connect/github>, unlock the browser with `demo-token-change-me` if asked, type the organisation `your-org` and click **Continue**, then **Create the app on GitHub**. On GitHub, click **Create GitHub App**, then install it **only on `tomosu-demo-shop`**. You need to be an owner of the organisation, or ask one to approve the installation.
 3. Click **Sign in with GitHub** and approve.
-4. Open **Code**, pick a `your-org/tomosu-demo-shop` finding marked **drop-in fix ready**, and click **Accept**.
+4. Open **Findings**, pick a `your-org/tomosu-demo-shop` finding marked **drop-in fix ready**, and click **Accept**.
 
 **What "working" looks like:**
 

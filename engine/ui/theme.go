@@ -113,6 +113,7 @@ button.linkbtn{background:none;border:0;padding:2px 4px;color:var(--accent);font
 @keyframes toastin{from{transform:translateY(-6px);opacity:0}to{transform:none;opacity:1}}
 @media (max-width:760px){.loc{grid-template-columns:1fr auto auto;}.lmeta{grid-column:1/-1;order:3}.rcount{width:40px}}
 details.cellmore>summary{cursor:pointer;color:var(--accent);font-family:inherit;white-space:nowrap}details.cellmore[open]>summary{margin-bottom:4px}details.cellmore div{padding:1px 0}
+a.tile{color:inherit;text-decoration:none}a.tile:hover{border-color:var(--accent)}
 .actnote{font-size:13px;color:var(--muted);padding-top:12px;border-top:1px solid var(--line)}
 .ghstatus .ghrow{padding:10px 0}.ghstatus .ghrow+.ghrow{border-top:1px solid var(--line)}
 .ghstatus .ghstep.ok{background:var(--ok);border-color:var(--ok)}

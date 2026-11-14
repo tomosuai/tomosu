@@ -11,7 +11,7 @@
 ## 1. One-time setup
 
 1. **Install Docker Desktop:** download it from <https://www.docker.com/products/docker-desktop/>, install it and open it. Wait until it says it's running (on a Mac, the whale icon in the menu bar stops animating). It's free for personal use and small companies.
-2. **Download the code:** go to <https://github.com/tomosuai/tomosu>, signed in to GitHub. Click the green **Code** button, then **Download ZIP**. Unzip it somewhere easy, such as your Desktop. You'll get a folder called `tomosu-main`.
+2. **Download the code:** go to <https://github.com/tomosuai/tomosu>, signed in to GitHub. Click the green **Findings** button, then **Download ZIP**. Unzip it somewhere easy, such as your Desktop. You'll get a folder called `tomosu-main`.
 3. **Open a terminal in that folder:**
    - **Mac:** open the **Terminal** app (Applications → Utilities). Type `cd` and a space, drag the `tomosu-main` folder into the Terminal window, and press Enter.
    - **Windows:** open the folder in File Explorer. Click the address bar, type `powershell`, and press Enter.
@@ -49,7 +49,7 @@ Open <http://localhost:7600> in your browser. Give it about a minute to fill in;
 
 **Click "demo / shop".** You should see:
 
-- **Endpoints:** each part of the shop, such as `POST /checkout` or `GET /orders`, with its speed and errors. The **Code** column names the file, line and function that handles it, for example `app.py:65 checkout`. It also says how the link was made (`http-route`) and how sure it is (`confidence 90%`).
+- **Endpoints:** each part of the shop, such as `POST /checkout` or `GET /orders`, with its speed and errors. The **Findings** column names the file, line and function that handles it, for example `app.py:65 checkout`. It also says how the link was made (`http-route`) and how sure it is (`confidence 90%`).
 - `GET /quote/{sku}` has a p99 of about **3 seconds**. The pricing partner sometimes hangs, and the shop's code doesn't set a time limit. That's one of the planted problems.
 - `POST /checkout` is slow at the high end too. When payments fail, the code retries immediately, with no pause and no protection against charging twice.
 - **Dependencies it calls:** the shop's calls to payments, pricing and the AI provider. Notice the **429** responses ("too many requests") from the AI provider.

@@ -50,6 +50,9 @@ func TestScanABranchAndFixIt(t *testing.T) {
 	if sc.Files != 1 || sc.Commit != "head-feature/pay" || len(sc.Findings) == 0 {
 		t.Fatalf("scan: files %d commit %s findings %d", sc.Files, sc.Commit, len(sc.Findings))
 	}
+	if len(sc.Indexed) != 1 || sc.Indexed[0].Lines == 0 || sc.Lines == 0 || len(sc.Languages) != 1 {
+		t.Fatalf("the scan keeps what it indexed, file by file: %+v", sc.Indexed)
+	}
 	tmpAfter, _ := filepath.Glob(filepath.Join(os.TempDir(), "branch-scan-*"))
 	if len(tmpAfter) > len(tmpBefore) {
 		t.Fatal("the downloaded code must be deleted after the scan")
