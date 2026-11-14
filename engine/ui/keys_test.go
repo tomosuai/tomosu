@@ -70,6 +70,13 @@ func TestFirstTimeSetupWithoutAKey(t *testing.T) {
 	if r.StatusCode != http.StatusOK || !strings.Contains(page, `id="newkey"`) || !strings.Contains(page, "ak_") {
 		t.Fatalf("create key page: %s", r.Status)
 	}
+	// Copying or Done folds the box away, and the page swaps its address so
+	// a reload does not post again and create a second key.
+	for _, want := range []string{`data-copy="newkey" data-then="newkeybox"`, `data-dismiss="newkeybox"`, `data-once="/settings/keys"`, "data-after-copy="} {
+		if !strings.Contains(page, want) {
+			t.Fatalf("the new key's box lacks %s", want)
+		}
+	}
 	// With a key, setup without a key closes for everyone.
 	if me := meOf(t, browser(), srv.URL); me["setup_open"] != false {
 		t.Fatalf("setup must close once a key exists: %v", me)

@@ -54,12 +54,32 @@
     // Copy buttons (inline handlers are blocked by the page's security
     // policy): the clipboard API where the browser allows it, otherwise the
     // older copy command on the selected text.
+    // A box showing a secret once: copying (or Done) folds it to a short
+    // note and takes the secret off the page.
+    function settle(box) {
+      var say = box.getAttribute("data-after-copy");
+      if (say) { box.textContent = say; box.classList.add("settled"); } else box.remove();
+    }
+    document.querySelectorAll("button[data-dismiss]").forEach(function (b) {
+      b.addEventListener("click", function () { var box = document.getElementById(b.getAttribute("data-dismiss")); if (box) settle(box); });
+    });
+    // A page drawn by a form post that created something: reloading must
+    // not post again (and create a second one), so the address becomes the
+    // plain page.
+    document.querySelectorAll("[data-once]").forEach(function (el) {
+      try { history.replaceState(null, "", el.getAttribute("data-once")); } catch (e) {}
+    });
     document.querySelectorAll("button[data-copy]").forEach(function (b) {
       b.addEventListener("click", function () {
         var el = document.getElementById(b.getAttribute("data-copy"));
         if (!el) return;
         var text = el.value !== undefined ? el.value : el.textContent;
-        var done = function () { b.textContent = "Copied ✓"; setTimeout(function () { b.textContent = "Copy"; }, 2000); };
+        var done = function () {
+          b.textContent = "Copied ✓";
+          var box = b.getAttribute("data-then") && document.getElementById(b.getAttribute("data-then"));
+          if (box) setTimeout(function () { settle(box); }, 900);
+          else setTimeout(function () { b.textContent = "Copy"; }, 2000);
+        };
         var fallback = function () {
           try { el.focus(); el.select && el.select(); if (document.execCommand("copy")) return done(); } catch (e) {}
           b.textContent = "Press ⌘C / Ctrl+C";

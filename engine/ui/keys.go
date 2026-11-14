@@ -203,8 +203,8 @@ var keysTmpl = template.Must(template.Must(pageTmpl.Clone()).Funcs(template.Func
 <p><a href="/settings">← Settings</a></p>
 <div class="pagehead"><div><h1>Access keys</h1><div class="sub">For scripts, CI and installs that have no person signing in. People sign in with GitHub instead. A key can do what an admin can; it is shown once, only a scrambled copy is kept, and you can revoke it at any time.</div></div></div>
 {{with .Problem}}<div class="banner bad">{{.}}</div>{{end}}{{with .Done}}<div class="banner good">{{.}}</div>{{end}}
-{{with .NewKey}}<div class="banner good"><strong>Key "{{$.NewName}}" created.</strong> Copy it now; it will not be shown again.
-<div style="display:flex;gap:8px;align-items:center;margin-top:8px"><input id="newkey" class="code" readonly value="{{.}}" style="flex:1"><button type="button" data-copy="newkey">Copy</button></div>
+{{with .NewKey}}<div class="banner good" id="newkeybox" data-once="/settings/keys" data-after-copy="Key &quot;{{$.NewName}}&quot; copied. It is listed below and will not be shown again; revoke it there if it is ever lost."><strong>Key "{{$.NewName}}" created.</strong> Copy it now; it will not be shown again.
+<div style="display:flex;gap:8px;align-items:center;margin-top:8px"><input id="newkey" class="code" readonly value="{{.}}" style="flex:1"><button type="button" data-copy="newkey" data-then="newkeybox">Copy</button><button type="button" class="secondary" data-dismiss="newkeybox">Done</button></div>
 <div class="muted" style="margin-top:6px">Use it as <span class="code">Authorization: Bearer &lt;key&gt;</span>, or type it once on the unlock page.</div></div>{{end}}
 {{if not .Available}}<div class="card">Access keys are managed by the running engine (<span class="code">{{.Binary}} run</span>).</div>
 {{else if .SignedInAs}}<div class="card">You are signed in as <strong>{{.SignedInAs}}</strong>, but only admins can see and create access keys. You are an admin here if you are an admin of a repository the GitHub App is installed on, own the app, or are listed as an admin in <a href="/settings?all=1">Settings</a> (<span class="code">run.admins</span>).
