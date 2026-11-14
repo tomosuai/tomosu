@@ -17,7 +17,9 @@ checks:
       target: call
       condition: |-
         !site.has_kwargs_splat && !site.has_args_splat && !site.is_new &&
-        !site.callee.matches(params.config_call) && (
+        !site.callee.matches(params.config_call) &&
+        !("timeout" in site.client_kwargs) && !("timeoutMs" in site.client_kwargs) &&
+        !("signal" in site.client_kwargs) && (
           (site.callee.matches(params.fetch_like) &&
             !("signal" in site.kwargs) && !("timeout" in site.kwargs) && !("timeoutMs" in site.kwargs)) ||
           (site.callee.matches(params.client_call) &&
@@ -42,15 +44,15 @@ checks:
           - action: add-option
             option: timeout
             values:
-              - when: '^axios\.(get|delete|head|options)$'
+              - when: '^axios(\.create)?\.(get|delete|head|options)$'
                 value: '10000'
                 arg: 1
-              - when: '^axios\.(post|put|patch)$'
+              - when: '^axios(\.create)?\.(post|put|patch)$'
                 value: '10000'
                 arg: 2
-              - when: '^got\.(get|post|put|patch|delete|head)$'
+              - when: '^got(\.extend)?\.(get|post|put|patch|delete|head)$'
                 value: '{ request: 10000 }'
                 arg: 1
-              - when: '^ky(\.(get|post|put|patch|delete|head))?$'
+              - when: '^ky(\.(create|extend))?(\.(get|post|put|patch|delete|head))?$'
                 value: '10000'
                 arg: 1

@@ -420,6 +420,10 @@ ol.trail{margin:0;padding-left:20px;display:grid;gap:10px}ol.trail div{overflow-
 .sev.low{color:var(--muted);border-color:var(--line)}
 .rows{background:var(--card);border:1px solid var(--line);border-radius:10px}
 .row{display:grid;grid-template-columns:76px 1fr auto;gap:12px;align-items:start;padding:12px 14px;border-top:1px solid var(--line)}.row:first-child{border-top:0}
+.group>summary{cursor:pointer;padding:8px 14px 8px 92px;border-top:1px solid var(--line);font-size:13px;color:var(--muted)}
+.group[open]>summary{border-bottom:1px solid var(--line)}
+.group .row{background:color-mix(in srgb,var(--card) 92%,var(--ink) 8%)}
+
 .row:hover{background:color-mix(in srgb,var(--accent) 4%,transparent)}
 .row .t{font-weight:600;color:var(--fg);text-decoration:none}.row .t:hover{text-decoration:underline}
 .row .meta{font-size:13px;color:var(--muted);margin-top:2px;overflow-wrap:anywhere}.row .risk{font-size:13px;margin-top:4px}

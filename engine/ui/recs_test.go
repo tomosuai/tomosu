@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/tomosuai/tomosu/engine/book"
 	"github.com/tomosuai/tomosu/engine/finding"
 	"github.com/tomosuai/tomosu/engine/graph"
 	"github.com/tomosuai/tomosu/engine/internal/booktest"
@@ -151,3 +152,64 @@ func (stubRuntime) Findings(string, int64) ([]finding.Finding, error) {
 	return nil, nil
 }
 func (stubRuntime) Status() RuntimeStatus { return RuntimeStatus{Mode: "normal"} }
+
+// A check that matches every call in one file produces a run of rows that
+// differ only in their line number. They are collapsed into one row with the
+// rest behind a disclosure, and nothing is lost.
+func TestGroupRecsCollapsesARunInOneFile(t *testing.T) {
+	item := func(check, file string, line int) book.Item {
+		return book.Item{Finding: finding.Finding{
+			ID: fmt.Sprintf("%s:%d", file, line), CheckID: check,
+			Location: finding.Location{Repo: "o/r", File: file, StartLine: line},
+		}, Name: check}
+	}
+	items := []book.Item{
+		item("01.timeouts", "api.js", 10),
+		item("01.timeouts", "api.js", 12),
+		item("01.timeouts", "api.js", 14),
+		item("01.timeouts", "other.js", 3), // different file: its own row
+		item("14.tz", "api.js", 20),        // different check: its own row
+		item("18.await", "a.js", 1),
+		item("18.await", "a.js", 2), // only two: left as separate rows
+	}
+	got := groupRecs(items, false, nil)
+
+	var leads, total int
+	for _, g := range got {
+		leads++
+		total += 1 + len(g.More)
+	}
+	if total != len(items) {
+		t.Fatalf("groups hold %d findings, want all %d", total, len(items))
+	}
+	if leads != 5 {
+		t.Errorf("rows = %d, want 5 (one group of 3, plus 4 ungrouped)", leads)
+	}
+	if len(got[0].More) != 2 || got[0].File != "api.js" {
+		t.Errorf("first group = %d more in %q, want 2 more in api.js", len(got[0].More), got[0].File)
+	}
+	for _, g := range got[1:] {
+		if len(g.More) != 0 {
+			t.Errorf("group for %s should not collapse: %d more", g.Lead.CheckID, len(g.More))
+		}
+	}
+}
+
+// The page context a row needs travels with the row, so rows inside a group
+// render the same actions as rows outside one.
+func TestGroupRecsCarriesPageContext(t *testing.T) {
+	items := []book.Item{
+		{Finding: finding.Finding{ID: "a", CheckID: "c", Location: finding.Location{File: "f.js", StartLine: 1}}},
+		{Finding: finding.Finding{ID: "b", CheckID: "c", Location: finding.Location{File: "f.js", StartLine: 2}}},
+		{Finding: finding.Finding{ID: "c", CheckID: "c", Location: finding.Location{File: "f.js", StartLine: 3}}},
+	}
+	got := groupRecs(items, true, graph.RejectReasons)
+	if !got[0].Lead.GitHubOn || len(got[0].Lead.Reasons) == 0 {
+		t.Error("the lead row lost its page context")
+	}
+	for _, m := range got[0].More {
+		if !m.GitHubOn || len(m.Reasons) == 0 {
+			t.Error("a row inside the group lost its page context")
+		}
+	}
+}

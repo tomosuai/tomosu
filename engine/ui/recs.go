@@ -64,8 +64,9 @@ func (s *server) recsPage(w http.ResponseWriter, r *http.Request) {
 	sort.SliceStable(items, func(i, j int) bool {
 		return finding.SeverityRank(items[i].Severity) < finding.SeverityRank(items[j].Severity)
 	})
-	pg := paginate(q, "page", len(items), 20)
-	data := map[string]any{"Product": brand.DisplayName, "Items": pageOf(items, pg), "Pager": pg, "View": view, "Views": views, "Counts": counts,
+	groups := groupRecs(items, s.app() != nil, graph.RejectReasons)
+	pg := paginate(q, "page", len(groups), 20)
+	data := map[string]any{"Product": brand.DisplayName, "Groups": pageOf(groups, pg), "Pager": pg, "View": view, "Views": views, "Counts": counts,
 		"Sev": sev, "BySev": bySev, "Repo": repo, "Branch": branch, "Scanned": q.Get("n"), "All": len(all), "GitHubOn": s.app() != nil, "Reasons": graph.RejectReasons,
 		"Checks": s.cfg.Recs.Checks(), "Error": errString(err), "Done": q.Get("done"), "DoneID": q.Get("id"),
 		"Problem": q.Get("problem"), "PR": safeURL(q.Get("pr")), "PRNote": q.Get("prnote")}
@@ -74,6 +75,63 @@ func (s *server) recsPage(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	_ = pageTmpl.ExecuteTemplate(w, "recs", data)
+}
+
+// recRow is one finding plus the page context its row needs, so the row
+// markup can be written once and used both at the top level and inside a
+// group.
+type recRow struct {
+	book.Item
+	GitHubOn bool
+	Reasons  []string
+}
+
+// recGroup is the findings of one check in one file. A check that matches
+// every call in a file (an API helper module, say) otherwise fills the list
+// with rows that differ only in their line number.
+type recGroup struct {
+	Lead recRow
+	More []recRow
+	File string
+	Name string
+}
+
+// groupMin is how many findings of one check in one file it takes before
+// they are collapsed. Two rows are easier to read than a disclosure.
+const groupMin = 3
+
+// groupRecs collapses runs of the same check in the same file, keeping the
+// order it was given. Nothing is dropped: the rest sit behind a disclosure.
+func groupRecs(items []book.Item, githubOn bool, reasons []string) []recGroup {
+	row := func(it book.Item) recRow { return recRow{Item: it, GitHubOn: githubOn, Reasons: reasons} }
+	byKey := map[string]int{}
+	var out []recGroup
+	for _, it := range items {
+		key := it.CheckID + "\x00" + it.Location.Repo + "\x00" + it.Location.File
+		if it.Location.File == "" {
+			out = append(out, recGroup{Lead: row(it)})
+			continue
+		}
+		if i, ok := byKey[key]; ok {
+			out[i].More = append(out[i].More, row(it))
+			continue
+		}
+		byKey[key] = len(out)
+		out = append(out, recGroup{Lead: row(it), File: it.Location.File, Name: it.Name})
+	}
+	// A pair stays as two rows; only a real run is worth collapsing.
+	var flat []recGroup
+	for _, g := range out {
+		if len(g.More) > 0 && len(g.More)+1 < groupMin {
+			flat = append(flat, recGroup{Lead: g.Lead, File: g.File, Name: g.Name})
+			for _, m := range g.More {
+				flat = append(flat, recGroup{Lead: m, File: g.File, Name: g.Name})
+			}
+			continue
+		}
+		flat = append(flat, g)
+	}
+	return flat
 }
 
 func (s *server) recPage(w http.ResponseWriter, r *http.Request) {
@@ -348,6 +406,18 @@ var recsHTML = `{{define "diff"}}<pre class="diff">{{range diffrows .}}<span cla
 {{if .Fix.DropIn}}{{template "diff" .Fix.Patch}}{{else if .Fix}}<div class="muted"><strong>What to do:</strong> {{or .Fix.Guidance .Reasoning.WhyThisFix}}</div>{{else if .Reasoning.WhyThisFix}}<div class="muted"><strong>What to do:</strong> {{.Reasoning.WhyThisFix}}</div>{{end}}
 {{template "recactions" .}}
 </div>{{end}}
+{{define "recrow"}}{{$e := ev0 .Finding}}<div class="row">
+<div><span class="sev {{lower .Severity}}">{{.Severity}}</span></div>
+<div><a class="t" href="/findings/{{.ID}}">{{.Name}}</a>
+<div class="meta">{{if .Location.File}}<span class="code">{{.Location.File}}:{{.Location.StartLine}}</span>{{with .Location.Symbol}} in <strong>{{.}}</strong>{{end}}{{else}}{{$e.LinkDetail}}{{end}}{{with .Location.Repo}} · {{.}}{{end}}</div>
+<div class="risk">{{.Risk}}</div>
+<div class="tags">{{with .Location.Branch}}<span class="tag state">branch {{.}}</span>{{end}}<span class="tag {{originclass (print .Origin)}}">{{.Origin.Label}}</span>{{if .Fix.DropIn}}<span class="tag">fix ready</span>{{else if .Fix}}<span class="tag">guidance</span>{{end}}{{with .Reaction}}<span class="tag state">{{.Reaction}}{{with .Reason}} · {{reasonlabel .}}{{end}}</span>{{end}}{{with $e}}{{with .Summary}}<span class="tag">seen in production: {{.}}</span>{{end}}{{end}}</div></div>
+<div class="icons">{{if not .Reaction}}<form method="post" action="/api/findings/{{.ID}}/accept"><input type="hidden" name="format" value="html"><input type="hidden" name="back" value="/findings">
+<button class="ib ok" type="submit" title="{{if and .GitHubOn .Fix.DropIn}}Accept: opens a fix pull request as you{{else}}Accept{{end}}" aria-label="Accept"><svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></button></form>
+<details class="pop"><summary class="ib no" title="Reject" aria-label="Reject"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></summary>
+<form method="post" action="/api/findings/{{.ID}}/reject" class="menu"><input type="hidden" name="format" value="html"><input type="hidden" name="back" value="/findings"><div class="h">Reject because…</div>{{range .Reasons}}<button type="submit" name="reason" value="{{.}}">{{reasonlabel .}}</button>{{end}}</form></details>{{end}}
+<a class="ib" href="/findings/{{.ID}}" title="Why, and the full change" aria-label="Details"><svg viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></a></div>
+</div>{{end}}
 {{define "recactions"}}<div class="actions">
 {{if not .Reaction}}<form method="post" action="/api/findings/{{.ID}}/accept" class="inline"><input type="hidden" name="format" value="html"><input type="hidden" name="back" value="/findings">
 
@@ -369,18 +439,7 @@ var recsHTML = `{{define "diff"}}<pre class="diff">{{range diffrows .}}<span cla
 {{if .Branch}}<div class="filterbar"><span class="tag state">branch {{.Branch}}{{with .Repo}} · {{.}}{{end}}</span><a href="/findings?view={{.View}}">Show all findings</a><a href="/scan">Scan another branch</a></div>{{end}}
 <div class="filterbar"><span class="muted" style="font-size:13px">Severity</span><a href="?view={{.View}}{{with .Repo}}&repo={{.}}{{end}}{{with .Branch}}&branch={{.}}{{end}}" {{if eq .Sev ""}}class="on"{{end}}>All {{.All}}</a>{{range $s := list "Critical" "High" "Low"}}<a href="?view={{$.View}}&sev={{lower $s}}{{with $.Repo}}&repo={{.}}{{end}}{{with $.Branch}}&branch={{.}}{{end}}" {{if eq (lower $s) (lower $.Sev)}}class="on"{{end}}>{{$s}} {{index $.BySev (lower $s)}}</a>{{end}}</div>
 {{with .Error}}<div class="banner bad">{{.}}</div>{{end}}
-<div class="rows">{{range .Items}}{{$e := ev0 .Finding}}<div class="row">
-<div><span class="sev {{lower .Severity}}">{{.Severity}}</span></div>
-<div><a class="t" href="/findings/{{.ID}}">{{.Name}}</a>
-<div class="meta">{{if .Location.File}}<span class="code">{{.Location.File}}:{{.Location.StartLine}}</span>{{with .Location.Symbol}} in <strong>{{.}}</strong>{{end}}{{else}}{{$e.LinkDetail}}{{end}}{{with .Location.Repo}} · {{.}}{{end}}</div>
-<div class="risk">{{.Risk}}</div>
-<div class="tags">{{with .Location.Branch}}<span class="tag state">branch {{.}}</span>{{end}}<span class="tag {{originclass (print .Origin)}}">{{.Origin.Label}}</span>{{if .Fix.DropIn}}<span class="tag">fix ready</span>{{else if .Fix}}<span class="tag">guidance</span>{{end}}{{with .Reaction}}<span class="tag state">{{.Reaction}}{{with .Reason}} · {{reasonlabel .}}{{end}}</span>{{end}}{{with $e}}{{with .Summary}}<span class="tag">seen in production: {{.}}</span>{{end}}{{end}}</div></div>
-<div class="icons">{{if not .Reaction}}<form method="post" action="/api/findings/{{.ID}}/accept"><input type="hidden" name="format" value="html"><input type="hidden" name="back" value="/findings">
-<button class="ib ok" type="submit" title="{{if and $.GitHubOn .Fix.DropIn}}Accept: opens a fix pull request as you{{else}}Accept{{end}}" aria-label="Accept"><svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></button></form>
-<details class="pop"><summary class="ib no" title="Reject" aria-label="Reject"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></summary>
-<form method="post" action="/api/findings/{{.ID}}/reject" class="menu"><input type="hidden" name="format" value="html"><input type="hidden" name="back" value="/findings"><div class="h">Reject because…</div>{{range $.Reasons}}<button type="submit" name="reason" value="{{.}}">{{reasonlabel .}}</button>{{end}}</form></details>{{end}}
-<a class="ib" href="/findings/{{.ID}}" title="Why, and the full change" aria-label="Details"><svg viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></a></div>
-</div>{{else}}<div class="empty">Nothing here. Code findings appear once a code index is loaded; production findings need a few minutes of traffic.</div>{{end}}</div>
+<div class="rows">{{range .Groups}}{{template "recrow" .Lead}}{{if .More}}<details class="group"><summary>{{len .More}} more in <span class="code">{{.File}}</span> <span class="muted">— same check, other call sites</span></summary>{{range .More}}{{template "recrow" .}}{{end}}</details>{{end}}{{else}}<div class="empty">Nothing here. Code findings appear once a code index is loaded; production findings need a few minutes of traffic.</div>{{end}}</div>
 {{template "pager" .Pager}}
 </main></body></html>{{end}}
 {{define "actionbanner"}}{{with .Problem}}<div class="banner bad">{{.}}</div>{{end}}
