@@ -560,7 +560,7 @@ jobs:
         run: |
           $COMPOSE up -d --build
           for i in $(seq 1 60); do curl -fsS $UI/api/runtime/status > /dev/null && break; sleep 2; done
-          curl -fsS -L -b $JAR -c $JAR -X POST $UI/setup > /dev/null
+          curl -fsS -L -b $JAR -c $JAR -d "" $UI/setup > /dev/null
       - name: Scan a public repository with progress (step 3)
         run: |
           curl -fsS -b $JAR "$UI/scan?public=demo/shop" | grep -q 'main (default)'
