@@ -33,7 +33,7 @@ Wait one minute, then open <http://127.0.0.1:7600/integrations>.
 ## 3. Create the app (one click)
 
 1. Click **Connect GitHub**.
-2. If the top of the page says **View only**, click **Unlock to make changes** and type `demo-token-change-me` first. Then leave *Organisation* empty and *Address of this console* as it is, and click **Continue**.
+2. If the top of the page says **View only**, click **Unlock to make changes** and type `demo-token-change-me` first. Then leave *GitHub organisation* empty (the stand-in GitHub has no organisations) and *Address of this console* as it is, and click **Continue**.
 3. The next page lists exactly what the app may do: **contents: write, pull requests: write, metadata: read**. Click **Create the app on GitHub**.
 4. The stand-in GitHub asks where to install the app. It offers `demo/shop` and `demo/partners`. Click **Install**.
 

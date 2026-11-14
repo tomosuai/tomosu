@@ -38,8 +38,9 @@ type Fake struct {
 	User ghapp.User
 	// Repos are the repositories the app is installed on.
 	Repos []Repo
-	// Owner owns the created app.
-	Owner string
+	// Owner owns the created app; OwnerType is "Organization" (default) or
+	// "User".
+	Owner, OwnerType string
 	// PublicURL is the address browsers use, when it differs from URL.
 	PublicURL string
 	// DeviceFlow enables sign-in with a code.
@@ -129,7 +130,7 @@ func (f *Fake) serve(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case r.Method == "POST" && strings.HasPrefix(p, "/api/v3/app-manifests/") && strings.HasSuffix(p, "/conversions"):
 		writeJSON(w, map[string]any{"id": 42, "slug": "tomosu-test", "name": "tomosu test", "html_url": f.URL + "/apps/tomosu-test",
-			"client_id": "Iv1.fake", "client_secret": "fake-secret", "pem": f.PEM, "owner": map[string]any{"login": f.Owner}})
+			"client_id": "Iv1.fake", "client_secret": "fake-secret", "pem": f.PEM, "owner": map[string]any{"login": f.Owner, "type": firstOr(f.OwnerType, "Organization")}})
 	case r.Method == "POST" && (strings.HasSuffix(p, "/settings/apps/new")):
 		// The browser posts the manifest here; GitHub would show a page and
 		// then send the user to redirect_url with a code.
@@ -201,4 +202,11 @@ func (f *Fake) serve(w http.ResponseWriter, r *http.Request) {
 	default:
 		http.NotFound(w, r)
 	}
+}
+
+func firstOr(a, b string) string {
+	if a != "" {
+		return a
+	}
+	return b
 }

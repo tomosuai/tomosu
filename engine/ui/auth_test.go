@@ -318,3 +318,21 @@ func TestAcceptOpensAFixPullRequestAsTheUser(t *testing.T) {
 		t.Fatalf("stats: %+v", api.Stats)
 	}
 }
+
+func TestPersonalAppSaysItCannotReachOrganisations(t *testing.T) {
+	rig := newAuthRig(t)
+	rig.connect(t)
+	page := get(t, rig.srv.URL+"/connect/github")
+	if strings.Contains(page, "belongs to your personal account") || !strings.Contains(page, "Choose repositories in acme") {
+		t.Fatal("an organisation's app needs no warning")
+	}
+	rig2 := newAuthRig(t)
+	rig2.gh.OwnerType = "User"
+	rig2.connect(t)
+	if a := rig2.store.App(); a == nil || !a.PersonalOwner() {
+		t.Fatalf("owner type not kept: %+v", a)
+	}
+	if page := get(t, rig2.srv.URL+"/connect/github"); !strings.Contains(page, "belongs to your personal account") || !strings.Contains(page, "Delete GitHub App") {
+		t.Fatal("a personal app must say it cannot be installed on an organisation, and how to fix it")
+	}
+}
