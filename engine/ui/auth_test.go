@@ -365,3 +365,32 @@ func TestKeysPageForSignedInPeople(t *testing.T) {
 		t.Fatal("the app's owner must be able to create keys")
 	}
 }
+
+func TestInstallingSignsYouIn(t *testing.T) {
+	rig := newAuthRig(t)
+	rig.connect(t)
+	// A sign-in code arriving without state and without having gone to the
+	// install page from this console is refused.
+	if r, _ := browser().Get(rig.srv.URL + "/auth/github/callback?code=x&installation_id=7&setup_action=install"); r.Request.URL.Query().Get("problem") == "" {
+		t.Fatal("an install sign-in must only be accepted from a browser that went to the install page")
+	}
+	// From the console: choose repositories on GitHub, come back signed in.
+	c := browser()
+	r, err := c.Get(rig.srv.URL + "/connect/github/install")
+	if err != nil {
+		t.Fatal(err)
+	}
+	link := between(readAll(r.Body), `<a href="`, `"`)
+	r, err = c.Get(htmlUnescape(link))
+	if err != nil {
+		t.Fatal(err)
+	}
+	page := readAll(r.Body)
+	if r.Request.URL.Path != "/connect/github" || !strings.Contains(page, "you are signed in as octo") || !strings.Contains(page, "Signed in as <strong>octo</strong>") {
+		t.Fatalf("installing must sign the person in at the same time: %s\n%s", r.Request.URL, page)
+	}
+	// The cookie is used once.
+	if r, _ := c.Get(htmlUnescape(link)); r.Request.URL.Query().Get("problem") == "" {
+		t.Fatal("the install sign-in must not work twice")
+	}
+}
