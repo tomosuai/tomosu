@@ -201,7 +201,7 @@ var keysTmpl = template.Must(template.Must(pageTmpl.Clone()).Funcs(template.Func
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Access keys · {{.Product}}</title>{{template "style"}}</head><body><main class="wide">
 {{template "nav" "settings"}}
 <p><a href="/settings">← Settings</a></p>
-<div class="pagehead"><div><h1>Access keys</h1><div class="sub">For scripts, CI and installs that have no person signing in. People sign in with GitHub instead. A key can do what an admin can; it is shown once, only a scrambled copy is kept, and you can revoke it at any time.</div></div></div>
+<div class="pagehead"><div><h1>Access keys</h1><div class="sub">For scripts and CI. A key acts as an admin, is shown once, and can be revoked at any time.</div></div></div>
 {{with .Problem}}<div class="banner bad">{{.}}</div>{{end}}{{with .Done}}<div class="banner good">{{.}}</div>{{end}}
 {{with .NewKey}}<div class="banner good" id="newkeybox" data-once="/settings/keys" data-after-copy="Key &quot;{{$.NewName}}&quot; copied. It is listed below and will not be shown again; revoke it there if it is ever lost."><strong>Key "{{$.NewName}}" created.</strong> Copy it now; it will not be shown again.
 <div style="display:flex;gap:8px;align-items:center;margin-top:8px"><input id="newkey" class="code" readonly value="{{.}}" style="flex:1"><button type="button" data-copy="newkey" data-then="newkeybox">Copy</button><button type="button" class="secondary" data-dismiss="newkeybox">Done</button></div>

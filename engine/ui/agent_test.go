@@ -2,6 +2,7 @@ package ui
 
 import (
 	"fmt"
+	"github.com/tomosuai/tomosu/engine/internal/brand"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -53,7 +54,7 @@ func TestAgentPage(t *testing.T) {
 		t.Errorf("api: %s", api)
 	}
 	off, _ := Handler(Config{Runtime: stubRuntime{}, Token: testToken})
-	if page := getPage(t, off, "/agent"); !strings.Contains(page, "Model assist is off") {
+	if page := getPage(t, off, "/agent"); !strings.Contains(page, brand.DisplayName+" Agent is off") {
 		t.Errorf("off page: %s", page)
 	}
 }

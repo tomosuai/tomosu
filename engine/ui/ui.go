@@ -17,6 +17,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
@@ -349,6 +350,8 @@ var pageTmpl = template.Must(template.New("page").Funcs(template.FuncMap{
 	"logo":          func() template.HTML { return template.HTML(logoSVG()) },
 	"product":       func() string { return brand.DisplayName },
 	"asset":         assetURL,
+	"agentline":     agentLine,
+	"agentshort":    agentShort,
 	"list":          func(v ...string) []string { return v },
 	"lower":         strings.ToLower,
 	"json": func(v any) string {
@@ -511,3 +514,28 @@ form.rulenew{gap:12px}form.rulenew textarea,form.rulenew input[type=text]{width:
 .empty{padding:28px;text-align:center;color:var(--muted)}
 ` + layoutCSS + modernCSS + `</style><link rel="icon" href="/favicon.svg" type="image/svg+xml">{{end}}
 `
+
+// agentLine names a stored run summary ("model (anthropic x): ...") the way
+// the console names model assist.
+func agentLine(s string) string {
+	if strings.HasPrefix(s, "model (") {
+		return finding.Agent() + s[len("model"):]
+	}
+	return s
+}
+
+var agentCounts = regexp.MustCompile(`(\d+) confirmed, (\d+) doubted, (\d+) fix(?:es)? drafted, (\d+) new patterns?`)
+
+// agentShort is a run summary in a few words: what it verified, drafted
+// and found, and whether it stopped early. The full line is the tooltip.
+func agentShort(s string) string {
+	m := agentCounts.FindStringSubmatch(s)
+	if m == nil {
+		return agentLine(s)
+	}
+	out := m[1] + " verified · " + m[3] + " fixes drafted · " + m[4] + " found"
+	if strings.Contains(s, "stopped early") {
+		out += " · stopped early"
+	}
+	return out
+}

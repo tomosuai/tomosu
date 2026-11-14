@@ -34,12 +34,12 @@ Every finding carries a label saying which of model assist's three cases produce
 | Label | What it means |
 |---|---|
 | **Rule fix** | A rule matched and the fix comes from its check's own template. No model needed. With model assist on it also says whether the model agreed, doubted it, or offered an alternative |
-| **Agent validated fix** | A rule matched but its check has no drop-in fix, so the model drafted one, and the draft passed the same verification a template fix gets |
+| **Fix drafted by Tomosu Agent** | A rule matched but its check has no drop-in fix, so the model drafted one, and the draft passed the same verification a template fix gets |
 | **Guidance only** | A rule matched and no change could be made safely. It says whether the model tried and failed, or was never asked |
-| **Model found this** | No rule matched. The model named the pattern, the engine checked the claim against the indexed facts, and the fix was drafted and verified |
+| **Found by Tomosu Agent** | No rule matched. The model named the pattern, the engine checked the claim against the indexed facts, and the fix was drafted and verified |
 | **Runtime signal** | Seen in production and traced to this code; there is no code change to offer |
 
-The Contributions page has a second queue, **Found or written by the model**: a pattern no rule matched (case 3) that someone accepted can be offered upstream as a candidate rule, and a fix the model wrote where the check had none (case 2) is the evidence for writing that template. Accepting is the filter, and nothing is sent without the usual review and sign-off. Below it, **Waiting for your decision** lists the model's work from your scans that nobody has accepted or rejected yet, each linking to the finding; accept one and it moves up into the queue.
+The Contributions page has a second queue, **From Tomosu Agent**: a pattern no rule matched (case 3) that someone accepted can be offered upstream as a candidate rule, and a fix the model wrote where the check had none (case 2) is the evidence for writing that template. Accepting is the filter, and nothing is sent without the usual review and sign-off. Below it, **Waiting for your decision** lists the model's work from your scans that nobody has accepted or rejected yet, each linking to the finding; accept one and it moves up into the queue.
 
 The Findings page counts them under **How it was found**, and each count filters the list. The same counts appear per scan on **Pre-Merge**, in the **Audit report** (and its JSON, as `by_route`), and the **Agent** page groups this week's work by the three cases.
 

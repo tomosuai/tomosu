@@ -111,14 +111,14 @@ Download: <a href="/api/audit?since={{$.Since}}{{with $.Repo}}&repo={{.}}{{end}}
 <div class="tile"><b>{{.Accepted}} / {{.Rejected}}</b><span>accepted / rejected · {{.PRsOpened}} fix PRs, {{.PRsMerged}} merged</span></div>
 </div>{{end}}
 {{with $.OriginRoute}}<h2>Where findings came from, and how</h2>
-<div class="muted">Pre-merge and runtime findings alike can come from a rule or from the model. This is both at once.</div>
+<div class="muted">Pre-merge and runtime findings alike can come from a rule or from {{product}} Agent. This is both at once.</div>
 <div class="card table"><table><tr><th>Origin</th>{{range .Names}}<th class="num">{{.}}</th>{{end}}<th class="num">Total</th></tr>
 {{range .Rows}}<tr>{{range $i, $c := .}}{{if $i}}<td class="num">{{$c}}</td>{{else}}<td>{{$c}}</td>{{end}}{{end}}</tr>{{end}}
 </table></div>{{end}}
-{{with .Summary.Cases}}<h2>What the model did</h2>
+{{with .Summary.Cases}}<h2>What {{product}} Agent did</h2>
 <div class="card"><table>
 <tr><th>Case 1 — a rule matched and its check has a fix</th><td>{{.Confirmed}} confirmed, {{.Doubted}} doubted, {{.FixUnsuitable}} judged an unsuitable fix (handed to case 2), {{.Reused}} verdicts reused from memory with no request</td></tr>
-<tr><th>Cases 2 and 3 — the model writes the fix</th><td>{{.Drafted}} draft(s) passed verification, {{.DraftsFailed}} refused; a finding whose drafts were all refused keeps written guidance</td></tr>
+<tr><th>Cases 2 and 3 — {{product}} Agent drafts the fix</th><td>{{.Drafted}} draft(s) passed verification, {{.DraftsFailed}} refused; a finding whose drafts were all refused keeps written guidance</td></tr>
 <tr><th>Case 3 — no rule matched</th><td>{{.NewPatterns}} pattern(s) found, {{.Shadow}} kept in shadow, {{.Ungrounded}} dropped as ungrounded</td></tr>
 </table></div>{{end}}
 <h2>Repositories</h2>

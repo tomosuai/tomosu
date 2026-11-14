@@ -82,6 +82,9 @@ type RuleDetail struct {
 	Fix      string
 	Versions []RuleVersion
 	Editable bool
+	// Examples are a local rule's test examples: for a proposed rule, the
+	// accepted code it flags and the checked fix it passes.
+	Examples []RuleExample
 }
 
 // RuleVersion is a saved version of a custom rule.
@@ -196,3 +199,26 @@ func (s *server) consoleOff(w http.ResponseWriter, page, title string) bool {
 var consoleTmpl = template.Must(template.Must(pageTmpl.Clone()).Parse(`{{define "off"}}<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{{.Title}}</title>{{template "style"}}</head><body><main>
 {{template "nav" .Page}}<h1>{{.Title}}</h1><div class="banner">This page needs the running engine (<span class="code">run</span>).</div></main></body></html>{{end}}`))
+
+// PatternRow is a pattern the agent found that people have accepted, and
+// how far it is from becoming a rule.
+type PatternRow struct {
+	Key, Category, CategoryName, Title string
+	Accepted, Rejected, Count, Repos   int
+	// RuleID and RuleStatus name the rule proposed from it, once there is
+	// one (status shadow: tests pass; candidate: a person finishes it).
+	RuleID, RuleStatus string
+	FindingIDs         []string
+}
+
+// RuleProposer turns accepted agent findings into rules. The running
+// engine's console implements it.
+type RuleProposer interface {
+	AgentPatterns() []PatternRow
+	ProposeRule(key, actor string) (id, status string, err error)
+}
+
+// RuleExample is one example a local rule was made from or is tested with.
+type RuleExample struct {
+	Kind, File, Code string // Kind: flags (positive) or passes (negative)
+}

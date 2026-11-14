@@ -32,6 +32,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -57,10 +58,61 @@ const (
 	minReviewLines = 3
 	maxReviewLines = 300
 
-	// aiWeight ranks AI-suggested findings below the rules' own, which are
-	// weighted 0.4 to 0.9.
-	aiWeight = 0.3
+	// A finding the agent found is weighted like the rules of the category
+	// it names (their highest weight), so its severity says how serious
+	// the problem is rather than who found it. Until a fix is drafted and
+	// checked it sits one step lower (agentUnchecked); it stays under the
+	// riskiest rules (agentCap), so Critical still needs production
+	// evidence. agentDefault is for a category without weighted rules.
+	agentDefault   = 0.6
+	agentUnchecked = 0.1
+	agentCap       = 0.9
+	agentFloor     = 0.3
 )
+
+// agentSeverityWeight is the weight for the agent's own severity rating,
+// matching how SeverityOf reads weights (0.9 Critical, 0.75+ High).
+var agentSeverityWeight = map[string]float64{"critical": 0.9, "high": 0.85, "low": 0.55}
+
+// categoryWeight is the highest weight among the rules of a category, or
+// agentDefault when none carries one.
+func (s *ruleSource) categoryWeight(id string) float64 {
+	w := 0.0
+	for _, c := range s.checks {
+		if c.Category == id && c.Weight > w {
+			w = c.Weight
+		}
+	}
+	if w == 0 {
+		return agentDefault
+	}
+	return w
+}
+
+// agentWeight weights a finding the agent found: the agent's own severity
+// rating when it gave one, otherwise its category's weight; one step lower
+// while no checked fix exists, within agentFloor..agentCap.
+func (s *ruleSource) agentWeight(category string, checkedFix bool) float64 {
+	return s.agentWeightRated(category, "", checkedFix)
+}
+
+func (s *ruleSource) agentWeightRated(category, severity string, checkedFix bool) float64 {
+	w, ok := agentSeverityWeight[severity]
+	if !ok {
+		w = s.categoryWeight(category)
+	}
+	if !checkedFix {
+		w -= agentUnchecked
+	}
+	// Critical needs the agent's own critical rating and a checked fix (or
+	// production evidence, which SeverityOf adds); a category alone stops
+	// at High.
+	limit := agentCap
+	if severity != "critical" {
+		limit = 0.85
+	}
+	return math.Round(math.Max(agentFloor, math.Min(limit, w))*100) / 100
+}
 
 // llmStage holds what model assist needs from a scan.
 type llmStage struct {
@@ -948,6 +1000,7 @@ func (s *llmStage) review(ctx context.Context, fs []finding.Finding, visible boo
 	s.notify(what, len(batches), countItems(batches))
 	var out []finding.Finding
 	var origin = map[string]reviewItem{}
+	rated := map[string]string{} // the agent's severity rating, by finding id
 	for _, b := range batches {
 		in := models.ReviewBatchInput{Categories: cats}
 		byID := map[int]reviewItem{}
@@ -979,6 +1032,7 @@ func (s *llmStage) review(ctx context.Context, fs []finding.Finding, visible boo
 			}
 			out = append(out, f)
 			origin[f.ID] = it
+			rated[f.ID] = g.Severity
 			s.setExample(f, it)
 		}
 	}
@@ -986,6 +1040,15 @@ func (s *llmStage) review(ctx context.Context, fs []finding.Finding, visible boo
 	s.sum.NewPatterns += len(out)
 	if visible && config.On(s.cfg.LLM.Draft) && len(out) > 0 && !s.stopped() {
 		s.draftSuggestions(ctx, out, origin)
+	}
+	// A fix that was drafted and passed the checks makes the finding as
+	// credible as a rule's: its category's full weight.
+	for i := range out {
+		if f := &out[i]; f.Fix != nil && f.Fix.Kind == finding.FixAIDraft && len(f.Fix.Safety) > 0 {
+			sev := rated[f.ID]
+			f.Weight = s.src.agentWeightRated(f.Category, sev, true)
+			f.Reasoning.Ranking = agentRanking(f.Origin, f.Weight, f.Category, sev, true)
+		}
 	}
 	return out
 }
@@ -1144,12 +1207,12 @@ func (s *llmStage) suggestion(t target, region fixes.Region, lines []string, g m
 		ID: "f-" + hex.EncodeToString(h[:6]), CheckID: finding.AICheckPrefix + g.Category, Title: g.Title,
 		Category: g.Category, Origin: finding.OriginPreMerge, Risk: g.Risk,
 		Location: finding.Location{Repo: s.idx.Repo, Commit: s.idx.Commit, File: t.file.Path, StartLine: line, EndLine: end, Symbol: t.site.Symbol},
-		Fix:      fx, Weight: aiWeight,
+		Fix:      fx, Weight: s.src.agentWeightRated(g.Category, g.Severity, false),
 		Reasoning: finding.Reasoning{
 			WhatMatched:  []string{fmt.Sprintf("a model reviewing %s reported this; no rule matched (AI-suggested)", describeFunc(t))},
 			WhyItMatters: g.Risk,
 			WhyThisFix:   g.Recommendation,
-			Ranking:      fmt.Sprintf("%s · weight %.2f · AI-suggested, unverified", finding.OriginPreMerge.Label(), aiWeight),
+			Ranking:      agentRanking(finding.OriginPreMerge, s.src.agentWeightRated(g.Category, g.Severity, false), g.Category, g.Severity, false),
 		},
 		RulesVersion: s.src.version, CreatedAt: s.now(),
 	}
@@ -1184,4 +1247,39 @@ func message(err error) string {
 		return ce.msg
 	}
 	return err.Error()
+}
+
+// legacyAgentWeight is the fixed weight agent findings were saved with
+// before they were weighted by category.
+const legacyAgentWeight = 0.3
+
+// reweighAgent gives agent findings saved with the old fixed weight their
+// category's weight, as new scans do, so their severity is right without
+// scanning again.
+func reweighAgent(fs []finding.Finding, live *liveRules) []finding.Finding {
+	checks, _ := live.Current()
+	src := &ruleSource{checks: checks}
+	for i := range fs {
+		f := &fs[i]
+		if !f.AISuggested() || f.Weight != legacyAgentWeight {
+			continue
+		}
+		checked := f.Fix != nil && f.Fix.Kind == finding.FixAIDraft && len(f.Fix.Safety) > 0
+		f.Weight = src.agentWeight(f.Category, checked)
+		f.Reasoning.Ranking = agentRanking(f.Origin, f.Weight, f.Category, "", checked)
+	}
+	return fs
+}
+
+// agentRanking explains an agent finding's weight on its Why page.
+func agentRanking(o finding.Origin, w float64, category, severity string, checked bool) string {
+	basis := "category " + category
+	if severity != "" {
+		basis = "rated " + severity + " by the agent"
+	}
+	fix := "no checked fix yet"
+	if checked {
+		fix = "fix drafted and checked"
+	}
+	return fmt.Sprintf("%s · weight %.2f (%s) · found by the agent, %s", o.Label(), w, basis, fix)
 }

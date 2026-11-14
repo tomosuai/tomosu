@@ -85,7 +85,7 @@ func Text(w io.Writer, r *Report) error {
 		}
 		fmt.Fprintf(w, "   Risk: %s\n", f.Risk)
 		if f.AISuggested() {
-			fmt.Fprintf(w, "   AI-suggested by your own model, not by a rule. Unverified: check it before acting on it.\n")
+			fmt.Fprintf(w, "   Found by %s (your own model), not by a rule. Check it before acting on it.\n", finding.Agent())
 		}
 		for _, e := range f.Evidence {
 			fmt.Fprintf(w, "   Seen in production: %s\n", e.Summary)
@@ -111,7 +111,7 @@ func Text(w io.Writer, r *Report) error {
 				fmt.Fprintf(w, "   Fix:  %s\n", f.Reasoning.WhyThisFix)
 			}
 			if f.Fix != nil && f.Fix.Kind == finding.FixAIDraft && f.Fix.Patch != "" {
-				fmt.Fprintf(w, "   AI-drafted fix from your own model (unverified, not applied; review it, then apply it yourself):\n")
+				fmt.Fprintf(w, "   Fix drafted by %s (not applied; review it, then apply it yourself):\n", finding.Agent())
 				for _, l := range strings.Split(strings.TrimRight(f.Fix.Patch, "\n"), "\n") {
 					if strings.HasPrefix(l, "---") || strings.HasPrefix(l, "+++") {
 						continue
@@ -152,14 +152,14 @@ func writeModelNote(w io.Writer, f finding.Finding) {
 	}
 	switch m.Verdict {
 	case finding.VerdictConfirmed:
-		fmt.Fprintf(w, "   Model: confirmed\n")
+		fmt.Fprintf(w, "   %s: verified\n", finding.Agent())
 	case finding.VerdictDoubtful:
-		fmt.Fprintf(w, "   Model: doubtful, ranked lower: %s\n", m.Reason)
+		fmt.Fprintf(w, "   %s: doubts it, ranked lower: %s\n", finding.Agent(), m.Reason)
 	case finding.VerdictFixUnsuitable:
-		fmt.Fprintf(w, "   Model: the template fix may not suit this code: %s\n", m.Reason)
+		fmt.Fprintf(w, "   %s: the rule's fix may not suit this code: %s\n", finding.Agent(), m.Reason)
 	}
 	if a := m.AlternativeFix; a != nil && a.Patch != "" {
-		fmt.Fprintf(w, "   Alternative AI-drafted fix (unverified, not applied; the template fix above is unchanged):\n")
+		fmt.Fprintf(w, "   Alternative fix by %s (not applied; the rule's fix above is unchanged):\n", finding.Agent())
 		for _, l := range strings.Split(strings.TrimRight(a.Patch, "\n"), "\n") {
 			if strings.HasPrefix(l, "---") || strings.HasPrefix(l, "+++") {
 				continue

@@ -49,15 +49,15 @@ func Markdown(r *Report, name string, public bool) string {
 		}
 		fmt.Fprintf(&b, "<details><summary><b>%s</b> · <b>%s</b> · %s · %s</summary>\n\n", finding.SeverityOf(sf), f.CheckID, where, label)
 		if f.AISuggested() {
-			b.WriteString("_AI-suggested by your own model, not by a rule; unverified._\n\n")
+			b.WriteString("_Found by " + finding.Agent() + " (your own model), not by a rule; check it before acting._\n\n")
 		}
 		fmt.Fprintf(&b, "**Risk.** %s\n\n", f.Risk)
 		if m := f.Model; m != nil {
 			switch m.Verdict {
 			case finding.VerdictDoubtful:
-				fmt.Fprintf(&b, "_Model: doubtful, ranked lower: %s_\n\n", m.Reason)
+				fmt.Fprintf(&b, "_%s doubts it, ranked lower: %s_\n\n", finding.Agent(), m.Reason)
 			case finding.VerdictFixUnsuitable:
-				fmt.Fprintf(&b, "_Model: the template fix may not suit this code: %s_\n\n", m.Reason)
+				fmt.Fprintf(&b, "_%s: the rule's fix may not suit this code: %s_\n\n", finding.Agent(), m.Reason)
 			}
 		}
 		switch {
@@ -67,12 +67,12 @@ func Markdown(r *Report, name string, public bool) string {
 				fmt.Fprintf(&b, "\n_%s_\n", f.Fix.BehaviorNote)
 			}
 		case f.Fix != nil && f.Fix.Kind == finding.FixAIDraft && f.Fix.Patch != "":
-			b.WriteString("**AI-drafted fix** (from your own model; verified like a template fix, still unverified until your tests pass):\n\n```diff\n" + strings.TrimRight(f.Fix.Patch, "\n") + "\n```\n")
+			b.WriteString("**Fix drafted by " + finding.Agent() + "** (passed the same checks as a rule's fix; run your tests):\n\n```diff\n" + strings.TrimRight(f.Fix.Patch, "\n") + "\n```\n")
 		case f.Fix != nil && f.Fix.Guidance != "":
 			fmt.Fprintf(&b, "**How to fix.** %s\n", f.Fix.Guidance)
 		}
 		if m := f.Model; m != nil && m.AlternativeFix != nil && m.AlternativeFix.Patch != "" {
-			b.WriteString("\n**Alternative AI-drafted fix** (the template fix above is unchanged):\n\n```diff\n" + strings.TrimRight(m.AlternativeFix.Patch, "\n") + "\n```\n")
+			b.WriteString("\n**Alternative fix by " + finding.Agent() + "** (the rule's fix above is unchanged):\n\n```diff\n" + strings.TrimRight(m.AlternativeFix.Patch, "\n") + "\n```\n")
 		}
 		if m := f.Model; m != nil && len(m.Steps) > 0 {
 			b.WriteString("\n<details><summary>Why (agent steps)</summary>\n\n")
@@ -131,7 +131,7 @@ func GitLabCodeQuality(w io.Writer, r *Report) error {
 		}
 		desc := strings.TrimSpace(name + ": " + f.Risk)
 		if f.AISuggested() {
-			desc += " (AI-suggested, unverified)"
+			desc += " (found by " + finding.Agent() + ")"
 		}
 		out = append(out, issue{Description: desc, CheckName: f.CheckID, Fingerprint: fingerprint(f), Severity: severityOf(f),
 			Location: loc{Path: f.Location.File, Lines: lines{Begin: max(f.Location.StartLine, 1)}}})

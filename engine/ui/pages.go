@@ -3,6 +3,7 @@ package ui
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/tomosuai/tomosu/engine/finding"
 	"github.com/tomosuai/tomosu/engine/ghapp"
 	"github.com/tomosuai/tomosu/engine/internal/brand"
 	"github.com/tomosuai/tomosu/engine/models"
@@ -104,17 +105,20 @@ var essentialSettings = map[string]struct {
 	group, about string
 	order        int
 }{
-	"llm.enabled":           {"Your own AI model (optional)", "Turn model assist on. Off by default; nothing is sent to any model while it is off.", 1},
-	"llm.provider":          {"Your own AI model (optional)", "anthropic or openai.", 2},
-	"llm.model":             {"Your own AI model (optional)", "The provider's model. Choosing a provider selects its recommended model.", 3},
-	"llm.anthropic_api_key": {"Your own AI model (optional)", "Used when the provider is anthropic. Saved to .env and never shown again.", 4},
-	"llm.openai_api_key":    {"Your own AI model (optional)", "Used when the provider is openai. Saved to .env and never shown again.", 5},
+	"llm.enabled":           {agentGroup, "Turn " + finding.Agent() + " on. Off by default; nothing is sent to any model while it is off.", 1},
+	"llm.provider":          {agentGroup, "anthropic or openai.", 2},
+	"llm.model":             {agentGroup, "The provider's model. Choosing a provider selects its recommended model.", 3},
+	"llm.anthropic_api_key": {agentGroup, "Used when the provider is anthropic. Saved to .env and never shown again.", 4},
+	"llm.openai_api_key":    {agentGroup, "Used when the provider is openai. Saved to .env and never shown again.", 5},
 	"run.admins":            {"People", "GitHub logins allowed to change settings (comma-separated). Empty: repository admins.", 1},
 	"contrib.repo":          {"Contributions", "Where contributions go: the rules repository (owner/name), or empty to save them as files.", 1},
 	"events_days":           {"History", "How many days the activity log and audit reports keep.", 1},
 }
 
-var groupRank = map[string]int{"People": 1, "Your own AI model (optional)": 2, "Contributions": 3, "History": 4}
+// agentGroup is the Settings section for the agent's own model.
+var agentGroup = finding.Agent() + " · your own model (optional)"
+
+var groupRank = map[string]int{"People": 1, agentGroup: 2, "Contributions": 3, "History": 4}
 
 func (s *server) apiSettings(w http.ResponseWriter, r *http.Request) {
 	if s.cfg.Console == nil {
@@ -492,8 +496,41 @@ func (s *server) contributionsPage(w http.ResponseWriter, r *http.Request) {
 	_ = pagesTmpl.ExecuteTemplate(w, "contributions", map[string]any{"List": pageOf(list, lp), "ListPager": lp,
 		"Queue": pageOf(queue, qp), "QueuePager": qp, "QueueTotal": len(queue),
 		"Model": pageOf(model, mp), "ModelPager": mp, "ModelTotal": len(model),
-		"Pending": pageOf(pending, pp), "PendingPager": pp, "PendingTotal": len(pending),
+		"Pending": pageOf(pending, pp), "PendingPager": pp, "PendingTotal": len(pending), "Patterns": s.agentPatterns(),
 		"Done": r.URL.Query().Get("done"), "Problem": r.URL.Query().Get("problem")})
+}
+
+// agentPatterns are accepted agent findings by pattern, when the console
+// can turn them into rules.
+func (s *server) agentPatterns() []PatternRow {
+	if p, ok := s.cfg.Console.(RuleProposer); ok {
+		return p.AgentPatterns()
+	}
+	return nil
+}
+
+// proposeRule makes a rule from one accepted pattern and opens it.
+func (s *server) proposeRule(w http.ResponseWriter, r *http.Request) {
+	p, ok := s.cfg.Console.(RuleProposer)
+	if !ok {
+		redirectOr(w, r, "/contributions", http.StatusNotFound, "making rules needs the running engine", nil)
+		return
+	}
+	actor, msg, ok := s.allow(r, scopeWrite, "")
+	if !ok {
+		redirectOr(w, r, "/contributions", http.StatusUnauthorized, msg, nil)
+		return
+	}
+	id, status, err := p.ProposeRule(r.FormValue("pattern"), actor)
+	if err != nil {
+		redirectOr(w, r, "/contributions", http.StatusBadRequest, "No rule was made: "+err.Error(), nil)
+		return
+	}
+	note := "Rule " + id + " saved in shadow: its tests pass; it is checked but not shown until you make it active."
+	if status != "shadow" {
+		note = "Rule " + id + " saved as a candidate: its examples are in place, and its condition needs finishing below (" + finding.Agent() + " writes one when it is on)."
+	}
+	redirectOr(w, r, "/rules/catalog/"+url.PathEscape(id), http.StatusOK, note, map[string]string{"id": id, "status": status})
 }
 
 func (s *server) apiContributions(w http.ResponseWriter, r *http.Request) {
@@ -582,7 +619,7 @@ var pagesTmpl = template.Must(template.Must(pageTmpl.Clone()).Parse(`
 </form></main></body></html>{{end}}
 
 {{define "catalog"}}` + head + `<title>Rules</title>{{template "style"}}</head><body><main class="wide">
-{{template "nav" "rules"}}<div class="pagehead"><div><h1>Rules</h1><div class="sub">Shipped rules, your own rules and rules proposed from accepted AI suggestions.</div></div><div><a class="btn" href="/rules/new">+ New rule</a></div></div>
+{{template "nav" "rules"}}<div class="pagehead"><div><h1>Rules</h1><div class="sub">Shipped rules, your own rules and rules made from accepted {{product}} Agent findings.</div></div><div><a class="btn" href="/rules/new">+ New rule</a></div></div>
 {{template "msgs" .}}
 <form class="chips" method="get"><select name="origin" data-autosubmit><option value="">All origins</option>{{range $o := list "shipped" "custom" "proposed"}}<option{{if eq $o $.Origin}} selected{{end}}>{{$o}}</option>{{end}}</select>
 <select name="category" data-autosubmit><option value="">All categories</option>{{range .Categories}}<option value="{{.ID}}"{{if eq .ID $.Category}} selected{{end}}>{{.ID}} · {{or .Name .ID}}</option>{{end}}</select>
@@ -618,7 +655,9 @@ var pagesTmpl = template.Must(template.Must(pageTmpl.Clone()).Parse(`
 <h1>{{.Name}}</h1><div class="code muted">{{.ID}}</div>
 <div class="card" style="margin-top:12px"><dl><dt>Risk</dt><dd>{{.Risk}}</dd><dt>Prevents</dt><dd>{{.Prevents}}</dd><dt>Fix</dt><dd>{{.Fix}}</dd><dt>Track record</dt><dd>shown {{.Shown}}, accepted {{.Accepted}}, rejected {{.Rejected}}</dd></dl></div>
 {{if .Pro}}<div class="banner">This is a Pro rule: its detection logic is never shown. You can still see its findings and their fixes.</div>
-{{else if .Editable}}<h2>Edit (saved in shadow; making it active is your decision)</h2>
+{{else if .Editable}}{{with .Examples}}<h2>Examples</h2><div class="muted" style="margin-bottom:8px">{{if eq $.Rule.Origin "proposed"}}Made from accepted findings: the code people accepted is what it flags; the checked fix is what passes.{{else}}The rule's test examples.{{end}}</div>
+<div class="grid2">{{range .}}<div class="card"><span class="chip">{{if eq .Kind "flags"}}flags{{else}}passes{{end}}</span> <span class="code muted">{{.File}}</span><pre class="diff"><span>{{.Code}}</span></pre></div>{{end}}</div>{{end}}
+<h2>Edit (saved in shadow; making it active is your decision)</h2>
 <form method="post" action="/api/rules/catalog/{{.ID}}/test"><input type="hidden" name="format" value="html">
 <textarea name="yaml" rows="24" style="width:100%;font:12px/1.5 ui-monospace,Menlo,monospace">{{.YAML}}</textarea>
 
@@ -631,7 +670,7 @@ var pagesTmpl = template.Must(template.Must(pageTmpl.Clone()).Parse(`
 
 {{define "integrations"}}` + head + `<title>Connect</title>{{template "style"}}</head><body data-autorefresh="15"><main class="wide">
 {{template "nav" "integrations"}}<div class="pagehead"><div><h1>Connect</h1>
-<div class="sub">Connect your code and your production data. GitHub gives pre-merge findings, branch scans and fix pull requests; OpenTelemetry gives runtime findings, and both together show which problems are seen in production. Runtime evidence is never posted to a public repository.</div></div></div>
+<div class="sub">Your code (GitHub) and your production data (OpenTelemetry). Together they show which problems happen in production.</div></div></div>
 {{template "msgs" .}}
 {{template "ghstatus" .GH}}
 {{with .RT}}{{$o := .OTLP}}<div class="card ghstatus panel" id="otel">
@@ -653,23 +692,29 @@ var pagesTmpl = template.Must(template.Must(pageTmpl.Clone()).Parse(`
 
 {{define "contributions"}}` + head + `<title>Contributions</title>{{template "style"}}</head><body><main class="wide">
 {{template "nav" "contributions"}}<h1>Contributions</h1>
-<div class="muted">Turn a rejected finding (a false positive, or a wrong fix) or one of your rules into a contribution to the rules matrix. You review exactly what is sent, edit the examples, and sign off (DCO). Nothing is sent automatically, and nothing goes to a public repository while rule tiers are unassigned.</div>
+<div class="muted">Turn rejected findings, accepted {{product}} Agent work and your own rules into rules. You review exactly what is sent; nothing is sent automatically.</div>
 {{template "msgs" .}}
 <h2>Ready to contribute{{with .QueueTotal}} ({{.}}){{end}}</h2>
-<div class="muted">Findings rejected as a false positive, not applicable, handled elsewhere or with a wrong fix. Each one can make its rule more precise for everyone. Open it to review exactly what would be sent.</div>
+<div class="muted">Rejected findings that can make their rule more precise. Open one to see exactly what would be sent.</div>
 <div class="card table"><table><tr><th>Rejected</th><th>Finding</th><th>Why</th><th>Becomes</th><th></th></tr>
 {{range .Queue}}<tr><td style="white-space:nowrap">{{when .At}}{{with .By}}<div class="muted">{{.}}</div>{{end}}</td><td><a href="/findings/{{.FindingID}}">{{or .Name .CheckID}}</a><div class="muted code">{{.CheckID}}{{with .File}} · {{.}}{{end}}{{if .Line}}:{{.Line}}{{end}}</div></td><td>{{reasonlabel .Reason}}{{with .Note}}<div class="muted">{{.}}</div>{{end}}</td><td>{{if eq .Kind "precision-report"}}a wrong-fix report{{else}}a negative example{{end}}</td><td><a href="/contributions/new?from=finding:{{.FindingID}}">Review and send →</a></td></tr>
 {{else}}<tr><td colspan="5" class="muted">Nothing waiting. Reject a finding as a false positive or with a wrong fix and it appears here.</td></tr>{{end}}</table></div>
 {{template "pager" .QueuePager}}
-<h2>Found or written by the model{{with .ModelTotal}} ({{.}}){{end}}</h2>
-<div class="muted">What model assist produced and a person then accepted: a pattern no rule matched (case 3), which can become a candidate rule, and a fix the model wrote where the check had none (case 2), which is the evidence for writing that template. Accepting is the filter — a draft nobody took is not worth sending anyone. Nothing here has been sent.</div>
+<h2>From {{product}} Agent{{with .ModelTotal}} ({{.}}){{end}}</h2>
+<div class="muted">{{product}} Agent's findings and fixes that someone accepted. Nothing here has been sent.</div>
 <div class="card table"><table><tr><th>Accepted</th><th>Finding</th><th>How it was found</th><th>Becomes</th><th></th></tr>
 {{range .Model}}<tr><td style="white-space:nowrap">{{when .At}}{{with .By}}<div class="muted">{{.}}</div>{{end}}</td><td><a href="/findings/{{.FindingID}}">{{or .Name .CheckID}}</a><div class="muted code">{{.CheckID}}{{with .File}} · {{.}}{{end}}{{if .Line}}:{{.Line}}{{end}}</div></td><td>{{if eq .Kind "candidate-rule"}}no rule matched; the model named the pattern{{else}}a rule matched, the model wrote the fix{{end}}</td><td>{{if eq .Kind "candidate-rule"}}a candidate rule{{else}}a fix template{{end}}</td><td><a href="/contributions/new?from=finding:{{.FindingID}}">Review and send →</a></td></tr>
-{{else}}<tr><td colspan="5" class="muted">{{if .PendingTotal}}None accepted yet. Accept one of the {{.PendingTotal}} below and it appears here, ready to send.{{else}}Nothing waiting. Accept a finding the model found, or one whose fix the model wrote, and it appears here.{{end}}</td></tr>{{end}}</table></div>
+{{else}}<tr><td colspan="5" class="muted">{{if .PendingTotal}}None accepted yet. Accept one of the {{.PendingTotal}} below and it appears here, ready to send.{{else}}Nothing yet. Accept a finding or fix from {{product}} Agent and it appears here.{{end}}</td></tr>{{end}}</table></div>
 {{template "pager" .ModelPager}}
+{{with .Patterns}}<h3>Accepted patterns → your rules</h3>
+<div class="muted">Accepted {{product}} Agent findings become rules of your own: the accepted code is what the rule flags, the checked fix what passes. New rules start in shadow (checked, not shown).</div>
+<div class="card table"><table><tr><th>Pattern</th><th class="num">Accepted</th><th>Rule</th><th></th></tr>
+{{range .}}<tr><td>{{.Title}}<div class="muted">{{.Category}}{{with .CategoryName}} · {{.}}{{end}}</div></td><td class="num">{{.Accepted}}{{if .Rejected}} <span class="muted">({{.Rejected}} rejected)</span>{{end}}</td>
+<td>{{if .RuleID}}<a href="/rules/catalog/{{.RuleID}}" class="code">{{.RuleID}}</a> <span class="chip">{{.RuleStatus}}</span>{{else}}<span class="muted">none yet</span>{{end}}</td>
+<td>{{if .RuleID}}<a class="btn secondary compact" href="/rules/catalog/{{.RuleID}}">View rule</a>{{else}}<form method="post" action="/api/contributions/propose" class="inline"><input type="hidden" name="format" value="html"><input type="hidden" name="pattern" value="{{.Key}}"><button type="submit" class="compact" data-busy="Making the rule…">Make a rule</button></form>{{end}}</td></tr>{{end}}</table></div>{{end}}
 {{if .PendingTotal}}<h3>Waiting for your decision ({{.PendingTotal}})</h3>
-<div class="muted">The model's work from your scans that nobody has accepted or rejected yet. Open one, check it, and Accept or Reject it: accepted ones move up to the list above.</div>
-<div class="card table"><table><tr><th>Found</th><th>Finding</th><th>What the model did</th><th></th></tr>
+<div class="muted">{{product}} Agent's work nobody has accepted or rejected yet. Accepted ones move up.</div>
+<div class="card table"><table><tr><th>Found</th><th>Finding</th><th>What {{product}} Agent did</th><th></th></tr>
 {{range .Pending}}<tr><td style="white-space:nowrap">{{when .At}}<div class="muted">{{.Repo}}</div></td><td><a href="/findings/{{.FindingID}}">{{or .Name .CheckID}}</a><div class="muted code">{{.CheckID}}{{with .File}} · {{.}}{{end}}{{if .Line}}:{{.Line}}{{end}}</div></td><td>{{if eq .Kind "candidate-rule"}}found it where no rule matched{{else}}wrote the fix the rule lacked{{end}}</td><td><a href="/findings/{{.FindingID}}">Review →</a></td></tr>{{end}}</table></div>
 {{template "pager" .PendingPager}}{{end}}
 <h2>Sent and saved</h2>

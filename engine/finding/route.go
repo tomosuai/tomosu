@@ -1,5 +1,7 @@
 package finding
 
+import "github.com/tomosuai/tomosu/engine/internal/brand"
+
 // How a finding came to be recommended, in the three cases model assist
 // routes through (CLAUDE.md §6.4d):
 //
@@ -49,40 +51,42 @@ func RouteOf(f Finding) Route {
 	if m != nil {
 		r.Verdict = m.Verdict
 	}
+	agent := Agent()
 	switch {
 	case f.AISuggested():
-		r.Key, r.Case, r.Label = RouteModelFound, 3, "Model found this"
-		r.Detail = "No rule matched this code. The model named the pattern, the engine checked the claim against the indexed facts, and the fix was drafted and verified."
+		r.Key, r.Case, r.Label = RouteModelFound, 3, "Found by "+agent
+		r.Detail = "No rule matched this code. " + agent + " named the pattern and the engine confirmed it against the indexed code."
+		if f.Fix != nil && f.Fix.Kind == FixAIDraft {
+			r.Detail += " " + agent + " drafted the fix, and it passed the same checks as a rule's fix."
+		}
 		return r
 
 	case f.Fix != nil && f.Fix.Kind == FixAIDraft:
-		r.Key, r.Case, r.Label = RouteModelFix, 2, "Agent validated fix"
-		r.Detail = "A rule matched, but its check carries no drop-in fix, so the model drafted one. The draft was verified the same way a template fix is: it parses, compiles and resolves the finding."
+		r.Key, r.Case, r.Label = RouteModelFix, 2, "Fix drafted by "+agent
+		r.Detail = "A rule matched but has no ready-made fix, so " + agent + " drafted one. It passed the same checks as a rule's fix."
 		return r
 
 	case f.Fix.DropIn():
 		r.Key, r.Case, r.Label = RouteRuleFix, 1, "Rule fix"
-		r.Detail = "A rule matched and the fix comes from its check's own template. It does not depend on a model."
+		r.Detail = "A rule matched; the fix is the rule's own."
 		switch r.Verdict {
 		case VerdictConfirmed:
-			r.Label = "Rule fix · model agrees"
-			r.Detail += " The model checked it and agreed."
+			r.Label = "Rule fix · verified by " + agent
+			r.Detail += " " + agent + " checked it and agrees."
 		case VerdictDoubtful:
-			r.Label = "Rule fix · model doubts it"
-			r.Detail += " The model doubted it, which lowers its ranking; the finding and its fix are unchanged."
+			r.Label = "Rule fix · " + agent + " doubts it"
+			r.Detail += " " + agent + " doubts it, so it ranks lower; the fix is unchanged."
 		case VerdictFixUnsuitable:
-			r.Label = "Rule fix · model offers another"
-			r.Detail += " The model judged this fix a poor match for the code and drafted an alternative; the template fix is left as it was."
+			r.Label = "Rule fix · " + agent + " offers another"
+			r.Detail += " " + agent + " judged the fix a poor match and drafted an alternative."
 		}
 		return r
 
 	case f.Fix != nil:
 		r.Key, r.Case, r.Label = RouteGuidance, 2, "Guidance only"
-		r.Detail = "A rule matched, but no change could be made safely, so this is written guidance."
+		r.Detail = "A rule matched, but no change could be made safely."
 		if r.Checked {
-			r.Detail += " The model tried to draft one and no draft passed verification."
-		} else {
-			r.Detail += " The model was not asked."
+			r.Detail += " " + agent + " tried; no draft passed the checks."
 		}
 		return r
 	}
@@ -107,8 +111,12 @@ func RouteCounts(fs []Finding) map[string]int {
 // RouteName is the plain name of a route key, for a heading or a filter.
 var RouteName = map[string]string{
 	RouteRuleFix:     "Rule fix",
-	RouteModelFix:    "Agent validated fix",
+	RouteModelFix:    "Fix drafted by " + Agent(),
 	RouteGuidance:    "Guidance only",
-	RouteModelFound:  "Model found it",
+	RouteModelFound:  "Found by " + Agent(),
 	RouteRuntimeOnly: "Runtime signal",
 }
+
+// Agent is what people see for model assist's work: the product's agent
+// ("Tomosu Agent"), not "AI" or "the model".
+func Agent() string { return brand.DisplayName + " Agent" }

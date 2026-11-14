@@ -43,7 +43,7 @@ With `llm.runtime` on (the default when model assist is on), `tomosu run` does t
 
 ## On a branch scan
 
-**Pre-Merge** in the console asks per scan: tick **Ask the model about these findings** before scanning. It runs the same three cases over that branch's findings, under the same budget, while the downloaded code is still on the engine's machine; the code is deleted when the scan ends, as it is for a scan without the model. The box appears only when a model is configured — otherwise the page says model assist is off and links to Settings. A branch scan is a whole repository rather than a diff, which is why it is a choice each time rather than always on. From the terminal, `tomosu scan --github owner/name --branch x` has had model assist all along, since it runs the ordinary scan over the downloaded branch.
+**Pre-Merge** in the console asks per scan: tick **Ask Tomosu Agent about these findings** before scanning. It runs the same three cases over that branch's findings, under the same budget, while the downloaded code is still on the engine's machine; the code is deleted when the scan ends, as it is for a scan without the model. The box appears only when a model is configured — otherwise the page says model assist is off and links to Settings. A branch scan is a whole repository rather than a diff, which is why it is a choice each time rather than always on. From the terminal, `tomosu scan --github owner/name --branch x` has had model assist all along, since it runs the ordinary scan over the downloaded branch.
 
 ## Memory and digest
 
@@ -56,13 +56,17 @@ Verdicts, drafts and suggestions are kept locally in the data folder (`agent/mem
 
 ## From suggestions to rules
 
-When people accept the same AI-suggested pattern at least twice, `tomosu rules propose` turns it into a candidate deterministic rule:
+**In the console:** accept a finding from Tomosu Agent and it appears under **Contributions → Accepted patterns → your rules**. **Make a rule** writes it to `<data-dir>/proposed-rules/<category>.proposed-<name>/` (its `check.yaml` plus `tests/positive` with the accepted code and `tests/negative` with the checked fix) and opens it on **Rules**, where its examples are shown and it can be edited, tested, made active or contributed.
+
+**From the terminal:** when people accept the same pattern at least twice, `tomosu rules propose` does the same for every such pattern:
 
 1. It writes a rule folder with the flagged code as positive examples and the verified AI drafts as negative examples (all taken from local memory).
 2. With model assist on, your model writes the rule's condition from the index facts of those examples. The engine runs `rules test`, sends failures back, and tries again (`--attempts`, default 3).
 3. A rule that passes is written with `status: shadow`: it is evaluated but never shown. One that does not pass is written as a `candidate` for a person to finish. Its tier stays `unassigned`.
 
 Making a proposed rule active is always a person's decision.
+
+**Severity.** Tomosu Agent rates each finding critical, high or low (outage or data loss; fails under real load or a dependency failure; rare or minor). Without a rating, the finding is weighted like the rules of its category. It sits one step lower until a fix is drafted and checked, and only its own critical rating with a checked fix, or production evidence, makes it Critical.
 
 ## Settings
 

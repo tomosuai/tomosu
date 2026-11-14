@@ -5,8 +5,11 @@ package main
 // by the config file, .env, the data folder and the operations log.
 
 import (
+	"bufio"
 	"context"
+	"encoding/json"
 	"fmt"
+	"github.com/tomosuai/tomosu/engine/finding"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -26,6 +29,7 @@ import (
 	"github.com/tomosuai/tomosu/engine/graph"
 	"github.com/tomosuai/tomosu/engine/indexsync"
 	"github.com/tomosuai/tomosu/engine/internal/brand"
+	"github.com/tomosuai/tomosu/engine/models"
 	"github.com/tomosuai/tomosu/engine/premerge"
 	"github.com/tomosuai/tomosu/engine/rules"
 	"github.com/tomosuai/tomosu/engine/ruletest"
@@ -102,7 +106,7 @@ func (c *console) Digest(since time.Time) *agentmem.Digest {
 
 // --- settings ---
 
-var settingGroups = map[string]string{"llm": "Model assist", "index": "Index", "run": "Runtime (run)", "integrations": "Code hosts", "contrib": "Contributions"}
+var settingGroups = map[string]string{"llm": finding.Agent(), "index": "Index", "run": "Runtime (run)", "integrations": "Code hosts", "contrib": "Contributions"}
 
 func (c *console) Settings() []ui.Setting {
 	var out []ui.Setting
@@ -331,6 +335,7 @@ func (c *console) Rule(id string) (*ui.RuleDetail, error) {
 		b, _ := os.ReadFile(filepath.Join(rf.dir, "check.yaml"))
 		d.YAML, d.Editable = string(b), true
 		d.Versions = versions(rf.dir)
+		d.Examples = ruleExamples(rf.dir)
 	default:
 		d.YAML = checkYAML(ch)
 	}
@@ -727,4 +732,110 @@ func humanBytes(n int64) string {
 		return fmt.Sprintf("%.0f kB", float64(n)/1024)
 	}
 	return fmt.Sprintf("%.1f MB", float64(n)/(1024*1024))
+}
+
+// ruleExamples reads a local rule's test examples.
+func ruleExamples(dir string) []ui.RuleExample {
+	var out []ui.RuleExample
+	for _, k := range []struct{ sub, kind string }{{"positive", "flags"}, {"negative", "passes"}} {
+		es, _ := os.ReadDir(filepath.Join(dir, "tests", k.sub))
+		for _, e := range es {
+			if e.IsDir() {
+				continue
+			}
+			b, err := os.ReadFile(filepath.Join(dir, "tests", k.sub, e.Name()))
+			if err != nil || len(b) > 64<<10 {
+				continue
+			}
+			out = append(out, ui.RuleExample{Kind: k.kind, File: e.Name(), Code: string(b)})
+		}
+	}
+	return out
+}
+
+// agentPatterns are the patterns in the agent's memory with people's
+// reactions to them.
+func (c *console) agentPatterns() []agentmem.Pattern {
+	cfg := c.current()
+	es, _ := agentmem.Open(c.dataDir, cfg.LLM.MemoryDays).Load()
+	// Reactions from the console (the engine's store) and from the
+	// terminal (reactions.jsonl), as `rules propose` reads them.
+	var rs []agentmem.Reaction
+	if f, err := os.Open(filepath.Join(c.dataDir, "reactions.jsonl")); err == nil {
+		sc := bufio.NewScanner(f)
+		for sc.Scan() {
+			var r graph.Reaction
+			if json.Unmarshal(sc.Bytes(), &r) == nil && r.FindingID != "" {
+				rs = append(rs, agentmem.Reaction{FindingID: r.FindingID, CheckID: r.CheckID, Reaction: r.Reaction, Reason: r.Reason, At: r.At})
+			}
+		}
+		f.Close()
+	}
+	if m, err := c.store.LatestReactions(); err == nil {
+		for _, r := range m {
+			rs = append(rs, agentmem.Reaction{FindingID: r.FindingID, CheckID: r.CheckID, Reaction: r.Reaction, Reason: r.Reason, At: r.At})
+		}
+	}
+	return agentmem.NewIndex(es).Patterns(rs)
+}
+
+var ruleStatusRe = regexp.MustCompile(`(?m)^\s*status:\s*([a-z-]+)`)
+
+// AgentPatterns lists accepted agent findings by pattern, with the rule
+// proposed from each, if any.
+func (c *console) AgentPatterns() []ui.PatternRow {
+	names := c.categoryNames()
+	var out []ui.PatternRow
+	for _, p := range c.agentPatterns() {
+		if p.Accepted == 0 {
+			continue
+		}
+		row := ui.PatternRow{Key: p.Key, Category: p.Category, CategoryName: names[p.Category], Title: p.Title,
+			Accepted: p.Accepted, Rejected: p.Rejected, Count: p.Count, Repos: p.Repos, FindingIDs: p.Findings}
+		id := p.Category + ".proposed-" + slug(p.Title)
+		if b, err := os.ReadFile(filepath.Join(c.proposedDir(), id, "check.yaml")); err == nil {
+			row.RuleID = id
+			if m := ruleStatusRe.FindSubmatch(b); m != nil {
+				row.RuleStatus = string(m[1])
+			}
+		}
+		out = append(out, row)
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].Accepted > out[j].Accepted })
+	return out
+}
+
+// ProposeRule writes a rule from one accepted pattern into proposed-rules:
+// its flagged code as positive examples, checked fixes as negative ones,
+// and (with model assist on) a condition the engine tests. A rule whose
+// tests pass is saved in shadow, otherwise as a candidate; neither is shown
+// to anyone until a person makes it active.
+func (c *console) ProposeRule(key, actor string) (string, string, error) {
+	var pat *agentmem.Pattern
+	for _, p := range c.agentPatterns() {
+		if p.Key == key {
+			p := p
+			pat = &p
+			break
+		}
+	}
+	if pat == nil {
+		return "", "", fmt.Errorf("no accepted pattern %q (it may have aged out of the agent's memory)", key)
+	}
+	var mc *models.Config
+	if cfg := c.current(); cfg != nil && cfg.LLM.Enabled {
+		m := cfg.ModelsConfig()
+		mc = &m
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+	res, err := proposeOne(ctx, c.eval, mc, *pat, c.proposedDir(), 3)
+	if err != nil {
+		return "", "", err
+	}
+	if c.evlog != nil {
+		_ = c.evlog.Add(events.Event{Kind: events.KindRuleChange, Source: "ui", Actor: actor, CheckID: res.ID, Category: pat.Category, Label: "proposed rule", Detail: "proposed from accepted agent findings (" + res.Status + ")"})
+	}
+	c.reloadCustom()
+	return res.ID, res.Status, nil
 }

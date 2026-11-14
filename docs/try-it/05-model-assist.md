@@ -45,9 +45,9 @@ docker compose -f demo/docker-compose.yml -f demo/docker-compose.model.yml run -
 - **The first line** says model assist is on, which model receives code, that likely secrets are hidden first, and the budget for this run.
 - **Lines starting `note: model assist,`** say what each request is for. They give counts only, never code: checking the rules' findings, drafting fixes, and repairing a draft that failed its checks.
 - **The 9 findings are the same 9 as without a model** (guide 3). Under each one you'll see:
-  - `Model: confirmed`. The model agrees with the rule, and the ready-made fix stays as it was.
-  - `Model: doubtful, ranked lower: …` on one finding. The model thinks it may not be a real problem here, so it moved down the list. It is still shown.
-  - `AI-drafted fix from your own model` on the N+1 query and the AI rate-limit findings. The rules have no ready-made fix for these, so the model wrote one. It passed the same checks as a ready-made fix: the file still parses, nothing outside the function changed, and the rule no longer matches. It is still marked unverified until your own tests run.
+  - `Tomosu Agent: verified`. The model agrees with the rule, and the ready-made fix stays as it was.
+  - `Tomosu Agent: doubts it, ranked lower: …` on one finding. The model thinks it may not be a real problem here, so it moved down the list. It is still shown.
+  - `Fix drafted by Tomosu Agent` on the N+1 query and the AI rate-limit findings. The rules have no ready-made fix for these, so the model wrote one. It passed the same checks as a ready-made fix: the file still parses, nothing outside the function changed, and the rule no longer matches. It is still marked unverified until your own tests run.
 - The **cache stampede** finding has no drafted fix. The practice model's draft failed the checks, was sent back twice with the reason, and still failed. So the written advice stays. A note says so.
 - **The last line** counts what happened, for example: `model (openai-compatible practice): 8 confirmed, 1 doubted, 2 fixes drafted, 0 new patterns, 5 of 30 requests used`.
 
@@ -61,11 +61,11 @@ docker compose -f demo/docker-compose.yml -f demo/docker-compose.model.yml run -
 
 **What to look at:**
 
-- Two findings marked **AI-suggested by your own model, not by a rule**: *Unbounded in-memory reservations* and *File handle leaks on error*. Each one comes with an AI-drafted fix.
+- Two findings marked **Found by Tomosu Agent (your own model), not by a rule**: *Unbounded in-memory reservations* and *File handle leaks on error*. Each one comes with a fix drafted by Tomosu Agent.
 - The clean functions are not flagged. The practice model also makes **one claim that is wrong**: it quotes code that isn't there. The engine checks each claim against what it knows about the code and **drops** that one.
 - The last line says `2 new patterns`.
 
-When AI-suggested findings appear next to rule findings (as in step 3), they are kept **in shadow**: counted but not shown, until you decide the model is good enough. Section 8 explains how.
+Findings from Tomosu Agent next to rule findings are shown by default; set `llm.show_suggested: false` to keep them counted but hidden.
 
 ## 5. The full reasoning for one finding
 
@@ -89,7 +89,7 @@ You'll see how many runs and requests there were, how many findings were confirm
 
 The running engine has model assist on too. It works in the background and never slows the page down.
 
-1. Open <http://127.0.0.1:7600/findings> and click a finding. Within a minute of starting, it shows a **model:** chip with the verdict, and any AI-drafted change under the ready-made one.
+1. Open <http://127.0.0.1:7600/findings> and click a finding. Within a minute of starting, it shows a **model:** chip with the verdict, and any Change drafted by Tomosu Agent under the ready-made one.
 2. Open <http://127.0.0.1:7600/agent>. **This week** sums up the agent's work, and **Recent agent work** lists each step.
 
 ## 8. Using your own model (optional)
@@ -114,5 +114,5 @@ This stops everything and deletes the demo's data, including the model-assist me
 
 - With the model on, the same 9 rule findings appear as without it, with the same ready-made fixes.
 - Each finding carries a model verdict, and two findings without a ready-made fix get an AI-drafted one.
-- The practice folder shows two AI-suggested findings, and the wrong claim is dropped.
+- The practice folder shows two findings from Tomosu Agent, and the wrong claim is dropped.
 - `explain` shows the model's steps, and `digest` and the **Agent** page count them.

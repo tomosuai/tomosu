@@ -84,7 +84,7 @@ func (s *server) ruleNewPost(w http.ResponseWriter, r *http.Request) {
 
 var ruleNewTmpl = template.Must(template.Must(pagesTmpl.Clone()).Parse(`{{define "rulenew"}}` + head + `<title>New rule</title>{{template "style"}}</head><body><main class="wide">
 {{template "nav" "rules"}}<p><a href="/rules/catalog">← Rules</a></p>
-<div class="pagehead"><div><h1>New rule</h1><div class="sub">Answer a few questions; the rule is written for you in the same format as every other rule, tested on your examples and your code, and saved as one of your rules. It starts in shadow, so nobody sees its findings until you turn it on.</div></div></div>
+<div class="pagehead"><div><h1>New rule</h1><div class="sub">Answer a few questions; the rule is written, tested on your examples and code, and saved in shadow until you turn it on.</div></div></div>
 {{with .Problem}}<div class="banner bad">{{.}}</div>{{end}}
 <form method="post" action="/rules/new" class="rulenew">
 <div class="card"><h2 style="margin-top:0">1. What is it?</h2>

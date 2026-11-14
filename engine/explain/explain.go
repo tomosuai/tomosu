@@ -116,30 +116,60 @@ func Trail(f finding.Finding, c *rules.Check) []Step {
 	rank := Step{Title: "Ranking", Lines: []string{firstNonEmpty(f.Reasoning.Ranking, f.Origin.Label()), "Priority scores (PRI) are not enabled."}}
 	steps := []Step{what, evidence, link, why, fix, record, rank}
 	if m := f.Model; m != nil {
-		ma := Step{Title: "Model assist (your own model; AI-generated)"}
+		ma := Step{Title: finding.Agent() + " (your own model)"}
 		switch m.Verdict {
 		case finding.VerdictConfirmed:
-			ma.Lines = append(ma.Lines, "Verdict: confirmed.")
+			ma.Lines = append(ma.Lines, "Verified: "+finding.Agent()+" agrees.")
 		case finding.VerdictDoubtful:
-			ma.Lines = append(ma.Lines, "Verdict: doubtful ("+m.Reason+"). Ranked lower; the rule finding stands.")
+			ma.Lines = append(ma.Lines, "Doubted ("+m.Reason+"): ranked lower; the finding stands.")
 		case finding.VerdictFixUnsuitable:
-			ma.Lines = append(ma.Lines, "Verdict: the template fix may not suit this code ("+m.Reason+"). The template fix is unchanged.")
+			ma.Lines = append(ma.Lines, "The rule's fix may not suit this code ("+m.Reason+"); it is unchanged.")
 		}
 		for _, g := range m.Grounding {
 			ma.Lines = append(ma.Lines, "Grounded: "+g)
 		}
 		for i, st := range m.Steps {
-			ma.Lines = append(ma.Lines, fmt.Sprintf("Step %d: %s", i+1, st))
+			ma.Lines = append(ma.Lines, fmt.Sprintf("Step %d: %s", i+1, AgentWords(st)))
 		}
 		if a := m.AlternativeFix; a != nil && a.Patch != "" {
-			ma.Lines = append(ma.Lines, "An alternative AI-drafted fix is offered next to the template fix (unverified until your tests pass).")
+			ma.Lines = append(ma.Lines, "An alternative fix drafted by "+finding.Agent()+" is offered next to the rule's fix.")
 		}
 		if m.Provider != "" {
-			ma.Lines = append(ma.Lines, "Model: "+m.Provider)
+			ma.Lines = append(ma.Lines, "Runs on: "+m.Provider)
 		}
 		steps = append(steps, ma)
 	}
+	for i := range steps {
+		for j := range steps[i].Lines {
+			steps[i].Lines[j] = AgentWords(steps[i].Lines[j])
+		}
+	}
 	return steps
+}
+
+// agentWords rewrites how stored explanations name model assist ("AI-
+// suggested", "a model reviewing ...") into how the console names it
+// (Tomosu Agent), so findings saved before the change read the same.
+var agentWords = []string{
+	"no rule matched (AI-suggested)", "no rule matched",
+	"AI-suggested, unverified", "found by the agent, no checked fix yet",
+	"AI-suggested", "found by " + "\x00",
+	"AI-drafted", "drafted by " + "\x00",
+	"a model reviewing", "\x00 reviewing",
+	"the model named", "\x00 named",
+	"your model", "\x00",
+	"found by the agent", "found by \x00",
+	"judged by the model", "judged by \x00",
+	"judged by the agent", "judged by \x00",
+}
+
+// AgentWords applies agentWords to one line.
+func AgentWords(s string) string {
+	agent := finding.Agent()
+	for i := 0; i+1 < len(agentWords); i += 2 {
+		s = strings.ReplaceAll(s, agentWords[i], strings.ReplaceAll(agentWords[i+1], "\x00", agent))
+	}
+	return s
 }
 
 func versionOf(v string) string {

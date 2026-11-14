@@ -194,7 +194,7 @@ One budget per run (requests, functions, tokens, time); a missing, slow or faili
 the rules' findings exactly as they are. An opening note says what is sent where, and a closing line
 counts what the model did, in the terminal, JSON, SARIF, the PR comment and the UI. Every step is in
 `tomosu explain`. Verdicts are remembered locally (180 days; `tomosu memory show|reset`), so they are
-not asked again; `tomosu digest` summarises the week; and `tomosu rules propose` turns AI-suggested
+not asked again; `tomosu digest` summarises the week; and `tomosu rules propose` turns accepted Tomosu Agent
 patterns people accepted repeatedly into candidate rules that start in shadow. Drafts are never
 applied without your Accept. `make eval` measures all of this on known code (`make eval-live` with
 your own model). Details: [`docs/model-assist.md`](docs/model-assist.md). Try it without a key:
@@ -455,7 +455,7 @@ correlation with origin labels, verified drop-in fixes with `explain` and accept
 UI, and the whole rule-delivery path including air-gapped transfers. Also working: a `config.yaml`
 for `scan`, `index`, `run`, `explain` and `fix` (also as `.env` and environment variables), and
 optional model assist with your own model: verdicts on rule findings, verified AI-drafted fixes with
-repair, grounded AI-suggested findings, local memory, a digest, rule proposals and a benchmark. The
+repair, grounded findings from Tomosu Agent, local memory, a digest, rule proposals and a benchmark. The
 web console has a dashboard, settings, a rules editor, GitHub/GitLab/Bitbucket integrations and
 contributions from the product.
 

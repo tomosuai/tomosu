@@ -92,6 +92,9 @@ type Suggestion struct {
 	Title          string
 	Risk           string
 	Recommendation string
+	// Severity is the agent's own rating: critical, high, low, or "" when
+	// it gave none (the category's weight is used then).
+	Severity string
 }
 
 // BatchSuggestion is a Suggestion together with the function it is about.
@@ -141,7 +144,8 @@ func ReviewBatchPrompt(in ReviewBatchInput) (system, user string) {
 		"Reply with only a JSON array. Each item: "+
 		`{"function": <the function number>, "category": "<id from the list>", "line": <the line number shown>, "end_line": <last line>, `+
 		`"quote": "<code on those lines>", "title": "<short name>", `+
-		`"risk": "<why this fails in production>", "recommendation": "<what to change, concretely>"}. `+
+		`"risk": "<why this fails in production>", "recommendation": "<what to change, concretely>", "severity": "critical|high|low"}. `+
+		"Severity: critical = outage, data loss, duplicate payments or exposed data in normal use; high = fails under real load or a dependency failure; low = rare or minor. "+
 		"At most %d items per function.", MaxSuggestions)
 	system = s.String()
 
@@ -243,6 +247,7 @@ func ParseBatchSuggestions(reply string, in ReviewBatchInput) ([]BatchSuggestion
 		Title          string `json:"title"`
 		Risk           string `json:"risk"`
 		Recommendation string `json:"recommendation"`
+		Severity       string `json:"severity"`
 	}
 	if err := json.Unmarshal([]byte(body[start:end+1]), &raw); err != nil {
 		return nil, fmt.Errorf("%w: %v", errNoJSON, err)
@@ -274,6 +279,7 @@ func ParseBatchSuggestions(reply string, in ReviewBatchInput) ([]BatchSuggestion
 			Title:          clean(r.Title, maxTitleRunes),
 			Risk:           clean(r.Risk, maxTextRunes),
 			Recommendation: clean(r.Recommendation, maxTextRunes),
+			Severity:       normSeverity(r.Severity),
 		}
 		if s.EndLine == 0 {
 			s.EndLine = s.Line
@@ -293,6 +299,15 @@ func ParseBatchSuggestions(reply string, in ReviewBatchInput) ([]BatchSuggestion
 		out = append(out, BatchSuggestion{Function: fn, Suggestion: s})
 	}
 	return out, nil
+}
+
+// normSeverity keeps critical, high or low, and drops anything else.
+func normSeverity(s string) string {
+	switch s = strings.ToLower(strings.TrimSpace(s)); s {
+	case "critical", "high", "low":
+		return s
+	}
+	return ""
 }
 
 // clean removes control characters, collapses whitespace and caps the length

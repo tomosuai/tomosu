@@ -2,6 +2,7 @@ package ui
 
 import (
 	"context"
+	"github.com/tomosuai/tomosu/engine/internal/brand"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -179,8 +180,8 @@ func TestScanAsksBeforeUsingTheModel(t *testing.T) {
 		want    string
 		notWant string
 	}{
-		{"model off", false, "Model assist is off", `name="assist"`},
-		{"model on", true, `name="assist"`, "Model assist is off"},
+		{"model off", false, brand.DisplayName + " Agent is off", `name="assist"`},
+		{"model on", true, `name="assist"`, brand.DisplayName + " Agent is off"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			scans := ghscan.OpenStore(t.TempDir())

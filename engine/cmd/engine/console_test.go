@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/tomosuai/tomosu/engine/agentmem"
 	"io"
 	"net/http"
 	"net/http/cookiejar"
@@ -514,4 +515,25 @@ func readBody(r *http.Response) string {
 	b, _ := io.ReadAll(r.Body)
 	r.Body.Close()
 	return string(b)
+}
+
+func TestAcceptedAgentPatternBecomesARuleFromContributions(t *testing.T) {
+	e := startConsole(t, "")
+	seedPattern(t, e.data, 1)
+	page := e.get(t, "/contributions")
+	if !strings.Contains(page, "Accepted patterns → your rules") || !strings.Contains(page, "File handle leaks on error") || !strings.Contains(page, "Make a rule") {
+		t.Fatalf("an accepted pattern is offered as a rule:\n%s", between(page, "Accepted patterns", "</table>"))
+	}
+	key := agentmem.PatternKey("23", "File handle leaks on error")
+	r, err := http.PostForm(e.ui+"/api/contributions/propose", url.Values{"format": {"html"}, "pattern": {key}, "token": {consoleToken}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rule := readBody(r)
+	if !strings.HasPrefix(r.Request.URL.Path, "/rules/catalog/23.proposed-") || !strings.Contains(rule, "Made from accepted findings") || !strings.Contains(rule, ">flags</span>") {
+		t.Fatalf("making the rule opens it with its examples: %s\n%.400s", r.Request.URL, between(rule, "<h1>", "Edit"))
+	}
+	if p := e.get(t, "/contributions"); !strings.Contains(p, "View rule") {
+		t.Fatal("once made, the pattern links to its rule")
+	}
 }

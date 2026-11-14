@@ -2,6 +2,7 @@ package ui
 
 import (
 	"fmt"
+	"github.com/tomosuai/tomosu/engine/finding"
 	"github.com/tomosuai/tomosu/engine/fixpr"
 	"html/template"
 	"net/http"
@@ -31,6 +32,7 @@ func (s *server) consoleRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /integrations", s.integrationsPage)
 	mux.HandleFunc("POST /api/integrations/{host}/test", s.testIntegration)
 	mux.HandleFunc("GET /contributions", s.contributionsPage)
+	mux.HandleFunc("POST /api/contributions/propose", s.proposeRule)
 	mux.HandleFunc("GET /contributions/new", s.newContributionPage)
 	mux.HandleFunc("POST /api/contributions", s.submitContribution)
 	mux.HandleFunc("GET /api/contributions", s.apiContributions)
@@ -121,7 +123,7 @@ func (s *server) recommended(r *http.Request) *startSteps {
 		{Key: "github", Title: "Connect GitHub", Why: "Your team signs in with GitHub, scans private repositories and gets fix pull requests when they accept a finding.", Href: "/integrations#github", Button: "Connect", Done: gh},
 		{Key: "scan", Title: "Scan a branch", Why: "Check any branch before it merges, of a public repository or of your own.", Href: "/scan", Button: "Scan a branch", Done: scanned},
 		{Key: "otel", Title: "Send production data", Why: "Point your OpenTelemetry Collector here to see which problems happen in production.", Href: "/integrations#otel", Button: "Set up", Done: otel},
-		{Key: "model", Title: "Turn on model assist", Why: "A model checks findings, drafts fixes where a rule has none and looks at code no rule matched.", Href: "/settings", Button: "Settings", Done: assist},
+		{Key: "model", Title: "Turn on " + finding.Agent(), Why: "It verifies findings, drafts fixes where a rule has none and finds what no rule matched.", Href: "/settings", Button: "Settings", Done: assist},
 	}}
 	for _, x := range st.Steps {
 		if x.Done {
@@ -260,7 +262,7 @@ var dashTmpl = template.Must(template.Must(pageTmpl.Clone()).Funcs(template.Func
 <div class="card chart" id="c-kept"><h3>Fixes kept or reverted</h3></div>
 <div class="card chart" id="c-ttf"><h3>Time to fix</h3></div>
 <div class="card chart" id="c-route"><h3>How open findings were found</h3></div>
-<div class="card chart" id="c-cases"><h3>What the model did, by case</h3></div>
+<div class="card chart" id="c-cases"><h3>What {{product}} Agent did</h3></div>
 <div class="card chart" id="c-sources"><h3>Accepted fixes, by source</h3></div>
 <div class="card chart" id="c-signals"><h3>Runtime signals firing</h3></div>
 <div class="card chart" id="c-impact"><h3>Impact of applied fixes</h3></div>

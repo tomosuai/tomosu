@@ -453,7 +453,7 @@ func runEngineCtx(ctx context.Context, args []string, out, errw io.Writer) error
 	view := &runtimeView{store: store, code: code, rcv: rcv, writer: writer, started: time.Now(), window: *window, eval: evaluator, rules: live, puller: puller,
 		otlp: ui.OTLPInfo{Listen: *listen, GRPCPort: *grpcPort, HTTPPort: *httpPort, TokenRequired: ingestToken != ""}}
 	branchScans := ghscan.OpenStore(dataDir)
-	bookCfg := book.Config{Code: code, Rules: live, Eval: ev, Store: store, Sources: sources, Branches: branchScans.Findings,
+	bookCfg := book.Config{Code: code, Rules: live, Eval: ev, Store: store, Sources: sources, Branches: func() []finding.Finding { return reweighAgent(branchScans.Findings(), live) },
 		Runtime: func(status string) ([]finding.Finding, error) { return evaluator.Findings(rt.Filter{Status: status}) }}
 	var mem *agentmem.Memory
 	if cfg != nil && cfg.LLM.Enabled {

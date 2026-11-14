@@ -2,6 +2,7 @@ package report
 
 import (
 	"fmt"
+	"github.com/tomosuai/tomosu/engine/finding"
 	"strings"
 )
 
@@ -51,7 +52,7 @@ func (m *ModelSummary) Line() string {
 		np += fmt.Sprintf(" (%d in shadow)", m.Shadow)
 	}
 	parts = append(parts, np, fmt.Sprintf("%d of %d requests used", m.Requests, m.RequestBudget))
-	line := "model (" + m.Provider + "): " + strings.Join(parts, ", ")
+	line := finding.Agent() + " (" + m.Provider + "): " + strings.Join(parts, ", ")
 	if m.Stopped != "" {
 		line += "; stopped early: " + m.Stopped
 	}
