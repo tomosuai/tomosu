@@ -188,9 +188,10 @@ jobs:
           for i in $(seq 1 60); do curl -fsS $UI/api/runtime/status > /dev/null && break; sleep 2; done
       - name: The menu and the dashboard (steps 3 and 4)
         run: |
-          for p in /dashboard /findings / /rules/catalog /agent /contributions /integrations /indexes /settings /health; do
+          for p in /dashboard /findings /runtime /rules/catalog /agent /memory /contributions /integrations /indexes /settings /health; do
             curl -fsS "$UI$p" | grep -q 'Keep open' || { echo "no menu on $p"; exit 1; }
           done
+          curl -fsS -o /dev/null -w '%{redirect_url}' "$UI/" | grep -q '/runtime$' || { echo "/ does not open Runtime"; exit 1; }
           curl -fsS $UI/favicon.svg | grep -q '<svg'
           for i in $(seq 1 60); do
             open=$(curl -fsS $UI/api/dashboard | python3 -c 'import json,sys; print(json.load(sys.stdin)["Dashboard"]["headline"]["open"])')
