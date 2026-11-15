@@ -603,6 +603,7 @@ jobs:
       - name: Auto Fix on a service's What to fix (step 4)
         run: |
           csrf=$(awk '$6=="eng_csrf"{print $7}' $JAR)
+          for i in $(seq 1 60); do curl -fsS $UI/api/runtime/services | grep -q '"name": "shop"' && break; sleep 3; done
           sid=$(curl -fsS $UI/api/runtime/services | python3 -c 'import json,sys; print([s["id"] for s in json.load(sys.stdin)["services"] if s["name"]=="shop"][0])')
           for i in $(seq 1 60); do curl -fsS -b $JAR $UI/services/$sid | grep -q 'name="service" value="'$sid'"' && break; sleep 3; done
           curl -fsS -b $JAR $UI/services/$sid | grep -q 'name="service" value="'$sid'"'
