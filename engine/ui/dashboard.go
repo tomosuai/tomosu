@@ -306,28 +306,34 @@ var dashTmpl = template.Must(template.Must(pageTmpl.Clone()).Funcs(template.Func
 <div class="ghrow"><span class="ghstep {{if .Indexes}}ok{{end}}">2</span><div>{{if .Indexes}}<strong>{{.Indexes}} code index{{if ne .Indexes 1}}es{{end}}</strong> link production data to the code that runs.{{else}}<strong>No code index yet.</strong> Build one per commit so production data is linked to the exact code that runs (step 2 below).{{end}}</div><a class="btn secondary" href="/indexes">Code indexes</a></div>
 <div class="ghrow"><span class="ghstep">3</span><div>Listen address, ports and the index folder are in Settings (changes apply after <strong>Restart now</strong>).</div><a class="btn secondary" href="/settings">Settings</a></div>
 </div>
-{{with $o}}<div class="card panel" id="otel-how"><div class="panel-head"><span class="picon"><svg viewBox="0 0 24 24"><path d="M4 12h12M12 6l6 6-6 6M20 4v16"/></svg></span><div><h2>How to receive your data</h2><div class="muted">Four steps. The engine receives a copy of your telemetry; your current tools keep working as they are.</div></div></div>
-<h3>1. Make sure your apps or collector can reach the engine</h3>
-<dl style="margin-top:8px">{{with .GRPCPort}}<dt>OTLP/gRPC</dt><dd class="code">{{$v.OTLPHost}}:{{.}}</dd>{{end}}{{with .HTTPPort}}<dt>OTLP/HTTP</dt><dd class="code">http://{{$v.OTLPHost}}:{{.}}</dd>{{end}}
-<dt>Listening on</dt><dd class="code">{{.Listen}}</dd>
-<dt>Access</dt><dd>{{if .TokenRequired}}a token is required (<span class="code">Authorization: Bearer …</span>; the engine's <span class="code">--ingest-token-file</span>){{else}}no token: keep these ports private (network policy){{end}}</dd></dl>
-{{if $v.LocalOnly}}<div class="banner bad">The engine only accepts data from this computer (it listens on {{.Listen}}). For a collector or app elsewhere (another machine, or a container), set <span class="code">run.listen</span> to <span class="code">0.0.0.0</span> in <a href="/settings">Settings</a> and press Restart now, or start the engine with <span class="code">--listen 0.0.0.0</span>, and protect the ports.</div>{{end}}
-<p class="muted">Inside Docker or Kubernetes, use the address your app reaches the engine at (the container or service name, or <span class="code">host.docker.internal</span> for an engine on your own computer).</p>
-<h3>2. Build a code index for each service</h3>
-<p class="muted" style="margin-bottom:4px">In the service's git checkout. <span class="code">--service</span> must be exactly the <span class="code">service.name</span> the app reports. In CI, do this on every merge (see Code indexes).</p>
-<pre class="diff"><span>{{$v.Product}} index . --service &lt;your service name&gt; --out {{$v.IndexDir}}/&lt;your service name&gt;.json</span></pre>
-<h3>3. Tell each app who it is</h3>
-<p class="muted" style="margin-bottom:4px">Set these where the app starts. The commit in <span class="code">service.version</span> is what matches production to the indexed code.</p>
-<pre class="diff"><span>OTEL_SERVICE_NAME=&lt;your service name&gt;
-OTEL_RESOURCE_ATTRIBUTES=service.version=&lt;git commit&gt;,deployment.environment.name=&lt;dev|staging|prod&gt;</span></pre>
-<h3>4. Send the data, one of two ways</h3>
-<p class="muted" style="margin-bottom:4px"><strong>a. Straight from the app</strong> (simplest for a trial; no collector):</p>
-<pre class="diff"><span>{{$v.SDKEnv}}</span></pre>
-<p class="muted" style="margin-bottom:4px"><strong>b. Through the OpenTelemetry Collector you already run</strong>: add this next to the exporters you already have. It sends the engine a copy with safe settings, so a stopped or slow engine never backs up your pipeline or your existing backends.</p>
+{{with $o}}<div class="card panel" id="otel-how"><div class="panel-head"><span class="picon"><svg viewBox="0 0 24 24"><path d="M4 12h12M12 6l6 6-6 6M20 4v16"/></svg></span><div><h2>How to receive your data</h2><div class="muted">{{if eq $v.Where "docker"}}This engine runs in a Docker container (<span class="code">{{$v.Machine}}</span>).{{else if eq $v.Where "kubernetes"}}This engine runs in Kubernetes (pod <span class="code">{{$v.Machine}}</span>).{{else}}This engine runs straight on this computer.{{end}} It receives a copy of your telemetry; your current tools keep working as they are.</div></div></div>
+<h3>1. Send OTLP to the engine</h3>
+<div class="card table"><table><tr><th>Sending from</th><th>OTLP/gRPC</th><th>OTLP/HTTP</th></tr>
+{{if $v.Where}}<tr><td>{{if eq $v.Where "kubernetes"}}Pods in the cluster{{else}}Containers on the engine's Docker network{{with $v.Network}} <span class="code">{{.}}</span>{{end}}{{end}}</td><td class="code">{{if .GRPCPort}}{{$v.OTLPHost}}:{{.GRPCPort}}{{else}}off{{end}}</td><td class="code">{{if .HTTPPort}}http://{{$v.OTLPHost}}:{{.HTTPPort}}{{else}}off{{end}}</td></tr>
+<tr><td>Your computer, outside {{if eq $v.Where "kubernetes"}}the cluster{{else}}Docker{{end}}</td><td colspan="2">Not reachable unless the engine's ports are published ({{if eq $v.Where "kubernetes"}}a Service or <span class="code">kubectl port-forward</span>{{else}}<span class="code">-p {{.GRPCPort}}:{{.GRPCPort}} -p {{.HTTPPort}}:{{.HTTPPort}}</span>{{end}}). <span class="code">127.0.0.1:{{.GRPCPort}}</span> on your computer is whatever else holds that port, often another collector: send to that collector and add the exporter below to it.</td></tr>
+{{else}}<tr><td>This computer</td><td class="code">{{if .GRPCPort}}127.0.0.1:{{.GRPCPort}}{{else}}off{{end}}</td><td class="code">{{if .HTTPPort}}http://127.0.0.1:{{.HTTPPort}}{{else}}off{{end}}</td></tr>
+<tr><td>Other machines and containers</td>{{if $v.LocalOnly}}<td colspan="2">Not reachable: the engine listens on <span class="code">{{.Listen}}</span> only. Set <span class="code">run.listen</span> to <span class="code">0.0.0.0</span> in <a href="/settings">Settings</a> and restart.</td>{{else}}<td class="code">{{if .GRPCPort}}{{$v.OTLPHost}}:{{.GRPCPort}}{{else}}off{{end}}</td><td class="code">{{if .HTTPPort}}http://{{$v.OTLPHost}}:{{.HTTPPort}}{{else}}off{{end}}</td>{{end}}</tr>{{end}}
+</table></div>
+{{if and $v.Where (not $v.AddressSet)}}<div class="banner">Set <span class="code">run.otlp_address</span>{{if eq $v.Where "docker"}} and <span class="code">run.docker_network</span>{{end}} in <a href="/settings">Settings</a> to the engine's {{if eq $v.Where "kubernetes"}}Service name{{else}}container or Compose service name{{end}}, so the addresses on this page are exact.</div>{{end}}
+{{if and (eq $v.Where "docker") $v.Network}}<p class="muted" style="margin-bottom:4px">A container on another network joins this one first:</p><pre class="diff"><span>docker network connect {{$v.Network}} &lt;your collector or app container&gt;</span></pre>{{end}}
+{{if .TokenRequired}}<p class="muted">A token is required: send <span class="code">Authorization: Bearer &lt;ingest token&gt;</span> (the engine's <span class="code">--ingest-token-file</span>).</p>{{else}}<p class="muted">No token is required, so keep these ports private.</p>{{end}}
+<p class="muted" style="margin-bottom:4px"><strong>Through your OpenTelemetry Collector</strong> (recommended): add this next to the exporters you already have. The safe settings mean a stopped or slow engine never backs up your pipeline.</p>
 <pre class="diff"><span>{{$v.Snippet}}</span></pre>
-<h3>Check it worked</h3>
-<p class="muted">Within a minute of traffic, the status above says <strong>Receiving</strong> and your service appears on <a href="/runtime">Runtime</a> with its endpoints linked to code. The checks at the top of this page then flag a missing <span class="code">service.version</span>, missing environment labels or logs without trace IDs. Runtime findings appear on <a href="/findings">Findings</a> once the traffic shows a problem.</p>
-<p class="muted">Only OpenTelemetry (OTLP) goes into the engine; the collector converts other sources (log files, Fluent Bit, syslog, Prometheus). Datadog, Grafana, Sentry and others keep working as they are.</p></div>{{end}}
+<p class="muted" style="margin-bottom:4px"><strong>Or straight from the app's OpenTelemetry SDK</strong> (no collector):</p>
+<pre class="diff"><span>{{$v.SDKEnv}}</span></pre>
+<h3>2. Name each service and its version</h3>
+<p class="muted" style="margin-bottom:4px">In each app's environment. The engine matches <span class="code">service.name</span> and <span class="code">service.version</span> to a code index.</p>
+<pre class="diff"><span>OTEL_SERVICE_NAME=&lt;your service name&gt;
+OTEL_RESOURCE_ATTRIBUTES=service.version=$(git rev-parse HEAD),deployment.environment.name=&lt;dev|staging|prod&gt;</span></pre>
+<h3>3. Link each service to its code</h3>
+<p class="muted">Run the commands in the service's git checkout, with the <span class="code">{{$v.Product}}</span> command line installed. In CI, do it on every merge (see <a href="/indexes">Code indexes</a>).</p>
+<div class="card table"><table><tr><th>Service</th><th>Running version</th><th>Code</th></tr>
+{{range $v.Services}}<tr><td><strong>{{.Name}}</strong>{{with .Env}}<div class="muted">{{.}}</div>{{end}}</td><td class="code">{{or .Version "—"}}</td>
+<td>{{if .Linked}}<span class="ok">✓ linked</span> to {{.Repo}} at <span class="code">{{short .Commit}}</span>{{else if not .Version}}<span class="bad">Not linked:</span> it sends no <span class="code">service.version</span>. Set it (step 2), then build its index.{{else}}<span class="bad">{{if eq .Match "latest"}}Linked to an older index{{else}}Not linked{{end}}:</span> {{.Reason}}<pre class="diff"><span>{{.Command}}</span></pre>{{end}}</td></tr>
+{{else}}<tr><td colspan="3" class="muted">No service has sent data yet.</td></tr>{{end}}</table></div>
+<p class="muted" style="margin-bottom:4px">For a service that is not listed yet:</p>
+<pre class="diff"><span>{{$v.NewIndex}}</span></pre>
+<p class="muted">New index files are picked up within 15 seconds; no restart. Then each service shows <strong>✓ linked</strong> here, its endpoints are linked to code on <a href="/runtime">Runtime</a>, and runtime findings appear on <a href="/findings">Findings</a> once traffic shows a problem.</p></div>{{end}}
 {{end}}{{else}}<div class="card panel" id="otel" style="margin-top:16px"><div class="panel-head"><span class="picon"><svg viewBox="0 0 24 24"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg></span><div><h2>Production: OpenTelemetry <span class="muted" style="font-weight:400">· runtime</span></h2><div class="muted">Runtime data needs the running engine (<span class="code">run</span>).</div></div><span class="pill">Not running</span></div></div>{{end}}
 </main></body></html>{{end}}
 {{define "indexes"}}<!doctype html>

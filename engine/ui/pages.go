@@ -5,12 +5,15 @@ import (
 	"fmt"
 	"github.com/tomosuai/tomosu/engine/finding"
 	"github.com/tomosuai/tomosu/engine/ghapp"
+	"github.com/tomosuai/tomosu/engine/graph"
 	"github.com/tomosuai/tomosu/engine/internal/brand"
 	"github.com/tomosuai/tomosu/engine/models"
 	"html/template"
 	"net"
 	"net/http"
 	"net/url"
+	"os"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -113,8 +116,10 @@ var essentialSettings = map[string]struct {
 	"run.listen":            {otelGroup, "Address the OpenTelemetry ports listen on. 127.0.0.1 accepts data only from this computer; 0.0.0.0 accepts it from collectors and apps elsewhere (protect the ports). A --listen flag on the run command wins over this.", 1},
 	"run.otlp_grpc_port":    {otelGroup, "Port for OTLP over gRPC (default 4317). Empty turns it off.", 2},
 	"run.otlp_http_port":    {otelGroup, "Port for OTLP over HTTP (default 4318). Empty turns it off.", 3},
-	"run.index_dir":         {otelGroup, "Folder of code indexes that link production data to code (default: indexes in the data folder). New files are picked up without a restart.", 4},
-	"run.sources":           {otelGroup, "Optional: repo=folder pairs, comma-separated, with each repository's code at the indexed commit, so findings get drop-in fixes.", 5},
+	"run.otlp_address":      {otelGroup, "The host name your apps and collectors use to reach this engine, for the instructions on Setup health: a container or Kubernetes service name (engine, tomosu.observability.svc) or a host name. Leave empty on a single computer.", 4},
+	"run.docker_network":    {otelGroup, "If the engine runs in Docker: the network an app or collector container must join to reach it (for example tomosu-demo_default).", 5},
+	"run.index_dir":         {otelGroup, "Folder of code indexes that link production data to code (default: indexes in the data folder). New files are picked up without a restart.", 6},
+	"run.sources":           {otelGroup, "Optional: repo=folder pairs, comma-separated, with each repository's code at the indexed commit, so findings get drop-in fixes.", 7},
 	"run.admins":            {"People", "GitHub logins allowed to change settings (comma-separated). Empty: repository admins.", 1},
 	"contrib.repo":          {"Contributions", "Where contributions go: the rules repository (owner/name), or empty to save them as files.", 1},
 	"events_days":           {"History", "How many days the activity log and audit reports keep.", 1},
@@ -457,32 +462,128 @@ func (s *server) integrationsPage(w http.ResponseWriter, r *http.Request) {
 }
 
 // otelView is what the OpenTelemetry section of Setup health shows: the
-// receiver's status, where to send data and how. Nil without the running
-// engine.
+// receiver's status, where to send data from where, and the exact index
+// command for each service that is sending. Nil without the running engine.
 func (s *server) otelView(r *http.Request) map[string]any {
 	if s.cfg.Runtime == nil {
 		return nil
 	}
 	st := s.cfg.Runtime.Status()
-	v := map[string]any{"RT": st, "IndexDir": "<index folder>", "Product": brand.ProductName}
+	v := map[string]any{"RT": st, "Product": brand.ProductName}
+	indexDir := ""
 	if s.cfg.Console != nil {
-		if d := s.cfg.Console.Indexes().Dir; d != "" {
-			v["IndexDir"] = d
+		indexDir = s.cfg.Console.Indexes().Dir
+	}
+	where := hostEnv()
+	v["Where"] = where
+	v["Machine"], _ = os.Hostname()
+	addr, network := "", ""
+	if s.cfg.Console != nil {
+		addr, network = s.settingValue("run.otlp_address"), s.settingValue("run.docker_network")
+	}
+	v["Network"] = network
+	o := st.OTLP
+	if o == nil {
+		return v
+	}
+	local := o.Listen == "127.0.0.1" || o.Listen == "localhost" || o.Listen == "::1"
+	v["LocalOnly"] = local
+	// The address apps and collectors use. In a container the browser's
+	// host (127.0.0.1) is the wrong answer: that is the person's own
+	// computer, where another collector may well hold 4317/4318.
+	host := addr
+	if host == "" {
+		switch {
+		case where != "":
+			host = "<engine address>"
+		case local:
+			host = "127.0.0.1"
+		default:
+			host = r.Host
+			if h, _, err := net.SplitHostPort(host); err == nil {
+				host = h
+			}
 		}
 	}
-	if o := st.OTLP; o != nil {
-		host := r.Host
-		if h, _, err := net.SplitHostPort(host); err == nil {
-			host = h
+	v["OTLPHost"], v["AddressSet"] = host, addr != ""
+	v["Snippet"] = collectorSnippet(host, o)
+	v["SDKEnv"] = sdkEnv(host, o)
+	if svcs, err := s.cfg.Runtime.Services(); err == nil {
+		var rows []otelService
+		for _, sv := range svcs {
+			rows = append(rows, newOtelService(sv, where, v["Machine"].(string), indexDir))
 		}
-		if o.Listen != "" && o.Listen != "0.0.0.0" && o.Listen != "::" {
-			host = o.Listen
-		}
-		v["OTLPHost"], v["LocalOnly"] = host, o.Listen == "127.0.0.1" || o.Listen == "localhost" || o.Listen == "::1"
-		v["Snippet"] = collectorSnippet(host, o)
-		v["SDKEnv"] = sdkEnv(host, o)
+		v["Services"] = rows
 	}
+	v["NewIndex"] = indexCommands("<your service name>", "", where, v["Machine"].(string), indexDir)
 	return v
+}
+
+// otelService is one service sending data, with what to do so its data is
+// linked to its code.
+type otelService struct {
+	Name, Env, Version, Repo, Commit, Match, Reason string
+	Linked                                          bool
+	Command                                         string
+}
+
+func newOtelService(sv graph.ServiceSummary, where, machine, indexDir string) otelService {
+	o := otelService{Name: sv.Name, Env: sv.Env, Repo: sv.Code.Repo, Commit: sv.Code.Commit, Match: sv.Code.Match, Reason: sv.Code.Reason}
+	if len(sv.Versions) > 0 {
+		o.Version = sv.Versions[len(sv.Versions)-1]
+	}
+	o.Linked = sv.Code.Indexed && (o.Match == "commit" || o.Match == "version")
+	if !o.Linked && o.Version != "" {
+		o.Command = indexCommands(sv.Name, o.Version, where, machine, indexDir)
+	}
+	return o
+}
+
+var commitLike = regexp.MustCompile(`^[0-9a-f]{7,40}$`)
+
+// indexCommands are the commands, run in the service's git checkout, that
+// build an index matching the running version and put it where this engine
+// reads it.
+func indexCommands(service, version, where, machine, indexDir string) string {
+	file := strings.NewReplacer("<", "", ">", "", " ", "-").Replace(service) + ".json"
+	var b strings.Builder
+	if commitLike.MatchString(version) {
+		b.WriteString("git checkout " + version + "   # the commit this service is running\n")
+	}
+	out := file
+	if where == "" && indexDir != "" {
+		out = indexDir + "/" + file
+	}
+	b.WriteString(brand.ProductName + " index . --service " + service)
+	if version != "" && !commitLike.MatchString(version) {
+		b.WriteString(" --version " + version)
+	}
+	b.WriteString(" --out " + out)
+	dir := indexDir
+	if dir == "" {
+		dir = "<index folder>"
+	}
+	switch where {
+	case "docker":
+		b.WriteString("\ndocker cp " + file + " " + machine + ":" + dir + "/")
+	case "kubernetes":
+		b.WriteString("\nkubectl cp " + file + " " + machine + ":" + dir + "/")
+	}
+	return b.String()
+}
+
+// hostEnv says whether the engine runs in a container: "docker",
+// "kubernetes" or "" (straight on a computer).
+func hostEnv() string {
+	if os.Getenv("KUBERNETES_SERVICE_HOST") != "" {
+		return "kubernetes"
+	}
+	for _, f := range []string{"/.dockerenv", "/run/.containerenv"} {
+		if _, err := os.Stat(f); err == nil {
+			return "docker"
+		}
+	}
+	return ""
 }
 
 // sdkEnv is the environment for an OpenTelemetry SDK that sends straight to

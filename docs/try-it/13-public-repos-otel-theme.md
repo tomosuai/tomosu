@@ -54,8 +54,8 @@ Open **Setup health** (<http://127.0.0.1:7600/health>). (**Connect** has a short
 **What "working" looks like:**
 
 - Below the checks, **Production: OpenTelemetry · runtime** has three steps, and the first has a tick: **Receiving data**, with how many spans, metric points and log records arrived from how many services.
-- **How to receive your data** lists the addresses (OTLP/gRPC on port 4317, OTLP/HTTP on port 4318), then four steps: reach the engine, build a code index, set `OTEL_SERVICE_NAME` and `service.version`, and send the data, either straight from the app or through an OpenTelemetry Collector with the safe settings that keep a slow or stopped engine from affecting your other tools.
-- **Settings** starts with **OpenTelemetry · production data**: the listen address, the two ports, the index folder and source folders.
+- **How to receive your data** says the engine runs in a Docker container and has three steps. **1.** Where to send: from containers on `tomosu-demo_default`, `engine:4317` (gRPC) and `http://engine:4318` (HTTP); from your own computer the engine is not reachable unless its ports are published. Then the lines to add to an OpenTelemetry Collector (safe settings) or the SDK variables. **2.** `OTEL_SERVICE_NAME` and `service.version`. **3.** A table of every service sending data: `shop` and `partners` show **✓ linked**; a service that is not linked shows the exact commands to index its running version and copy the index into the engine.
+- **Settings** starts with **OpenTelemetry · production data**: the listen address, the two ports, the address and Docker network apps use to reach the engine (the demo sets them to `engine` and `tomosu-demo_default`), the index folder and source folders.
 - There's no section for pull request comments from CI any more; that's set up from the command line.
 
 ## 5. Pick a theme

@@ -283,7 +283,7 @@ func TestConsoleIntegrationsAndContributions(t *testing.T) {
 		t.Error("integrations page still shows the collector exporter")
 	}
 	health := e.get(t, "/health")
-	for _, want := range []string{"Production: OpenTelemetry", `id="otel"`, "How to receive your data", "sending_queue", "OTLP/gRPC", "OTEL_EXPORTER_OTLP_ENDPOINT=http://", "OTEL_RESOURCE_ATTRIBUTES=service.version=", " index . --service "} {
+	for _, want := range []string{"Production: OpenTelemetry", `id="otel"`, "How to receive your data", "sending_queue", "OTLP/gRPC", "OTEL_EXPORTER_OTLP_ENDPOINT=http://", "OTEL_RESOURCE_ATTRIBUTES=service.version=", " index . --service ", "Link each service to its code"} {
 		if !strings.Contains(health, want) {
 			t.Errorf("health page lacks %q", want)
 		}
@@ -616,7 +616,7 @@ func TestSettingsShowsOpenTelemetryFirst(t *testing.T) {
 	if otel < 0 {
 		t.Fatal("settings lacks the OpenTelemetry section")
 	}
-	for _, key := range []string{"run.listen", "run.otlp_grpc_port", "run.otlp_http_port", "run.index_dir", "run.sources"} {
+	for _, key := range []string{"run.listen", "run.otlp_grpc_port", "run.otlp_http_port", "run.otlp_address", "run.docker_network", "run.index_dir", "run.sources"} {
 		if !strings.Contains(page, `name="set.`+key+`"`) {
 			t.Errorf("settings essentials lack %s", key)
 		}

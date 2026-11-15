@@ -316,6 +316,8 @@ var envKeys = []envKey{
 	{"run.index_dir", func(c *Config, v string) error { c.Run.IndexDir = v; return nil }, "folder of code indexes"},
 	{"run.admins", func(c *Config, v string) error { c.Run.Admins = listVal(v); return nil }, "GitHub logins allowed to change settings in the console, comma-separated (empty: admins of connected repositories, or anyone with write access)"},
 	{"run.sources", func(c *Config, v string) error { c.Run.Sources = listVal(v); return nil }, "repo=folder pairs, comma-separated"},
+	{"run.otlp_address", func(c *Config, v string) error { c.Run.OTLPAddress = v; return nil }, "host name apps and collectors use to reach the OTLP ports (container or Kubernetes service name); shown in the console's instructions"},
+	{"run.docker_network", func(c *Config, v string) error { c.Run.DockerNetwork = v; return nil }, "Docker network an app or collector container joins to reach the engine; shown in the console's instructions"},
 }
 
 // pathKeys are folders or files. A relative path in a variable is taken
@@ -556,6 +558,10 @@ func (c *Config) valueOf(key string) string {
 		return c.Run.IndexDir
 	case "run.sources":
 		return strings.Join(c.Run.Sources, ",")
+	case "run.otlp_address":
+		return c.Run.OTLPAddress
+	case "run.docker_network":
+		return c.Run.DockerNetwork
 	case "run.admins":
 		return strings.Join(c.Run.Admins, ",")
 	}
@@ -581,7 +587,7 @@ var envSections = []envSection{
 	{"Running the engine (`run`)", []string{
 		"Where the console and the OpenTelemetry ports listen, and who may change",
 		"settings when people sign in with GitHub.",
-	}, []string{"run.listen", "run.ui", "run.otlp_grpc_port", "run.otlp_http_port", "run.admins", "data_dir", "events_days"}},
+	}, []string{"run.listen", "run.ui", "run.otlp_grpc_port", "run.otlp_http_port", "run.otlp_address", "run.docker_network", "run.admins", "data_dir", "events_days"}},
 	{"Scanning", []string{
 		"Defaults for `scan`; flags on the command line override them.",
 	}, []string{"path", "repo", "rules", "exclude", "include_tests", "format"}},

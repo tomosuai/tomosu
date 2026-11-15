@@ -34,6 +34,11 @@ services:
       # Fixed token for the demo, so Accept / Reject can be tried without
       # reading the logs. Real installs use the one-time token or a secret.
       TOMOSU_UI_TOKEN: demo-token-change-me
+      # What Setup health tells apps and collectors to send to: this
+      # service's name on the Compose network (the project is named
+      # tomosu-demo, so the network is tomosu-demo_default).
+      TOMOSU_RUN_OTLP_ADDRESS: engine
+      TOMOSU_RUN_DOCKER_NETWORK: tomosu-demo_default
     volumes:
       - ./shop:/src/shop:ro
       - ./partners:/src/partners:ro

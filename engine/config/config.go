@@ -207,6 +207,14 @@ type Run struct {
 	OTLPHTTPPort *string  `yaml:"otlp_http_port"`
 	IndexDir     string   `yaml:"index_dir"`
 	Sources      []string `yaml:"sources"`
+	// OTLPAddress is the host name apps and collectors use to reach the
+	// OTLP ports (a container or Kubernetes service name, or a host name).
+	// Shown in the console's instructions only; it does not change what
+	// the engine listens on.
+	OTLPAddress string `yaml:"otlp_address"`
+	// DockerNetwork is the Docker network an app or collector container
+	// joins to reach the engine, shown in the console's instructions.
+	DockerNetwork string `yaml:"docker_network"`
 	// Admins are GitHub logins allowed to change settings in the console
 	// once GitHub is connected.
 	Admins []string `yaml:"admins"`
