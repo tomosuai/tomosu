@@ -110,7 +110,9 @@ func Handler(cfg Config) (http.Handler, error) {
 		s.unlock.add(cfg.UnlockCode)
 	}
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /{$}", s.home)
+	mux.HandleFunc("GET /{$}", s.root)
+	mux.HandleFunc("GET /runtime", s.home)
+	mux.HandleFunc("GET /runtime/report", s.runtimeReport)
 	mux.HandleFunc("GET /rules", s.page)
 	mux.HandleFunc("GET /services/{id}", s.servicePage)
 	if cfg.Recs != nil {
@@ -503,6 +505,8 @@ table.inner{width:100%;margin-top:8px;font-size:13px}table.inner th{font-weight:
 .ib{display:inline-grid;place-items:center;width:30px;height:30px;padding:0;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--muted);cursor:pointer}
 .ib svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}
 .ib.ok:hover{color:var(--ok);border-color:var(--ok)}.ib.no:hover{color:var(--bad);border-color:var(--bad)}.ib:focus-visible{outline:2px solid var(--accent)}
+.newtag{display:none;font-size:11px;font-weight:600;line-height:18px;padding:0 7px;margin-left:2px;border-radius:999px;background:var(--accent);color:#fff}.icons.report.is-new .newtag{display:inline-block}
+.icons.report.is-new .ib{color:var(--accent);border-color:var(--accent);animation:reportpulse 1.6s ease-in-out infinite}@keyframes reportpulse{0%,100%{box-shadow:0 0 0 0 transparent}50%{box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 35%,transparent)}}@media (prefers-reduced-motion:reduce){.icons.report.is-new .ib{animation:none}}
 details.pop{position:relative;display:inline-block}details.pop>summary{list-style:none}details.pop>summary::-webkit-details-marker{display:none}
 details.pop .menu{position:absolute;right:0;top:34px;z-index:5;background:var(--card);border:1px solid var(--line);border-radius:10px;box-shadow:0 6px 24px rgba(0,0,0,.12);padding:6px;min-width:230px;display:grid;gap:2px}
 details.pop .menu button{background:none;border:0;color:var(--fg);text-align:left;padding:7px 10px;border-radius:6px;font-size:14px;width:100%}details.pop .menu button:hover{background:var(--bg)}

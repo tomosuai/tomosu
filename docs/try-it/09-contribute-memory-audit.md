@@ -3,7 +3,7 @@
 **What you'll see:**
 
 - **Rejected findings → your rules:** findings you rejected wait in a list, ready to make their rule more precise.
-- **Agent memory:** what model assist remembers on your machine, why, and how much.
+- **Memory** (agent memory): what model assist remembers on your machine, why, and how much.
 - **Audit reports:** which repositories and files were checked and when, which agents ran, and the reliability weakness rate. You can download the report as a file.
 - **The terminal:** the same three things from the command line.
 
@@ -35,9 +35,9 @@ Wait two minutes. When you first make a change, click **Unlock to make changes**
 
 A reject with the reason *Other* doesn't appear here, because it doesn't say what the rule got wrong.
 
-## 4. Agent memory
+## 4. Memory
 
-Open **Agent memory** in the left menu.
+Open **Memory** in the left menu.
 
 **What to look at:**
 

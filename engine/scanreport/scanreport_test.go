@@ -204,3 +204,35 @@ func TestFromScanJSON(t *testing.T) {
 	}
 	_ = os.WriteFile(os.Getenv("SCANREPORT_OUT"), b.Bytes(), 0o644)
 }
+
+// A runtime report describes one service as production shows it, in the
+// same sections, and says where its fixes go.
+func TestRuntimeReport(t *testing.T) {
+	in := sample()
+	in.Runtime = &Runtime{Service: "prod / shop-api", Window: "the last 15 minutes", Versions: []string{"c1"}, Instances: 2,
+		Requests: 1200, ErrorRate: 0.042, P95Ms: 880, Endpoints: 5, Linked: 4, Index: "acme/shop@0123456 (commit)"}
+	var b bytes.Buffer
+	if err := Write(&b, in); err != nil {
+		t.Fatal(err)
+	}
+	txt := text(t, b.Bytes())
+	for _, want := range []string{"Runtime reliability report", "prod / shop-api", "4 of 5 endpoints linked to code",
+		"acme/shop@0123456 (commit)", "the last 15 minutes", "Recommended fixes", "default branch", "Investigate"} {
+		if !strings.Contains(txt, want) {
+			t.Errorf("runtime report lacks %q", want)
+		}
+	}
+	for _, not := range []string{"Pre-merge reliability report", "PRE-MERGE SCAN", "before merging", "deleted when the scan ended"} {
+		if strings.Contains(txt, not) {
+			t.Errorf("runtime report says %q", not)
+		}
+	}
+	in.Findings = nil
+	b.Reset()
+	if err := Write(&b, in); err != nil {
+		t.Fatal(err)
+	}
+	if txt := text(t, b.Bytes()); !strings.Contains(txt, "Nothing production shows on this service needs a code change") {
+		t.Error("an empty runtime report does not say so")
+	}
+}

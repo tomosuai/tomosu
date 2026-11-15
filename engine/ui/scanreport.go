@@ -59,14 +59,20 @@ func (s *server) reportInput(sc ghscan.Scan) scanreport.Input {
 		Files: sc.Files, Lines: sc.Lines, Languages: sc.Languages, Rules: sc.Rules, Model: sc.Model,
 		Findings: sc.Findings, Categories: s.categoryNames(), Generated: time.Now(),
 	}
+	in.Detectors = s.reportDetectors(sc.Findings)
+	return in
+}
+
+// reportDetectors describes the rules behind the findings, for a report.
+func (s *server) reportDetectors(fs []finding.Finding) map[string]scanreport.Rule {
 	if s.cfg.Console == nil {
-		return in
+		return nil
 	}
 	fired := map[string]bool{}
-	for _, f := range sc.Findings {
+	for _, f := range fs {
 		fired[f.CheckID] = true
 	}
-	in.Detectors = map[string]scanreport.Rule{}
+	out := map[string]scanreport.Rule{}
 	for _, row := range s.cfg.Console.Rules() {
 		if !fired[row.ID] {
 			continue
@@ -78,9 +84,9 @@ func (s *server) reportInput(sc ghscan.Scan) scanreport.Input {
 		if r.Pro {
 			r.Analyzer = "" // never say how a Pro rule decides
 		}
-		in.Detectors[row.ID] = r
+		out[row.ID] = r
 	}
-	return in
+	return out
 }
 
 var unsafeName = regexp.MustCompile(`[^A-Za-z0-9._-]+`)
