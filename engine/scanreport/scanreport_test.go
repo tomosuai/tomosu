@@ -20,7 +20,8 @@ func sample() Input {
 		{ID: "f1", CheckID: "22.retry-repeats-one-time-action", CheckVersion: 2, Category: "22", Origin: finding.OriginPreMerge, Weight: 0.9,
 			Risk:      "A POST is retried without an idempotency key.",
 			Location:  finding.Location{File: "app.py", StartLine: 67, Symbol: "checkout"},
-			Fix:       &finding.Fix{Kind: finding.FixTemplate, Patch: "--- a\n+++ b\n", Before: "x", After: "y"},
+			Fix: &finding.Fix{Kind: finding.FixTemplate, Guidance: "Send one idempotency key on every attempt.", BehaviorNote: "The payment service sees the same key on retries.",
+				Patch: "--- a/app.py\n+++ b/app.py\n@@ -64,3 +64,4 @@\n def checkout(order):\n+    key = str(uuid.uuid4())  # tomosu: 22\n     for attempt in range(3):\n-        r = requests.post(URL, json=order)\n+        r = requests.post(URL, json=order, headers={'Idempotency-Key': key})\n"},
 			Reasoning: finding.Reasoning{WhatMatched: []string{"for loop retrying [requests.post]"}, WhyItMatters: "Charges twice."}},
 		{ID: "f2", CheckID: "01.external-call-timeouts", CheckVersion: 3, Category: "01", Origin: finding.OriginPreMerge, Weight: 0.8,
 			Risk:      "This outbound call can wait forever.",
@@ -34,7 +35,7 @@ func sample() Input {
 			Reasoning: finding.Reasoning{WhatMatched: []string{"PRO-SECRET-FACTS cache.get then set with ttl"}}},
 		{ID: "f4", CheckID: "ai.27", Title: "Fallback emits no signal", Category: "27", Origin: finding.OriginPreMerge, Weight: 0.4,
 			Location: finding.Location{File: "worker.py", StartLine: 9, Symbol: "run"},
-			Fix:      &finding.Fix{Kind: finding.FixAIDraft, Patch: "--- a\n+++ b\n"},
+			Fix:      &finding.Fix{Kind: finding.FixAIDraft, Patch: "@@ -9,2 +9,3 @@\n     except Exception:\n+        log.exception(\"fallback used\")\n         return None\n"},
 			Model:    &finding.ModelNote{Grounding: []string{"except without log"}}},
 	}
 	return Input{
@@ -107,6 +108,39 @@ func TestNoProDetectionLogic(t *testing.T) {
 	// The example match of a community detector is shown.
 	if !strings.Contains(txt, "requests.get with no keyword arguments") {
 		t.Error("community example match missing")
+	}
+}
+
+// Recommended fixes come after the findings, grouped by how each fix was
+// made in a fixed order, with the change itself; the explanation of how
+// the rules decide is the appendix, last.
+func TestRecommendedFixesAndAppendix(t *testing.T) {
+	var b bytes.Buffer
+	if err := Write(&b, sample()); err != nil {
+		t.Fatal(err)
+	}
+	txt := text(t, b.Bytes())
+	order := []string{"Pattern detectors that fired", "(Findings)", "(Recommended fixes)", "(Rule fix)", "(Guidance only)", "(Found by Tomosu Agent)", "(How the rules decide)"}
+	at := -1
+	for _, w := range order {
+		i := strings.Index(txt[max(at, 0):], strings.Trim(w, "()"))
+		if strings.HasPrefix(w, "(") {
+			i = strings.Index(txt[max(at, 0):], w)
+		}
+		if i < 0 {
+			t.Fatalf("%q missing or out of order", w)
+		}
+		at = max(at, 0) + i + 1
+	}
+	for _, want := range []string{"Idempotency-Key", "Send one idempotency key", "Note: The payment service", "fallback used", "Add a lock.", "Appendix"} {
+		if !strings.Contains(txt, want) {
+			t.Errorf("report lacks %q", want)
+		}
+	}
+	// An empty route shows in the tiles (as 0) but gets no section: the
+	// sample has no fix drafted by the agent for a rule.
+	if n := strings.Count(txt, "(Fix drafted by Tomosu Agent)"); n != 1 {
+		t.Errorf("an empty route appears %d times, want only its tile", n)
 	}
 }
 

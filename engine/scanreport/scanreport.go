@@ -1,7 +1,8 @@
 // Package scanreport writes a pre-merge scan as a short PDF report: a summary
 // with charts, the problem categories found, the pattern detectors that
-// fired and how each decided, how severity and fixes are worked out, and the
-// findings themselves.
+// fired, the findings, the recommended fixes grouped by how each was made
+// (rule fix, fix drafted by the agent, guidance only, found by the agent),
+// and an appendix on how the rules decide.
 //
 // The report holds only what the console already shows for the scan. Pro
 // detection logic (conditions, parameters, weights) is never written; a Pro
@@ -71,6 +72,9 @@ var (
 	cPanel    = rgb{0xf4, 0xf3, 0xef}
 	cWhite    = rgb{0xff, 0xff, 0xff}
 	cAccent   = rgb{0x2a, 0x78, 0xd6}
+	cCode     = rgb{0xf6, 0xf5, 0xf2}
+	cAdded    = rgb{0xe3, 0xf4, 0xe3}
+	cRemoved  = rgb{0xfb, 0xe5, 0xe4}
 	series    = []rgb{{0x2a, 0x78, 0xd6}, {0xeb, 0x68, 0x34}, {0x1b, 0xaf, 0x7a}, {0xed, 0xa1, 0x00}, {0xe8, 0x7b, 0xa4}}
 )
 
@@ -137,8 +141,9 @@ func Write(w io.Writer, in Input) error {
 	d.summary(a)
 	d.categories(a)
 	d.detectors(a)
-	d.howItDecides(a)
 	d.findingsList()
+	d.recommendedFixes()
+	d.howItDecides(a)
 	if err := p.Error(); err != nil {
 		return err
 	}
@@ -411,9 +416,9 @@ func (d *doc) summary(a analysis) {
 	rx := marginL + contW*0.48
 	d.chartTitle(rx, y, contW*0.52, "How they were found and fixed")
 	var bars []bar
-	for i, k := range finding.RouteOrder {
+	for _, k := range finding.RouteOrder {
 		if n := a.Routes[k]; n > 0 {
-			bars = append(bars, bar{Label: routeLabel(k, in.Agent), Segs: []seg{{float64(n), series[i%len(series)]}}})
+			bars = append(bars, bar{Label: routeLabel(k, in.Agent), Segs: []seg{{float64(n), routeColor(k)}}})
 		}
 	}
 	d.hbars(rx, y+9, contW*0.52, bars, 34, 6.5, false)
@@ -684,8 +689,8 @@ func verdictSummary(v map[string]int, agent string) string {
 
 func (d *doc) howItDecides(a analysis) {
 	in := d.in
-	d.section(110)
-	d.h2("3", "How the rules decide", "Detection is deterministic: the rules decide what a finding is, and the same code always gives the same result. A pattern rule is a fixed condition over facts the indexer extracts (calls, clients, loops, error handlers, arguments); a code analysis follows the code's paths where one condition is not enough. Models are optional and only check findings or draft fixes.")
+	d.AddPage()
+	d.h2("Appendix", "How the rules decide", "Detection is deterministic: the rules decide what a finding is, and the same code always gives the same result. A pattern rule is a fixed condition over facts the indexer extracts (calls, clients, loops, error handlers, arguments); a code analysis follows the code's paths where one condition is not enough. Models are optional and only check findings or draft fixes.")
 	steps := []struct{ t, s string }{
 		{"Read", "the branch is downloaded and deleted after the scan"},
 		{"Index", "functions, calls, clients, loops and error handlers become facts"},
@@ -765,7 +770,7 @@ func (d *doc) findingsList() {
 	if len(fs) > maxListed {
 		sub = fmt.Sprintf("The %d most urgent of %d, most urgent first. The console's Findings page has them all, with each fix and its reasoning.", maxListed, len(fs))
 	}
-	d.h2("4", "Findings", sub)
+	d.h2("3", "Findings", sub)
 	cols := []col{{"Severity", 18, "L"}, {"Detector", 62, "L"}, {"Where", 58, "L"}, {"Fix", 40, "L"}}
 	d.tableHead(cols)
 	for i, f := range fs {
@@ -814,6 +819,295 @@ func (d *doc) findingsList() {
 		d.SetY(y + 9.5)
 		d.hair(marginL, d.GetY(), pageW-marginR, d.GetY())
 	}
+}
+
+// ---- section 4: recommended fixes -----------------------------------------
+
+// fixRoutes are the four ways a fix is made, in the order the section shows
+// them.
+var fixRoutes = []string{finding.RouteRuleFix, finding.RouteModelFix, finding.RouteGuidance, finding.RouteModelFound}
+
+const (
+	maxFixGroups = 12 // detectors shown per route; the rest are counted
+	maxWhere     = 6  // places listed per detector
+	maxDiffLines = 26 // lines of an example change
+)
+
+type fixGroup struct {
+	key  string
+	name string
+	fs   []finding.Finding
+}
+
+func (d *doc) routeIntro(key string) string {
+	agent := d.in.Agent
+	switch key {
+	case finding.RouteRuleFix:
+		return "A drop-in change from the rule's own template. It only adds code, keeps function signatures, and is checked before it is offered. Accept opens a pull request into the branch."
+	case finding.RouteModelFix:
+		return "The rule has no ready-made fix, so " + agent + " drafted one. It passed the same checks as a rule's fix; review it before you accept."
+	case finding.RouteGuidance:
+		return "No safe drop-in change exists for these, usually because the fix changes how the code behaves. What to do, in words."
+	case finding.RouteModelFound:
+		return "No rule matched. " + agent + " named the pattern, the engine confirmed it against the indexed code, and a fix was drafted where one passed the checks."
+	}
+	return ""
+}
+
+// recommendedFixes lists the fixes by how each was made. Findings from one
+// detector share a fix, so each detector is shown once: one worked example
+// of the change, and the other places it applies.
+func (d *doc) recommendedFixes() {
+	fs := d.in.Findings
+	if len(fs) == 0 {
+		return
+	}
+	byRoute := map[string][]*fixGroup{}
+	index := map[string]*fixGroup{}
+	for _, f := range fs { // already most urgent first
+		r := finding.RouteOf(f).Key
+		k := r + "|" + f.CheckID
+		if f.AISuggested() {
+			k += "|" + f.Title
+		}
+		g := index[k]
+		if g == nil {
+			g = &fixGroup{key: r, name: d.detectorName(f)}
+			index[k] = g
+			byRoute[r] = append(byRoute[r], g)
+		}
+		g.fs = append(g.fs, f)
+	}
+	d.AddPage()
+	d.h2("4", "Recommended fixes", "What to change, grouped by how each fix was made. Each detector is shown once, with one example of the change and the other places it applies; the console's Findings page has every fix and Accept.")
+	// The four routes at a glance.
+	d.routeTiles(byRoute)
+	for _, r := range fixRoutes {
+		gs := byRoute[r]
+		if len(gs) == 0 {
+			continue
+		}
+		n := 0
+		for _, g := range gs {
+			n += len(g.fs)
+		}
+		if d.GetY()+40 > pageH-marginB {
+			d.AddPage()
+		} else {
+			d.Ln(3)
+		}
+		y := d.GetY()
+		d.fill(routeColor(r))
+		d.Rect(marginL, y+0.8, 2.2, 5, "F")
+		d.SetXY(marginL+4.5, y)
+		d.font("B", 12, cInk)
+		d.CellFormat(contW-30, 6.5, d.tr(routeLabel(r, d.in.Agent)), "", 0, "L", false, 0, "")
+		d.font("", 8.5, cInk2)
+		d.CellFormat(25.5, 6.5, d.tr(plural(n, "finding")), "", 1, "R", false, 0, "")
+		d.SetX(marginL + 4.5)
+		d.font("", 8.5, cInk2)
+		d.MultiCell(contW-4.5, 4.3, d.tr(d.routeIntro(r)), "", "L", false)
+		d.Ln(3)
+		for i, g := range gs {
+			if i == maxFixGroups {
+				rest := 0
+				for _, h := range gs[i:] {
+					rest += len(h.fs)
+				}
+				d.font("I", 8.5, cInk2)
+				d.MultiCell(contW, 4.4, d.tr(fmt.Sprintf("%s from %s more %s: see the console's Findings page.", plural(rest, "more finding"), plural(len(gs)-i, "detector"), pick(len(gs)-i == 1, "is", "are"))), "", "L", false)
+				break
+			}
+			d.fixGroup(g)
+		}
+	}
+}
+
+func (d *doc) detectorName(f finding.Finding) string {
+	if r, ok := d.in.Detectors[f.CheckID]; ok && r.Name != "" {
+		return r.Name
+	}
+	return firstNonEmpty(f.Title, f.CheckID)
+}
+
+// routeTiles shows the count of each route, in its colour.
+func (d *doc) routeTiles(byRoute map[string][]*fixGroup) {
+	gap := 3.0
+	tw := (contW - gap*3) / 4
+	y := d.GetY()
+	for i, r := range fixRoutes {
+		n := 0
+		for _, g := range byRoute[r] {
+			n += len(g.fs)
+		}
+		x := marginL + float64(i)*(tw+gap)
+		d.fill(cPanel)
+		d.RoundedRect(x, y, tw, 16, 2, "1234", "F")
+		d.fill(routeColor(r))
+		d.Rect(x, y+3, 1.2, 10, "F")
+		d.SetXY(x+3, y+2)
+		d.font("B", 14, cInk)
+		d.CellFormat(tw-4, 7, fmt.Sprint(n), "", 2, "L", false, 0, "")
+		d.SetX(x + 3)
+		d.font("", 7.5, cInk2)
+		d.CellFormat(tw-4, 4.5, d.tr(fit(d, routeLabel(r, d.in.Agent), tw-5)), "", 0, "L", false, 0, "")
+	}
+	d.SetY(y + 21)
+}
+
+func (d *doc) fixGroup(g *fixGroup) {
+	lead := g.fs[0]
+	diff := diffLines(lead.Fix)
+	text := ""
+	if lead.Fix != nil {
+		text = firstNonEmpty(lead.Fix.Guidance, lead.Reasoning.WhyThisFix)
+		if g.key == finding.RouteGuidance && lead.Fix.NoDropIn != "" {
+			text = strings.TrimSpace(text + " (No drop-in change: " + lead.Fix.NoDropIn + ")")
+		}
+	} else {
+		text = lead.Reasoning.WhyThisFix
+	}
+	if g.key == finding.RouteModelFound && lead.Risk != "" && len(diff) == 0 {
+		text = strings.TrimSpace(lead.Risk + " " + text)
+	}
+	// Room needed: heading, places, text, and the example change.
+	need := 16.0 + float64(len(d.SplitText(d.tr(text), contW-4)))*4.3
+	if len(diff) > 0 {
+		need += float64(len(diff))*3.3 + 10
+	}
+	if need > pageH-marginT-marginB {
+		need = 60
+	}
+	if d.GetY()+need > pageH-marginB {
+		d.AddPage()
+	}
+	y := d.GetY()
+	sev := g.top()
+	d.chip(marginL, y, sev, sevColor(sev))
+	d.SetXY(marginL+19, y)
+	d.font("B", 10, cInk)
+	d.CellFormat(contW-48, 5.5, d.tr(fit(d, g.name, contW-50)), "", 0, "L", false, 0, "")
+	d.font("", 8.5, cInk2)
+	d.CellFormat(29, 5.5, d.tr(plural(len(g.fs), "place")), "", 1, "R", false, 0, "")
+	// Where it applies.
+	var where []string
+	for i, f := range g.fs {
+		if i == maxWhere {
+			where = append(where, fmt.Sprintf("+%d more", len(g.fs)-maxWhere))
+			break
+		}
+		where = append(where, locOf(f))
+	}
+	d.SetX(marginL + 19)
+	d.font("", 7.5, cMuted)
+	d.MultiCell(contW-19, 3.8, d.tr(strings.Join(where, "   ")), "", "L", false)
+	d.Ln(1.5)
+	if text != "" {
+		d.SetX(marginL + 2)
+		d.font("", 8.5, cInk)
+		d.MultiCell(contW-2, 4.3, d.tr(text), "", "L", false)
+		d.Ln(1)
+	}
+	if len(diff) > 0 {
+		label := "Example: " + locOf(lead)
+		if !lead.Fix.HasChange() {
+			label = "The code at " + locOf(lead)
+		}
+		if lead.Fix != nil && lead.Fix.Kind == finding.FixAIDraft {
+			label += " · drafted by " + d.in.Agent + ", checked"
+		}
+		d.font("", 7, cMuted)
+		d.SetX(marginL + 2)
+		d.CellFormat(contW-2, 4, d.tr(fitLeft(d, label, contW-3)), "", 1, "L", false, 0, "")
+		d.codeBox(diff)
+	}
+	if lead.Fix != nil && lead.Fix.BehaviorNote != "" {
+		d.SetX(marginL + 2)
+		d.font("I", 8, cInk2)
+		d.MultiCell(contW-2, 4, d.tr("Note: "+lead.Fix.BehaviorNote), "", "L", false)
+	}
+	d.Ln(2)
+	d.hair(marginL, d.GetY(), pageW-marginR, d.GetY())
+	d.Ln(4)
+}
+
+func (g *fixGroup) top() string {
+	var s sevCount
+	for _, f := range g.fs {
+		s.add(finding.SeverityOf(f))
+	}
+	return s.top()
+}
+
+func locOf(f finding.Finding) string {
+	l := f.Location.File
+	if f.Location.StartLine > 0 {
+		l += fmt.Sprintf(":%d", f.Location.StartLine)
+	}
+	return l
+}
+
+// diffLines is the change to show: the fix's unified diff without its file
+// headers, or else its before and after, at most maxDiffLines lines.
+func diffLines(fx *finding.Fix) []string {
+	if fx == nil {
+		return nil
+	}
+	var out []string
+	if fx.Patch != "" {
+		for _, l := range strings.Split(strings.TrimRight(fx.Patch, "\n"), "\n") {
+			if strings.HasPrefix(l, "--- ") || strings.HasPrefix(l, "+++ ") || strings.HasPrefix(l, "diff ") || strings.HasPrefix(l, "index ") {
+				continue
+			}
+			out = append(out, l)
+		}
+	} else if strings.TrimSpace(fx.After) != "" {
+		for _, l := range strings.Split(strings.TrimRight(fx.Before, "\n"), "\n") {
+			out = append(out, "-"+l)
+		}
+		for _, l := range strings.Split(strings.TrimRight(fx.After, "\n"), "\n") {
+			out = append(out, "+"+l)
+		}
+	} else if strings.TrimSpace(fx.Before) != "" {
+		// No change to show (guidance): the code itself, unmarked.
+		for _, l := range strings.Split(strings.TrimRight(fx.Before, "\n"), "\n") {
+			out = append(out, " "+l)
+		}
+	}
+	if len(out) > maxDiffLines {
+		out = append(out[:maxDiffLines], "@@ … @@")
+	}
+	return out
+}
+
+// codeBox draws a diff: added lines on a green tint, removed lines on a red
+// tint, the rest plain, in a monospaced font.
+func (d *doc) codeBox(lines []string) {
+	lh := 3.3
+	x, w := marginL+2, contW-2
+	d.SetFont("Courier", "", 7)
+	for _, l := range lines {
+		if d.GetY()+lh > pageH-marginB {
+			d.AddPage()
+			d.SetFont("Courier", "", 7)
+		}
+		y := d.GetY()
+		bg, ink := cCode, cInk2
+		switch {
+		case strings.HasPrefix(l, "@@"):
+			bg, ink, l = cCode, cMuted, "···"
+		case strings.HasPrefix(l, "+"):
+			bg, ink = cAdded, cInk
+		case strings.HasPrefix(l, "-"):
+			bg, ink = cRemoved, cInk
+		}
+		d.fill(bg)
+		d.Rect(x, y, w, lh, "F")
+		d.SetTextColor(ink.r, ink.g, ink.b)
+		d.SetXY(x+1.2, y)
+		d.CellFormat(w-2, lh, d.tr(fit(d, strings.ReplaceAll(l, "\t", "    "), w-3)), "", 1, "L", false, 0, "")
+	}
+	d.Ln(1.5)
 }
 
 // ---- drawing helpers ------------------------------------------------------
@@ -1099,6 +1393,17 @@ func sevColor(s string) rgb {
 		return cHigh
 	}
 	return cLow
+}
+
+// routeColor is each route's colour, in the categorical order, so a route
+// looks the same in every chart and section.
+func routeColor(key string) rgb {
+	for i, k := range finding.RouteOrder {
+		if k == key {
+			return series[i%len(series)]
+		}
+	}
+	return cMuted
 }
 
 func routeLabel(key, agent string) string {
