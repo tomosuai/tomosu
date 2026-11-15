@@ -29,31 +29,72 @@ In the console, open **Integrations → GitHub**, create your GitHub App in one 
 
 ### 2. Add the GitHub Action
 
-Two jobs: one on every pull request, one on every merge to main.
+Two workflows: one on every pull request, one on every merge to main.
+
+**Every pull request: check only the changed lines.**
 
 ```yaml
-# .github/workflows/tomosu.yml (outline)
-on:
-  pull_request:
-  push:
-    branches: [main]
-
+# .github/workflows/reliability.yml
+name: reliability
+on: pull_request
+permissions:
+  contents: read
+  pull-requests: write     # the summary comment
+  security-events: write   # SARIF upload
 jobs:
-  pre-merge:            # every pull request: check only the changed lines
-    if: github.event_name == 'pull_request'
+  scan:
+    runs-on: ubuntu-latest
     steps:
-      - run: tomosu scan --diff origin/main      # posts one comment and uploads SARIF
-
-  index:                # every merge to main: publish this commit's code index
-    if: github.event_name == 'push'
-    steps:
-      - run: tomosu index . --pack --service shop-api
-      - run: tomosu index push --to s3://acme-tomosu/shop
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0     # the scan compares with the base branch
+      - uses: tomosuai/tomosu/action@main
+        with:
+          mode: scan
 ```
 
-The full, ready-to-use workflow is in [action/README.md](../../action/README.md).
+**Every merge to main: publish this commit's code index.**
 
-**Is CI required?** No. Any CI (GitLab, Jenkins, CircleCI) can run the same two commands, or someone can run them by hand. What the engine needs is **one code index per deployed commit**. CI is simply the way to never forget one. An index holds code facts, not code: your source never leaves your environment.
+```yaml
+# .github/workflows/code-index.yml
+name: code-index
+on:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+  id-token: write          # only for cloud OIDC sign-in
+jobs:
+  index:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: arn:aws:iam::123456789012:role/code-index-writer
+          aws-region: us-east-1
+      - uses: tomosuai/tomosu/action@main
+        with:
+          mode: index
+          store: s3://acme-tomosu/shop
+          service: shop-api        # must equal OTEL_SERVICE_NAME
+```
+
+Google Cloud Storage (`gs://`), Azure (`azblob://`) and a plain folder also work. All inputs are in [action/README.md](../../action/README.md).
+
+**Is CI required?** No. Any CI (GitLab, Jenkins, CircleCI), a scheduled job or a person can run the same two commands the Action runs:
+
+```bash
+tomosu index . --pack --out dist/indexes --service shop-api
+tomosu index push --to s3://acme-tomosu/shop dist/indexes
+```
+
+What the engine needs:
+
+- **The index of the deployed commit.** This links production to the exact code.
+- **The index of the previous deploy.** This lets the runtime investigation see which functions changed and rank them higher as likely causes (Step 6).
+
+Indexing every merge to main gives you both, without anyone having to remember. An index holds code facts, not code: your source never leaves your environment.
 
 ### 3. Add OpenTelemetry to the app
 
@@ -241,7 +282,7 @@ Your deploy tool fills in the commit, for example a Helm value (`--set commit=$G
 | `match` | Meaning | What to do |
 |---|---|---|
 | `commit` | `service.version` is the indexed commit | Nothing: full confidence |
-| `version` | `service.version` matches the index's version label | Fine, if the label is unique per build |
+| `version` | `service.version` matches the index's version label (the Action's `version` input) | Fine, if the label is unique per build |
 | `latest` | No index for this version; the engine uses the newest one, with lower confidence | Check the CI index job, or set `service.version` to the full git commit (not `latest` or an image tag) |
 | `indexed: false` | No index for this service at all | Check that `--service` in `tomosu index` matches `OTEL_SERVICE_NAME` |
 
@@ -284,6 +325,8 @@ Without a model, the rules and guidance still work. Drop-in fixes and drafts nee
 
 Click **Accept**, as in Step 2. The fix pull request carries the production evidence (never on public repositories) and merges only once your checks pass.
 
+Without `--source`, the finding carries guidance rather than a ready change. A developer gets the change from their own checkout with `tomosu fix accept <finding-id>`, then opens the pull request as usual.
+
 ### Step 9. Measure
 
 After the fixed version is deployed (and indexed, as in Step 3), the engine checks whether `R11.retry-amplification` calmed down, and whether the fix was kept or reverted.
@@ -302,7 +345,7 @@ After the fixed version is deployed (and indexed, as in Step 3), the engine chec
 
 ## Good to know
 
-- **One index per deployed commit** is what's needed, plus the previous deploy's index for change detection. CI keeps both current automatically.
+- **Indexes:** the deployed commit's index links production to code, and the previous deploy's index shows what changed. Indexing every merge to main keeps both current; the engine keeps the newest 20 per repository.
 - **Your code stays with you.** Indexes hold code facts, telemetry stays in your engine, and only your own model provider (if you turn model assist on) ever sees code.
 - **Nothing reaches your repository without a person's Accept**, and every fix goes through a pull request that your own checks must pass.
 - **Tomosu can't slow your app or pipeline.** It receives a copy of the telemetry; with the safe exporter settings, a stopped engine changes nothing for your app or your current backend.
