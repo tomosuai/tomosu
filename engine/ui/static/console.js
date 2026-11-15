@@ -24,6 +24,33 @@
       i.type = "hidden"; i.name = "csrf"; i.value = decodeURIComponent(csrf);
       f.appendChild(i);
     });
+    // Proposing a contribution on GitHub: record it here, open GitHub's
+    // prefilled page in a new tab, and come back to Contributions, with no
+    // blank page in between. Without script the form still works, in this tab.
+    document.querySelectorAll("button[data-propose]").forEach(function (btn) {
+      btn.addEventListener("click", function (ev) {
+        var f = btn.form;
+        if (!f || !f.reportValidity()) return;
+        ev.preventDefault();
+        var tab = window.open("", "_blank");
+        var fd = new FormData(f);
+        fd.set("how", "github"); fd.set("format", "json");
+        fetch(f.action, { method: "POST", body: new URLSearchParams(fd), credentials: "same-origin",
+          headers: { "Accept": "application/json", "X-CSRF-Token": decodeURIComponent(csrf || "") } })
+          .then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j || {} }; }); })
+          .then(function (res) {
+            if (!res.ok || !res.j.url) throw new Error(res.j.error || res.j.message || "GitHub could not be opened");
+            if (!tab) { location.href = res.j.url; return; }
+            tab.opener = null; tab.location = res.j.url;
+            location.href = "/contributions?done=" + encodeURIComponent("Opened on GitHub in a new tab: press Propose new file, then Create pull request. It is listed below under Sent and saved.");
+          })
+          .catch(function (e) {
+            if (tab) tab.close();
+            var q = location.search.replace(/([?&])(problem|done)=[^&]*/g, "$1").replace(/[?&]+$/, "");
+            location.href = location.pathname + q + (q ? "&" : "?") + "problem=" + encodeURIComponent(e.message);
+          });
+      });
+    });
     // Buttons that leave for GitHub (or wait on it) say so at once, with a
     // spinner, instead of looking idle until the next page loads.
     function busy(el) {
