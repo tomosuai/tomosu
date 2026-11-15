@@ -575,11 +575,12 @@ jobs:
           python3 -c 'import json; d=json.load(open("/tmp/scans.json")); s=[x for x in d["scans"] if x["repo"]=="demo/shop"][0]; assert s["visibility"]=="public" and s["Critical"]+s["High"]+s["Low"]>0, s'
           curl -fsS -b $JAR $UI/scan | grep -q '<span class="chip">Public</span>'
           curl -fsS $UI/static/console.js | grep -q 'scanjobs'
-      - name: OpenTelemetry on Integrations (step 4)
+      - name: OpenTelemetry on Setup health (step 4)
         run: |
-          for i in $(seq 1 60); do curl -fsS $UI/integrations | grep -q 'Receiving data' && break; sleep 3; done
-          curl -fsS $UI/integrations | grep -q 'Receiving data'
-          curl -fsS $UI/integrations | grep -q 'sending_queue'
+          for i in $(seq 1 60); do curl -fsS $UI/health | grep -q 'Receiving data' && break; sleep 3; done
+          curl -fsS $UI/health | grep -q 'Receiving data'
+          curl -fsS $UI/health | grep -q 'sending_queue'
+          curl -fsS $UI/integrations | grep -q 'href="/health#otel"'
           ! curl -fsS $UI/integrations | grep -q 'Pull request comments from CI'
       - name: Theme switch (step 5)
         run: |
