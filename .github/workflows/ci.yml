@@ -589,7 +589,7 @@ jobs:
             sleep 1
           done
           python3 -c 'import json; d=json.load(open("/tmp/scans.json")); s=[x for x in d["scans"] if x["repo"]=="demo/shop"][0]; assert s["visibility"]=="public" and s["Critical"]+s["High"]+s["Low"]>0, s'
-          curl -fsS -b $JAR $UI/scan | grep -q '<span class="chip">Public</span>'
+          curl -fsS -b $JAR $UI/scan | grep -q '<span class="sub">Public</span>'
           curl -fsS $UI/static/console.js | grep -q 'scanjobs'
       - name: OpenTelemetry on Setup health (step 4)
         run: |

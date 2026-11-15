@@ -325,7 +325,7 @@ func TestScanAPublicRepository(t *testing.T) {
 		}
 	}
 	page = readAll(func() *http.Response { r, _ := c.Get(srv.URL + "/scan"); return r }().Body)
-	if !strings.Contains(page, `<span class="chip">Public</span>`) || !strings.Contains(page, `name="public" value="1"`) {
+	if !strings.Contains(page, `<span class="sub">Public</span>`) || !strings.Contains(page, `name="public" value="1"`) {
 		t.Fatal("the public scan must be listed with its type, and rescan publicly")
 	}
 }

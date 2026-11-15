@@ -296,16 +296,16 @@ var servicesHTML = statusBar + linkCell + `{{define "services"}}<!doctype html>
 <div class="pagehead"><div><h1>Runtime</h1><div class="sub">Services seen in production through OpenTelemetry, over the last 15 minutes, and how their endpoints link to your code.</div></div></div>
 {{template "statusbar" .Status}}
 {{with .Error}}<div class="banner bad">{{.}}</div>{{end}}
-<div class="card table">{{if .Services}}<table>
-<tr><th>Service</th><th class="num">Instances</th><th>Versions</th><th class="num">Requests</th><th class="num">Errors</th><th class="num">p95</th><th>Endpoints linked to code</th><th>Code index</th>{{if .RecsOn}}<th>To fix</th><th>Report</th>{{end}}</tr>
+<div class="card table">{{if .Services}}<table class="mt">
+<tr><th>Service</th><th>Version</th><th class="num">Requests</th><th class="num">Errors</th><th class="num">p95</th><th>Linked to code</th><th>Code index</th>{{if .RecsOn}}<th>To fix</th><th>Report</th>{{end}}</tr>
 {{range $sv := .Services}}<tr>
-<td><a href="/services/{{.ID}}">{{.ServiceKeyString}}</a>{{range .Warnings}}<div class="conf warn">{{.}}</div>{{end}}</td>
-<td class="num">{{.Instances}}</td><td class="code">{{range $i, $v := .Versions}}{{if $i}}, {{end}}{{if $v}}{{$v}}{{else}}(none){{end}}{{end}}</td>
-<td class="num">{{.Requests}}</td><td class="num">{{pct1 .ErrorRate}}</td><td class="num">{{msf .P95Ms}}</td>
-<td>{{.LinkedEndpoints}} of {{.Endpoints}}</td>
-<td>{{if .Code.Indexed}}<span class="code">{{base .Code.Repo}}@{{printf "%.7s" .Code.Commit}}</span><div class="conf">{{.Code.Match}}</div>{{else}}<span class="conf warn">{{.Code.Reason}}</span>{{end}}</td>
-{{if $.RecsOn}}<td>{{with index $.Fixes .ServiceKeyString}}{{if .All}}<a href="/services/{{$sv.ID}}#fix">{{.All}} signal{{if ne .All 1}}s{{end}}</a><div class="conf">{{.Change}} with a code change</div>{{else}}<span class="muted">none</span>{{end}}{{else}}<span class="muted">none</span>{{end}}</td>
-<td><div class="icons report" data-report="{{$sv.ID}}" data-report-version="{{with index $.Fixes .ServiceKeyString}}{{.Version}}{{end}}"><a class="ib" href="/runtime/report?service={{$sv.ID}}" target="_blank" rel="noopener" title="View the PDF report of {{$sv.ServiceKeyString}}" aria-label="View report"><svg viewBox="0 0 24 24"><path d="M7 3h7l5 5v13H7zM14 3v5h5M10 13h6M10 17h6"/></svg></a><a class="ib" href="/runtime/report?service={{$sv.ID}}&download=1" title="Download the PDF report" aria-label="Download report" download><svg viewBox="0 0 24 24"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg></a><span class="newtag" title="What to fix changed since you last opened this report">New</span></div></td>{{end}}
+<td><div class="cell2"><a class="strong" href="/services/{{.ID}}" title="{{.ServiceKeyString}}">{{.Name}}</a><span class="sub">{{.Env}}{{with .Cluster}} · {{.}}{{end}}{{with .Namespace}} · {{.}}{{end}}{{with .Warnings}} <span class="warnmark" title="{{range $i, $w := .}}{{if $i}} · {{end}}{{$w}}{{end}}">⚠ {{len .}} warning{{if ne (len .) 1}}s{{end}}</span>{{end}}</span></div></td>
+<td><div class="cell2"><span class="code clip" title="{{range $i, $v := .Versions}}{{if $i}}, {{end}}{{$v}}{{end}}">{{with .Versions}}{{with index . 0}}{{printf "%.12s" .}}{{else}}(none){{end}}{{else}}(none){{end}}</span><span class="sub">{{.Instances}} instance{{if ne .Instances 1}}s{{end}}{{if gt (len .Versions) 1}} · {{len .Versions}} versions{{end}}</span></div></td>
+<td class="num">{{.Requests}}</td><td class="num{{if ge .ErrorRate 0.05}} bad{{end}}">{{pct1 .ErrorRate}}</td><td class="num">{{msf .P95Ms}}</td>
+<td class="nowrap{{if and .Endpoints (not .LinkedEndpoints)}} warn{{end}}">{{.LinkedEndpoints}} of {{.Endpoints}}</td>
+<td>{{if .Code.Indexed}}<div class="cell2"><span class="code">{{base .Code.Repo}}</span><span class="sub"><span class="code">@{{printf "%.7s" .Code.Commit}}</span> · {{.Code.Match}}</span></div>{{else}}<span class="sub warn">{{.Code.Reason}}</span>{{end}}</td>
+{{if $.RecsOn}}<td>{{with index $.Fixes .ServiceKeyString}}{{if .All}}<div class="cell2"><a class="strong" href="/services/{{$sv.ID}}#fix">{{.All}} signal{{if ne .All 1}}s{{end}}</a><span class="sub">{{.Change}} with a code change</span></div>{{else}}<span class="muted">none</span>{{end}}{{else}}<span class="muted">none</span>{{end}}</td>
+<td><span class="report" data-report="{{$sv.ID}}" data-report-version="{{with index $.Fixes .ServiceKeyString}}{{.Version}}{{end}}"><a class="rbtn" href="/runtime/report?service={{$sv.ID}}" target="_blank" rel="noopener" title="Open the PDF report of {{$sv.ServiceKeyString}}; download it from the viewer"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3h7l5 5v13H7zM14 3v5h5M10 13h6M10 17h6"/></svg>Report<span class="newtag" title="What to fix changed since you last opened this report">New</span></a></span></td>{{end}}
 </tr>{{end}}</table>
 {{else}}<span class="muted">No telemetry yet. Point an OpenTelemetry Collector or SDK at this engine's OTLP ports.</span>{{end}}</div>
 {{template "pager" .Pager}}

@@ -51,7 +51,7 @@ func TestRuntimeReportPDF(t *testing.T) {
 		t.Fatalf("/ ends at %s, want /runtime", r.Request.URL.Path)
 	}
 	page := get(t, srv.URL+"/runtime")
-	for _, want := range []string{"<th>To fix</th><th>Report</th>", `href="/runtime/report?service=7"`, `href="/runtime/report?service=7&download=1"`,
+	for _, want := range []string{"<th>To fix</th><th>Report</th>", `href="/runtime/report?service=7"`,
 		`data-report="7"`, `data-report-version=`, `class="newtag"`, `href="/runtime"`} {
 		if !strings.Contains(page, want) {
 			i := strings.Index(page, "runtime/report")
