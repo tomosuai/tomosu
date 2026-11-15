@@ -117,7 +117,7 @@ var essentialSettings = map[string]struct {
 	"run.otlp_grpc_port":    {otelGroup, "Port for OTLP over gRPC (default 4317). Empty turns it off.", 2},
 	"run.otlp_http_port":    {otelGroup, "Port for OTLP over HTTP (default 4318). Empty turns it off.", 3},
 	"run.otlp_address":      {otelGroup, "The host name your apps and collectors use to reach this engine, for the instructions on Setup health: a container or Kubernetes service name (engine, tomosu.observability.svc) or a host name. Leave empty on a single computer.", 4},
-	"run.docker_network":    {otelGroup, "If the engine runs in Docker: the network an app or collector container must join to reach it (for example tomosu-demo_default).", 5},
+	"run.docker_network":    {otelGroup, "If the engine runs in Docker: the network an app or collector container must join to reach it (shown by docker network ls, often <project>_default).", 5},
 	"run.index_dir":         {otelGroup, "Folder of code indexes that link production data to code (default: indexes in the data folder). New files are picked up without a restart.", 6},
 	"run.sources":           {otelGroup, "Optional: repo=folder pairs, comma-separated, with each repository's code at the indexed commit, so findings get drop-in fixes.", 7},
 	"run.admins":            {"People", "GitHub logins allowed to change settings (comma-separated). Empty: repository admins.", 1},
@@ -522,13 +522,13 @@ func (s *server) otelView(r *http.Request) map[string]any {
 // otelService is one service sending data, with what to do so its data is
 // linked to its code.
 type otelService struct {
-	Name, Env, Version, Repo, Commit, Match, Reason string
-	Linked                                          bool
-	Command                                         string
+	Name, Env, Version, Commit, Match, Reason string
+	Linked                                    bool
+	Command                                   string
 }
 
 func newOtelService(sv graph.ServiceSummary, where, machine, indexDir string) otelService {
-	o := otelService{Name: sv.Name, Env: sv.Env, Repo: sv.Code.Repo, Commit: sv.Code.Commit, Match: sv.Code.Match, Reason: sv.Code.Reason}
+	o := otelService{Name: sv.Name, Env: sv.Env, Commit: sv.Code.Commit, Match: sv.Code.Match, Reason: sv.Code.Reason}
 	if len(sv.Versions) > 0 {
 		o.Version = sv.Versions[len(sv.Versions)-1]
 	}

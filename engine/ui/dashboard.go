@@ -329,7 +329,7 @@ OTEL_RESOURCE_ATTRIBUTES=service.version=$(git rev-parse HEAD),deployment.enviro
 <p class="muted">Run the commands in the service's git checkout, with the <span class="code">{{$v.Product}}</span> command line installed. In CI, do it on every merge (see <a href="/indexes">Code indexes</a>).</p>
 <div class="card table"><table><tr><th>Service</th><th>Running version</th><th>Code</th></tr>
 {{range $v.Services}}<tr><td><strong>{{.Name}}</strong>{{with .Env}}<div class="muted">{{.}}</div>{{end}}</td><td class="code">{{or .Version "—"}}</td>
-<td>{{if .Linked}}<span class="ok">✓ linked</span> to {{.Repo}} at <span class="code">{{short .Commit}}</span>{{else if not .Version}}<span class="bad">Not linked:</span> it sends no <span class="code">service.version</span>. Set it (step 2), then build its index.{{else}}<span class="bad">{{if eq .Match "latest"}}Linked to an older index{{else}}Not linked{{end}}:</span> {{.Reason}}<pre class="diff"><span>{{.Command}}</span></pre>{{end}}</td></tr>
+<td>{{if .Linked}}<span class="ok">✓ linked</span> to its code{{with .Commit}} at <span class="code">{{short .}}</span>{{end}}{{else if not .Version}}<span class="bad">Not linked:</span> it sends no <span class="code">service.version</span>. Set it (step 2), then build its index.{{else}}<span class="bad">{{if eq .Match "latest"}}Linked to an older index{{else}}Not linked{{end}}:</span> {{.Reason}}<pre class="diff"><span>{{.Command}}</span></pre>{{end}}</td></tr>
 {{else}}<tr><td colspan="3" class="muted">No service has sent data yet.</td></tr>{{end}}</table></div>
 <p class="muted" style="margin-bottom:4px">For a service that is not listed yet:</p>
 <pre class="diff"><span>{{$v.NewIndex}}</span></pre>
