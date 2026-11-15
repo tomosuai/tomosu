@@ -1,6 +1,6 @@
 package main
 
-// The "Ready to contribute" queue and contributing a rejected finding from
+// The "Rejected findings → your rules" queue and contributing a rejected finding from
 // the command line (CLAUDE.md §6.4e): the same draft and the same sending as
 // the console, shown in full before anything is sent.
 

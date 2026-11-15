@@ -1,6 +1,6 @@
 package ui
 
-// The "Ready to contribute" queue (CLAUDE.md §6.4e): rejected findings whose
+// The "Rejected findings → your rules" queue (CLAUDE.md §6.4e): rejected findings whose
 // reason says the rule or its fix was wrong, not yet turned into a
 // contribution. Nothing is sent from here; each row opens the review page.
 

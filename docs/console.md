@@ -22,7 +22,7 @@ A menu on the left shows icons only and opens when you point at it. **Keep open*
 | Runtime | Services, endpoints and their links to code, and per service **What to fix**: each production signal traced to its likely cause, with the rule's fix, Tomosu Agent's fix, or guidance |
 | Rules | The rules catalogue, your own rules and their editor, and **+ New rule**: a rule made from a few answers (see below) |
 | Agent | Model assist's recent work and the week's digest (see [model-assist.md](model-assist.md)) |
-| Contributions | *Ready to contribute* (rejected findings waiting to become contributions), and the contributions you sent and their status |
+| Contributions | *Rejected findings → your rules* (rejected findings; **Correct the rule** copies the rule into your rules with that code as an example it must not flag), and the contributions you sent and their status |
 | Connect | GitHub sign-in, and a link to the OpenTelemetry setup on Setup health (GitLab and Bitbucket: see [integrations.md](integrations.md)) |
 | Indexes & storage | Loaded code indexes and where they are pulled from |
 | Settings | Every setting, its value and where it came from |

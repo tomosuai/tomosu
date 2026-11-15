@@ -19,7 +19,7 @@ Commands that read a running engine take `--engine http://host:7600` (or `TOMOSU
 | Agent work and weekly digest | `digest` | `/agent` | What model assist did this week. |
 | Agent memory: what, why, how much | `memory stats` | `/memory` | What is remembered locally, why, and statistics. |
 | Delete agent memory | `memory reset` | `/memory` | Model assist starts again from nothing. |
-| Ready to contribute | `contrib queue` | `/contributions` | Rejected findings that can make a rule more precise. |
+| Rejected findings → your rules | `contrib queue` | `/contributions` | Rejected findings that can make a rule more precise (**Correct the rule**). |
 | Contribute a rejected finding | `rules contribute finding:<id>` | `/contributions` | You see and edit exactly what is sent; DCO sign-off. |
 | Contribute your own rule | `rules contribute <rule-id>` | `/rules/catalog` | Custom and proposed rules. |
 | Rules catalogue | `rules stats` | `/rules/catalog` | Every check, its status and scorecard. |
