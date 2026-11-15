@@ -7,6 +7,7 @@ package ui
 // the operations log (CLAUDE.md §5.2 item 14).
 
 import (
+	"context"
 	"github.com/tomosuai/tomosu/engine/rulegen"
 	"html/template"
 	"net/http"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/tomosuai/tomosu/engine/agentmem"
 	"github.com/tomosuai/tomosu/engine/events"
+	"github.com/tomosuai/tomosu/engine/ghapp"
 )
 
 // Console supplies the console pages.
@@ -240,4 +242,10 @@ type RuleCorrector interface {
 type GitHubProposer interface {
 	ContribGitHubRepo() string
 	ProposeOnGitHub(d ContributionDraft, actor string) (string, *Contribution, error)
+}
+
+// ProposalTracker follows contributions proposed on GitHub to the pull
+// request each became, and records whether it is open, merged or closed.
+type ProposalTracker interface {
+	RefreshProposals(ctx context.Context, token string, h ghapp.Hosts)
 }

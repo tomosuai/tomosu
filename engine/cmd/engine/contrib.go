@@ -21,6 +21,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net/http"
 	"net/url"
 	"os"
 	"path"
@@ -36,6 +37,7 @@ import (
 	"github.com/tomosuai/tomosu/engine/config"
 	"github.com/tomosuai/tomosu/engine/events"
 	"github.com/tomosuai/tomosu/engine/finding"
+	"github.com/tomosuai/tomosu/engine/ghapp"
 	"github.com/tomosuai/tomosu/engine/graph"
 	"github.com/tomosuai/tomosu/engine/internal/brand"
 	"github.com/tomosuai/tomosu/engine/rules"
@@ -625,11 +627,12 @@ const maxProposeURL = 60000
 // contribution is recorded here with that link.
 func (c *console) ProposeOnGitHub(d ui.ContributionDraft, actor string) (string, *ui.Contribution, error) {
 	cfg := c.current()
-	link, err := proposeLink(cfg.ContribGitHubRepo(), d, c.contribRuleDir(d.Source))
+	id := newContribID()
+	link, err := proposeLink(cfg.ContribGitHubRepo(), d, c.contribRuleDir(d.Source), id)
 	if err != nil {
 		return "", nil, err
 	}
-	rec := contribRecord{Contribution: ui.Contribution{ID: newContribID(), Kind: d.Kind, Title: d.Title, Source: d.Source,
+	rec := contribRecord{Contribution: ui.Contribution{ID: id, Kind: d.Kind, Title: d.Title, Source: d.Source,
 		Actor: firstNonEmpty(d.Credit, actor), At: time.Now().UTC(), Status: "pull request started on GitHub", Target: cfg.ContribGitHubRepo(), URL: link}, Files: len(d.Files)}
 	if err := saveContrib(c.dataDir, rec); err != nil {
 		return "", nil, err
@@ -638,8 +641,11 @@ func (c *console) ProposeOnGitHub(d ui.ContributionDraft, actor string) (string,
 	return link, &rec.Contribution, nil
 }
 
-// proposeLink builds the prefilled GitHub link for a draft.
-func proposeLink(repo string, d ui.ContributionDraft, ruleDir string) (string, error) {
+// proposeLink builds the prefilled GitHub link for a draft. The file goes
+// straight into the repository's contributions folder, and the commit
+// message carries the contribution's id, which GitHub copies into the pull
+// request's description, so the engine can find the pull request later.
+func proposeLink(repo string, d ui.ContributionDraft, ruleDir, id string) (string, error) {
 	d.SignOff = strings.TrimSpace(d.SignOff)
 	if !signOffRe.MatchString(d.SignOff) {
 		return "", errors.New("the sign-off must look like: Your Name <you@example.com>")
@@ -663,8 +669,9 @@ func proposeLink(repo string, d ui.ContributionDraft, ruleDir string) (string, e
 	}
 	d = inRulesLayout(d, ruleDir)
 	md := proposalMarkdown(d)
-	path := "contributions/" + ruleDir + "/" + firstNonEmpty(d.Kind, "contribution") + "-" + newContribID() + ".md"
-	q := url.Values{"filename": {path}, "value": {md}, "message": {d.Title + "\n\nSigned-off-by: " + d.SignOff}}
+	path := "contributions/" + ruleDir + "-" + firstNonEmpty(d.Kind, "contribution") + "-" + id + ".md"
+	msg := d.Title + "\n\n" + brand.DisplayName + " contribution " + id + ".\n\nSigned-off-by: " + d.SignOff
+	q := url.Values{"filename": {path}, "value": {md}, "message": {msg}}
 	link := "https://github.com/" + repo + "/new/main?" + q.Encode()
 	if len(link) > maxProposeURL {
 		return "", errors.New("this contribution is too big for a GitHub link; save it as a file (bundle) instead")
@@ -696,6 +703,59 @@ func proposalMarkdown(d ui.ContributionDraft) string {
 	}
 	return b.String()
 }
+
+// RefreshProposals follows contributions proposed through GitHub's "propose
+// a new file" page: it finds the pull request each became (by the
+// contribution id in its description) and records whether it is open,
+// merged or closed. A few at a time, newest first; the token may be empty
+// for a public rules repository.
+func (c *console) RefreshProposals(ctx context.Context, token string, h ghapp.Hosts) {
+	cl := ghapp.NewClient(h)
+	checked := 0
+	for _, r := range loadContribs(c.dataDir) {
+		if checked >= 5 {
+			return
+		}
+		if r.Target == "" || !(strings.HasPrefix(r.Status, "pull request started") || r.Status == proposalOpen) {
+			continue
+		}
+		checked++
+		var res struct {
+			Items []struct {
+				Number      int    `json:"number"`
+				State       string `json:"state"`
+				HTMLURL     string `json:"html_url"`
+				PullRequest struct {
+					MergedAt *string `json:"merged_at"`
+				} `json:"pull_request"`
+			} `json:"items"`
+		}
+		q := url.Values{"q": {"repo:" + r.Target + " is:pr \"" + r.ID + "\""}}
+		if err := cl.API(ctx, http.MethodGet, "/search/issues?"+q.Encode(), token, nil, &res); err != nil || len(res.Items) == 0 {
+			continue
+		}
+		it := res.Items[0]
+		status := proposalOpen
+		switch {
+		case it.PullRequest.MergedAt != nil && *it.PullRequest.MergedAt != "":
+			status = proposalMerged
+		case it.State == "closed":
+			status = proposalClosed
+		}
+		if status == r.Status && r.URL == it.HTMLURL {
+			continue
+		}
+		r.Status, r.URL, r.PR, r.Repo = status, it.HTMLURL, it.Number, r.Target
+		_ = saveContrib(c.dataDir, r)
+	}
+}
+
+// What a proposal on GitHub became.
+const (
+	proposalOpen   = "pull request open on GitHub"
+	proposalMerged = "pull request merged on GitHub"
+	proposalClosed = "pull request closed on GitHub without merging"
+)
 
 // ContribGitHubRepo is where "Open a pull request on GitHub" proposes to.
 func (c *console) ContribGitHubRepo() string { return c.current().ContribGitHubRepo() }

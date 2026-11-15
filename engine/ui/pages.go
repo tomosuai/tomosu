@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"github.com/tomosuai/tomosu/engine/finding"
@@ -15,6 +16,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
+	"time"
 )
 
 // redirectOr answers an HTML form with a redirect carrying a message, and an
@@ -600,6 +603,7 @@ func (s *server) contributionsPage(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	q := r.URL.Query()
+	s.refreshProposals(r)
 	queue, list, model := s.queue(r), s.cfg.Console.Contributions(), s.modelQueue(r)
 	qp, lp := paginate(q, "qpage", len(queue), 15), paginate(q, "page", len(list), 20)
 	mp := paginate(q, "mpage", len(model), 15)
@@ -714,11 +718,87 @@ func (s *server) apiContributions(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"contributions": s.cfg.Console.Contributions()})
 }
 
+// proposalCheck spaces out the look at GitHub for proposals' pull requests.
+var proposalCheck struct {
+	sync.Mutex
+	at time.Time
+}
+
+// refreshProposals asks the console to find the pull requests that
+// contributions proposed on GitHub became, at most every 30 seconds and
+// within a few seconds. It reads GitHub as the signed-in person, else with
+// the GitHub App's access to the rules repository, else anonymously.
+func (s *server) refreshProposals(r *http.Request) {
+	t, ok := s.cfg.Console.(ProposalTracker)
+	if !ok {
+		return
+	}
+	proposalCheck.Lock()
+	if time.Since(proposalCheck.at) < 30*time.Second {
+		proposalCheck.Unlock()
+		return
+	}
+	proposalCheck.at = time.Now()
+	proposalCheck.Unlock()
+	ctx, cancel := context.WithTimeout(r.Context(), 4*time.Second)
+	defer cancel()
+	tok, _, err := s.GitHubToken(ctx, r)
+	if err != nil {
+		tok = ""
+		p, isProposer := s.cfg.Console.(GitHubProposer)
+		if a := s.app(); a != nil && isProposer {
+			tok, _ = ghapp.NewClient(a.Hosts()).InstallationToken(ctx, a, p.ContribGitHubRepo())
+		}
+	}
+	t.RefreshProposals(ctx, tok, s.hosts())
+}
+
+// signedInContributor is the credit and sign-off of the person signed in
+// with GitHub: their name (or login), and their GitHub no-reply address,
+// which GitHub links to their account without showing their email.
+func (s *server) signedInContributor(r *http.Request) (credit, signoff string) {
+	se := s.githubSession(r)
+	if se == nil {
+		return "", ""
+	}
+	return contributorFor(se.user, s.hosts().Web)
+}
+
+// contributorFor is a GitHub user's credit (name, or login) and sign-off
+// with the no-reply address of their GitHub (github.com or Enterprise).
+func contributorFor(u ghapp.User, web string) (credit, signoff string) {
+	if u.Login == "" {
+		return "", ""
+	}
+	name := strings.TrimSpace(u.Name)
+	if name == "" {
+		name = u.Login
+	}
+	host := "github.com"
+	if p, err := url.Parse(web); err == nil && p.Host != "" {
+		host = p.Host
+	}
+	mail := u.Login + "@users.noreply." + host
+	if u.ID > 0 {
+		mail = strconv.FormatInt(u.ID, 10) + "+" + mail
+	}
+	return name, name + " <" + mail + ">"
+}
+
 func (s *server) newContributionPage(w http.ResponseWriter, r *http.Request) {
 	if s.consoleOff(w, "contributions", "Contributions") {
 		return
 	}
 	d, err := s.cfg.Console.PrepareContribution(r.URL.Query().Get("from"))
+	if d != nil && (d.Credit == "" || d.SignOff == "") {
+		credit, signoff := s.signedInContributor(r)
+		if d.Credit == "" {
+			d.Credit = credit
+		}
+		if d.SignOff == "" {
+			d.SignOff = signoff
+		}
+	}
 	var files []struct{ Path, Content string }
 	if d != nil {
 		for p, c := range d.Files {
@@ -900,7 +980,7 @@ var pagesTmpl = template.Must(template.Must(pageTmpl.Clone()).Parse(`
 <div class="muted">Contributions you proposed or saved. To start one from your own rules, open a <a href="/rules/catalog?origin=custom">custom</a> or <a href="/rules/catalog?origin=proposed">proposed</a> rule and choose Contribute this rule.</div>
 <div class="card table"><table><tr><th>When</th><th>Contribution</th><th>Status</th><th></th></tr>
 {{range .List}}<tr><td style="white-space:nowrap">{{when .At}}<div class="muted">{{.Actor}}</div></td><td><span class="chip">{{contribkind .Kind}}</span> {{.Title}}</td>
-<td>{{if hasprefix .Status "pull request open"}}<span class="pill ok">Pull request open</span>{{else if hasprefix .Status "pull request started"}}<span class="pill open">Proposed on GitHub</span>{{else if hasprefix .Status "saved"}}<span class="pill">Saved as a file</span>{{else}}<span class="pill">{{.Status}}</span>{{end}}</td>
+<td>{{if hasprefix .Status "pull request merged"}}<span class="pill ok">Finished: merged</span>{{else if hasprefix .Status "pull request closed"}}<span class="pill">Closed without merging</span>{{else if hasprefix .Status "pull request open"}}<span class="pill wait">Pull request open</span>{{else if hasprefix .Status "pull request started"}}<span class="pill open">Proposed on GitHub</span>{{else if hasprefix .Status "saved"}}<span class="pill">Saved as a file</span>{{else}}<span class="pill">{{.Status}}</span>{{end}}</td>
 <td style="text-align:right">{{if .URL}}<a class="btn secondary compact" href="{{.URL}}" target="_blank" rel="noopener">{{if hasprefix .Status "pull request started"}}Finish on GitHub ↗{{else}}Open on GitHub ↗{{end}}</a>{{else if hassuffix .Target ".tar.gz"}}<a class="btn secondary compact" href="/contributions/{{.ID}}/download">Download</a>{{else}}<span class="muted code">{{.Target}}</span>{{end}}</td></tr>
 {{else}}<tr><td colspan="4" class="muted">None yet.</td></tr>{{end}}</table></div>
 {{template "pager" .ListPager}}
@@ -919,8 +999,8 @@ var pagesTmpl = template.Must(template.Must(pageTmpl.Clone()).Parse(`
 <label>Sign-off (Name &lt;email&gt;)<input type="text" name="signoff" value="{{.SignOff}}" required></label>
 <label style="display:flex;gap:8px;align-items:center;color:var(--fg)"><input type="checkbox" name="dco" value="1" required> I certify the Developer Certificate of Origin (developercertificate.org) for this contribution.</label>
 
-<div class="chips">{{with $.GitHubRepo}}<button type="submit" name="how" value="github" formtarget="_blank">Open a pull request on GitHub ↗</button>{{end}}<button type="submit" class="secondary" name="how" value="send">Save or send as above</button></div>
-{{with $.GitHubRepo}}<div class="muted" style="margin-top:6px">Opens GitHub in a new tab with a proposal for <strong>{{.}}</strong> filled in. Press <strong>Propose new file</strong>, then <strong>Create pull request</strong>: GitHub forks the repository and opens it from your own account. No token is needed; it is recorded here under Sent and saved.</div>{{end}}</form>{{end}}
+<div class="chips">{{with $.GitHubRepo}}<button type="submit" name="how" value="github" data-propose>Open a pull request on GitHub ↗</button>{{end}}<button type="submit" class="secondary" name="how" value="send">Save or send as above</button></div>
+{{with $.GitHubRepo}}<div class="muted" style="margin-top:6px">Opens GitHub in a new tab with a proposal for <strong>{{.}}</strong> filled in, and brings you back to Contributions. On GitHub, press <strong>Propose new file</strong>, then <strong>Create pull request</strong>: GitHub forks the repository and opens it from your own account. No token is needed. It is listed under Sent and saved, which shows when the pull request is open, merged or closed.</div>{{end}}</form>{{end}}
 </main></body></html>{{end}}`))
 
 // collectorSnippet is the exporter to add to an OpenTelemetry Collector,
