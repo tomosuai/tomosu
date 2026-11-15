@@ -39,6 +39,7 @@ import (
 	"github.com/tomosuai/tomosu/engine/ingest"
 	"github.com/tomosuai/tomosu/engine/install"
 	"github.com/tomosuai/tomosu/engine/internal/brand"
+	"github.com/tomosuai/tomosu/engine/models"
 	"github.com/tomosuai/tomosu/engine/rules"
 	rt "github.com/tomosuai/tomosu/engine/runtime"
 	"github.com/tomosuai/tomosu/engine/ui"
@@ -621,6 +622,17 @@ func runEngineCtx(ctx context.Context, args []string, out, errw io.Writer) error
 			}
 		}
 		cfg.Branches = bs
+		// Auto Fix on the Findings page: Tomosu Agent reviews the plan with
+		// the customer's own model while model assist is on (read each time,
+		// so turning it on in Settings takes effect at once).
+		cfg.AutoFixModel = func() (models.Config, bool) {
+			c := con.current()
+			if c == nil || !c.LLM.Enabled {
+				return models.Config{}, false
+			}
+			mc := c.ModelsConfig()
+			return mc, mc.Validate() == nil
+		}
 		cfg.Names = func() (map[string]string, map[string]string) {
 			cats, checks := map[string]string{}, map[string]string{}
 			if src := live.p.Load(); src != nil {

@@ -203,7 +203,9 @@ func (s *server) serviceFixes(r *http.Request, service string) ([]ruleCard, int,
 			n++
 		}
 	}
-	return ruleCards(mine, s.app() != nil, graph.RejectReasons, s.prsByFinding(), s.categoryNames()), len(mine), n
+	cards := ruleCards(mine, s.app() != nil, graph.RejectReasons, s.prsByFinding(), s.categoryNames())
+	withConfidence(cards, s.histories(r.Context()))
+	return cards, len(mine), n
 }
 
 // serviceItems is every open recommendation carrying one service's

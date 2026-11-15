@@ -39,6 +39,8 @@ type repoPicker struct {
 	// Extra is another control rendered in the same bar, so a page does
 	// not grow a second row of filters beside this one.
 	Extra template.HTML
+	// Reset, when set, is the link that clears every filter.
+	Reset string
 }
 
 // newRepoPicker builds the picker from counts per repository. byRepo's ""
@@ -105,6 +107,7 @@ const repoPickerHTML = `{{define "repopicker"}}{{if or .Many .Extra}}<form class
 {{range .Choices}}<option value="{{.Name}}"{{if .On}} selected{{end}}>{{if .Name}}{{.Name}}{{else}}All repositories{{end}} ({{.N}})</option>{{end}}
 </select></label>{{else}}<input type="hidden" name="repo" value="{{.Repo}}">{{end}}
 {{with .Extra}}{{.}}{{end}}
+{{with .Reset}}<a class="resetf" href="{{.}}" title="Clear the repository, origin, severity and found-by filters">Reset filters</a>{{end}}
 <noscript><button type="submit">Show</button></noscript>
 {{if and .Chosen .NoRepo}}<span class="muted">{{.NoRepo}} {{.Label}} belong to no repository (runtime signals with no code index) and are hidden while one is chosen.</span>{{end}}
 </form>{{end}}{{end}}`

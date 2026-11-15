@@ -27,6 +27,7 @@ import (
 	"github.com/tomosuai/tomosu/engine/graph"
 	"github.com/tomosuai/tomosu/engine/install"
 	"github.com/tomosuai/tomosu/engine/internal/brand"
+	"github.com/tomosuai/tomosu/engine/models"
 	"github.com/tomosuai/tomosu/engine/transfer"
 )
 
@@ -75,6 +76,9 @@ type Config struct {
 	// shutdown, then the same command again. Settings that need a restart
 	// offer it in the console.
 	Restart func()
+	// AutoFixModel, when set, returns the customer's own model while model
+	// assist is on, for Tomosu Agent's Auto Fix review on the Findings page.
+	AutoFixModel func() (models.Config, bool)
 }
 
 // Agent supplies model assist's recent work and digest.
@@ -135,6 +139,7 @@ func Handler(cfg Config) (http.Handler, error) {
 	mux.HandleFunc("GET /static/logo-light.svg", serveLogo("light"))
 	mux.HandleFunc("GET /static/logo-dark.svg", serveLogo("dark"))
 	mux.HandleFunc("GET /static/", serveStatic)
+	s.autofixRoutes(mux)
 	s.consoleRoutes(mux)
 	s.authRoutes(mux)
 	s.unlockRoutes(mux)
@@ -160,6 +165,8 @@ type server struct {
 	unlock *unlockCodes
 	// restart says a saved change needs a restart to take effect.
 	restart pendingRestart
+	// plans are Auto Fix plans waiting to be applied.
+	plans planStore
 }
 
 func secure(h http.Handler) http.Handler {
@@ -363,7 +370,7 @@ var pageTmpl = template.Must(template.New("page").Funcs(template.FuncMap{
 		b, _ := json.Marshal(v)
 		return string(b)
 	},
-}).Parse(navHTML + pagerHTML + repoPickerHTML + ghStatusHTML + pageHTML + styleHTML + servicesHTML + serviceHTML + findingsHTML + recsHTML + restartingHTML + codeCardsHTML))
+}).Parse(navHTML + pagerHTML + repoPickerHTML + ghStatusHTML + pageHTML + styleHTML + servicesHTML + serviceHTML + findingsHTML + recsHTML + restartingHTML + codeCardsHTML + autofixHTML + whyHTML))
 
 const pageHTML = `{{define "rules"}}<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -531,7 +538,7 @@ details.pop .menu .h{font-size:12px;color:var(--muted);padding:4px 10px}
 .lockbar a{font-weight:600}.btn{display:inline-block;border:1px solid var(--accent);padding:8px 14px;border-radius:6px;background:var(--accent);color:var(--on-accent);text-decoration:none}.btn.secondary{background:transparent;color:var(--accent)}
 form.rulenew{gap:12px}form.rulenew textarea,form.rulenew input[type=text]{width:100%}textarea{font:13px/1.5 ui-monospace,Menlo,monospace;padding:8px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--fg)}
 .empty{padding:28px;text-align:center;color:var(--muted)}
-` + layoutCSS + modernCSS + polishCSS + `</style><link rel="icon" href="/favicon.svg" type="image/svg+xml">{{end}}
+` + layoutCSS + modernCSS + polishCSS + featureCSS + `</style><link rel="icon" href="/favicon.svg" type="image/svg+xml">{{end}}
 `
 
 // agentLine names a stored run summary ("model (anthropic x): ...") the way
