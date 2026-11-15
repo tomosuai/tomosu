@@ -326,14 +326,9 @@ var dashTmpl = template.Must(template.Must(pageTmpl.Clone()).Funcs(template.Func
 <pre class="diff"><span>OTEL_SERVICE_NAME=&lt;your service name&gt;
 OTEL_RESOURCE_ATTRIBUTES=service.version=$(git rev-parse HEAD),deployment.environment.name=&lt;dev|staging|prod&gt;</span></pre>
 <h3>3. Link each service to its code</h3>
-<p class="muted">Run the commands in the service's git checkout, with the <span class="code">{{$v.Product}}</span> command line installed. In CI, do it on every merge (see <a href="/indexes">Code indexes</a>).</p>
-<div class="card table"><table><tr><th>Service</th><th>Running version</th><th>Code</th></tr>
-{{range $v.Services}}<tr><td><strong>{{.Name}}</strong>{{with .Env}}<div class="muted">{{.}}</div>{{end}}</td><td class="code">{{or .Version "—"}}</td>
-<td>{{if .Linked}}<span class="ok">✓ linked</span> to its code{{with .Commit}} at <span class="code">{{short .}}</span>{{end}}{{else if not .Version}}<span class="bad">Not linked:</span> it sends no <span class="code">service.version</span>. Set it (step 2), then build its index.{{else}}<span class="bad">{{if eq .Match "latest"}}Linked to an older index{{else}}Not linked{{end}}:</span> {{.Reason}}<pre class="diff"><span>{{.Command}}</span></pre>{{end}}</td></tr>
-{{else}}<tr><td colspan="3" class="muted">No service has sent data yet.</td></tr>{{end}}</table></div>
-<p class="muted" style="margin-bottom:4px">For a service that is not listed yet:</p>
+<p class="muted" style="margin-bottom:4px">In each service's git checkout, with the <span class="code">{{$v.Product}}</span> command line installed (in CI, on every merge). <span class="code">--service</span> must equal the app's <span class="code">service.name</span>, and the checked-out commit its <span class="code">service.version</span>; if the version is a label such as <span class="code">v1.4.2</span>, add <span class="code">--version v1.4.2</span>.</p>
 <pre class="diff"><span>{{$v.NewIndex}}</span></pre>
-<p class="muted">New index files are picked up within 15 seconds; no restart. Then each service shows <strong>✓ linked</strong> here, its endpoints are linked to code on <a href="/runtime">Runtime</a>, and runtime findings appear on <a href="/findings">Findings</a> once traffic shows a problem.</p></div>{{end}}
+<p class="muted">New index files are picked up within 15 seconds; no restart. Each service's endpoints are then linked to code on <a href="/runtime">Runtime</a>, and runtime findings appear on <a href="/findings">Findings</a> once traffic shows a problem.</p></div>{{end}}
 {{end}}{{else}}<div class="card panel" id="otel" style="margin-top:16px"><div class="panel-head"><span class="picon"><svg viewBox="0 0 24 24"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg></span><div><h2>Production: OpenTelemetry <span class="muted" style="font-weight:400">· runtime</span></h2><div class="muted">Runtime data needs the running engine (<span class="code">run</span>).</div></div><span class="pill">Not running</span></div></div>{{end}}
 </main></body></html>{{end}}
 {{define "indexes"}}<!doctype html>

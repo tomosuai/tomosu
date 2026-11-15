@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"github.com/tomosuai/tomosu/engine/finding"
 	"github.com/tomosuai/tomosu/engine/ghapp"
-	"github.com/tomosuai/tomosu/engine/graph"
 	"github.com/tomosuai/tomosu/engine/internal/brand"
 	"github.com/tomosuai/tomosu/engine/models"
 	"html/template"
@@ -462,8 +461,9 @@ func (s *server) integrationsPage(w http.ResponseWriter, r *http.Request) {
 }
 
 // otelView is what the OpenTelemetry section of Setup health shows: the
-// receiver's status, where to send data from where, and the exact index
-// command for each service that is sending. Nil without the running engine.
+// receiver's status, where to send data from where, and how to index a
+// service. It is general guidance: no service, repository or other
+// customer data appears in it. Nil without the running engine.
 func (s *server) otelView(r *http.Request) map[string]any {
 	if s.cfg.Runtime == nil {
 		return nil
@@ -508,35 +508,8 @@ func (s *server) otelView(r *http.Request) map[string]any {
 	v["OTLPHost"], v["AddressSet"] = host, addr != ""
 	v["Snippet"] = collectorSnippet(host, o)
 	v["SDKEnv"] = sdkEnv(host, o)
-	if svcs, err := s.cfg.Runtime.Services(); err == nil {
-		var rows []otelService
-		for _, sv := range svcs {
-			rows = append(rows, newOtelService(sv, where, v["Machine"].(string), indexDir))
-		}
-		v["Services"] = rows
-	}
 	v["NewIndex"] = indexCommands("<your service name>", "", where, v["Machine"].(string), indexDir)
 	return v
-}
-
-// otelService is one service sending data, with what to do so its data is
-// linked to its code.
-type otelService struct {
-	Name, Env, Version, Commit, Match, Reason string
-	Linked                                    bool
-	Command                                   string
-}
-
-func newOtelService(sv graph.ServiceSummary, where, machine, indexDir string) otelService {
-	o := otelService{Name: sv.Name, Env: sv.Env, Commit: sv.Code.Commit, Match: sv.Code.Match, Reason: sv.Code.Reason}
-	if len(sv.Versions) > 0 {
-		o.Version = sv.Versions[len(sv.Versions)-1]
-	}
-	o.Linked = sv.Code.Indexed && (o.Match == "commit" || o.Match == "version")
-	if !o.Linked && o.Version != "" {
-		o.Command = indexCommands(sv.Name, o.Version, where, machine, indexDir)
-	}
-	return o
 }
 
 var commitLike = regexp.MustCompile(`^[0-9a-f]{7,40}$`)
@@ -545,7 +518,7 @@ var commitLike = regexp.MustCompile(`^[0-9a-f]{7,40}$`)
 // build an index matching the running version and put it where this engine
 // reads it.
 func indexCommands(service, version, where, machine, indexDir string) string {
-	file := strings.NewReplacer("<", "", ">", "", " ", "-").Replace(service) + ".json"
+	file := service + ".json"
 	var b strings.Builder
 	if commitLike.MatchString(version) {
 		b.WriteString("git checkout " + version + "   # the commit this service is running\n")

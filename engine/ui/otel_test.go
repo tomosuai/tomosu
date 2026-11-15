@@ -3,8 +3,6 @@ package ui
 import (
 	"strings"
 	"testing"
-
-	"github.com/tomosuai/tomosu/engine/graph"
 )
 
 func TestIndexCommandsMatchTheRunningVersion(t *testing.T) {
@@ -24,20 +22,5 @@ func TestIndexCommandsMatchTheRunningVersion(t *testing.T) {
 	got = indexCommands("shop", sha, "kubernetes", "engine-0", "/data/indexes")
 	if !strings.Contains(got, "kubectl cp shop.json engine-0:/data/indexes/") {
 		t.Errorf("kubernetes commands lack kubectl cp:\n%s", got)
-	}
-}
-
-func TestOtelServiceCommandOnlyWhenNotLinked(t *testing.T) {
-	linked := newOtelService(graph.ServiceSummary{Name: "shop", Versions: []string{"demo-1"}, Code: graph.CodeStatus{Indexed: true, Match: "version"}}, "", "", "/i")
-	if !linked.Linked || linked.Command != "" {
-		t.Errorf("a matched service needs no command: %+v", linked)
-	}
-	stale := newOtelService(graph.ServiceSummary{Name: "shop", Versions: []string{"abcdef1"}, Code: graph.CodeStatus{Indexed: true, Match: "latest"}}, "", "", "/i")
-	if stale.Linked || !strings.Contains(stale.Command, "git checkout abcdef1") {
-		t.Errorf("a service on an older index needs its commit indexed: %+v", stale)
-	}
-	none := newOtelService(graph.ServiceSummary{Name: "shop"}, "", "", "/i")
-	if none.Linked || none.Command != "" {
-		t.Errorf("without service.version there is nothing to index yet: %+v", none)
 	}
 }
