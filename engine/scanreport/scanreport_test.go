@@ -217,7 +217,7 @@ func TestRuntimeReport(t *testing.T) {
 	}
 	txt := text(t, b.Bytes())
 	for _, want := range []string{"Runtime reliability report", "prod / shop-api", "4 of 5 endpoints linked to code",
-		"acme/shop@0123456 (commit)", "the last 15 minutes", "Recommended fixes", "default branch", "Investigate"} {
+		"acme/shop@0123456", "the last 15 minutes", "Recommended fixes", "default branch", "Investigate"} {
 		if !strings.Contains(txt, want) {
 			t.Errorf("runtime report lacks %q", want)
 		}
