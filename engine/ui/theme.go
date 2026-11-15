@@ -124,3 +124,110 @@ a.tile{color:inherit;text-decoration:none}a.tile:hover{border-color:var(--accent
 main{min-width:0}.filters select,.repopicker select{max-width:100%;min-width:0}
 @media (max-width:640px){.tiles{grid-template-columns:repeat(2,minmax(0,1fr))}.lockbar{font-size:13px}.panel-head{flex-wrap:wrap}main{padding:20px 16px 48px}form.actrow,.actrow{flex-wrap:wrap}.actrow button,.actrow .btn{width:100%}}
 `
+
+// polishCSS refines modernCSS: calmer surfaces and spacing, sentence-case
+// table headers with roomy rows everywhere, a clearer active menu item,
+// tinted severity on finding cards, and two dashboard cards to a row. Like
+// modernCSS it only restyles existing classes, so markup, addresses, text
+// and forms are unchanged. It comes last, after modernCSS.
+const polishCSS = `/* Polish: a calmer, more spacious look. Only restyles existing classes, so
+   markup, addresses and forms stay as they are. Rules that must beat a
+   page's own stylesheet are prefixed with "html body". */
+:root{--bg:#f6f7f9;--fg:#14171c;--muted:#5b6472;--line:#e4e7ec;--line2:#eef0f3;--card:#fff;--accent:#2f6bea;--accent-soft:color-mix(in srgb,var(--accent) 9%,var(--card));
+--r:12px;--r-sm:8px;--shadow:0 1px 2px rgba(16,24,40,.04),0 1px 1px rgba(16,24,40,.02);--shadow-hi:0 6px 24px -8px rgba(16,24,40,.18),0 2px 6px -2px rgba(16,24,40,.06);
+--side:#0f1115;--side-fg:#a8b0bc;--side-hi:#1c2027;--side-line:#20242b}
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#0e1013;--fg:#e9ebee;--muted:#98a1ad;--line:#262a31;--line2:#1d2026;--card:#15181c;--accent:#7ea3ff;
+--shadow:0 1px 2px rgba(0,0,0,.35);--shadow-hi:0 10px 30px -10px rgba(0,0,0,.6);--side:#0a0b0e;--side-hi:#1a1d23;--side-line:#1c1f25}}
+:root[data-theme=dark]{--bg:#0e1013;--fg:#e9ebee;--muted:#98a1ad;--line:#262a31;--line2:#1d2026;--card:#15181c;--accent:#7ea3ff;
+--shadow:0 1px 2px rgba(0,0,0,.35);--shadow-hi:0 10px 30px -10px rgba(0,0,0,.6);--side:#0a0b0e;--side-hi:#1a1d23;--side-line:#1c1f25}
+html{scroll-behavior:smooth}
+body{font-size:14.5px;line-height:1.55;font-feature-settings:"cv11","ss01";text-rendering:optimizeLegibility}
+::selection{background:color-mix(in srgb,var(--accent) 22%,transparent)}
+main{padding:32px 36px 64px}
+@media (prefers-reduced-motion:no-preference){main{animation:pagein .22s ease-out}}
+@keyframes pagein{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
+h1{font-size:26px;font-weight:700;letter-spacing:-.022em;line-height:1.2}
+h2{font-size:15.5px;font-weight:650;letter-spacing:-.01em;margin:32px 0 12px}
+h3{letter-spacing:-.005em}
+a{text-underline-offset:2px;text-decoration-thickness:1px}
+code,.code{font-size:.92em}
+
+/* Page header: title, a quiet line of what it is, actions on the right. */
+.pagehead{padding-bottom:20px;margin:0 0 24px;border-bottom:1px solid var(--line)}
+.pagehead .sub{font-size:14.5px;color:var(--muted);max-width:78ch}
+.pagehead a:not(.btn){text-decoration:none;font-weight:550;font-size:14px}.pagehead a:not(.btn):hover{text-decoration:underline}
+
+/* Surfaces. */
+.card,.rows,.tile,.rcard,.banner,.panel{border-radius:var(--r);border-color:var(--line);box-shadow:var(--shadow)}
+.card{padding:20px}.card.table{padding:6px 0 0}.card.table>table{margin:0}
+.card.table>.muted,.card.table>span.muted{display:block;padding:14px 18px 18px}
+
+/* Figures: big number, small label, a lift on the ones you can click. */
+html body .tiles{gap:12px;grid-template-columns:repeat(auto-fit,minmax(min(128px,100%),1fr))}
+.tile{padding:16px 18px;transition:border-color .15s,box-shadow .15s,transform .15s}
+.tile b{font-size:26px;font-weight:700;letter-spacing:-.02em;line-height:1.15}
+.tile span{font-size:12.5px;line-height:1.4;display:block;margin-top:4px}
+a.tile:hover{transform:translateY(-1px);box-shadow:var(--shadow-hi)}
+
+/* Tables everywhere: sentence-case headers on a quiet band, roomy rows. */
+table{font-size:13.5px}
+html body table th{text-transform:none;letter-spacing:0;font-size:12.5px;font-weight:550;color:var(--muted);background:color-mix(in srgb,var(--bg) 55%,var(--card));padding:9px 12px;border-bottom:1px solid var(--line);white-space:nowrap}
+html body table td{padding:11px 12px;border-bottom:1px solid var(--line2)}
+html body table tr:last-child td{border-bottom:0}
+html body table th:first-child,html body table td:first-child{padding-left:18px}html body table th:last-child,html body table td:last-child{padding-right:18px}
+html body table tr:hover>td{background:color-mix(in srgb,var(--accent) 3.5%,transparent)}
+html body .card.table table th:first-child{border-top-left-radius:0}
+html body table.inner th{background:none;padding:6px 10px}html body table.inner td{padding:6px 10px}
+
+/* Buttons and fields. */
+main button,main .btn{border-radius:var(--r-sm);font-weight:560}
+button.secondary,.btn.secondary{border-color:var(--line);color:var(--fg)}
+button.secondary:hover,.btn.secondary:hover{border-color:color-mix(in srgb,var(--accent) 45%,var(--line));background:var(--accent-soft)}
+main button:active,main .btn:active{transform:translateY(.5px)}
+.btn.compact,button.compact{padding:4px 11px;font-size:13px}
+input[type=text],input[type=password],input[type=email],input[type=number],input[type=search],select,textarea{border-radius:var(--r-sm);border:1px solid var(--line);transition:border-color .12s,box-shadow .12s}
+input[type=text],input[type=password],input[type=email],input[type=number],input[type=search],select{min-height:36px}
+input:focus,select:focus,textarea:focus{outline:none;border-color:var(--accent);box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 18%,transparent)}
+label{font-size:13.5px}
+.ib{border-radius:var(--r-sm);transition:color .12s,border-color .12s,background .12s}.ib:hover{background:var(--accent-soft)}
+
+/* Chips, tags, pills: soft, rounded, consistent. */
+.chip{border-radius:999px;border-color:var(--line);background:var(--card);font-size:12.5px}
+.chips{gap:8px}
+.pill{font-weight:600}
+
+/* Banners: a tinted card with a coloured edge. */
+.banner{padding:12px 16px;border-left-width:3px}
+.lockbar{border-bottom:1px solid color-mix(in srgb,var(--accent) 18%,var(--line));font-size:13.5px}
+
+/* The menu: deeper, with a clear active item. */
+.side{background:var(--side)}
+.side .brand{padding:18px 14px 14px;letter-spacing:-.01em}
+.side a.item{border-radius:var(--r-sm);margin:1px 8px;padding:8px 10px;font-size:14px;transition:background .12s,color .12s}
+.side a.item.on{background:color-mix(in srgb,var(--accent) 22%,var(--side));color:#fff;box-shadow:inset 2px 0 0 var(--accent)}
+.side a.item.on svg{color:#a9c2ff}
+.side .grp{font-size:10.5px;letter-spacing:.08em;margin-top:6px}
+
+/* Findings cards: a tinted count instead of a heavy block. */
+html body .rcard{overflow:hidden}
+html body .rcount{width:52px;padding-top:15px;font-size:16px;border-radius:0;background:color-mix(in srgb,var(--muted) 10%,var(--card));color:var(--muted);border-right:1px solid var(--line)}
+html body .rcard.sev-critical .rcount{background:color-mix(in srgb,var(--bad) 11%,var(--card));color:var(--bad);border-right-color:color-mix(in srgb,var(--bad) 30%,var(--line))}
+html body .rcard.sev-high .rcount{background:color-mix(in srgb,#d97706 12%,var(--card));color:#b45309;border-right-color:color-mix(in srgb,#d97706 30%,var(--line))}
+html body .rcard.sev-critical{border-left:3px solid var(--bad)}html body .rcard.sev-high{border-left:3px solid #d97706}
+html body .rcard{transition:box-shadow .15s}html body .rcard:hover{box-shadow:var(--shadow-hi)}
+.rhead{padding:15px 18px 4px}.rdesc{padding:2px 18px 12px;color:color-mix(in srgb,var(--fg) 85%,var(--muted))}.loc{padding:10px 18px}
+
+/* Panels and recommended actions. */
+.panel-head h2{font-size:16px}
+.picon{border-radius:10px}
+.actrow{transition:background .12s}
+
+/* Dashboard: two cards to a row, so each chart has room. */
+html body .dash{grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
+@media (max-width:900px){html body .dash{grid-template-columns:minmax(0,1fr)}}
+html body .chart{padding:20px 22px}
+html body .chart h3{font-size:14px;font-weight:650;margin:0 0 14px}
+
+/* Small screens. */
+@media (max-width:640px){main{padding:20px 16px 48px}h1{font-size:22px}html body table td,html body table th{padding-left:10px;padding-right:10px}}
+`
