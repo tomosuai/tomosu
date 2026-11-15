@@ -505,8 +505,20 @@ table.inner{width:100%;margin-top:8px;font-size:13px}table.inner th{font-weight:
 .ib{display:inline-grid;place-items:center;width:30px;height:30px;padding:0;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--muted);cursor:pointer}
 .ib svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}
 .ib.ok:hover{color:var(--ok);border-color:var(--ok)}.ib.no:hover{color:var(--bad);border-color:var(--bad)}.ib:focus-visible{outline:2px solid var(--accent)}
-.newtag{display:none;font-size:11px;font-weight:600;line-height:18px;padding:0 7px;margin-left:2px;border-radius:999px;background:var(--accent);color:#fff}.icons.report.is-new .newtag{display:inline-block}
-.icons.report.is-new .ib{color:var(--accent);border-color:var(--accent);animation:reportpulse 1.6s ease-in-out infinite}@keyframes reportpulse{0%,100%{box-shadow:0 0 0 0 transparent}50%{box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 35%,transparent)}}@media (prefers-reduced-motion:reduce){.icons.report.is-new .ib{animation:none}}
+table.mt th{text-transform:none;letter-spacing:0;font-size:12.5px;font-weight:500;color:var(--muted);padding:10px 12px;white-space:nowrap}
+table.mt td{padding:12px;vertical-align:middle}table.mt tr:last-child td{border-bottom:0}
+table.mt th:first-child,table.mt td:first-child{padding-left:16px}table.mt th:last-child,table.mt td:last-child{padding-right:16px}
+table.mt tr:hover td{background:color-mix(in srgb,var(--accent) 4%,transparent)}
+table.mt .num{font-variant-numeric:tabular-nums;white-space:nowrap}table.mt .num.bad{color:var(--bad);font-weight:600}table.mt .warn{color:var(--warn)}
+.cell2{display:flex;flex-direction:column;gap:2px;min-width:0}.cell2 .sub,.sub{font-size:12px;color:var(--muted)}
+.strong{font-weight:600;text-decoration:none}a.strong:hover{text-decoration:underline}.nowrap{white-space:nowrap}
+.clip{max-width:16ch;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.warnmark{color:var(--warn);cursor:help;white-space:nowrap}
+.rbtn{display:inline-flex;align-items:center;gap:6px;height:30px;padding:0 11px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--fg);font-size:13px;font-weight:500;text-decoration:none;white-space:nowrap}
+.rbtn svg{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;color:var(--muted)}
+.rbtn:hover{border-color:var(--accent);color:var(--accent)}.rbtn:hover svg{color:var(--accent)}.rbtn:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.newtag{display:none;font-size:10.5px;font-weight:600;line-height:16px;padding:0 6px;margin-left:2px;border-radius:999px;background:var(--accent);color:var(--on-accent)}.report.is-new .newtag{display:inline-block}
+.report.is-new .rbtn{border-color:var(--accent);color:var(--accent);animation:reportpulse 1.8s ease-in-out infinite}.report.is-new .rbtn svg{color:var(--accent)}
+@keyframes reportpulse{0%,100%{box-shadow:0 0 0 0 transparent}50%{box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 30%,transparent)}}@media (prefers-reduced-motion:reduce){.report.is-new .rbtn{animation:none}}
 details.pop{position:relative;display:inline-block}details.pop>summary{list-style:none}details.pop>summary::-webkit-details-marker{display:none}
 details.pop .menu{position:absolute;right:0;top:34px;z-index:5;background:var(--card);border:1px solid var(--line);border-radius:10px;box-shadow:0 6px 24px rgba(0,0,0,.12);padding:6px;min-width:230px;display:grid;gap:2px}
 details.pop .menu button{background:none;border:0;color:var(--fg);text-align:left;padding:7px 10px;border-radius:6px;font-size:14px;width:100%}details.pop .menu button:hover{background:var(--bg)}

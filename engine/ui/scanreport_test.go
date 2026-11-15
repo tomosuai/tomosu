@@ -33,7 +33,7 @@ func TestScanReportPDF(t *testing.T) {
 	t.Cleanup(srv.Close)
 
 	page := get(t, srv.URL+"/scan")
-	for _, want := range []string{"<th>Report</th>", `href="/scan/report?repo=acme%2fshop&branch=feature%2fpay"`, `branch=feature%2fpay&download=1"`} {
+	for _, want := range []string{"<th>Report</th>", `href="/scan/report?repo=acme%2fshop&branch=feature%2fpay"`, `class="rbtn"`} {
 		if !strings.Contains(page, want) {
 			i := strings.Index(page, "scan/report")
 			t.Fatalf("scan page lacks %q: %.200s", want, page[max(i-20, 0):])
