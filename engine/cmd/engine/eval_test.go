@@ -116,7 +116,10 @@ func TestEvalBench(t *testing.T) {
 	// Case 2: guidance-only rule findings that got a verified draft.
 	var guidance, drafted int
 	for _, f := range before.Findings {
-		if f.Fix.Kind == "guidance" {
+		// Drafts work on one function at a time, so a finding outside any
+		// function (such as the web app created with no rate limiter) cannot
+		// get one and is not counted.
+		if f.Fix.Kind == "guidance" && f.Location.Symbol != "" {
 			guidance++
 			if g := got[f.ID]; g.Fix.Kind == "ai-draft" {
 				drafted++
