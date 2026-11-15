@@ -516,7 +516,7 @@ func (s *server) otelView(r *http.Request) map[string]any {
 // a code index and putting it where this engine reads it, with the
 // settings the app must report so the two are linked.
 func indexExample(where, machine, indexDir string) string {
-	const svc, commit = "checkout", "3f9c2e1"
+	const svc, commit = "payments", "3f9c2e1"
 	dir := indexDir
 	if dir == "" {
 		dir = "<index folder>"
@@ -527,7 +527,7 @@ func indexExample(where, machine, indexDir string) string {
 	}
 	var b strings.Builder
 	b.WriteString("# 1. Check out the code at the commit that is deployed\n")
-	b.WriteString("git clone https://github.com/acme/checkout.git\ncd checkout\ngit checkout " + commit + "\n\n")
+	b.WriteString("git clone https://github.com/acme/payments-service.git\ncd payments-service\ngit checkout " + commit + "\n\n")
 	b.WriteString("# 2. Build the index (--repo and --commit default to the git origin and HEAD)\n")
 	b.WriteString(brand.ProductName + " index . --service " + svc + " --out " + out + "\n")
 	switch where {
