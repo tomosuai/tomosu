@@ -357,3 +357,60 @@ After the fixed version is deployed (and indexed, as in Step 3), the engine chec
 - [docs/github.md](../../docs/github.md): the GitHub App, sign-in and fix pull requests
 - [docs/model-assist.md](../../docs/model-assist.md): Tomosu Agent and your own model
 - [docs/try-it/](../../docs/try-it/README.md): hands-on guides with the demo
+
+---
+
+## How it works: from telemetry to the exact code
+
+The engine links production to code in three steps.
+
+### 1. Which code version is running
+
+Every span, log record and metric carries `service.name` and `service.version`. The engine looks up the code index for that service at that version:
+
+| Match | Meaning | Effect on link confidence |
+|---|---|---|
+| `commit` or `version` | An index exists for exactly this version | Full confidence |
+| `latest` | No index for this version; the newest one is used | Multiplied by 0.7 |
+| No index | Nothing covers the service | Nothing is linked; the engine says which index is missing rather than guess |
+
+### 2. Which function
+
+The engine tries these methods in order, most confident first:
+
+| Method | What it compares | Confidence |
+|---|---|---|
+| Code attributes | `code.function` / `code.filepath` / `code.lineno` on a span or log record → the function in the index | 0.95 |
+| HTTP route | A server span's `http.request.method` + `http.route` → the handler that declares that route | 0.9 |
+| Stack trace | `exception.stacktrace` on an exception event → the innermost frame in your own code (library frames are skipped) | 0.85 |
+| Log template | A log message with its variable values removed, matched against the log statements in the code | 0.6 (0.4 when several statements match) |
+| Trace parent | An outbound call (HTTP, database, cache) → the handler of the request that made it, through the trace's parent chain | That handler's link |
+| Time window | Service and version only, no function | 0.2 |
+
+File paths are matched by their longest common ending (`/app/shop/app.py` → `shop/app.py`), and only when the match is unambiguous.
+
+**What the engine reads from each kind of telemetry**
+
+- **Traces (the main source):**
+  - route, method and status code;
+  - who was called (`server.address`, `peer.service`), and database, RPC, messaging and AI-provider attributes;
+  - `error.type` and exceptions;
+  - `http.request.resend_count`;
+  - durations and trace and parent IDs.
+
+  Any other attribute is dropped when it arrives. SQL and URLs are reduced to redacted templates.
+- **Logs:** the message as a redacted template, the severity, trace IDs, and code attributes when the logger adds them.
+- **Metrics:** gauges, sums and histograms by name, per service and version. Metrics carry no function, so service-wide signals rely on the investigation (step 3) to find the code.
+
+### 3. Signals and investigation
+
+Runtime signals fire on per-minute aggregates over time windows: error rate, p95 latency, calls per request, repeated calls to a struggling dependency. When one fires, the runtime investigation (Step 6 above) takes over:
+
+- starts from the linked function, the exceptions and the slowest or failing outbound calls;
+- follows the call graph up to three hops, with less weight per hop;
+- ranks code changed since the previous deploy higher;
+- applies the rules to the top suspects.
+
+Every finding shows which method made the link and how confident it is, so a 0.95 code-attribute link is easy to tell apart from a 0.2 time-window guess.
+
+**For the best links:** use automatic instrumentation (it records routes and outbound calls) and record exceptions on spans. Adding `code.*` attributes, or trace IDs in logs, raises confidence further.
