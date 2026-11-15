@@ -1,0 +1,7 @@
+{
+  "runtime": {
+    "is_db": true,
+    "calls": 300,
+    "refused_share": 0.08
+  }
+}

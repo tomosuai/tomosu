@@ -1,0 +1,20 @@
+# Detection logic for one runtime signal. Overlays the catalogue entry with the same id.
+# Thresholds live in params so they can be tuned without code changes.
+checks:
+  - id: R03.client-gave-up
+    category: "R03"
+    kind: runtime
+    version: 1
+    status: active
+    weight: 0.6
+    detect:
+      analyzer: cel
+      target: log
+      condition: |-
+        runtime.template.matches(params.gave_up) && runtime.count >= params.min_count
+      params:
+        gave_up: '(?i)client (closed|disconnected|aborted|gave up)|request (was )?(aborted|cancell?ed by (the )?client)|clientdisconnect|context canceled|status[=: ]+499\b'
+        min_count: 5
+      # Many servers log a client disconnect at info or warning level, so the level is not required.
+    remediation:
+      summary: 'Answer within the client''s timeout (or stream progress), stop work when the client disconnects, and align server, proxy and client timeouts so the server never works on requests nobody waits for.'

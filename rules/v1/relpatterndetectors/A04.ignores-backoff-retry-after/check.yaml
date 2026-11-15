@@ -1,0 +1,31 @@
+# Detection logic for one check. Overlays the catalogue entry with the same id.
+# Reads loop sites that call a model through a framework or gateway (direct OpenAI, Anthropic
+# and Gemini SDK loops are the E18 checks).
+# Examples in tests/ are written from scratch for this repository.
+checks:
+  - id: A04.ignores-backoff-retry-after
+    category: "A04"
+    kind: pre-merge
+    name: 'Agent retries model calls with no backoff or retry guidance'
+    version: 1
+    status: active
+    weight: 0.75
+    scope: {languages: [python]}
+    detect:
+      analyzer: cel
+      target: loop
+      condition: |-
+        site.calls_model && site.try_exits &&
+          site.handlers.exists(h, !h.raises && !h.returns && !h.breaks) &&
+          !site.calls.exists(c, c.matches(params.sleep)) &&
+          !site.try_calls.exists(c, c.matches(params.direct_sdk)) &&
+          !site.fn_names.exists(n, n.matches(params.retry_after)) &&
+          !site.fn_strings.exists(s, s.matches(params.retry_after))
+      params:
+        sleep: '(^|\.)sleep$'
+        direct_sdk: '^(openai|anthropic|google\.genai|google\.generativeai)\.'
+        retry_after: '(?i)retry.?after'
+    risk: 'When the model call fails, this agent loop tries again at once, with no backoff, jitter or server retry guidance, so every agent hits a struggling provider in sync and the outage lasts longer.'
+    remediation:
+      summary: 'Wait between attempts with capped exponential backoff and jitter, honour retry-after when the error carries it, and cap attempts; or rely on the framework''s own retry settings.'
+      behavior_note: 'Failed model calls are retried more slowly.'

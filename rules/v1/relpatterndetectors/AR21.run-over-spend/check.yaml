@@ -1,0 +1,19 @@
+# Detection logic for one runtime signal. Overlays the catalogue entry with the same id.
+# Thresholds live in params so they can be tuned without code changes.
+checks:
+  - id: AR21.run-over-spend
+    category: "AR21"
+    kind: runtime
+    version: 1
+    status: active
+    weight: 0.75
+    detect:
+      analyzer: cel
+      target: log
+      condition: |-
+        runtime.template.matches(params.over_budget) && runtime.count >= params.min_count
+      params:
+        over_budget: '(?i)budget ?exceeded|budgetexceedederror|over (the |its )?(token |spend |cost )?budget|(spend|cost|token) (limit|ceiling|budget) (reached|exceeded|hit)|exceeded (the )?(max(imum)? )?(token|spend|cost) (limit|budget)|max_budget'
+        min_count: 1
+    remediation:
+      summary: 'Set a token and spend ceiling per run, check it before every model call (including retries and sub-agents), and stop or degrade the run when it is reached.'

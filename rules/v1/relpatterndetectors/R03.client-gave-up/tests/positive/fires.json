@@ -1,0 +1,8 @@
+{
+  "runtime": {
+    "is_error": false,
+    "is_warning": true,
+    "count": 37,
+    "template": "client disconnected before response was sent: <str>"
+  }
+}

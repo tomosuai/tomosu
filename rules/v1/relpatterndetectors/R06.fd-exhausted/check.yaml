@@ -1,0 +1,19 @@
+# Detection logic for one runtime signal. Overlays the catalogue entry with the same id.
+# Thresholds live in params so they can be tuned without code changes.
+checks:
+  - id: R06.fd-exhausted
+    category: "R06"
+    kind: runtime
+    version: 1
+    status: active
+    weight: 0.8
+    detect:
+      analyzer: cel
+      target: log
+      condition: |-
+        (runtime.is_error || runtime.is_warning) && runtime.template.matches(params.files) && runtime.count >= params.min_count
+      params:
+        files: '(?i)\bemfile\b|\benfile\b|too many open files|file table overflow'
+        min_count: 1
+    remediation:
+      summary: 'Close files, sockets and responses on every path (with/defer/finally), reuse clients instead of creating one per request, and raise the file limit only after fixing the leak.'

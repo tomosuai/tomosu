@@ -1,0 +1,8 @@
+{
+  "runtime": {
+    "is_error": true,
+    "is_warning": false,
+    "count": 3,
+    "template": "[Errno <num>] Too many open files: <str>"
+  }
+}

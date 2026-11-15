@@ -1,0 +1,31 @@
+# Detection logic for one check. Overlays the catalogue entry with the same id.
+# Reads loop sites: a retry loop around a remote call whose only handlers are broad and that
+# never looks at what kind of error it got.
+# Examples in tests/ are written from scratch for this repository.
+checks:
+  - id: 22.retrying-permanent-errors
+    category: "22"
+    kind: pre-merge
+    name: 'Retrying errors that can never succeed'
+    version: 1
+    status: active
+    weight: 0.7
+    scope: {languages: [python]}
+    detect:
+      analyzer: cel
+      target: loop
+      condition: |-
+        (site.infinite || site.iter_call in ["range", "itertools.count"]) && site.try_exits &&
+          site.try_calls.exists(c, c.matches(params.remote_call)) &&
+          size(site.handlers) > 0 &&
+          site.handlers.all(h, h.broad && !h.raises && !h.returns && !h.breaks) &&
+          !site.fn_names.exists(n, n.matches(params.classify)) &&
+          !site.fn_strings.exists(s, s.matches(params.classify_text))
+      params:
+        remote_call: '^(requests|httpx|aiohttp\.(ClientSession|request)|urllib|urllib3|grpc|boto3|botocore|redis|psycopg|psycopg2|asyncpg|pymongo|openai|anthropic|google\.genai|google\.generativeai)\.'
+        classify: '^(status_code|status|code|HTTPStatusError|HTTPError|BadRequestError|AuthenticationError|PermissionDeniedError|NotFoundError|UnprocessableEntityError|ValidationError|ValueError|TypeError|KeyError|is_retryable|retryable|is_transient|transient|permanent)$'
+        classify_text: '(?i)retryable|transient|permanent'
+    risk: 'Every error is retried the same way, including ones that can never succeed (bad request, unauthorized, not found, invalid data), so one bad input repeats until the attempts run out and adds load for nothing.'
+    remediation:
+      summary: 'Retry only transient failures (timeouts, connection errors, 429, 502-504); re-raise client errors (4xx other than 408/429) and validation errors at once.'
+      behavior_note: 'Permanent errors fail immediately instead of after several attempts.'

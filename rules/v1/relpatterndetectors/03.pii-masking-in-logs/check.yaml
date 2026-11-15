@@ -1,0 +1,33 @@
+# Detection logic for one check. Overlays the catalogue entry with the same id.
+# Reads call sites: a log call whose arguments (not its literal message text) carry a personal
+# or secret value that is not masked.
+# Examples in tests/ are written from scratch for this repository.
+checks:
+  - id: 03.pii-masking-in-logs
+    category: "03"
+    kind: pre-merge
+    name: 'PII masking in logs'
+    version: 1
+    status: active
+    weight: 0.75
+    scope: {languages: [python]}
+    detect:
+      analyzer: cel
+      target: call
+      condition: |-
+        site.name in params.levels && (site.callee.startsWith("logging.") || site.receiver.matches(params.logger)) &&
+          site.args.exists(a, !a.matches(params.masked) &&
+            ((!a.matches(params.string_literal) && a.matches(params.pii)) ||
+             (a.matches(params.fstring) && a.matches(params.pii_in_braces))))
+      params:
+        levels: ['debug', 'info', 'warning', 'warn', 'error', 'exception', 'critical']
+        logger: '(^|[._])(log|logger|logging|_log|_logger|structlog)$'
+        pii: '(?i)(password|passwd|secret|api_?key|access_?token|auth_?token|\btoken\b|credit_?card|card_?number|\bcvv\b|\bssn\b|social_security|\bemail\b|phone|date_of_birth|\bdob\b)'
+        pii_in_braces: '(?i)\{[^}]*(password|passwd|secret|api_?key|access_?token|auth_?token|\btoken\b|credit_?card|card_?number|\bcvv\b|\bssn\b|social_security|\bemail\b|phone|date_of_birth|\bdob\b)[^}]*\}'
+        string_literal: '^[rRbBuUfF]{0,2}("|'')'
+        fstring: '^[rR]?[fF][rR]?("|'')'
+        masked: '(?i)(mask|redact|hash|anonymi[sz]e|scrub|obfuscate|last4|truncate)'
+    risk: 'This log line writes a personal or secret value (an email, phone number, password, token or card number) into the logs, where anyone with log access can read it and retention rules apply.'
+    remediation:
+      summary: 'Log an identifier instead of the value, or mask it first (for example the last four digits or a hash); never log passwords or tokens.'
+      behavior_note: 'Logs show masked values or identifiers instead of the raw data.'

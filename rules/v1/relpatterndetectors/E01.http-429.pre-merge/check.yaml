@@ -1,0 +1,33 @@
+# Detection logic for one check. Overlays the catalogue entry with the same id.
+# Reads loop sites: an HTTP retry loop that inspects the response status and sleeps between
+# attempts, but never reads Retry-After.
+# Examples in tests/ are written from scratch for this repository.
+checks:
+  - id: E01.http-429.pre-merge
+    category: "E01"
+    kind: pre-merge
+    name: 'HTTP 429: retry backs off on its own schedule and ignores Retry-After'
+    version: 1
+    status: active
+    weight: 0.7
+    scope: {languages: [python]}
+    detect:
+      analyzer: cel
+      target: loop
+      condition: |-
+        (site.infinite || site.iter_call in ["range", "itertools.count"]) && site.try_exits &&
+          site.try_calls.exists(c, c.matches(params.http_call)) &&
+          site.handlers.exists(h, !h.raises && !h.returns && !h.breaks) &&
+          site.calls.exists(c, c.matches(params.sleep)) &&
+          site.names.exists(n, n in params.status_names) &&
+          !site.fn_names.exists(n, n.matches(params.retry_after)) &&
+          !site.fn_strings.exists(s, s.matches(params.retry_after))
+      params:
+        http_call: '^(requests|httpx|aiohttp)(\.[A-Za-z]+)*\.(get|post|put|patch|delete|head|request|send)$'
+        sleep: '(^|\.)sleep$'
+        status_names: ['status_code', 'status', 'raise_for_status']
+        retry_after: '(?i)retry.?after'
+    risk: 'This loop retries HTTP errors, 429s included, on its own backoff schedule without reading the server''s Retry-After header, so a throttled client keeps calling sooner than the server asked and stays throttled.'
+    remediation:
+      summary: 'On a 429 (and 503), wait for the Retry-After delay when the response has one, falling back to capped exponential backoff with jitter; count these waits against an overall deadline.'
+      behavior_note: 'Throttled calls wait as long as the server asks, so they can take longer to succeed.'

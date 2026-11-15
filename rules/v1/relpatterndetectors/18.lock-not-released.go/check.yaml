@@ -12,7 +12,7 @@ checks:
     status: active
     weight: 0.9
     scope: {languages: [go]}
-    pairs_with: [R02.p99-far-slower, R05.threads-exhausted]
+    pairs_with: [R02.p99-far-slower, R05.threads-exhausted, R17.logging-stopped]
     detect:
       analyzer: cel
       target: call

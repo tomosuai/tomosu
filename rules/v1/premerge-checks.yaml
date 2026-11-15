@@ -70,11 +70,11 @@ categories:
   - {id: A24, name: "Remediation and Reliability Learning", tagline: "Fixes that are proven before they ship", prevents: "An automated repair that worsens the incident, and the same failure returning release after release.", agentic: true}
 checks:
   # ---------------- 01 Stability ----------------
-  - {id: 01.external-call-timeouts, category: "01", standing: true, name: "External call timeouts", prevents: "Outbound calls without explicit timeouts hang until worker capacity is exhausted.", pairs_with: [R11.calls-timing-out, R02.p99-far-slower]}
+  - {id: 01.external-call-timeouts, category: "01", standing: true, name: "External call timeouts", prevents: "Outbound calls without explicit timeouts hang until worker capacity is exhausted.", pairs_with: [R11.calls-timing-out, R02.p99-far-slower, R02.failures-slower-than-success]}
   - {id: 01.db-transaction-wrappers, category: "01", standing: true, name: "Database transaction wrappers", prevents: "Multi-statement writes without a transaction leave partial changes on failure.", pairs_with: [R08.long-transactions]}
   - {id: 01.circuit-breaker, category: "01", standing: true, name: "Circuit breaker present", prevents: "Calls keep hammering a failing dependency instead of failing fast.", pairs_with: [R11.dependency-error-share, R11.metastable-overload]}
-  - {id: 01.retry-backoff, category: "01", standing: true, name: "Retry policy with backoff", prevents: "Immediate retries amplify load on a struggling dependency.", pairs_with: [R11.retry-amplification]}
-  - {id: 01.graceful-shutdown, category: "01", standing: true, name: "Graceful shutdown handler", prevents: "Deploys and restarts drop in-flight requests.", pairs_with: [R03.client-gave-up]}
+  - {id: 01.retry-backoff, category: "01", standing: true, name: "Retry policy with backoff", prevents: "Immediate retries amplify load on a struggling dependency.", pairs_with: [R11.retry-amplification, R02.bimodal-latency]}
+  - {id: 01.graceful-shutdown, category: "01", standing: true, name: "Graceful shutdown handler", prevents: "Deploys and restarts drop in-flight requests.", pairs_with: [R03.client-gave-up, R03.traffic-drop]}
   - {id: 01.stacked-retries, category: "01", name: "Retries multiplied across service layers", prevents: "A brief slowdown is amplified many times over by stacked retries, keeping the dependency down after the trigger is gone.", pairs_with: [R11.retry-amplification, R11.metastable-overload]}
   - {id: 01.empty-value-unguarded, category: "01", name: "New empty-value path reaches unguarded code", prevents: "Requests crash on missing data; when that data is replicated everywhere, every region crashes at once.", pairs_with: [R16.unhandled-crash, R16.error-across-instances]}
   - {id: 01.timeout-below-upstream-latency, category: "01", name: "Timeout set below real upstream response times", prevents: "Normal calls time out and retries add load until a small slowdown becomes an outage.", pairs_with: [R11.calls-timing-out, R11.retry-amplification], notes: "Needs observed upstream latency; strongest as a correlated check."}
@@ -103,7 +103,7 @@ checks:
   - {id: 10.runbook-link-stale, category: "10", name: "Runbook or alert link points at removed item", prevents: "During an incident the alert links to a missing runbook or a command that no longer exists.", pairs_with: [], status: deferred, notes: "Needs runbook/alert data; not received in v1."}
 
   # ---------------- 11 Traffic Management ----------------
-  - {id: 11.rate-limiting-middleware, category: "11", standing: true, name: "Rate limiting middleware", prevents: "One client can consume all capacity.", pairs_with: [R03.traffic-surge]}
+  - {id: 11.rate-limiting-middleware, category: "11", standing: true, name: "Rate limiting middleware", prevents: "One client can consume all capacity.", pairs_with: [R03.traffic-surge, R03.load-shedding]}
   - {id: 11.unbounded-input-arrays, category: "11", standing: true, name: "Unbounded input arrays", prevents: "An oversized request exhausts memory.", pairs_with: [R05.app-memory-exhausted, R05.container-oom-killed]}
   - {id: 11.load-shedding-logic, category: "11", standing: true, name: "Load shedding logic", prevents: "Overload is accepted until everything slows down instead of shedding excess work.", pairs_with: [R03.traffic-surge, R03.queueing-before-work]}
   - {id: 11.unbounded-inmemory-queue, category: "11", name: "Unbounded in-memory queue hides overload", prevents: "The queue absorbs overload invisibly until memory runs out; queued work is lost on restart.", pairs_with: [R05.memory-climb, R03.queueing-before-work]}
@@ -129,7 +129,7 @@ checks:
   # ---------------- 13 Database Performance ----------------
   - {id: 13.connection-pooling, category: "13", standing: true, name: "Connection pooling", prevents: "New connections per request exhaust database connection limits.", pairs_with: [R08.connections-refused]}
   - {id: 13.pagination-on-list-queries, category: "13", standing: true, name: "Pagination enforced on list queries", prevents: "Unbounded list queries grow with data and time out.", pairs_with: [R08.slow-queries-rising]}
-  - {id: 13.n-plus-one, category: "13", standing: true, name: "N+1 query detection", prevents: "One query per row slows pages as data grows.", pairs_with: [R08.repeated-query-per-request]}
+  - {id: 13.n-plus-one, category: "13", standing: true, name: "N+1 query detection", prevents: "One query per row slows pages as data grows.", pairs_with: [R08.repeated-query-per-request, R02.slow-share-over-target]}
   - {id: 13.select-star, category: "13", standing: true, name: "SELECT * prevention", prevents: "Fetching unused columns wastes I/O and breaks on schema changes.", pairs_with: [R08.slow-queries-rising]}
   - {id: 13.index-definitions, category: "13", standing: true, name: "Index definitions present", prevents: "Queries on unindexed columns scan whole tables.", pairs_with: [R08.slow-queries-rising]}
   - {id: 13.index-blocking-lock, category: "13", name: "Index built with a blocking table lock", prevents: "All writes to the table stop during the build and timeouts cascade.", pairs_with: [R08.lock-waits]}
@@ -159,14 +159,14 @@ checks:
   # ---------------- 18 Concurrency Safety ----------------
   - {id: 18.shared-map-unsynchronized, category: "18", name: "Shared map modified without synchronization", prevents: "Crashes under concurrent traffic, or silently lost updates.", pairs_with: [R16.unhandled-crash]}
   - {id: 18.background-worker-unhandled-crash, category: "18", name: "Unhandled crash in a background worker", prevents: "One malformed item crashes the service and each replacement hits it again: a crash loop everywhere.", pairs_with: [R16.unhandled-crash, R16.error-across-instances]}
-  - {id: 18.task-captures-changing-variable, category: "18", name: "Background task captures a changing variable", prevents: "Work is applied to the wrong item, some twice, others skipped.", pairs_with: []}
-  - {id: 18.lock-not-released, category: "18", name: "Lock not released on every exit path", prevents: "One failed request leaves a lock held and every later request waits forever.", pairs_with: [R05.threads-exhausted, R02.p99-far-slower]}
+  - {id: 18.task-captures-changing-variable, category: "18", name: "Background task captures a changing variable", prevents: "Work is applied to the wrong item, some twice, others skipped.", pairs_with: [R16.unhandled-crash]}
+  - {id: 18.lock-not-released, category: "18", name: "Lock not released on every exit path", prevents: "One failed request leaves a lock held and every later request waits forever.", pairs_with: [R05.threads-exhausted, R02.p99-far-slower, R17.logging-stopped]}
   - {id: 18.blocking-under-lock, category: "18", name: "Blocking call or inconsistent order while holding locks", prevents: "Requests freeze waiting on each other, or one slow call stalls everything behind a shared lock.", pairs_with: [R02.p99-far-slower]}
   - {id: 18.lost-wakeup, category: "18", name: "Wake-up signal lost between workers and dispatcher", prevents: "The dispatcher sleeps while work is pending and throughput collapses.", pairs_with: [R09.backlog-growing]}
   - {id: 18.pool-waits-on-own-tasks, category: "18", name: "Worker pool waits on its own queued tasks", prevents: "Under load every worker waits on subtasks stuck behind it; the pool freezes.", pairs_with: [R05.threads-exhausted]}
   - {id: 18.unawaited-async-call, category: "18", name: "Unawaited async call crashes process or loses work", prevents: "A failed background call terminates the service, or success is reported before data is saved.", pairs_with: [R16.unhandled-crash]}
   - {id: 18.check-then-act-race, category: "18", name: "Check-then-act race on shared state", prevents: "Two requests pass the same check: a job runs twice or a customer is charged twice.", pairs_with: []}
-  - {id: 18.blocking-on-event-loop, category: "18", name: "Blocking work on the event loop", prevents: "One slow call freezes every request on that server and health checks fail.", pairs_with: [R05.event-loop-blocked, R02.p99-far-slower]}
+  - {id: 18.blocking-on-event-loop, category: "18", name: "Blocking work on the event loop", prevents: "One slow call freezes every request on that server and health checks fail.", pairs_with: [R05.event-loop-blocked, R02.p99-far-slower, R02.slow-share-over-target, R17.logging-stopped]}
   - {id: 18.thread-local-leak-pooled, category: "18", name: "Per-thread state leaks across pooled requests", prevents: "One customer's identity or data bleeds into another's request; memory leaks on long-lived threads.", pairs_with: [R05.memory-climb]}
   - {id: 18.shared-list-parallel-append, category: "18", name: "Shared list appended from parallel tasks", prevents: "Results are silently dropped and a partial answer is returned as complete.", pairs_with: []}
   - {id: 18.sender-blocked-after-receiver-exit, category: "18", name: "Background sender left blocked after receiver exits", prevents: "Each timed-out request leaks memory until the service is killed.", pairs_with: [R05.memory-climb]}
@@ -187,7 +187,7 @@ checks:
   # ---------------- 21 Error-Handling Semantics ----------------
   - {id: 21.broad-handler-exits-process, category: "21", name: "Broad error handler shuts the process down", prevents: "A brief upstream glitch makes every server exit at once.", pairs_with: [R16.error-across-instances, R16.unhandled-crash]}
   - {id: 21.logged-only-after-state-change, category: "21", name: "Error only logged after a state-changing step", prevents: "A failed write or delete is logged but treated as success; data is lost or half-updated.", pairs_with: [R16.data-corruption-messages]}
-  - {id: 21.fallback-hides-failure, category: "21", name: "Fallback value hides failure as valid answer", prevents: "During an outage limits, entitlement or fraud checks are silently skipped.", pairs_with: [R16.fallback-mode-flood]}
+  - {id: 21.fallback-hides-failure, category: "21", name: "Fallback value hides failure as valid answer", prevents: "During an outage limits, entitlement or fraud checks are silently skipped.", pairs_with: [R16.fallback-mode-flood, R16.known-error-worsening]}
   - {id: 21.error-detected-success-returned, category: "21", name: "Error detected but success returned", prevents: "The caller is told the operation succeeded but the write never happened.", pairs_with: []}
   - {id: 21.background-failure-unnoticed, category: "21", name: "Background task failure goes unnoticed", prevents: "A periodic job stops forever after one error and the service fails hours later.", pairs_with: []}
   - {id: 21.final-commit-error-ignored, category: "21", name: "Error ignored from final save or commit", prevents: "Truncated or missing output is reported as success when disks fill or connections drop.", pairs_with: [R06.disk-full]}
@@ -196,11 +196,11 @@ checks:
   - {id: 21.empty-error-object-as-failure, category: "21", name: "Empty error object treated as failure", prevents: "Every call is treated as failed, causing constant retries and alarms.", pairs_with: [], status: deferred, languages: [go], notes: "Go typed-nil interface pattern."}
   - {id: 21.cleanup-error-replaces-original, category: "21", name: "Cleanup error replaces the original error", prevents: "The real failure vanishes and on-call chases the wrong cause.", pairs_with: []}
   - {id: 21.cancel-signal-swallowed, category: "21", name: "Cancel or shutdown signal swallowed", prevents: "Shutdown hangs until force-killed, cutting work mid-write and duplicating processing.", pairs_with: []}
-  - {id: 21.todo-in-error-handling, category: "21", name: "To-do placeholder left in error handling", prevents: "A rare failure has no real handling and leaves jobs hung.", pairs_with: []}
+  - {id: 21.todo-in-error-handling, category: "21", name: "To-do placeholder left in error handling", prevents: "A rare failure has no real handling and leaves jobs hung.", pairs_with: [R11.dependency-error-share]}
   - {id: 21.error-value-discarded, category: "21", name: "Returned error explicitly discarded", prevents: "A failure is thrown away with no log, metric or retry, and the request reports success: Go _ = f(), Rust let _ = or .ok() on a Result, JavaScript .catch(() => {}).", pairs_with: [R17.failed-calls-unreported], languages: [go, rust, javascript, typescript]}
 
   # ---------------- 22 Partial Failure & Retry Safety ----------------
-  - {id: 22.retry-repeats-one-time-action, category: "22", name: "Retry repeats payments or other one-time actions", prevents: "When the first attempt succeeded but its reply was lost, the retry charges or sends again.", pairs_with: [R11.retry-amplification]}
+  - {id: 22.retry-repeats-one-time-action, category: "22", name: "Retry repeats payments or other one-time actions", prevents: "When the first attempt succeeded but its reply was lost, the retry charges or sends again.", pairs_with: [R11.retry-amplification, R02.bimodal-latency]}
   - {id: 22.idempotency-key-changes, category: "22", name: "Duplicate-protection key changes between retries", prevents: "Duplicates slip through even though protection appears to be in place.", pairs_with: []}
   - {id: 22.bulk-result-not-checked, category: "22", name: "Bulk operation result not checked per item", prevents: "Some items are silently rejected while everything reports success.", pairs_with: []}
   - {id: 22.success-after-failed-step, category: "22", name: "Success response sent after a failed step", prevents: "Customers are told an action succeeded when it did not, and nothing retries it.", pairs_with: []}
@@ -218,7 +218,7 @@ checks:
   - {id: 23.response-body-not-closed, category: "23", name: "Response body not closed on every path", prevents: "Connections leak whenever a dependency returns errors.", pairs_with: [R06.fd-exhausted, R06.ephemeral-ports-exhausted]}
   - {id: 23.cursor-not-closed, category: "23", name: "Query cursor not closed on early exit", prevents: "Each leaked cursor ties up a connection until the pool is exhausted.", pairs_with: [R08.connections-refused]}
   - {id: 23.listener-per-request, category: "23", name: "Timer or listener added per request, never removed", prevents: "Memory and processor use grow with every request until the service is killed.", pairs_with: [R05.memory-climb]}
-  - {id: 23.client-per-request, category: "23", name: "New client or pool created per request", prevents: "Connections pile up with traffic and downstreams see connection storms.", pairs_with: [R06.ephemeral-ports-exhausted, R06.fd-exhausted]}
+  - {id: 23.client-per-request, category: "23", name: "New client or pool created per request", prevents: "Connections pile up with traffic and downstreams see connection storms.", pairs_with: [R06.ephemeral-ports-exhausted, R06.fd-exhausted, R11.dns-resolution-failing]}
   - {id: 23.unbounded-inmemory-cache, category: "23", name: "In-memory map or cache grows without limit", prevents: "Memory grows on every server until it is killed; unique keys speed it up.", pairs_with: [R05.memory-climb, R05.container-oom-killed]}
   - {id: 23.whole-payload-in-memory, category: "23", name: "Whole response or file read into memory", prevents: "A single large upload or response exhausts memory and kills the service.", pairs_with: [R05.container-oom-killed, R05.app-memory-exhausted]}
   - {id: 23.resource-opened-in-loop, category: "23", name: "Resource opened in loop, released only at end", prevents: "Open files or connections scale with input size until limits are hit.", pairs_with: [R06.fd-exhausted]}
@@ -236,7 +236,7 @@ checks:
   - {id: 24.cache-write-no-ttl, category: "24", name: "Shared cache entry written with no expiry", prevents: "Entries accumulate until the cache is full and starts evicting the popular keys, pushing their load onto the database.", pairs_with: [R10.memory-growth-without-expiry, R10.cache-full-evicting], languages: [python, javascript, typescript, go, rust]}
 
   # ---------------- 27 Failure-Path Signal Coverage ----------------
-  - {id: 27.failure-branch-no-signal, category: "27", name: "Failure branch emits no log or metric", prevents: "Operations fail with no dashboard change; customers report it first.", pairs_with: []}
+  - {id: 27.failure-branch-no-signal, category: "27", name: "Failure branch emits no log or metric", prevents: "Operations fail with no dashboard change; customers report it first.", pairs_with: [R11.dependency-error-share]}
   - {id: 27.silent-fallback-no-log, category: "27", name: "Silent fallback to default with no log", prevents: "The service runs on defaults for hours while looking healthy.", pairs_with: [R16.fallback-mode-flood]}
   - {id: 27.new-failure-no-alert, category: "27", name: "New failure mode covered by no alert", prevents: "A new endpoint or error type fails for days without paging anyone.", pairs_with: [], status: deferred, notes: "Needs alert data; not scored in source catalogue."}
   - {id: 27.job-no-last-success-signal, category: "27", name: "Background job has no last-success signal", prevents: "A scheduled job silently stops and data drifts for days.", pairs_with: []}
@@ -342,7 +342,7 @@ checks:
   - {id: 14.reference-id-in-error-responses, category: "14", standing: true, name: "Reference ID in error responses", prevents: "Support receives a screenshot with no identifier to correlate against any log.", pairs_with: [R17.errors-missing-request-ref]}
   - {id: 14.status-page-hook, category: "14", standing: true, name: "Status page hook", prevents: "Customers have no authoritative place to see that a degradation is known."}
   - {id: 14.silent-cache-failure-prevention, category: "14", standing: true, name: "Silent cache failure prevention", prevents: "A cache error is swallowed and served as a miss or an empty result.", pairs_with: [R10.cache-connections-refused]}
-  - {id: 14.timezone-utc-enforcement, category: "14", standing: true, name: "Timezone / UTC enforcement", prevents: "Date handling that only breaks for customers in other timezones."}
+  - {id: 14.timezone-utc-enforcement, category: "14", standing: true, name: "Timezone / UTC enforcement", prevents: "Date handling that only breaks for customers in other timezones.", pairs_with: [R16.unhandled-crash]}
   - {id: 14.webhook-signature-verification, category: "14", standing: true, name: "Webhook signature verification", prevents: "Unverified inbound callbacks are trusted and acted on."}
   - {id: 14.zombie-feature-flag, category: "14", standing: true, name: "Zombie feature flag detection", prevents: "A long-dead flag keeps code alive that a later flag change or outage could switch back on.", pairs_with: [R14.stale-flag-still-checked], status: deferred, notes: "Needs flag-service inventory and age; not received in v1. Not scored in the source catalogue."}
   - {id: 14.default-config-timebomb, category: "14", standing: true, name: "Default config timebomb", prevents: "A built-in default is safe today and unsafe once data or traffic grows past it."}

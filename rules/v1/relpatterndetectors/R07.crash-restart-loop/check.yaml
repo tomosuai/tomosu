@@ -1,0 +1,23 @@
+# Detection logic for one runtime signal. Overlays the catalogue entry with the same id.
+# Thresholds live in params so they can be tuned without code changes.
+checks:
+  - id: R07.crash-restart-loop
+    category: "R07"
+    kind: runtime
+    version: 1
+    status: active
+    weight: 0.85
+    detect:
+      analyzer: cel
+      target: metric
+      condition: |-
+        runtime.name.matches(params.restarts) && runtime.minutes >= params.min_minutes &&
+          runtime.last - runtime.first >= params.min_restarts
+      params:
+        restarts: '(?i)(container[._]restarts?|restart[._]count|restarts[._]total)$'
+        min_minutes: 10
+        min_restarts: 3.0
+      # Reads the restart counter from the Collector's k8s_cluster receiver (k8s.container.restarts) or
+      # kube-state-metrics; set service.name from the workload name so restarts join the right service.
+    remediation:
+      summary: 'Read the crash in the logs just before each restart and fix it; until then, make the process handle the failure without exiting and make readiness checks reflect real health.'

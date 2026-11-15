@@ -12,7 +12,7 @@ checks:
     status: active
     weight: 0.7
     scope: {languages: [rust]}
-    pairs_with: [R16.fallback-mode-flood]
+    pairs_with: [R16.fallback-mode-flood, R16.known-error-worsening]
     detect:
       analyzer: cel
       target: call

@@ -1,0 +1,19 @@
+# Detection logic for one runtime signal. Overlays the catalogue entry with the same id.
+# Thresholds live in params so they can be tuned without code changes.
+checks:
+  - id: R05.threads-exhausted
+    category: "R05"
+    kind: runtime
+    version: 1
+    status: active
+    weight: 0.8
+    detect:
+      analyzer: cel
+      target: log
+      condition: |-
+        (runtime.is_error || runtime.is_warning) && runtime.template.matches(params.threads) && runtime.count >= params.min_count
+      params:
+        threads: '(?i)can.?t start new thread|unable to create (a )?(new )?native thread|thread pool (is )?(full|exhausted)|rejectedexecution|no (free|available|idle) (worker )?threads|thread limit (reached|exceeded)'
+        min_count: 1
+    remediation:
+      summary: 'Bound the work each request starts (a shared pool with a queue limit instead of a thread per task), release locks and threads on every path, and add timeouts to whatever the threads wait on.'

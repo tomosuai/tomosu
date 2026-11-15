@@ -10,7 +10,7 @@ checks:
     status: active
     weight: 0.8
     scope: {languages: [javascript, typescript]}
-    pairs_with: [R11.third-party-throttling]
+    pairs_with: [E18.claude-429.runtime, R11.third-party-throttling]
     detect:
       analyzer: cel
       target: loop

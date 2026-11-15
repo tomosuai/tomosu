@@ -1,0 +1,26 @@
+# Detection logic for one check. Overlays the catalogue entry with the same id.
+# Reads call sites: an info or debug log call inside a loop on a request path.
+# Examples in tests/ are written from scratch for this repository.
+checks:
+  - id: 02.unsampled-hot-path-logging
+    category: "02"
+    kind: pre-merge
+    name: 'Unsampled logging added to a hot path'
+    version: 1
+    status: active
+    weight: 0.5
+    scope: {languages: [python]}
+    detect:
+      analyzer: cel
+      target: call
+      condition: |-
+        site.name in params.levels && (site.callee.startsWith("logging.") || site.receiver.matches(params.logger)) &&
+          site.loop_depth > 0 && !site.in_except &&
+          (site.in_route || (has(site.in_route_path) && site.in_route_path))
+      params:
+        levels: ['info', 'debug']
+        logger: '(^|[._])(log|logger|logging|_log|_logger|structlog)$'
+    risk: 'This line logs once per item inside a loop on a request path, so log volume grows with traffic times data size; under load it saturates the log pipeline and pushes useful evidence out.'
+    remediation:
+      summary: 'Log once per request with a count or summary, sample the per-item lines, or move them to debug behind a check that is off in production.'
+      behavior_note: 'Fewer log lines per request; per-item detail only when sampled or enabled.'

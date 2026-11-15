@@ -10,7 +10,7 @@ checks:
     status: active
     weight: 0.75
     scope: {languages: [javascript, typescript]}
-    pairs_with: [R08.repeated-query-per-request]
+    pairs_with: [R08.repeated-query-per-request, R02.slow-share-over-target]
     detect:
       analyzer: cel
       target: call

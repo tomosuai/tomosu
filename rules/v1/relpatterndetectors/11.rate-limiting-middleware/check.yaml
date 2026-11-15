@@ -1,0 +1,24 @@
+# Detection logic for one check. Overlays the catalogue entry with the same id.
+# Reads call sites: the web application object is created in a file that imports and calls no
+# rate limiter.
+# Examples in tests/ are written from scratch for this repository.
+checks:
+  - id: 11.rate-limiting-middleware
+    category: "11"
+    kind: pre-merge
+    name: 'Rate limiting middleware'
+    version: 1
+    status: active
+    weight: 0.5
+    scope: {languages: [python]}
+    detect:
+      analyzer: cel
+      target: call
+      condition: |-
+        site.callee.matches(params.app) && !code.has_rate_limit
+      params:
+        app: '^(fastapi\.FastAPI|flask\.Flask|starlette\.applications\.Starlette|quart\.Quart|sanic\.Sanic)$'
+    risk: 'This web application has no rate limiting, so one client, bot or looping caller can use all of its capacity and slow it down for everyone else.'
+    remediation:
+      summary: 'Add a rate limiter per client or key (slowapi, flask-limiter, fastapi-limiter, or at the gateway) with limits sized to the service''s capacity, and answer 429 with Retry-After when they are hit.'
+      behavior_note: 'Clients over the limit receive 429 responses instead of being served.'

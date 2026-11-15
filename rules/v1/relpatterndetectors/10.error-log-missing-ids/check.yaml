@@ -1,0 +1,28 @@
+# Detection logic for one check. Overlays the catalogue entry with the same id.
+# Reads call sites: an error-level log call in an exception handler on a request path, with no
+# identifier in its arguments.
+# Examples in tests/ are written from scratch for this repository.
+checks:
+  - id: 10.error-log-missing-ids
+    category: "10"
+    kind: pre-merge
+    name: 'Error log lacks request or record identifiers'
+    version: 1
+    status: active
+    weight: 0.5
+    scope: {languages: [python]}
+    detect:
+      analyzer: cel
+      target: call
+      condition: |-
+        site.name in params.levels && (site.callee.startsWith("logging.") || site.receiver.matches(params.logger)) &&
+          site.in_except && (site.in_route || (has(site.in_route_path) && site.in_route_path)) &&
+          !("extra" in site.kwargs) && !site.args.exists(a, a.matches(params.ids)) && !code.has_tracing
+      params:
+        levels: ['error', 'exception', 'critical']
+        logger: '(^|[._])(log|logger|logging|_log|_logger|structlog)$'
+        ids: '(?i)(\w+_id\b|\bids?\b|request|trace|correlation|order|customer|user|account|tenant|reference|txn|transaction)'
+    risk: 'This error is logged without any request, trace or record identifier, so on-call sees many identical lines and cannot tell which customers or records are affected.'
+    remediation:
+      summary: 'Add the request or trace id and the record id to the message or as structured fields (extra=...), or enable OpenTelemetry logging so trace ids are attached automatically.'
+      behavior_note: 'Error lines carry identifiers; nothing else changes.'
