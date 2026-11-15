@@ -16,11 +16,14 @@ checks:
       target: call
       condition: |-
         site.name in params.levels && (site.callee.startsWith("logging.") || site.receiver.matches(params.logger)) &&
-          site.in_except && (site.in_route || (has(site.in_route_path) && site.in_route_path)) &&
-          !("extra" in site.kwargs) && !site.args.exists(a, a.matches(params.ids)) && !code.has_tracing
+          !site.callee.startsWith("structlog.") && site.in_except && site.in_route &&
+          !("extra" in site.kwargs) && !site.args.exists(a, a.matches(params.ids)) && !code.has_tracing &&
+          !code.imports.exists(m, m.matches(params.context_libs))
       params:
         levels: ['error', 'exception', 'critical']
         logger: '(^|[._])(log|logger|logging|_log|_logger|structlog)$'
+        # Libraries that attach request or trace context to every log line by themselves.
+        context_libs: '(?i)^(structlog|loguru|opentelemetry|asgi_correlation_id|starlette_context|log_request_id|django_guid|sentry_sdk|ddtrace|newrelic|elasticapm)'
         ids: '(?i)(\w+_id\b|\bids?\b|request|trace|correlation|order|customer|user|account|tenant|reference|txn|transaction)'
     risk: 'This error is logged without any request, trace or record identifier, so on-call sees many identical lines and cannot tell which customers or records are affected.'
     remediation:

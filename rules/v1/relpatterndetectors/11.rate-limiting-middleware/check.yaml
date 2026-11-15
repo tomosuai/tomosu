@@ -15,8 +15,11 @@ checks:
       analyzer: cel
       target: call
       condition: |-
-        site.callee.matches(params.app) && !code.has_rate_limit
+        site.callee.matches(params.app) && !code.has_rate_limit && code.route_count > 0 &&
+          !(has(code.deps) && code.deps.exists(d, d.matches(params.limiter_deps)))
       params:
+        # A limiter set up in another file of the same project shows up as a dependency.
+        limiter_deps: '(?i)^(slowapi|flask-limiter|flask_limiter|fastapi-limiter|fastapi_limiter|limits|ratelimit|django-ratelimit|aiolimiter|pyrate-limiter|throttled)$'
         app: '^(fastapi\.FastAPI|flask\.Flask|starlette\.applications\.Starlette|quart\.Quart|sanic\.Sanic)$'
     risk: 'This web application has no rate limiting, so one client, bot or looping caller can use all of its capacity and slow it down for everyone else.'
     remediation:

@@ -15,10 +15,10 @@ checks:
       target: call
       condition: |-
         site.name in params.levels && (site.callee.startsWith("logging.") || site.receiver.matches(params.logger)) &&
-          site.loop_depth > 0 && !site.in_except &&
-          (site.in_route || (has(site.in_route_path) && site.in_route_path))
+          site.loop_depth > 0 && !site.in_except && !site.in_comprehension && site.in_route
       params:
-        levels: ['info', 'debug']
+        # Debug is usually off in production, so only info lines count.
+        levels: ['info']
         logger: '(^|[._])(log|logger|logging|_log|_logger|structlog)$'
     risk: 'This line logs once per item inside a loop on a request path, so log volume grows with traffic times data size; under load it saturates the log pipeline and pushes useful evidence out.'
     remediation:

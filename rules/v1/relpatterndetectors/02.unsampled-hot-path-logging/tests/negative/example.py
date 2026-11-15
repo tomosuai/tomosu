@@ -17,3 +17,13 @@ def search(q: str):
 def rebuild_index():
     for item in CATALOGUE:
         log.info("indexing %s", item["sku"])
+
+
+@app.get("/debug-search")
+def debug_search(q: str):
+    results = []
+    for item in CATALOGUE:
+        log.debug("checking item %s", item["sku"])
+        if q in item["name"]:
+            results.append(item)
+    return results

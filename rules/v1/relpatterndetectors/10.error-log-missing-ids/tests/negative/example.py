@@ -25,3 +25,12 @@ def credit(body: dict):
         log.exception("credit failed", extra={"account": body.get("account")})
         raise HTTPException(status_code=502)
     return {"ok": True}
+
+
+def charge_card(body):
+    # A helper, not a request handler: the handler that calls it logs with ids.
+    try:
+        requests.post("https://payments.internal/charge", json=body, timeout=5).raise_for_status()
+    except requests.RequestException as e:
+        log.error("charge failed: %s", e)
+        raise
