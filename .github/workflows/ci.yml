@@ -505,6 +505,8 @@ jobs:
           grep -q 'Pre-merge reliability report' /tmp/report.txt
           grep -q 'Problem categories' /tmp/report.txt
           grep -q 'Pattern detectors that fired' /tmp/report.txt
+          grep -q 'Recommended fixes' /tmp/report.txt
+          grep -q 'Appendix' /tmp/report.txt
           grep -q 'How the rules decide' /tmp/report.txt
       - name: Fix it on that branch (step 4)
         run: |
