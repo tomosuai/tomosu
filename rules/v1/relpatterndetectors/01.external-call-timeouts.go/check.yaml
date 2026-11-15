@@ -11,7 +11,7 @@ checks:
     status: active
     weight: 0.8
     scope: {languages: [go]}
-    pairs_with: [R11.calls-timing-out, R02.p99-far-slower]
+    pairs_with: [R11.calls-timing-out, R02.p99-far-slower, R02.failures-slower-than-success]
     detect:
       analyzer: cel
       target: call

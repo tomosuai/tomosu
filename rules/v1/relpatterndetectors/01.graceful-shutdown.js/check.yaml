@@ -10,7 +10,7 @@ checks:
     status: active
     weight: 0.75
     scope: {languages: [javascript, typescript]}
-    pairs_with: [R03.client-gave-up]
+    pairs_with: [R03.client-gave-up, R03.traffic-drop]
     detect:
       analyzer: cel
       target: call

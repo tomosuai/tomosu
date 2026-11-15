@@ -1,0 +1,9 @@
+{
+  "runtime": {
+    "name": "redis.keys.expired",
+    "minutes": 30,
+    "delta_avg": 40.0,
+    "delta_max": 70.0,
+    "burst_x": 1.75
+  }
+}

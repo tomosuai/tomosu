@@ -10,7 +10,7 @@ checks:
     status: active
     weight: 0.9
     scope: {languages: [javascript, typescript]}
-    pairs_with: [R11.retry-amplification]
+    pairs_with: [R11.retry-amplification, R02.bimodal-latency]
     detect:
       analyzer: cel
       target: loop

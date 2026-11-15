@@ -222,13 +222,17 @@ loader and the test harness pick it up by file extension with no further change.
 
 Runtime signals see the same facts as `site` and `runtime`. Shares are fractions between 0 and 1; times are in milliseconds.
 
+A call's `refused` count includes connection refused or reset, and a server's connection limit (`too many clients`, `too many connections`, `remaining connection slots`, Redis `max number of clients`).
+
+Kubernetes events (OOM kills, crash loops) reach the engine as OpenTelemetry logs through the Collector's `k8s_events` or `k8sobjects` receiver, and container restarts as the `k8s_cluster` receiver's `k8s.container.restarts` metric. Set `service.name` from the workload name in the Collector so they join the right service.
+
 | Target | Subject | Facts |
 |---|---|---|
 | `endpoint` | an operation a service serves | `count`, `errors`, `error_rate`, `avg_ms`, `p50_ms`, `p95_ms`, `p99_ms`, `max_ms`, `err_avg_ms`, `ok_avg_ms`, `timeouts`, `timeout_share`, `refused`, `refused_share`, `dns_failures`, `throttled`, `throttled_share`, `share_5xx`, `share_4xx`, `share_429`, `share_500` … `share_504`, `slow_share_500`, `slow_share_1000`, `slow_share_2000`, `second_mode_share`, `second_mode_slower_x`, and `base_` versions |
 | `call` | one dependency as called while serving one endpoint | the latency facts above, plus `caller`, `in_request`, `callee`, `provider`, `is_db`, `is_cache`, `is_genai`, `requests`, `calls`, `calls_per_request`, `base_calls_per_request`, `repeat_share` (requests that called it more than once), `fast_retries` (repeats starting under 1 s after a failure), `max_calls_per_request` |
 | `log` | one log message template | `template`, `severity`, `is_error`, `is_warning`, `is_fatal`, `count`, `base_count`, `per_min`, `base_per_min`, `peak_per_min`, `trace_share`, `placeholders` |
 | `service` | a whole service | `name`, `requests`, `spans`, `rate_per_min`, `error_rate`, `logs`, `log_rate_per_min`, `error_logs`, `error_log_share`, and `base_` versions |
-| `metric` | one metric of a service, over the long window | `avg`, `last`, `max`, `first`, `growth`, `rising_share`, `minutes` |
+| `metric` | one metric of a service, over the long window | `avg`, `last`, `max`, `first`, `growth`, `rising_share`, `minutes`, and for counters `delta_avg` and `delta_max` (the average and largest one-minute increase; a drop counts as a reset) and `burst_x` (`delta_max` / `delta_avg`) |
 
 ### Fix templates
 

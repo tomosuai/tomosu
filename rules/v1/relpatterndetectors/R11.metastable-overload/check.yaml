@@ -1,0 +1,24 @@
+# Detection logic for one runtime signal. Overlays the catalogue entry with the same id.
+# Thresholds live in params so they can be tuned without code changes.
+checks:
+  - id: R11.metastable-overload
+    category: "R11"
+    kind: runtime
+    version: 1
+    status: active
+    weight: 0.85
+    detect:
+      analyzer: cel
+      target: call
+      condition: |-
+        runtime.calls >= params.min_calls && runtime.base_count >= params.min_calls &&
+          runtime.error_rate >= params.min_error_rate && runtime.base_error_rate >= params.min_error_rate &&
+          runtime.error_rate >= runtime.base_error_rate && runtime.repeat_share >= params.min_repeat_share
+      params:
+        min_calls: 20
+        min_error_rate: 0.2
+        min_repeat_share: 0.1
+      # A dependency keeps failing across both windows while retries keep adding calls: the overload
+      # sustains itself instead of recovering.
+    remediation:
+      summary: 'Shed load deliberately: cap retries with a retry budget or circuit breaker, add backoff with jitter, and serve stale data while the dependency recovers.'

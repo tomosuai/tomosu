@@ -1,0 +1,19 @@
+# Detection logic for one runtime signal. Overlays the catalogue entry with the same id.
+# Thresholds live in params so they can be tuned without code changes.
+checks:
+  - id: R06.ephemeral-ports-exhausted
+    category: "R06"
+    kind: runtime
+    version: 1
+    status: active
+    weight: 0.75
+    detect:
+      analyzer: cel
+      target: log
+      condition: |-
+        (runtime.is_error || runtime.is_warning) && runtime.template.matches(params.ports) && runtime.count >= params.min_count
+      params:
+        ports: '(?i)eaddrnotavail|cannot assign requested address|address not available|no buffer space available|enobufs|ephemeral port'
+        min_count: 3
+    remediation:
+      summary: 'Reuse connections: one long-lived client or pool per dependency instead of one per request, with keep-alive on; cap the number of parallel outbound calls.'

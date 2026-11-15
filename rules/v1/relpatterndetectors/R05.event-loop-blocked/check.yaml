@@ -1,0 +1,23 @@
+# Detection logic for one runtime signal. Overlays the catalogue entry with the same id.
+# Thresholds live in params so they can be tuned without code changes.
+checks:
+  - id: R05.event-loop-blocked
+    category: "R05"
+    kind: runtime
+    version: 1
+    status: active
+    weight: 0.75
+    detect:
+      analyzer: cel
+      target: metric
+      condition: |-
+        runtime.name.matches(params.loop_delay) && runtime.minutes >= params.min_minutes &&
+          (runtime.unit == "s" ? runtime.avg * 1000.0 : runtime.avg) >= params.min_delay_ms
+      params:
+        loop_delay: '(?i)event.?loop.*(delay|lag)'
+        min_minutes: 5
+        min_delay_ms: 100.0
+      # OpenTelemetry runtime metrics report the loop delay in seconds (nodejs.eventloop.delay.*); other
+      # units are read as milliseconds.
+    remediation:
+      summary: 'Move CPU-heavy or blocking work off the request loop (a worker thread or process, or the async version of the call), and keep each step short.'

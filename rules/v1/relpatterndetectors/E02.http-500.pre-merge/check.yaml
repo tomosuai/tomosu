@@ -1,0 +1,22 @@
+# Detection logic for one check. Overlays the catalogue entry with the same id.
+# Reads call sites: raise_for_status() directly in a request handler, outside any try.
+# Examples in tests/ are written from scratch for this repository.
+checks:
+  - id: E02.http-500.pre-merge
+    category: "E02"
+    kind: pre-merge
+    name: 'HTTP 5xx from a dependency becomes this endpoint''s own 500'
+    version: 1
+    status: active
+    weight: 0.6
+    scope: {languages: [python]}
+    detect:
+      analyzer: cel
+      target: call
+      condition: |-
+        site.name == "raise_for_status" && site.in_route && !site.in_try
+      params:
+    risk: 'A server error from the dependency is raised straight out of the request handler with no recovery decided for this operation, so every upstream 5xx becomes a 500 for the customer, with no retry, fallback or clear error.'
+    remediation:
+      summary: 'Decide per operation what a dependency 5xx means: retry with a cap and backoff only when the call is idempotent (or carries an idempotency key), otherwise return a clear 502/503 with the request id, or serve a fallback.'
+      behavior_note: 'Upstream server errors are handled on purpose instead of surfacing as an unexplained 500.'

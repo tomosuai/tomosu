@@ -10,7 +10,7 @@ checks:
     status: active
     weight: 0.8
     scope: {languages: [javascript, typescript]}
-    pairs_with: [R11.retry-amplification]
+    pairs_with: [R11.retry-amplification, R16.retries-exhausted, R11.metastable-overload]
     detect:
       analyzer: cel
       target: loop

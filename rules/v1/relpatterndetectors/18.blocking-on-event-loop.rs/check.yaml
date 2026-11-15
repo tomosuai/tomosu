@@ -13,7 +13,7 @@ checks:
     status: active
     weight: 0.9
     scope: {languages: [rust]}
-    pairs_with: [R05.event-loop-blocked, R02.p99-far-slower]
+    pairs_with: [R05.event-loop-blocked, R02.p99-far-slower, R02.slow-share-over-target, R17.logging-stopped]
     detect:
       analyzer: cel
       target: call

@@ -28,7 +28,7 @@ type errClass struct{ timeout, refused, dns, throttled bool }
 
 var (
 	reTimeout  = regexp.MustCompile(`(?i)time ?out|timed out|deadline|readtimeout|connecttimeout`)
-	reRefused  = regexp.MustCompile(`(?i)refused|reset by peer|econnreset|econnrefused|broken pipe|connection aborted|remotedisconnected`)
+	reRefused  = regexp.MustCompile(`(?i)refused|reset by peer|econnreset|econnrefused|broken pipe|connection aborted|remotedisconnected|too many (clients|connections)|remaining connection slots|max number of clients`)
 	reDNS      = regexp.MustCompile(`(?i)name resolution|getaddrinfo|enotfound|nxdomain|nodename nor servname|name or service not known|no such host`)
 	reThrottle = regexp.MustCompile(`(?i)ratelimit|rate limit|too many requests|resource.?exhausted|throttl`)
 )

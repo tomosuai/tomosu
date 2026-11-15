@@ -651,9 +651,24 @@ func (s *Store) metricSubjects(w Window) ([]Subject, error) {
 		if len(a.lasts) > 1 {
 			rising = ratio(float64(ups), float64(len(a.lasts)-1))
 		}
+		// Change per minute, for counters such as expired keys or restarts:
+		// the average and the largest one-minute increase, and how many times
+		// larger the largest is than the average (bursts). A drop is a counter
+		// reset, so the new value is the increase.
+		var dSum, dMax float64
+		for i := 1; i < len(a.lasts); i++ {
+			d := a.lasts[i] - a.lasts[i-1]
+			if d < 0 {
+				d = a.lasts[i]
+			}
+			dSum += d
+			dMax = math.Max(dMax, d)
+		}
+		dAvg := ratio(dSum, float64(len(a.lasts)-1))
 		f := map[string]any{"name": a.name, "unit": a.unit, "kind": a.kind, "instance": a.instance,
 			"avg": ratio(a.recentSum, a.recentN), "last": a.last, "max": a.max, "first": a.first,
-			"growth": ratio(a.last-a.first, math.Abs(a.first)), "rising_share": rising, "minutes": int64(len(a.lasts))}
+			"growth": ratio(a.last-a.first, math.Abs(a.first)), "rising_share": rising, "minutes": int64(len(a.lasts)),
+			"delta_avg": dAvg, "delta_max": dMax, "burst_x": ratio(dMax, dAvg)}
 		out = append(out, Subject{Target: TargetMetric, Key: fmt.Sprintf("metric:%d:%s:%s", k.svc, k.instance, k.name), Service: svcs[a.svc],
 			Label: a.name + " on " + firstNonEmpty(a.instance, "(unnamed instance)"), Facts: f, Versions: s.versions(a.svc, w)})
 	}

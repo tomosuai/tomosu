@@ -1,0 +1,23 @@
+# Detection logic for one runtime signal. Overlays the catalogue entry with the same id.
+# Thresholds live in params so they can be tuned without code changes.
+checks:
+  - id: R10.mass-expiry
+    category: "R10"
+    kind: runtime
+    version: 1
+    status: active
+    weight: 0.7
+    detect:
+      analyzer: cel
+      target: metric
+      condition: |-
+        runtime.name.matches(params.expired) && runtime.minutes >= params.min_minutes &&
+          runtime.delta_avg > 0.0 && runtime.delta_max >= params.min_burst && runtime.burst_x >= params.min_burst_x
+      params:
+        expired: '(?i)(keys?[._]expired|expired[._]keys|expirations?|evicted[._]expired)'
+        min_minutes: 20
+        min_burst: 100.0
+        min_burst_x: 5.0
+      # Reads cumulative expiry counters: delta_* are the per-minute increases.
+    remediation:
+      summary: 'Spread expiries with a random jitter on each TTL, and refresh hot keys early (or behind a single-flight lock) instead of letting them all expire together.'
