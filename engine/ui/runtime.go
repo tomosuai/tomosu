@@ -1,9 +1,12 @@
 package ui
 
 import (
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"errors"
 	"net/http"
+	"sort"
 	"strconv"
 
 	"github.com/tomosuai/tomosu/engine/book"
@@ -71,6 +74,16 @@ func severity(n int) string {
 	return "trace"
 }
 
+// root sends the console's start page to Runtime when the engine is
+// running, and shows the rules page otherwise (a scan or rules-only console).
+func (s *server) root(w http.ResponseWriter, r *http.Request) {
+	if s.cfg.Runtime == nil {
+		s.page(w, r)
+		return
+	}
+	http.Redirect(w, r, "/runtime", http.StatusFound)
+}
+
 func (s *server) home(w http.ResponseWriter, r *http.Request) {
 	if s.cfg.Runtime == nil {
 		s.page(w, r)
@@ -115,12 +128,18 @@ func (s *server) servicePage(w http.ResponseWriter, r *http.Request) {
 }
 
 // fixCount is how many open recommendations carry a service's production
-// evidence, and how many of them carry a code change.
-type fixCount struct{ All, Change int }
+// evidence, and how many of them carry a code change. Version fingerprints
+// what is to fix (which recommendations, and how each would be fixed), so
+// the page can mark the report as new when it changes.
+type fixCount struct {
+	All, Change int
+	Version     string
+}
 
 func (s *server) fixCounts(r *http.Request) map[string]fixCount {
 	items, _ := s.cfg.Recs.List(r.Context(), book.Filter{View: "open"})
 	out := map[string]fixCount{}
+	keys := map[string][]string{}
 	for _, it := range items {
 		if it.Origin == finding.OriginPreMerge {
 			continue
@@ -137,9 +156,39 @@ func (s *server) fixCounts(r *http.Request) map[string]fixCount {
 				c.Change++
 			}
 			out[e.Service] = c
+			keys[e.Service] = append(keys[e.Service], fixKey(it.Finding))
 		}
 	}
+	for svc, ks := range keys {
+		c := out[svc]
+		c.Version = fixVersion(ks)
+		out[svc] = c
+	}
 	return out
+}
+
+// fixKey is what makes a recommendation "updated" for the report marker:
+// the finding, its origin and how it would be fixed. Times and counts that
+// change on every refresh are left out.
+func fixKey(f finding.Finding) string {
+	k := f.ID + "|" + string(f.Origin)
+	if f.Fix != nil {
+		k += "|" + string(f.Fix.Kind)
+		if f.Fix.HasChange() {
+			k += "|change"
+		}
+	}
+	return k
+}
+
+func fixVersion(keys []string) string {
+	sort.Strings(keys)
+	h := sha256.New()
+	for _, k := range keys {
+		h.Write([]byte(k))
+		h.Write([]byte{0})
+	}
+	return hex.EncodeToString(h.Sum(nil))[:16]
 }
 
 // serviceFixes is what to fix for one service: every open recommendation
@@ -147,9 +196,21 @@ func (s *server) fixCounts(r *http.Request) map[string]fixCount {
 // each signal to its cause (CLAUDE.md §6.3a), with how many carry a code
 // change.
 func (s *server) serviceFixes(r *http.Request, service string) ([]ruleCard, int, int) {
+	mine := s.serviceItems(r, service)
+	n := 0
+	for _, it := range mine {
+		if it.Fix.HasChange() {
+			n++
+		}
+	}
+	return ruleCards(mine, s.app() != nil, graph.RejectReasons, s.prsByFinding(), s.categoryNames()), len(mine), n
+}
+
+// serviceItems is every open recommendation carrying one service's
+// production evidence: what that service's To fix counts.
+func (s *server) serviceItems(r *http.Request, service string) []book.Item {
 	items, _ := s.cfg.Recs.List(r.Context(), book.Filter{View: "open"})
 	var mine []book.Item
-	n := 0
 	for _, it := range items {
 		if it.Origin == finding.OriginPreMerge {
 			continue
@@ -157,14 +218,11 @@ func (s *server) serviceFixes(r *http.Request, service string) ([]ruleCard, int,
 		for _, e := range it.Evidence {
 			if e.Service == service {
 				mine = append(mine, it)
-				if it.Fix.HasChange() {
-					n++
-				}
 				break
 			}
 		}
 	}
-	return ruleCards(mine, s.app() != nil, graph.RejectReasons, s.prsByFinding(), s.categoryNames()), len(mine), n
+	return mine
 }
 
 func errString(err error) string {
@@ -239,14 +297,15 @@ var servicesHTML = statusBar + linkCell + `{{define "services"}}<!doctype html>
 {{template "statusbar" .Status}}
 {{with .Error}}<div class="banner bad">{{.}}</div>{{end}}
 <div class="card table">{{if .Services}}<table>
-<tr><th>Service</th><th class="num">Instances</th><th>Versions</th><th class="num">Requests</th><th class="num">Errors</th><th class="num">p95</th><th>Endpoints linked to code</th><th>Code index</th>{{if .RecsOn}}<th>To fix</th>{{end}}</tr>
+<tr><th>Service</th><th class="num">Instances</th><th>Versions</th><th class="num">Requests</th><th class="num">Errors</th><th class="num">p95</th><th>Endpoints linked to code</th><th>Code index</th>{{if .RecsOn}}<th>To fix</th><th>Report</th>{{end}}</tr>
 {{range $sv := .Services}}<tr>
 <td><a href="/services/{{.ID}}">{{.ServiceKeyString}}</a>{{range .Warnings}}<div class="conf warn">{{.}}</div>{{end}}</td>
 <td class="num">{{.Instances}}</td><td class="code">{{range $i, $v := .Versions}}{{if $i}}, {{end}}{{if $v}}{{$v}}{{else}}(none){{end}}{{end}}</td>
 <td class="num">{{.Requests}}</td><td class="num">{{pct1 .ErrorRate}}</td><td class="num">{{msf .P95Ms}}</td>
 <td>{{.LinkedEndpoints}} of {{.Endpoints}}</td>
 <td>{{if .Code.Indexed}}<span class="code">{{base .Code.Repo}}@{{printf "%.7s" .Code.Commit}}</span><div class="conf">{{.Code.Match}}</div>{{else}}<span class="conf warn">{{.Code.Reason}}</span>{{end}}</td>
-{{if $.RecsOn}}<td>{{with index $.Fixes .ServiceKeyString}}{{if .All}}<a href="/services/{{$sv.ID}}#fix">{{.All}} signal{{if ne .All 1}}s{{end}}</a><div class="conf">{{.Change}} with a code change</div>{{else}}<span class="muted">none</span>{{end}}{{else}}<span class="muted">none</span>{{end}}</td>{{end}}
+{{if $.RecsOn}}<td>{{with index $.Fixes .ServiceKeyString}}{{if .All}}<a href="/services/{{$sv.ID}}#fix">{{.All}} signal{{if ne .All 1}}s{{end}}</a><div class="conf">{{.Change}} with a code change</div>{{else}}<span class="muted">none</span>{{end}}{{else}}<span class="muted">none</span>{{end}}</td>
+<td><div class="icons report" data-report="{{$sv.ID}}" data-report-version="{{with index $.Fixes .ServiceKeyString}}{{.Version}}{{end}}"><a class="ib" href="/runtime/report?service={{$sv.ID}}" target="_blank" rel="noopener" title="View the PDF report of {{$sv.ServiceKeyString}}" aria-label="View report"><svg viewBox="0 0 24 24"><path d="M7 3h7l5 5v13H7zM14 3v5h5M10 13h6M10 17h6"/></svg></a><a class="ib" href="/runtime/report?service={{$sv.ID}}&download=1" title="Download the PDF report" aria-label="Download report" download><svg viewBox="0 0 24 24"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg></a><span class="newtag" title="What to fix changed since you last opened this report">New</span></div></td>{{end}}
 </tr>{{end}}</table>
 {{else}}<span class="muted">No telemetry yet. Point an OpenTelemetry Collector or SDK at this engine's OTLP ports.</span>{{end}}</div>
 {{template "pager" .Pager}}

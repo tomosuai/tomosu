@@ -230,6 +230,20 @@
     document.querySelectorAll('input[name="back"]').forEach(function (b) {
       if (b.value === location.pathname) b.value = location.pathname + location.search.replace(/[?&](done|id|pr|prnote|problem)=[^&]*/g, "").replace(/^&/, "?");
     });
+    // Runtime reports: marked New when what to fix on the service changed
+    // since this browser last opened or downloaded its report.
+    document.querySelectorAll("[data-report-version]").forEach(function (el) {
+      var v = el.getAttribute("data-report-version"), key = "report-seen." + el.getAttribute("data-report"), seen = null;
+      if (!v) return;
+      try { seen = localStorage.getItem(key); } catch (e) {}
+      if (seen !== v) el.classList.add("is-new");
+      el.querySelectorAll("a").forEach(function (a) {
+        a.addEventListener("click", function () {
+          try { localStorage.setItem(key, v); } catch (e) {}
+          el.classList.remove("is-new");
+        });
+      });
+    });
     // Pages that refresh themselves do so only while nobody is typing.
     var every = parseInt(document.body.getAttribute("data-autorefresh") || "0", 10);
     if (every > 0) {

@@ -118,10 +118,11 @@ Each finding's page has a **What production points at** section (the evidence, t
 
 ## The local UI
 
-Open `http://localhost:7600`. A menu on the left (icons only, opens when you point at it; **Keep open** pins it) leads to every page: Dashboard, Pre-Merge, Runtime, Findings, Rules, Agent, Contributions, Connect, Indexes & storage, Settings and Setup health. The console pages (dashboard, settings, rules editor, integrations, contributions) are described in [console.md](console.md).
+Open `http://localhost:7600`: it opens on **Runtime** (`/runtime`). A menu on the left (icons only, opens when you point at it; **Keep open** pins it) leads to every page: Dashboard, Pre-Merge, Runtime, Findings, Rules, Contributions, Agent, Memory, Audit reports, Connect, Indexes & storage, Settings and Setup health. The console pages (dashboard, settings, rules editor, integrations, contributions) are described in [console.md](console.md).
 
 - **Runtime (services):** every service, its instances and versions, requests, error rate and p95 over the last 15 minutes. It also shows how many endpoints are linked to code and which code index applies. It warns when `service.version` or the environment is missing, or when logs carry no trace ids.
 - **Runtime (services)** also has a **To fix** column: how many production signals are on each service and how many of them carry a code change.
+- **Report**, after To fix: view or download the service's runtime report as a PDF, the same layout as a Pre-Merge scan report: a summary of what production shows (traffic, versions, the code index), the problem categories and detectors, every recommendation carrying the service's evidence, the recommended fixes, and how runtime findings are decided. The buttons are marked **New**, with a soft pulse, when what to fix on the service changed since this browser last opened or downloaded its report. From a terminal: `tomosu runtime --pdf report.pdf --service shop-api`.
 - **A service:** first **What to fix**, every signal on the service after the runtime investigation, as finding cards with the rule's fix, the fix drafted by Tomosu Agent, or the guidance and likely causes, with Accept / Reject. Then endpoints, dependencies it calls, exceptions, log message templates, instances and metrics. Each item shows its linked code, the method used and the confidence.
 - **Findings:** every open recommendation, seen-in-production first, with tabs per label and for accepted, rejected and resolved ones. Each card shows the code location, the production evidence, and the drop-in change or the written guidance. Each finding's own page shows the full reasoning (the same as `tomosu explain`), a patch download, and Accept / Reject.
 - **Engine health,** on every page: load mode, items received, accepted and dropped, when data last arrived, code indexes, uptime.
@@ -131,6 +132,7 @@ The same data is available as JSON:
 | Endpoint | What |
 |---|---|
 | `GET /api/runtime/status`, `/api/runtime/services`, `/api/runtime/services/{id}` | Engine health and services |
+| `GET /runtime/report?service=<id>[&download=1]` | One service's runtime report as a PDF |
 | `GET /api/runtime/findings?status=active\|resolved` | Runtime findings only |
 | `GET /api/findings?view=open\|seen\|runtime\|pre-merge\|accepted\|rejected\|resolved` | Recommendations, labeled and ranked |
 | `GET /api/findings/{id}` | One recommendation with its reasoning trail |

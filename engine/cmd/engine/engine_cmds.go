@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strconv"
 	"strings"
 
 	"github.com/tomosuai/tomosu/engine/graph"
@@ -59,14 +60,20 @@ func runRuntime(args []string, out, errw io.Writer) error {
 	fs := flag.NewFlagSet("runtime", flag.ContinueOnError)
 	engine := fs.String("engine", defaultEngine(), "running engine (env "+brand.Env("ENGINE")+")")
 	asJSON := fs.Bool("json", false, "print as JSON")
+	pdf := fs.String("pdf", "", "write the runtime report of one service (--service) as a PDF to this file")
+	service := fs.String("service", "", "the service for --pdf: its name, its full key (env / name) or its id")
 	if _, err := parseAnywhere(fs, args); err != nil {
 		return err
 	}
 	var resp struct {
 		Services []graph.ServiceSummary `json:"services"`
 	}
-	if err := newEngineClient(*engine, "").get("/api/runtime/services", &resp); err != nil {
+	c := newEngineClient(*engine, "")
+	if err := c.get("/api/runtime/services", &resp); err != nil {
 		return err
+	}
+	if *pdf != "" {
+		return writeRuntimePDF(c, resp.Services, *service, *pdf, out)
 	}
 	if *asJSON {
 		return writeJSONOut(out, resp)
@@ -79,6 +86,40 @@ func runRuntime(args []string, out, errw io.Writer) error {
 	for _, s := range resp.Services {
 		fmt.Fprintf(out, "%-24s %-12s %9d %8d %8.0f %9d\n", s.Name, s.Env, s.Requests, s.Errors, s.P95Ms, s.Endpoints)
 	}
+	return nil
+}
+
+// writeRuntimePDF writes `runtime --pdf`: the same report as the Report
+// column on the console's Runtime page, for one service.
+func writeRuntimePDF(c *engineClient, svcs []graph.ServiceSummary, want, file string, out io.Writer) error {
+	if want == "" {
+		return usageError{"usage: runtime --pdf <file> --service <name|env / name|id>"}
+	}
+	var match []graph.ServiceSummary
+	for _, s := range svcs {
+		if s.Name == want || s.ServiceKeyString() == want || strconv.FormatInt(s.ID, 10) == want {
+			match = append(match, s)
+		}
+	}
+	switch len(match) {
+	case 0:
+		return fmt.Errorf("no service %q seen in production (see `runtime` for the list)", want)
+	case 1:
+	default:
+		var keys []string
+		for _, s := range match {
+			keys = append(keys, s.ServiceKeyString())
+		}
+		return fmt.Errorf("%q matches %d services; name one by its full key: %s", want, len(match), strings.Join(keys, "; "))
+	}
+	b, err := c.raw("/runtime/report?download=1&service=" + strconv.FormatInt(match[0].ID, 10))
+	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(file, b, 0o644); err != nil {
+		return err
+	}
+	fmt.Fprintf(out, "runtime report for %s written to %s (%d bytes)\n", match[0].ServiceKeyString(), file, len(b))
 	return nil
 }
 

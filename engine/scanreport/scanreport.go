@@ -56,6 +56,43 @@ type Input struct {
 	Detectors  map[string]Rule
 	Categories map[string]string
 	Generated  time.Time
+	// Runtime, when set, makes this a runtime report: what production shows
+	// on one service and what to fix in its code, instead of a branch scan.
+	Runtime *Runtime
+}
+
+// Runtime is one service as seen in production, for a runtime report.
+type Runtime struct {
+	Service   string // the service key, e.g. "prod / shop-api"
+	Window    string // e.g. "the last 15 minutes"
+	Versions  []string
+	Instances int
+	Requests  int64
+	ErrorRate float64
+	P95Ms     float64
+	Endpoints int
+	Linked    int
+	// Index is the code index the running version is linked to, or why
+	// there is none.
+	Index string
+}
+
+// kind is the report's name; subject is what it is about.
+func (in Input) kind() string {
+	if in.Runtime != nil {
+		return "Runtime reliability report"
+	}
+	return "Pre-merge reliability report"
+}
+
+func (in Input) subject() string {
+	if in.Runtime != nil {
+		return in.Runtime.Service
+	}
+	if in.Branch != "" {
+		return in.Repo + " @ " + in.Branch
+	}
+	return in.Repo
 }
 
 // Colours. Severity uses the fixed status scale and is always printed with
@@ -130,7 +167,7 @@ func Write(w io.Writer, in Input) error {
 	p.SetAutoPageBreak(true, marginB)
 	p.SetCreationDate(in.Generated)
 	p.SetModificationDate(in.Generated)
-	p.SetTitle("Pre-merge reliability report: "+in.Repo+" "+in.Branch, true)
+	p.SetTitle(in.kind()+": "+in.subject(), true)
 	p.SetCreator(in.Product, true)
 	p.SetProducer(in.Product, true)
 	p.AliasNbPages("{nb}")
@@ -297,8 +334,8 @@ func (d *doc) header() {
 	}
 	d.SetY(9)
 	d.font("", 7.5, cMuted)
-	d.CellFormat(contW/2, 4, d.tr(d.in.Product+" · Pre-merge reliability report"), "", 0, "L", false, 0, "")
-	d.CellFormat(contW/2, 4, d.tr(fit(d, d.in.Repo+" @ "+d.in.Branch, contW/2)), "", 1, "R", false, 0, "")
+	d.CellFormat(contW/2, 4, d.tr(d.in.Product+" · "+d.in.kind()), "", 0, "L", false, 0, "")
+	d.CellFormat(contW/2, 4, d.tr(fit(d, d.in.subject(), contW/2)), "", 1, "R", false, 0, "")
 	d.hair(marginL, 14, pageW-marginR, 14)
 	d.SetY(marginT)
 }
@@ -324,14 +361,15 @@ func (d *doc) summary(a analysis) {
 	d.Rect(0, 0, pageW, 3, "F")
 	d.SetY(14)
 	d.font("B", 9, cAccent)
-	d.CellFormat(contW, 5, d.tr(strings.ToUpper(in.Product)+"  ·  PRE-MERGE SCAN"), "", 1, "L", false, 0, "")
-	d.font("B", 21, cInk)
-	d.CellFormat(contW, 11, d.tr("Pre-merge reliability report"), "", 1, "L", false, 0, "")
-	d.font("", 12, cInk2)
-	title := in.Repo
-	if in.Branch != "" {
-		title += "  @  " + in.Branch
+	band := "PRE-MERGE SCAN"
+	if in.Runtime != nil {
+		band = "RUNTIME"
 	}
+	d.CellFormat(contW, 5, d.tr(strings.ToUpper(in.Product)+"  ·  "+band), "", 1, "L", false, 0, "")
+	d.font("B", 21, cInk)
+	d.CellFormat(contW, 11, d.tr(in.kind()), "", 1, "L", false, 0, "")
+	d.font("", 12, cInk2)
+	title := strings.Replace(in.subject(), " @ ", "  @  ", 1)
 	d.CellFormat(contW, 7, d.tr(fit(d, title, contW)), "", 1, "L", false, 0, "")
 	d.Ln(3)
 
@@ -343,6 +381,17 @@ func (d *doc) summary(a analysis) {
 		{"Code read", codeRead(in)},
 		{"Rules", firstNonEmpty(in.Rules, "-")},
 		{in.Agent, firstNonEmpty(in.Model, "not used: rules only")},
+	}
+	if rt := in.Runtime; rt != nil {
+		facts = [][2]string{
+			{"Window", firstNonEmpty(rt.Window, "-") + ", as of " + in.Generated.UTC().Format("2 Jan 2006 15:04 UTC")},
+			{"Running", runningLabel(rt)},
+			{"Traffic", fmt.Sprintf("%s requests, %.1f%% errors, p95 %.0f ms", thousands(int(rt.Requests)), rt.ErrorRate*100, rt.P95Ms)},
+			{"Linked", fmt.Sprintf("%d of %d endpoints linked to code", rt.Linked, rt.Endpoints)},
+			{"Code index", firstNonEmpty(rt.Index, "-")},
+			{"Rules", firstNonEmpty(in.Rules, "-")},
+			{in.Agent, firstNonEmpty(in.Model, "not used: rules only")},
+		}
 	}
 	colW := contW / 2
 	for i, f := range facts {
@@ -451,6 +500,12 @@ func (d *doc) summary(a analysis) {
 
 func glance(in Input, a analysis) []string {
 	n := a.Sev.total()
+	if n == 0 && in.Runtime != nil {
+		return []string{
+			"Nothing production shows on this service needs a code change right now.",
+			"Rules version " + firstNonEmpty(in.Rules, "-") + ". The engine keeps watching: when a signal fires, its cause is traced to code and appears here.",
+		}
+	}
 	if n == 0 {
 		return []string{
 			"No reliability problems were found in this branch by the pattern detectors that ran.",
@@ -464,7 +519,11 @@ func glance(in Input, a analysis) []string {
 		out = append(out, fmt.Sprintf("The most common problem is %s (%d of %d).", catLabel(c.ID, c.Name), c.Sev.total(), n))
 	}
 	if a.Sev.Critical > 0 {
-		out = append(out, fmt.Sprintf("%s critical: fix %s before merging.", plural(a.Sev.Critical, "finding is", "findings are"), pick(a.Sev.Critical == 1, "it", "them")))
+		when := "before merging"
+		if in.Runtime != nil {
+			when = "first"
+		}
+		out = append(out, fmt.Sprintf("%s critical: fix %s %s.", plural(a.Sev.Critical, "finding is", "findings are"), pick(a.Sev.Critical == 1, "it", "them"), when))
 	}
 	var fix []string
 	if k := a.Routes[finding.RouteRuleFix]; k > 0 {
@@ -698,6 +757,15 @@ func (d *doc) howItDecides(a analysis) {
 		{"Rank", "severity from the rule's weight and where it was seen"},
 		{"Fix", "a drop-in change, checked before it is offered"},
 	}
+	if in.Runtime != nil {
+		steps = []struct{ t, s string }{
+			{"Observe", "traces, metrics and logs from your Collector, kept as redacted summaries"},
+			{"Link", "spans, stack traces and logs are linked to code at the running commit"},
+			{"Detect", "runtime signals fire over time windows"},
+			{"Investigate", "evidence, changes and the call graph rank the likely causes"},
+			{"Fix", "the cause goes through the same rules and fix routes as pre-merge"},
+		}
+	}
 	n := float64(len(steps))
 	gap := 6.0
 	bw := (contW - gap*(n-1)) / n
@@ -730,20 +798,34 @@ func (d *doc) howItDecides(a analysis) {
 	d.h3("Severity")
 	d.bullet("Critical: the rule is among the riskiest (weight 0.9 or more), or the problem is also seen in production on risky code.")
 	d.bullet("High: weight 0.75 or more, or seen in production. Low: everything else.")
-	d.bullet("A pre-merge scan never uses production data, so every finding here is labelled Pre-merge review.")
+	if in.Runtime != nil {
+		d.bullet("Every finding here is seen in production: Pre-merge + Runtime when a rule matched the code production points at, Runtime when none did.")
+	} else {
+		d.bullet("A pre-merge scan never uses production data, so every finding here is labelled Pre-merge review.")
+	}
 	d.Ln(2)
 	d.h3("Fixes")
 	d.bullet("A drop-in fix only adds code: it still parses with its imports, keeps function signatures, and the detector no longer matches it.")
-	d.bullet("Nothing is applied by itself. Accept opens a pull request into this branch, which your own checks must pass.")
+	if in.Runtime != nil {
+		d.bullet("Nothing is applied by itself. Accept opens a pull request into the repository's default branch, which your own checks must pass.")
+	} else {
+		d.bullet("Nothing is applied by itself. Accept opens a pull request into this branch, which your own checks must pass.")
+	}
 	if in.Model != "" {
 		d.bullet(in.Agent + " checked rule findings and drafted fixes where a rule has none; its drafts pass the same checks. It never decides what a rule finding is.")
 	} else {
-		d.bullet(in.Agent + " was not used on this scan: every finding and fix here comes from the rules alone.")
+		d.bullet(in.Agent + " was not used here: every finding and fix comes from the rules alone.")
 	}
 	d.Ln(2)
-	d.h3("This scan")
-	d.bullet(fmt.Sprintf("Rules %s, %s, %s.", firstNonEmpty(in.Rules, "-"), plural(in.Files, "file"), firstNonEmpty(langList(in.Languages), "no languages recorded")))
-	d.bullet("Only findings and counts are kept; the code itself was deleted when the scan ended.")
+	if rt := in.Runtime; rt != nil {
+		d.h3("This report")
+		d.bullet(fmt.Sprintf("Rules %s; production over %s.", firstNonEmpty(in.Rules, "-"), firstNonEmpty(rt.Window, "the recent window")))
+		d.bullet("Evidence is redacted: templates and counts, never raw log lines, payloads or personal data.")
+	} else {
+		d.h3("This scan")
+		d.bullet(fmt.Sprintf("Rules %s, %s, %s.", firstNonEmpty(in.Rules, "-"), plural(in.Files, "file"), firstNonEmpty(langList(in.Languages), "no languages recorded")))
+		d.bullet("Only findings and counts are kept; the code itself was deleted when the scan ended.")
+	}
 	if hasPro(a) {
 		d.bullet("Pro detectors are named with their risk and fix; their detection logic is never shown.")
 	}
@@ -843,7 +925,11 @@ func (d *doc) routeIntro(key string) string {
 	agent := d.in.Agent
 	switch key {
 	case finding.RouteRuleFix:
-		return "A drop-in change from the rule's own template. It only adds code, keeps function signatures, and is checked before it is offered. Accept opens a pull request into the branch."
+		into := "the branch"
+		if d.in.Runtime != nil {
+			into = "the repository's default branch"
+		}
+		return "A drop-in change from the rule's own template. It only adds code, keeps function signatures, and is checked before it is offered. Accept opens a pull request into " + into + "."
 	case finding.RouteModelFix:
 		return "The rule has no ready-made fix, so " + agent + " drafted one. It passed the same checks as a rule's fix; review it before you accept."
 	case finding.RouteGuidance:
@@ -1430,6 +1516,14 @@ func visibilityLabel(v string) string {
 		return "Private on GitHub"
 	}
 	return "-"
+}
+
+func runningLabel(rt *Runtime) string {
+	v := strings.Join(rt.Versions, ", ")
+	if v == "" {
+		v = "no version reported"
+	}
+	return v + " · " + plural(rt.Instances, "instance")
 }
 
 func codeRead(in Input) string {

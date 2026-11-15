@@ -96,6 +96,7 @@ Model assist (your own model, off by default; see docs/model-assist.md):
   %[1]s unlock-link [--open]             a one-time link that opens the console ready to make changes
   %[1]s keys create --name NAME          an access key for scripts, CI and installs (also: keys list, keys revoke ID)
   %[1]s runtime [--engine URL]           services a running engine sees in production
+  %[1]s runtime --pdf <file> --service <name>  one service's runtime report as a PDF
   %[1]s digest [--since 7d] [--json]     summary of the agent's work: verdicts, drafts, patterns, reactions
   %[1]s rules propose [--min N]          turn often-accepted AI-suggested patterns into candidate rules (shadow)
   %[1]s rules contribute <id> --signoff "Name <email>" [--yes]   contribute one of your rules (shows what is sent first)
