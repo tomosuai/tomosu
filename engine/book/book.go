@@ -13,7 +13,11 @@ package book
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -21,6 +25,8 @@ import (
 	"github.com/tomosuai/tomosu/engine/correlate"
 	"github.com/tomosuai/tomosu/engine/finding"
 	"github.com/tomosuai/tomosu/engine/graph"
+	"github.com/tomosuai/tomosu/engine/indexer"
+	"github.com/tomosuai/tomosu/engine/investigate"
 	"github.com/tomosuai/tomosu/engine/premerge"
 	"github.com/tomosuai/tomosu/engine/rules"
 )
@@ -48,6 +54,15 @@ type Config struct {
 	// never waits for it, and its result is dropped if the index or rules
 	// changed meanwhile.
 	Assist func(ctx context.Context, e *codestore.Entry, root string, fs []finding.Finding) []finding.Finding
+	// Investigate, when set, runs model assist on one runtime finding no
+	// rule finding explains (CLAUDE.md §6.3a step 5): root holds the code at
+	// e's commit. It runs in the background, one at a time; the finding is
+	// shown as the rules left it until it returns, and is replaced by what it
+	// returns (nothing replaces it when it returns none).
+	Investigate func(ctx context.Context, e *codestore.Entry, root string, r finding.Finding) []finding.Finding
+	// AgentCache, when set, is a file where Investigate's answers are kept,
+	// so a restart does not spend the model budget on the same signals again.
+	AgentCache string
 	// Branches, when set, returns findings from on-demand branch scans.
 	// They are listed with the others but never joined with production
 	// signals, which come from the deployed code.
@@ -64,7 +79,50 @@ type Book struct {
 	cache map[string]cached // by index path
 	// assisting marks index paths with model assist in flight.
 	assisting map[string]bool
+	// agentRT holds model assist's answers for runtime findings, by
+	// investigation key; agentBusy is set while one is being worked on.
+	agentRT   map[string]agentAnswer
+	agentBusy bool
 }
+
+// agentAnswer is what model assist returned for one runtime finding.
+type agentAnswer struct {
+	At       time.Time         `json:"at"`
+	Findings []finding.Finding `json:"findings,omitempty"`
+}
+
+// loadAgentCache reads saved answers; a missing or unreadable file starts
+// empty.
+func loadAgentCache(path string) map[string]agentAnswer {
+	m := map[string]agentAnswer{}
+	if path == "" {
+		return m
+	}
+	if b, err := os.ReadFile(path); err == nil {
+		_ = json.Unmarshal(b, &m)
+	}
+	return m
+}
+
+// saveAgentCache writes the answers (called with b.mu held). Failures only
+// mean the next restart asks again.
+func (b *Book) saveAgentCache() {
+	if b.cfg.AgentCache == "" {
+		return
+	}
+	js, err := json.Marshal(b.agentRT)
+	if err != nil {
+		return
+	}
+	tmp := b.cfg.AgentCache + ".tmp"
+	if os.MkdirAll(filepath.Dir(tmp), 0o700) == nil && os.WriteFile(tmp, js, 0o600) == nil {
+		_ = os.Rename(tmp, b.cfg.AgentCache)
+	}
+}
+
+// agentRetry is how long an investigation that found nothing waits before it
+// is tried again.
+const agentRetry = time.Hour
 
 type cached struct {
 	mod      time.Time
@@ -78,7 +136,7 @@ func New(cfg Config) *Book {
 	if cfg.Now == nil {
 		cfg.Now = time.Now
 	}
-	return &Book{cfg: cfg, cache: map[string]cached{}, assisting: map[string]bool{}}
+	return &Book{cfg: cfg, cache: map[string]cached{}, assisting: map[string]bool{}, agentRT: loadAgentCache(cfg.AgentCache)}
 }
 
 // Item is a recommendation with its latest reaction.
@@ -166,6 +224,159 @@ func (b *Book) assist(e *codestore.Entry, root string, c cached) {
 	}()
 }
 
+// categorized is implemented by rule sources that also supply categories.
+type categorized interface {
+	Categories() []rules.Category
+}
+
+// investigate traces each runtime finding to its likely cause in the code
+// and routes it to the rule findings there (CLAUDE.md §6.3a).
+func (b *Book) investigate(fs []finding.Finding, checks map[string]*rules.Check) []finding.Finding {
+	cats := map[string]rules.Category{}
+	if c, ok := b.cfg.Rules.(categorized); ok {
+		for _, x := range c.Categories() {
+			cats[x.ID] = x
+		}
+	}
+	in := investigate.Input{Findings: fs, Checks: checks, Categories: cats}
+	if b.cfg.Code != nil {
+		in.Indexes = func(repo, commit string) (cur, prev *indexer.Index) {
+			c, p := b.cfg.Code.Deployed(repo, commit)
+			if c != nil {
+				cur = c.Index
+			}
+			if p != nil {
+				prev = p.Index
+			}
+			return cur, prev
+		}
+	}
+	out := investigate.Run(in)
+	if b.cfg.Investigate != nil {
+		out = b.agentCauses(out)
+	}
+	return out
+}
+
+// agentCauses replaces each runtime finding no rule explains with what model
+// assist found for it, and starts model assist on the first one not yet
+// asked about. Only repositories with a source folder are investigated.
+func (b *Book) agentCauses(fs []finding.Finding) []finding.Finding {
+	var out []finding.Finding
+	started := false
+	now := b.cfg.Now()
+	for _, f := range fs {
+		if f.Origin != finding.OriginRuntime || f.AISuggested() || f.Investigation == nil || len(f.Investigation.Suspects) == 0 || f.Fix.HasChange() {
+			out = append(out, f)
+			continue
+		}
+		repo := f.Location.Repo
+		root := b.cfg.Sources[repo]
+		key := agentKey(f)
+		b.mu.Lock()
+		ans, asked := b.agentRT[key]
+		busy := b.agentBusy
+		b.mu.Unlock()
+		if asked && len(ans.Findings) > 0 {
+			for _, a := range ans.Findings {
+				a.Evidence = refreshEvidence(a.Evidence, f.Evidence)
+				out = append(out, a)
+			}
+			continue
+		}
+		out = append(out, f)
+		if root == "" || b.cfg.Code == nil || busy || started || (asked && now.Sub(ans.At) < agentRetry) {
+			continue
+		}
+		e, _ := b.cfg.Code.Deployed(repo, f.Location.Commit)
+		if e == nil {
+			continue
+		}
+		started = true
+		b.mu.Lock()
+		b.agentBusy = true
+		b.mu.Unlock()
+		go func(f finding.Finding) {
+			got := b.cfg.Investigate(context.Background(), e, root, f)
+			b.mu.Lock()
+			defer b.mu.Unlock()
+			b.agentBusy = false
+			b.agentRT[key] = agentAnswer{At: b.cfg.Now(), Findings: got}
+			b.saveAgentCache()
+		}(f)
+	}
+	return mergeAgentCauses(out)
+}
+
+// mergeAgentCauses folds causes model assist named for different signals in
+// the same function and category into one finding carrying every signal's
+// evidence, so one problem is listed once.
+func mergeAgentCauses(fs []finding.Finding) []finding.Finding {
+	type key struct{ repo, file, symbol, category string }
+	at := map[key]int{}
+	var out []finding.Finding
+	for _, f := range fs {
+		if f.Origin != finding.OriginRuntime || !f.AISuggested() || f.Investigation == nil {
+			out = append(out, f)
+			continue
+		}
+		k := key{f.Location.Repo, f.Location.File, f.Location.Symbol, f.Category}
+		i, seen := at[k]
+		if !seen {
+			at[k] = len(out)
+			out = append(out, f)
+			continue
+		}
+		m := &out[i]
+		for _, sig := range f.Investigation.Signals {
+			if !contains(m.Investigation.Signals, sig) {
+				inv := *m.Investigation
+				inv.Signals = append(append([]string{}, inv.Signals...), sig)
+				m.Investigation = &inv
+				m.Evidence = append(append([]finding.Evidence{}, m.Evidence...), f.Evidence...)
+				m.Reasoning.WhatMatched = append(append([]string{}, m.Reasoning.WhatMatched...), "also explains production signal "+sig)
+			}
+		}
+	}
+	return out
+}
+
+func contains(l []string, s string) bool {
+	for _, x := range l {
+		if x == s {
+			return true
+		}
+	}
+	return false
+}
+
+// agentKey identifies a runtime finding and the suspects model assist was
+// shown, so new evidence asks again.
+func agentKey(f finding.Finding) string {
+	var b strings.Builder
+	b.WriteString(f.ID)
+	for _, s := range f.Investigation.Suspects {
+		b.WriteString("|" + s.File + ":" + s.Symbol)
+	}
+	return b.String()
+}
+
+// refreshEvidence keeps model assist's findings showing the signal's latest
+// numbers.
+func refreshEvidence(old, cur []finding.Evidence) []finding.Evidence {
+	if len(cur) == 0 {
+		return old
+	}
+	out := make([]finding.Evidence, 0, len(cur))
+	for i, e := range cur {
+		if i < len(old) {
+			e.LinkDetail = old[i].LinkDetail
+		}
+		out = append(out, e)
+	}
+	return out
+}
+
 // Refresh evaluates changed indexes now (the engine calls it on a timer so
 // pages stay fast).
 func (b *Book) Refresh(ctx context.Context) error {
@@ -189,7 +400,7 @@ func (b *Book) List(ctx context.Context, f Filter) ([]Item, error) {
 	if err != nil {
 		return nil, err
 	}
-	all := correlate.Join(code, rt, checks)
+	all := b.investigate(correlate.Join(code, rt, checks), checks)
 	if b.cfg.Branches != nil {
 		all = append(all, b.cfg.Branches()...)
 	}

@@ -19,7 +19,7 @@ A menu on the left shows icons only and opens when you point at it. **Keep open*
 | Findings | Grouped by rule: one card per rule with its severity and count, and a row for each place it was found (file and line, repository, branch, and its pull request). Accept and Reject happen in place, with a pop-up. Accepted fixes go into one pull request per repository and branch: the first opens it, later ones are added to it, agent-drafted fixes included. 15 rules per page. |
 | Agent memory | What model assist remembers locally, why, statistics, and a reset |
 | Audit reports | Repositories, files, when they were checked, agents run, decisions and changes, and the reliability weakness rate; JSON, text and CSV downloads |
-| Runtime | Services, endpoints and their links to code |
+| Runtime | Services, endpoints and their links to code, and per service **What to fix**: each production signal traced to its likely cause, with the rule's fix, Tomosu Agent's fix, or guidance |
 | Rules | The rules catalogue, your own rules and their editor, and **+ New rule**: a rule made from a few answers (see below) |
 | Agent | Model assist's recent work and the week's digest (see [model-assist.md](model-assist.md)) |
 | Contributions | *Ready to contribute* (rejected findings waiting to become contributions), and the contributions you sent and their status |
@@ -38,7 +38,7 @@ Every finding carries a label saying which of model assist's three cases produce
 | **Fix drafted by Tomosu Agent** | A rule matched but its check has no drop-in fix, so the model drafted one, and the draft passed the same verification a template fix gets |
 | **Guidance only** | A rule matched and no change could be made safely. It says whether the model tried and failed, or was never asked |
 | **Found by Tomosu Agent** | No rule matched. The model named the pattern, the engine checked the claim against the indexed facts, and the fix was drafted and verified |
-| **Runtime signal** | Seen in production and traced to this code; there is no code change to offer |
+| **Runtime signal** | Seen in production but not linked to any code index, so there is nothing to investigate yet |
 
 The Contributions page has a second queue, **From Tomosu Agent**: a pattern no rule matched (case 3) that someone accepted can be offered upstream as a candidate rule, and a fix the model wrote where the check had none (case 2) is the evidence for writing that template. Accepting is the filter, and nothing is sent without the usual review and sign-off. Below it, **Waiting for your decision** lists the model's work from your scans that nobody has accepted or rejected yet, each linking to the finding; accept one and it moves up into the queue.
 

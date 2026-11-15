@@ -49,6 +49,10 @@ type ReviewFunction struct {
 type ReviewBatchInput struct {
 	Functions  []ReviewFunction
 	Categories []Category // the categories a risk may be filed under
+	// Evidence, when set, is a redacted summary of what production shows
+	// (a runtime signal and the evidence that pointed at these functions).
+	// The review then looks for the code causing it (CLAUDE.md §6.3a).
+	Evidence string
 }
 
 // ReviewInput is a review request for a single function.
@@ -147,10 +151,17 @@ func ReviewBatchPrompt(in ReviewBatchInput) (system, user string) {
 		`"risk": "<why this fails in production>", "recommendation": "<what to change, concretely>", "severity": "critical|high|low"}. `+
 		"Severity: critical = outage, data loss, duplicate payments or exposed data in normal use; high = fails under real load or a dependency failure; low = rare or minor. "+
 		"At most %d items per function.", MaxSuggestions)
+	if strings.TrimSpace(in.Evidence) != "" {
+		s.WriteString(" Production is showing the problem described under PRODUCTION EVIDENCE, and these functions are where the evidence points. " +
+			"Find the code most likely causing it and report that first; report only risks that could cause or worsen it.")
+	}
 	system = s.String()
 
 	r := &Redactor{}
 	var u strings.Builder
+	if ev := strings.TrimSpace(in.Evidence); ev != "" {
+		fmt.Fprintf(&u, "### PRODUCTION EVIDENCE\n%s\n\n", r.Redact(ev))
+	}
 	for _, f := range in.Functions {
 		fmt.Fprintf(&u, "### FUNCTION %d\n", f.ID)
 		fmt.Fprintf(&u, "Language: %s\n", f.Language)

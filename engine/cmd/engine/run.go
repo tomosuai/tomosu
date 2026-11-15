@@ -97,6 +97,15 @@ func (l *liveRules) Current() ([]*rules.Check, string) {
 	return out, fmt.Sprintf("%s+custom%d", s.version, n)
 }
 
+// Categories returns the loaded categories (the runtime investigation reads
+// which pre-merge categories each runtime category investigates).
+func (l *liveRules) Categories() []rules.Category {
+	if s := l.p.Load(); s != nil {
+		return s.categories
+	}
+	return nil
+}
+
 func (l *liveRules) from() string {
 	if s := l.p.Load(); s != nil {
 		return s.from
@@ -477,6 +486,26 @@ func runEngineCtx(ctx context.Context, args []string, out, errw io.Writer) error
 					addEvents(modelRunEvent(e.Repo, "run", sum))
 				}
 				return out
+			}
+			// Production signals no rule explains: the agent reads the
+			// investigation's suspects with the evidence (§6.3a).
+			bookCfg.AgentCache = filepath.Join(dataDir, "agent", "runtime-causes.json")
+			bookCfg.Investigate = func(actx context.Context, e *codestore.Entry, root string, r finding.Finding) []finding.Finding {
+				src := live.p.Load()
+				if src == nil {
+					return nil
+				}
+				checks := map[string]*rules.Check{}
+				for _, c := range src.checks {
+					checks[c.ID] = c
+				}
+				st := &llmStage{cfg: cfg, src: src, ev: ev, checks: checks, idx: e.Index, root: root, errw: errw, mode: "run", mem: mem}
+				found := st.applyRuntime(actx, r)
+				if sum := st.Summary(); sum != nil {
+					fmt.Fprintf(errw, "%s: %s: %s\n", e.Repo, r.CheckID, sum.Line())
+					addEvents(modelRunEvent(e.Repo, "run", sum))
+				}
+				return found
 			}
 			fmt.Fprintf(out, "model      %s (runtime assist for repositories with --source)\n", cfg.ModelsConfig().Name())
 		}

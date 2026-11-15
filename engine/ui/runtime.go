@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strconv"
 
+	"github.com/tomosuai/tomosu/engine/book"
 	"github.com/tomosuai/tomosu/engine/finding"
 	"github.com/tomosuai/tomosu/engine/graph"
 	"github.com/tomosuai/tomosu/engine/internal/brand"
@@ -78,6 +79,9 @@ func (s *server) home(w http.ResponseWriter, r *http.Request) {
 	svcs, err := s.cfg.Runtime.Services()
 	pg := paginate(r.URL.Query(), "page", len(svcs), 25)
 	data := map[string]any{"Product": brand.DisplayName, "Services": pageOf(svcs, pg), "Pager": pg, "Status": s.cfg.Runtime.Status(), "Error": errString(err)}
+	if s.cfg.Recs != nil {
+		data["Fixes"], data["RecsOn"] = s.fixCounts(r), true
+	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	_ = pageTmpl.ExecuteTemplate(w, "services", data)
 }
@@ -102,8 +106,65 @@ func (s *server) servicePage(w http.ResponseWriter, r *http.Request) {
 		err = ferr
 	}
 	data := map[string]any{"Product": brand.DisplayName, "D": d, "Findings": fs, "Status": s.cfg.Runtime.Status(), "Error": errString(err)}
+	if s.cfg.Recs != nil && d != nil {
+		cards, total, n := s.serviceFixes(r, d.Summary.ServiceKeyString())
+		data["Fixes"], data["FixTotal"], data["FixCount"], data["RecsOn"] = cards, total, n, true
+	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	_ = pageTmpl.ExecuteTemplate(w, "service", data)
+}
+
+// fixCount is how many open recommendations carry a service's production
+// evidence, and how many of them carry a code change.
+type fixCount struct{ All, Change int }
+
+func (s *server) fixCounts(r *http.Request) map[string]fixCount {
+	items, _ := s.cfg.Recs.List(r.Context(), book.Filter{View: "open"})
+	out := map[string]fixCount{}
+	for _, it := range items {
+		if it.Origin == finding.OriginPreMerge {
+			continue
+		}
+		seen := map[string]bool{}
+		for _, e := range it.Evidence {
+			if e.Service == "" || seen[e.Service] {
+				continue
+			}
+			seen[e.Service] = true
+			c := out[e.Service]
+			c.All++
+			if it.Fix.HasChange() {
+				c.Change++
+			}
+			out[e.Service] = c
+		}
+	}
+	return out
+}
+
+// serviceFixes is what to fix for one service: every open recommendation
+// carrying its production evidence, after the runtime investigation routed
+// each signal to its cause (CLAUDE.md §6.3a), with how many carry a code
+// change.
+func (s *server) serviceFixes(r *http.Request, service string) ([]ruleCard, int, int) {
+	items, _ := s.cfg.Recs.List(r.Context(), book.Filter{View: "open"})
+	var mine []book.Item
+	n := 0
+	for _, it := range items {
+		if it.Origin == finding.OriginPreMerge {
+			continue
+		}
+		for _, e := range it.Evidence {
+			if e.Service == service {
+				mine = append(mine, it)
+				if it.Fix.HasChange() {
+					n++
+				}
+				break
+			}
+		}
+	}
+	return ruleCards(mine, s.app() != nil, graph.RejectReasons, s.prsByFinding(), s.categoryNames()), len(mine), n
 }
 
 func errString(err error) string {
@@ -178,13 +239,14 @@ var servicesHTML = statusBar + linkCell + `{{define "services"}}<!doctype html>
 {{template "statusbar" .Status}}
 {{with .Error}}<div class="banner bad">{{.}}</div>{{end}}
 <div class="card table">{{if .Services}}<table>
-<tr><th>Service</th><th class="num">Instances</th><th>Versions</th><th class="num">Requests</th><th class="num">Errors</th><th class="num">p95</th><th>Endpoints linked to code</th><th>Code index</th></tr>
-{{range .Services}}<tr>
+<tr><th>Service</th><th class="num">Instances</th><th>Versions</th><th class="num">Requests</th><th class="num">Errors</th><th class="num">p95</th><th>Endpoints linked to code</th><th>Code index</th>{{if .RecsOn}}<th>To fix</th>{{end}}</tr>
+{{range $sv := .Services}}<tr>
 <td><a href="/services/{{.ID}}">{{.ServiceKeyString}}</a>{{range .Warnings}}<div class="conf warn">{{.}}</div>{{end}}</td>
 <td class="num">{{.Instances}}</td><td class="code">{{range $i, $v := .Versions}}{{if $i}}, {{end}}{{if $v}}{{$v}}{{else}}(none){{end}}{{end}}</td>
 <td class="num">{{.Requests}}</td><td class="num">{{pct1 .ErrorRate}}</td><td class="num">{{msf .P95Ms}}</td>
 <td>{{.LinkedEndpoints}} of {{.Endpoints}}</td>
 <td>{{if .Code.Indexed}}<span class="code">{{base .Code.Repo}}@{{printf "%.7s" .Code.Commit}}</span><div class="conf">{{.Code.Match}}</div>{{else}}<span class="conf warn">{{.Code.Reason}}</span>{{end}}</td>
+{{if $.RecsOn}}<td>{{with index $.Fixes .ServiceKeyString}}{{if .All}}<a href="/services/{{$sv.ID}}#fix">{{.All}} signal{{if ne .All 1}}s{{end}}</a><div class="conf">{{.Change}} with a code change</div>{{else}}<span class="muted">none</span>{{end}}{{else}}<span class="muted">none</span>{{end}}</td>{{end}}
 </tr>{{end}}</table>
 {{else}}<span class="muted">No telemetry yet. Point an OpenTelemetry Collector or SDK at this engine's OTLP ports.</span>{{end}}</div>
 {{template "pager" .Pager}}
@@ -206,7 +268,10 @@ var serviceHTML = `{{define "optable"}}{{if .}}<table><tr><th>Operation</th><th 
 <span class="chip">{{if $s.Code.Indexed}}code <span class="code">{{$s.Code.Repo}}@{{printf "%.7s" $s.Code.Commit}}</span> ({{$s.Code.Match}}){{else}}<span class="warn">{{$s.Code.Reason}}</span>{{end}}</span></div>
 {{range $s.Warnings}}<div class="conf warn">{{.}}</div>{{end}}
 {{end}}
-{{if .Findings}}<h2>Active findings</h2>{{range .Findings}}{{template "findingcard" .}}{{end}}{{end}}
+{{if .RecsOn}}<h2 id="fix">What to fix</h2>
+<p class="muted" style="margin-top:0">Each production signal on this service, traced to the code most likely causing it and routed through the rules: a rule's fix, a fix drafted by {{.Product}} Agent, or guidance with the likely causes. {{.FixCount}} of {{.FixTotal}} carry a code change.</p>
+{{if .Fixes}}<div class="rcards">{{range .Fixes}}{{template "rulecard" .}}{{end}}</div>{{else}}<div class="card muted">No signal is firing on this service.</div>{{end}}
+{{else if .Findings}}<h2>Active findings</h2>{{range .Findings}}{{template "findingcard" .}}{{end}}{{end}}
 {{with .D}}
 <h2>Endpoints</h2><div class="card table">{{template "optable" .Endpoints}}</div>
 <h2>Dependencies it calls</h2><div class="card table">{{template "optable" .Dependencies}}</div>

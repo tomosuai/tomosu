@@ -192,6 +192,73 @@ type Finding struct {
 	// Model is what the customer's own model did with this finding
 	// (CLAUDE.md §6.4d). Nil when model assist is off or was not asked.
 	Model *ModelNote `json:"model,omitempty"`
+	// Investigation is how a runtime signal was traced to its likely cause
+	// (CLAUDE.md §6.3a). Nil on findings no runtime signal is about.
+	Investigation *Investigation `json:"investigation,omitempty"`
+}
+
+// Investigation is the deterministic search for the code causing a runtime
+// signal: what the production data points at, which functions are suspects
+// and why, and, on a finding the signal was routed to, why this code.
+type Investigation struct {
+	// Clues are the places in code the production data points at.
+	Clues []Clue `json:"clues,omitempty"`
+	// Suspects are the functions ranked as likely causes, best first.
+	Suspects []Suspect `json:"suspects,omitempty"`
+	// Changes says what changed since the previous deploy, or that there was
+	// nothing to compare with.
+	Changes string `json:"changes,omitempty"`
+	// Cause, on a finding a signal was routed to, says why this code is
+	// taken as the cause ("rank 1 of 3 suspects: raised the exception…").
+	Cause string `json:"cause,omitempty"`
+	// Signals are the runtime signals routed to this finding.
+	Signals []string `json:"signals,omitempty"`
+}
+
+// Clue kinds.
+const (
+	ClueLinked    = "linked"    // where the signal's subject is in code
+	ClueException = "exception" // an exception raised on the operation, by stack frame
+	ClueLog       = "log"       // a warning or error log statement
+	ClueCall      = "call"      // an outbound call made while serving the request
+	ClueChanged   = "changed"   // changed since the previous deploy
+)
+
+// Clue is one place in code the production data points at.
+type Clue struct {
+	Kind   string `json:"kind"`
+	Repo   string `json:"repo,omitempty"`
+	Commit string `json:"commit,omitempty"`
+	File   string `json:"file"`
+	Line   int    `json:"line,omitempty"`
+	Symbol string `json:"symbol,omitempty"`
+	// Weight is how strongly it points there, 0..1 (link confidence times
+	// the share of the problem it accounts for).
+	Weight float64 `json:"weight"`
+	Detail string  `json:"detail,omitempty"`
+}
+
+// Method is how a clue's code location was found.
+func (c Clue) Method() LinkMethod {
+	switch c.Kind {
+	case ClueException:
+		return LinkStackTrace
+	case ClueLog:
+		return LinkLogTemplate
+	case ClueChanged:
+		return LinkTimeWindow
+	}
+	return LinkTraceSpan
+}
+
+// Suspect is a function ranked as a likely cause.
+type Suspect struct {
+	File   string  `json:"file"`
+	Line   int     `json:"line,omitempty"`
+	Symbol string  `json:"symbol,omitempty"`
+	Score  float64 `json:"score"`
+	// Why lists the evidence behind the score.
+	Why []string `json:"why,omitempty"`
 }
 
 // Model verdicts on a rule finding.

@@ -88,6 +88,15 @@ func TestRunReceivesAndLinks(t *testing.T) {
 	if !bytes.Contains(b, []byte("pay</strong>")) {
 		t.Errorf("service page does not show the linked handler")
 	}
+	// Runtime leads to fixes the way Pre-Merge does (CLAUDE.md §6.3a).
+	if !bytes.Contains(b, []byte(`id="fix">What to fix`)) || !bytes.Contains(b, []byte("No signal is firing on this service.")) {
+		t.Errorf("service page has no What to fix section")
+	}
+	list, _ := http.Get(ui + "/")
+	lb, _ := io.ReadAll(list.Body)
+	if !bytes.Contains(lb, []byte("<th>To fix</th>")) {
+		t.Errorf("runtime list has no To fix column")
+	}
 	cancel()
 	if err := <-done; err != nil {
 		t.Fatal(err)

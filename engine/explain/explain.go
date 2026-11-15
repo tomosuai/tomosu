@@ -80,6 +80,25 @@ func Trail(f finding.Finding, c *rules.Check) []Step {
 		}
 		link.Lines = append(link.Lines, l)
 	}
+	if inv := f.Investigation; inv != nil {
+		// How the runtime investigation reached this code (CLAUDE.md §6.3a).
+		if inv.Cause != "" {
+			link.Lines = append(link.Lines, "Runtime investigation: "+inv.Cause)
+		}
+		for i, s := range inv.Suspects {
+			where := s.File
+			if s.Line > 0 {
+				where += fmt.Sprintf(":%d", s.Line)
+			}
+			if s.Symbol != "" {
+				where += " " + s.Symbol
+			}
+			link.Lines = append(link.Lines, fmt.Sprintf("  suspect %d: %s (score %.0f%%): %s", i+1, where, s.Score*100, strings.Join(s.Why, "; ")))
+		}
+		if inv.Changes != "" {
+			link.Lines = append(link.Lines, "  "+inv.Changes)
+		}
+	}
 
 	why := Step{Title: "Why it matters", Lines: nonEmpty(f.Risk, f.Reasoning.WhyItMatters)}
 

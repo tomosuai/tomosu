@@ -31,6 +31,20 @@ func Validate(s *Set, ev *Evaluator) []Problem {
 	errf := func(id, f string, a ...any) { ps = append(ps, Problem{id, true, fmt.Sprintf(f, a...)}) }
 	warnf := func(id, f string, a ...any) { ps = append(ps, Problem{id, false, fmt.Sprintf(f, a...)}) }
 
+	// A runtime category's investigates list names categories that exist.
+	var catIDs []string
+	for id := range s.Categories {
+		catIDs = append(catIDs, id)
+	}
+	sort.Strings(catIDs)
+	for _, id := range catIDs {
+		for _, inv := range s.Categories[id].Investigates {
+			if _, ok := s.Categories[inv]; !ok {
+				errf("category "+id, "investigates unknown category %q", inv)
+			}
+		}
+	}
+
 	for _, c := range s.Sorted() {
 		if c.ID == "" {
 			errf("", "check without id in %s", c.Source)

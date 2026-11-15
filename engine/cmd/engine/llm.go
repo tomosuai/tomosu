@@ -159,28 +159,7 @@ func (s *llmStage) apply(ctx context.Context, matched int, findings []finding.Fi
 		fmt.Fprintln(s.errw, "warning: the model fallback needs the source files, so it was skipped for a scan of an index file")
 		return findings
 	}
-	if s.now == nil {
-		s.now = time.Now
-	}
-	s.mc = s.cfg.ModelsConfig()
-	s.sum = &report.ModelSummary{Provider: s.mc.Name(), RequestBudget: s.cfg.LLM.MaxCalls}
-	s.calls, s.tokens = s.cfg.LLM.MaxCalls, s.cfg.LLM.MaxRunTokens
-	if s.tokens <= 0 {
-		s.tokens = s.cfg.LLM.MaxCalls * s.cfg.LLM.MaxBatchTokens
-	}
-	if s.mem != nil {
-		es, err := s.mem.Load()
-		if err != nil {
-			fmt.Fprintf(s.errw, "warning: agent memory unreadable, carrying on without it: %v\n", err)
-		}
-		s.memIx = agentmem.NewIndex(es)
-	}
-	limit := s.cfg.LLM.MaxRunTime
-	if limit <= 0 {
-		limit = config.DefaultMaxRunTime
-	}
-	fmt.Fprintf(s.errw, "note: model assist is %s. Code of the functions involved is sent to it after likely secrets are redacted; never other files and never any check's detection logic. Budget: %d request(s), about %d tokens, %s.\n",
-		s.mc.Describe(), s.calls, s.tokens, limit)
+	limit := s.begin()
 
 	// The model works on its own copy of the stage and of the findings, so a
 	// run that is cut short leaves nothing half-changed.
@@ -212,6 +191,34 @@ func (s *llmStage) apply(ctx context.Context, matched int, findings []finding.Fi
 		s.remember(nil)
 		return findings
 	}
+}
+
+// begin sets up a model run: client, budget, memory, and the opening notice
+// saying what is sent where. It returns the run's time limit.
+func (s *llmStage) begin() time.Duration {
+	if s.now == nil {
+		s.now = time.Now
+	}
+	s.mc = s.cfg.ModelsConfig()
+	s.sum = &report.ModelSummary{Provider: s.mc.Name(), RequestBudget: s.cfg.LLM.MaxCalls}
+	s.calls, s.tokens = s.cfg.LLM.MaxCalls, s.cfg.LLM.MaxRunTokens
+	if s.tokens <= 0 {
+		s.tokens = s.cfg.LLM.MaxCalls * s.cfg.LLM.MaxBatchTokens
+	}
+	if s.mem != nil {
+		es, err := s.mem.Load()
+		if err != nil {
+			fmt.Fprintf(s.errw, "warning: agent memory unreadable, carrying on without it: %v\n", err)
+		}
+		s.memIx = agentmem.NewIndex(es)
+	}
+	limit := s.cfg.LLM.MaxRunTime
+	if limit <= 0 {
+		limit = config.DefaultMaxRunTime
+	}
+	fmt.Fprintf(s.errw, "note: model assist is %s. Code of the functions involved is sent to it after likely secrets are redacted; never other files and never any check's detection logic. Budget: %d request(s), about %d tokens, %s.\n",
+		s.mc.Describe(), s.calls, s.tokens, limit)
+	return limit
 }
 
 // remember writes what the model did to local memory. Failures only warn.

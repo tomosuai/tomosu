@@ -272,10 +272,13 @@ Analyses CEL can't express well (for example, "the lock is released on every exi
 
 ## Validation
 
+Runtime **categories** may list `investigates`: the pre-merge categories whose checks can explain a signal of that category, for example `{id: R11, name: "Downstream Dependency Health", investigates: ["01", "17", "22", "11", "19", "30"]}`. When a signal fires, the runtime investigation ranks code findings in those categories higher as its cause. It only ranks: a finding in any category can still be the cause ([runtime.md](runtime.md#runtime-investigation-from-a-signal-to-a-code-fix)).
+
 `tomosu rules validate [paths]` checks:
 
 - ids are unique, kinds, tiers and statuses are valid, and categories exist
 - every `pairs_with` id exists, and a pre-merge check pairs only with runtime signals (and vice versa)
+- every category a runtime category lists under `investigates` exists
 - active, trusted and shadow checks have detection logic, and every condition compiles within limits
 - `pro_only` checks aren't tier `community`
 

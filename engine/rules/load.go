@@ -19,6 +19,10 @@ type Category struct {
 	Prevents string `yaml:"prevents,omitempty" json:"prevents,omitempty"`
 	Scope    string `yaml:"scope,omitempty" json:"scope,omitempty"`
 	Notes    string `yaml:"notes,omitempty" json:"notes,omitempty"`
+	// Investigates (runtime categories) lists the pre-merge categories whose
+	// checks can explain a signal of this category; the runtime
+	// investigation ranks their findings higher as its cause (§6.3a).
+	Investigates []string `yaml:"investigates,omitempty" json:"investigates,omitempty"`
 }
 
 // Set is a loaded rules matrix: categories plus checks keyed by ID.

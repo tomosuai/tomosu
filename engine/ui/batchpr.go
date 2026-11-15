@@ -15,7 +15,6 @@ import (
 	"strings"
 
 	"github.com/tomosuai/tomosu/engine/book"
-	"github.com/tomosuai/tomosu/engine/finding"
 	"github.com/tomosuai/tomosu/engine/fixpr"
 )
 
@@ -32,7 +31,7 @@ func (s *server) pendingPRs(r *http.Request) map[string][]*book.Item {
 	}
 	for i := range items {
 		it := items[i]
-		if it.Location.Repo == "" || !it.Fix.HasChange() || it.Origin == finding.OriginRuntime {
+		if it.Location.Repo == "" || !it.Fix.HasChange() {
 			continue
 		}
 		if rec := s.cfg.FixPRs.ForFinding(it.ID); rec != nil {
@@ -113,7 +112,7 @@ func (s *server) repoState(r *http.Request, only string) []pendingRow {
 					row.Open[j].N = l.N
 				}
 			}
-		case !it.Fix.HasChange() || it.Origin == finding.OriginRuntime:
+		case !it.Fix.HasChange():
 			row.NoFix++
 		default:
 			row.N++

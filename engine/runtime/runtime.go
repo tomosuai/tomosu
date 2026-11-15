@@ -323,7 +323,19 @@ func (e *Evaluator) fire(c *rules.Check, s *graph.Subject, win graph.Window, ver
 		}
 		f.Reasoning.WhatMatched = append(f.Reasoning.WhatMatched,
 			fmt.Sprintf("linked to %s by %s (confidence %.0f%%)", firstNonEmpty(l.Symbol, "the service's code"), l.Method, l.Confidence*100))
-	} else {
+	}
+	// Where else the production data points (CLAUDE.md §6.3a): exceptions,
+	// outbound calls and error logs, the start of the investigation.
+	if clues, err := e.st.Clues(*s, win); err == nil && len(clues) > 0 {
+		f.Investigation = &finding.Investigation{Clues: clues}
+		if l == nil {
+			c := clues[0]
+			f.Location = finding.Location{Repo: c.Repo, Commit: c.Commit, File: c.File, StartLine: c.Line, EndLine: c.Line, Symbol: c.Symbol}
+			ev.LinkMethod, ev.Confidence, ev.LinkDetail = c.Method(), c.Weight, "from production evidence: "+c.Detail
+			l = &graph.LinkRow{}
+		}
+	}
+	if l == nil {
 		ev.LinkDetail = "not linked to code: no code index covers this service, or nothing in the data points at a function"
 	}
 	f.Evidence = []finding.Evidence{ev}

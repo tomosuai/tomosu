@@ -377,8 +377,8 @@ func runFix(args []string, out, errw io.Writer) error {
 	}
 
 	reaction.Reaction, reaction.Reason = graph.ReactionAccepted, ""
-	// Runtime-only findings have no code change to apply here.
-	if remote != nil && remote.Finding.Origin == finding.OriginRuntime {
+	// Runtime findings with no code change attached have nothing to apply here.
+	if remote != nil && remote.Finding.Origin == finding.OriginRuntime && !remote.Finding.Fix.HasChange() {
 		reaction.CheckID = remote.Finding.CheckID
 		fmt.Fprintln(out, "This is a production signal with no code change attached. What to do:")
 		fmt.Fprintf(out, "  %s\n", firstNonEmpty(remote.Finding.Reasoning.WhyThisFix, remote.Finding.Risk))
