@@ -623,7 +623,7 @@ var recsHTML = `{{define "diff"}}<pre class="diff">{{range diffrows .}}<span cla
 </main></body></html>{{end}}
 {{define "actionbanner"}}{{with .Problem}}<div class="banner bad">{{.}}</div>{{end}}
 {{if eq .Done "accepted"}}<div class="banner good"><strong>Accepted{{with .DoneID}} <a href="/findings/{{.}}" class="code">{{.}}</a>{{end}}.</strong> {{with .PR}}<a href="{{.}}">Pull request opened</a>{{with $.PRNote}}: {{.}}{{end}}.{{else}}See the finding for the change to apply.{{end}}</div>{{end}}
-{{if eq .Done "rejected"}}<div class="banner good"><strong>Rejected{{with .DoneID}} <a href="/findings/{{.}}" class="code">{{.}}</a>{{end}}.</strong> It is listed under Rejected and in <a href="/contributions">Ready to contribute</a>.</div>{{end}}{{end}}
+{{if eq .Done "rejected"}}<div class="banner good"><strong>Rejected{{with .DoneID}} <a href="/findings/{{.}}" class="code">{{.}}</a>{{end}}.</strong> It is listed under Rejected and in <a href="/contributions">Rejected findings → your rules</a>, where you can correct its rule.</div>{{end}}{{end}}
 {{define "rec"}}<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>{{.Product}} finding</title>{{template "style"}}</head><body><main style="max-width:1100px">
