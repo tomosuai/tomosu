@@ -326,9 +326,13 @@ var dashTmpl = template.Must(template.Must(pageTmpl.Clone()).Funcs(template.Func
 <pre class="diff"><span>OTEL_SERVICE_NAME=&lt;your service name&gt;
 OTEL_RESOURCE_ATTRIBUTES=service.version=$(git rev-parse HEAD),deployment.environment.name=&lt;dev|staging|prod&gt;</span></pre>
 <h3>3. Link each service to its code</h3>
-<p class="muted" style="margin-bottom:4px">In each service's git checkout, with the <span class="code">{{$v.Product}}</span> command line installed (in CI, on every merge). <span class="code">--service</span> must equal the app's <span class="code">service.name</span>, and the checked-out commit its <span class="code">service.version</span>; if the version is a label such as <span class="code">v1.4.2</span>, add <span class="code">--version v1.4.2</span>.</p>
-<pre class="diff"><span>{{$v.NewIndex}}</span></pre>
-<p class="muted">New index files are picked up within 15 seconds; no restart. Each service's endpoints are then linked to code on <a href="/runtime">Runtime</a>, and runtime findings appear on <a href="/findings">Findings</a> once traffic shows a problem.</p></div>{{end}}
+<p class="muted">A <strong>code index</strong> is a file of facts about a repository at one commit: its functions, routes, outbound calls and log statements (never whole files). You build it with the <span class="code">{{$v.Product}}</span> command line in the service's git checkout and put it in the engine's index folder{{with $v.IndexDir}} (<span class="code">{{.}}</span>){{end}}. The engine links a service to an index when both match:</p>
+<div class="card table"><table><tr><th>The app reports</th><th>The index records</th></tr>
+<tr><td><span class="code">service.name</span></td><td><span class="code">--service</span> (repeat it for each service built from the same repository)</td></tr>
+<tr><td><span class="code">service.version</span></td><td>the commit it was built from (full or short hash), or the <span class="code">--version</span> label, if you deploy as <span class="code">v1.4.2</span> and so on</td></tr></table></div>
+<p class="muted" style="margin-bottom:4px">Example: the service <span class="code">checkout</span> from the repository <span class="code">acme/checkout</span>, deployed at commit <span class="code">3f9c2e1</span>:</p>
+<pre class="diff"><span>{{$v.IndexExample}}</span></pre>
+<p class="muted">Do this for every deploy, ideally in CI on each merge (see <a href="/indexes">Code indexes</a>). Once linked, the service's endpoints show their code on <a href="/runtime">Runtime</a>, and runtime findings appear on <a href="/findings">Findings</a> once traffic shows a problem.</p></div>{{end}}
 {{end}}{{else}}<div class="card panel" id="otel" style="margin-top:16px"><div class="panel-head"><span class="picon"><svg viewBox="0 0 24 24"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg></span><div><h2>Production: OpenTelemetry <span class="muted" style="font-weight:400">· runtime</span></h2><div class="muted">Runtime data needs the running engine (<span class="code">run</span>).</div></div><span class="pill">Not running</span></div></div>{{end}}
 </main></body></html>{{end}}
 {{define "indexes"}}<!doctype html>

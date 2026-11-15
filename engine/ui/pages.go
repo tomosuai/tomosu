@@ -12,7 +12,6 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -473,6 +472,7 @@ func (s *server) otelView(r *http.Request) map[string]any {
 	indexDir := ""
 	if s.cfg.Console != nil {
 		indexDir = s.cfg.Console.Indexes().Dir
+		v["IndexDir"] = indexDir
 	}
 	where := hostEnv()
 	v["Where"] = where
@@ -508,40 +508,41 @@ func (s *server) otelView(r *http.Request) map[string]any {
 	v["OTLPHost"], v["AddressSet"] = host, addr != ""
 	v["Snippet"] = collectorSnippet(host, o)
 	v["SDKEnv"] = sdkEnv(host, o)
-	v["NewIndex"] = indexCommands("<your service name>", "", where, v["Machine"].(string), indexDir)
+	v["IndexExample"] = indexExample(where, v["Machine"].(string), indexDir)
 	return v
 }
 
-var commitLike = regexp.MustCompile(`^[0-9a-f]{7,40}$`)
-
-// indexCommands are the commands, run in the service's git checkout, that
-// build an index matching the running version and put it where this engine
-// reads it.
-func indexCommands(service, version, where, machine, indexDir string) string {
-	file := service + ".json"
-	var b strings.Builder
-	if commitLike.MatchString(version) {
-		b.WriteString("git checkout " + version + "   # the commit this service is running\n")
-	}
-	out := file
-	if where == "" && indexDir != "" {
-		out = indexDir + "/" + file
-	}
-	b.WriteString(brand.ProductName + " index . --service " + service)
-	if version != "" && !commitLike.MatchString(version) {
-		b.WriteString(" --version " + version)
-	}
-	b.WriteString(" --out " + out)
+// indexExample is a worked example, for a made-up repository, of building
+// a code index and putting it where this engine reads it, with the
+// settings the app must report so the two are linked.
+func indexExample(where, machine, indexDir string) string {
+	const svc, commit = "checkout", "3f9c2e1"
 	dir := indexDir
 	if dir == "" {
 		dir = "<index folder>"
 	}
+	out := svc + ".json"
+	if where == "" {
+		out = dir + "/" + svc + ".json"
+	}
+	var b strings.Builder
+	b.WriteString("# 1. Check out the code at the commit that is deployed\n")
+	b.WriteString("git clone https://github.com/acme/checkout.git\ncd checkout\ngit checkout " + commit + "\n\n")
+	b.WriteString("# 2. Build the index (--repo and --commit default to the git origin and HEAD)\n")
+	b.WriteString(brand.ProductName + " index . --service " + svc + " --out " + out + "\n")
 	switch where {
 	case "docker":
-		b.WriteString("\ndocker cp " + file + " " + machine + ":" + dir + "/")
+		b.WriteString("\n# 3. Copy it into the engine's index folder (picked up within 15 seconds)\n")
+		b.WriteString("docker cp " + svc + ".json " + machine + ":" + dir + "/\n")
 	case "kubernetes":
-		b.WriteString("\nkubectl cp " + file + " " + machine + ":" + dir + "/")
+		b.WriteString("\n# 3. Copy it into the engine's index folder (picked up within 15 seconds)\n")
+		b.WriteString("kubectl cp " + svc + ".json " + machine + ":" + dir + "/\n")
+	default:
+		b.WriteString("#    written straight into the engine's index folder (picked up within 15 seconds)\n")
 	}
+	b.WriteString("\n# The app must report the same name and commit\n")
+	b.WriteString("OTEL_SERVICE_NAME=" + svc + "\n")
+	b.WriteString("OTEL_RESOURCE_ATTRIBUTES=service.version=" + commit + ",deployment.environment.name=prod")
 	return b.String()
 }
 
