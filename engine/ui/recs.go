@@ -14,6 +14,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/tomosuai/tomosu/engine/autofix"
 	"github.com/tomosuai/tomosu/engine/book"
 	"github.com/tomosuai/tomosu/engine/explain"
 	"github.com/tomosuai/tomosu/engine/fixpr"
@@ -127,6 +128,7 @@ func (s *server) recsPage(w http.ResponseWriter, r *http.Request) {
 		return finding.SeverityRank(items[i].Severity) < finding.SeverityRank(items[j].Severity)
 	})
 	cards := ruleCards(items, s.app() != nil, graph.RejectReasons, s.prsByFinding(), s.categoryNames())
+	withConfidence(cards, s.histories(ctx))
 	// Scoped to the repository being looked at, so the bar answers "what
 	// about this one?" rather than always naming another.
 	pending := s.repoState(r, repo)
@@ -135,13 +137,18 @@ func (s *server) recsPage(w http.ResponseWriter, r *http.Request) {
 	for _, k := range []string{"origin", "sev", "how"} {
 		picker.Keep.Del(k) // the controls, not their cargo
 	}
+	// Reset filters: back to this tab with nothing narrowing it.
+	if repo != "" || branch != "" || origin != "" || sev != "" || how != "" {
+		picker.Reset = "/findings?view=" + url.QueryEscape(view)
+	}
 	pg := paginate(q, "page", len(cards), findingsPerPage)
 	data := map[string]any{"Product": brand.DisplayName, "Cards": pageOf(cards, pg), "Pager": pg, "Matching": len(items), "View": view, "Views": views, "Counts": counts,
 		"Sev": sev, "BySev": bySev, "Routes": routes, "How": how, "HowName": finding.RouteName[how],
 		"RepoPicker": picker, "Pending": pending,
 		"Origin": origin, "Origins": origins, "ByOrigin": byOrigin, "Repo": repo, "Branch": branch, "Scanned": q.Get("n"), "SkippedN": q.Get("skipped"), "All": len(all), "GitHubOn": s.app() != nil, "Reasons": graph.RejectReasons,
 		"Checks": s.cfg.Recs.Checks(), "Error": errString(err), "Done": q.Get("done"), "DoneID": q.Get("id"),
-		"Problem": q.Get("problem"), "PR": safeURL(q.Get("pr")), "PRNote": q.Get("prnote")}
+		"Problem": q.Get("problem"), "PR": safeURL(q.Get("pr")), "PRNote": q.Get("prnote"),
+		"NA": q.Get("na"), "NR": q.Get("nr")}
 	if s.cfg.Runtime != nil {
 		data["Status"] = s.cfg.Runtime.Status()
 	}
@@ -297,8 +304,15 @@ func (s *server) recPage(w http.ResponseWriter, r *http.Request) {
 	}
 	if it != nil {
 		c := s.cfg.Recs.Checks()[it.CheckID]
-		data["Trail"] = explain.Trail(it.Finding, c)
+		trail := explain.Trail(it.Finding, c)
+		data["Trail"] = trail
 		data["Check"] = c
+		h := s.histories(r.Context())[it.CheckID]
+		conf := autofix.Score(it.Finding, h)
+		data["Why"] = whyCards(it, trail, conf, h)
+		if it.Reaction == nil {
+			data["Conf"] = &conf
+		}
 		data["Elsewhere"] = s.seenElsewhere(r.Context(), it)
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -610,13 +624,14 @@ var recsHTML = `{{define "diff"}}<pre class="diff">{{range diffrows .}}<span cla
 {{template "actionbanner" .}}
 <nav class="tabs">{{$v := .View}}{{$c := .Counts}}{{range .Views}}<a href="/findings?view={{.Key}}{{with $.Origin}}&origin={{.}}{{end}}{{with $.Repo}}&repo={{.}}{{end}}{{with $.Branch}}&branch={{.}}{{end}}" {{if eq $v .Key}}class="on"{{end}}>{{.Label}}{{with count $c .Key}} ({{.}}){{end}}</a>{{end}}</nav>
 {{if eq .Done "batch"}}<div class="banner good"><strong>One pull request for {{.Scanned}} accepted fix(es) in {{.Repo}}.</strong> {{with .PR}}<a href="{{.}}">Open it on GitHub →</a>{{end}}{{if .SkippedN}} {{.SkippedN}} did not apply any more and were left out; each says why on its own page.{{end}}</div>{{end}}
+{{template "autofixdone" .}}
 {{if eq .Done "scanned"}}<div class="banner good"><strong>Scanned {{.Repo}} at {{.Branch}}:</strong> {{.Scanned}} finding(s). The code was deleted after the scan.</div>{{end}}
 {{template "repopicker" .RepoPicker}}
 {{with .Pending}}{{range .}}{{if and $.GitHubOn .N}}<div class="prstrip">{{template "pricon"}} <span>{{.N}} accepted fix{{if ne .N 1}}es{{end}}{{if not $.Repo}} in <span class="code">{{.Repo}}</span>{{end}} not in a pull request yet.</span>
 <form method="post" action="/api/findings/pr" class="inline"><input type="hidden" name="format" value="html"><input type="hidden" name="repo" value="{{.Repo}}"><button type="submit" class="linkbtn" data-busy="Opening…">Open one pull request</button></form></div>{{end}}{{end}}{{end}}
 {{if .Branch}}<div class="filterbar"><span class="tag state">branch {{.Branch}}{{with .Repo}} · {{.}}{{end}}</span><a href="/findings?view={{.View}}">Show all findings</a><a href="/scan">Scan another branch</a></div>{{end}}
 {{with .Error}}<div class="banner bad">{{.}}</div>{{end}}
-<div class="cardshead"><strong>{{.Matching}} matching finding{{if ne .Matching 1}}s{{end}}</strong>{{with .Pager}}{{if gt .Pages 1}} <span class="muted">· {{.Total}} rules</span>{{end}}{{end}}</div>
+<div class="cardshead"><strong>{{.Matching}} matching finding{{if ne .Matching 1}}s{{end}}</strong>{{with .Pager}}{{if gt .Pages 1}} <span class="muted">· {{.Total}} rules</span>{{end}}{{end}}{{if eq .View "open"}}<span class="cardsgap"></span>{{template "autofixbtn" .}}{{end}}</div>
 {{if gt .Pager.Pages 1}}<div class="pagertop">{{template "pager" .Pager}}</div>{{end}}
 <div class="rcards">{{range .Cards}}{{template "rulecard" .}}{{else}}<div class="card empty">Nothing here. {{if .Repo}}Try another repository or <a href="/findings">all findings</a>.{{else}}Scan a branch on <a href="/scan">Pre-Merge</a>.{{end}}</div>{{end}}</div>
 {{template "pager" .Pager}}
@@ -636,7 +651,7 @@ var recsHTML = `{{define "diff"}}<pre class="diff">{{range diffrows .}}<span cla
 {{with $.FixPR}}<div class="banner">Fix pull request <a href="{{.URL}}">{{.Repo}}#{{.Number}}</a>: <strong>{{.State}}</strong>{{if eq .State "open"}}{{if .AutoMerge}}, merges by itself once the repository's checks pass{{else}}, waiting for review{{end}}{{end}}{{with .OpenedBy}} · opened by {{.}}{{end}}.</div>{{end}}
 {{if eq $.Done "rejected"}}<div class="banner good"><strong>Rejected.</strong> It is hidden from the open list and comes back only if this code changes. It is listed under Rejected.</div>{{end}}
 {{with .Reaction}}{{if eq .Reaction "rejected"}}{{if or (eq .Reason "false-positive") (eq .Reason "fix-wrong") (eq .Reason "not-applicable") (eq .Reason "handled-elsewhere")}}<div class="banner">You rejected this finding. Help make the rule more precise: <a href="/contributions/new?from=finding:{{$.Item.ID}}">contribute it as {{if eq .Reason "fix-wrong"}}a wrong-fix report{{else}}a negative example{{end}}</a>. You review and edit everything before anything is sent.</div>{{end}}{{end}}{{end}}
-<div class="chips"><span class="sev {{lower .Severity}}">{{.Severity}}</span>{{template "originchip" .Origin}}{{with route .Finding}}{{if ne .Key "runtime"}}<span class="chip route {{.Key}}">{{.Label}}</span>{{end}}{{end}}{{with .Reaction}}<span class="chip">{{.Reaction}}{{with .Reason}} · {{.}}{{end}}</span>{{end}}<span class="chip code">{{.ID}}</span></div>
+<div class="chips"><span class="sev {{lower .Severity}}">{{.Severity}}</span>{{template "confpill" $.Conf}}{{template "originchip" .Origin}}{{with route .Finding}}{{if ne .Key "runtime"}}<span class="chip route {{.Key}}">{{.Label}}</span>{{end}}{{end}}{{with .Reaction}}<span class="chip">{{.Reaction}}{{with .Reason}} · {{.}}{{end}}</span>{{end}}<span class="chip code">{{.ID}}</span></div>
 <h1>{{.Name}}</h1>
 {{with route .Finding}}<div class="muted howmade">{{.Detail}}</div>{{end}}
 <div class="muted">{{if .Location.File}}<span class="code">{{.Location.File}}:{{.Location.StartLine}}</span> in <strong>{{.Location.Symbol}}</strong>{{end}}{{if .Location.Repo}} · {{.Location.Repo}}{{end}}{{with .Location.Branch}} · branch <strong>{{.}}</strong>{{end}}</div>
@@ -651,7 +666,8 @@ var recsHTML = `{{define "diff"}}<pre class="diff">{{range diffrows .}}<span cla
 {{if and .Fix (eq .Fix.Kind "ai-draft")}}<h2>Change drafted by {{product}} Agent</h2>{{template "diff" .Fix.Patch}}<p class="muted">Passed the same checks as a rule's fix; run your tests before merging.</p>{{end}}
 {{with .Model}}{{with .AlternativeFix}}<h2>Alternative change by {{product}} Agent</h2>{{template "diff" .Patch}}<p class="muted">{{product}} Agent judged the rule's fix a poor match here; that fix is unchanged.</p>{{end}}{{end}}
 <h2>Why</h2>
-<div class="card"><ol class="trail">{{range $.Trail}}<li><strong>{{.Title}}</strong>{{range .Lines}}<div>{{.}}</div>{{end}}</li>{{end}}</ol></div>
+{{template "whycards" $.Why}}
+<details class="card fulltrail"><summary>Full reasoning trail</summary><ol class="trail">{{range $.Trail}}<li><strong>{{.Title}}</strong>{{range .Lines}}<div>{{.}}</div>{{end}}</li>{{end}}</ol></details>
 {{if not .Reaction}}<h2>Your decision</h2>
 <div class="card"><div class="muted" style="margin-bottom:10px">{{if .Fix.HasChange}}{{if $.GitHubOn}}Accept puts the fix in this branch's pull request (opening one if there is none), as you; it merges once the repository's checks pass.{{else}}Accept gives you the change to apply (<span class="code">{{$.Binary}} fix accept {{.ID}}</span>). With GitHub connected it opens a pull request instead.{{end}}{{else}}Accept the recommendation and follow the guidance.{{end}}</div>
 <div class="icons" style="gap:8px"><form method="post" action="/api/findings/{{.ID}}/accept"><input type="hidden" name="format" value="html"><button type="submit">{{if and $.GitHubOn .Fix.DropIn}}Accept and open pull request{{else}}Accept{{end}}</button></form>

@@ -17,5 +17,6 @@ Step-by-step guides to see each part of the product working on your own computer
 | [Scan any branch](11-scan-a-branch.md) | Picking a repository and branch, scanning it in seconds (code downloaded to a temporary folder and deleted), and a fix pull request into that branch | Pre-Merge |
 | [Set up without a key](12-setup-without-a-key.md) | One-click setup on your own computer with no key, then named access keys for scripts and installs, made and revoked in the console or the terminal | Setup and access keys |
 | [Public repositories, progress, OpenTelemetry, theme](13-public-repos-otel-theme.md) | Scanning any public repository with no setup, a progress window for every scan, the OpenTelemetry part of Integrations, and a System / Light / Dark switch | Public scans, progress, runtime connection, appearance |
+| [Auto Fix and the "Why" cards](14-auto-fix.md) | A confidence score on every finding, Tomosu Agent deciding a whole repository's findings for you to apply with one click, Reset filters, and the reasoning as small cards | Auto Fix |
 
 Later milestones add guides here: the full demo, including applying a fix and watching the problem go away (6), and a real open-source project.

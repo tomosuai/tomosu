@@ -564,6 +564,63 @@ jobs:
         if: always()
         run: $COMPOSE down -v
 
+  try-it-autofix:
+    runs-on: ubuntu-latest
+    env:
+      COMPOSE: docker compose -f demo/docker-compose.yml -f demo/docker-compose.github.yml
+      UI: http://127.0.0.1:7600
+      JAR: /tmp/jar.txt
+    steps:
+      - uses: actions/checkout@v4
+      - name: Start the demo and set up (guide 14, step 2)
+        run: |
+          $COMPOSE up -d --build
+          for i in $(seq 1 60); do curl -fsS $UI/api/runtime/status > /dev/null && break; sleep 2; done
+          curl -fsS -L -b $JAR -c $JAR -d "" $UI/setup > /dev/null
+          for i in $(seq 1 90); do curl -fsS $UI/api/findings | grep -q '"repo": "demo/shop"' && break; sleep 2; done
+      - name: Confidence scores and Reset filters (step 3)
+        run: |
+          curl -fsS -b $JAR $UI/findings | grep -q 'class="confpill'
+          ! curl -fsS -b $JAR $UI/findings | grep -q 'class="resetf"'
+          curl -fsS -b $JAR "$UI/findings?sev=critical" | grep -q 'class="resetf" href="/findings?view=open"'
+      - name: Auto Fix plans, then applies on one click (step 4)
+        run: |
+          curl -fsS -b $JAR $UI/findings | grep -q 'Choose a repository first'
+          curl -fsS -b $JAR "$UI/findings?repo=demo/shop" | grep -q 'Auto Fix'
+          csrf=$(awk '$6=="eng_csrf"{print $7}' $JAR)
+          loc=$(curl -s -o /dev/null -w '%{redirect_url}' -b $JAR -d repo=demo/shop -d format=html -d csrf=$csrf $UI/findings/autofix)
+          echo "$loc" | grep -q '/findings/autofix/'
+          curl -fsS -b $JAR "$loc" > /tmp/plan.html
+          grep -q 'Auto Fix plan' /tmp/plan.html && grep -q 'Apply plan' /tmp/plan.html && grep -q 'Guardrails' /tmp/plan.html
+          curl -fsS $UI/api/findings?view=accepted > /tmp/before.json
+          ! grep -q 'Auto Fix plan' /tmp/before.json
+          id=${loc##*/}
+          picks=$(grep -o 'name="pick" value="[^"]*"' /tmp/plan.html | sed 's/.*value="\([^"]*\)"/-d pick=\1/' | tr '\n' ' ')
+          echo "picks: $picks"
+          back=$(curl -s -o /dev/null -w '%{redirect_url}' -b $JAR $picks -d format=html -d csrf=$csrf $UI/api/findings/autofix/$id/apply)
+          echo "$back" | grep -q 'done=autofix'
+          if [ -n "$picks" ]; then curl -fsS $UI/api/findings?view=accepted | grep -q 'Auto Fix plan'; fi
+      - name: Auto Fix on a service's What to fix (step 4)
+        run: |
+          csrf=$(awk '$6=="eng_csrf"{print $7}' $JAR)
+          for i in $(seq 1 60); do curl -fsS $UI/api/runtime/services | grep -q '"name": "shop"' && break; sleep 3; done
+          sid=$(curl -fsS $UI/api/runtime/services | python3 -c 'import json,sys; print([s["id"] for s in json.load(sys.stdin)["services"] if s["name"]=="shop"][0])')
+          for i in $(seq 1 60); do curl -fsS -b $JAR $UI/services/$sid | grep -q 'name="service" value="'$sid'"' && break; sleep 3; done
+          curl -fsS -b $JAR $UI/services/$sid | grep -q 'name="service" value="'$sid'"'
+          loc=$(curl -s -o /dev/null -w '%{redirect_url}' -b $JAR -d service=$sid -d format=html -d csrf=$csrf $UI/findings/autofix)
+          echo "$loc" | grep -q '/findings/autofix/'
+          curl -fsS -b $JAR "$loc" | grep -q "href=\"/services/$sid#fix\""
+      - name: The Why cards (step 5)
+        run: |
+          fid=$(curl -fsS $UI/api/findings | python3 -c 'import json,sys; print([f["id"] for f in json.load(sys.stdin)["findings"] if f["location"].get("file")][0])')
+          page=$(curl -fsS $UI/findings/$fid)
+          for w in 'class="whygrid"' 'What matched' 'Seen in production' 'Why it matters' 'The fix' 'Track record' 'Full reasoning trail'; do echo "$page" | grep -q "$w" || { echo "missing $w"; exit 1; }; done
+      - name: Show logs if anything failed
+        if: failure()
+        run: $COMPOSE logs --tail 100
+      - name: Remove everything (reset, step 6)
+        if: always()
+        run: $COMPOSE down -v
   try-it-public-scan:
     runs-on: ubuntu-latest
     env:

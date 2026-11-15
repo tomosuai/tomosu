@@ -233,3 +233,67 @@ html body .chart h3{font-size:14px;font-weight:650;margin:0 0 14px}
 /* Small screens. */
 @media (max-width:640px){main{padding:20px 16px 48px}h1{font-size:22px}html body table td,html body table th{padding-left:10px;padding-right:10px}}
 `
+
+// featureCSS styles Auto Fix, the confidence pills, Reset filters, the
+// "Why" cards on a finding's page and the larger logo in the menu. It
+// comes last.
+const featureCSS = `
+html body .side .brand{padding:16px 11px 12px;gap:12px}
+html body .side .brand svg{width:34px;height:34px}
+html body .side .brand .label{font-size:19px;font-weight:700;letter-spacing:-.015em}
+.confpill{display:inline-flex;align-items:center;justify-content:center;min-width:40px;height:22px;padding:0 7px;margin-right:8px;border-radius:999px;font-size:11.5px;font-weight:650;font-variant-numeric:tabular-nums;cursor:help;border:1px solid transparent;vertical-align:middle}
+.confpill.high{color:var(--ok);background:color-mix(in srgb,var(--ok) 12%,transparent);border-color:color-mix(in srgb,var(--ok) 30%,transparent)}
+.confpill.medium{color:var(--warn);background:color-mix(in srgb,var(--warn) 12%,transparent);border-color:color-mix(in srgb,var(--warn) 30%,transparent)}
+.confpill.low{color:var(--bad);background:color-mix(in srgb,var(--bad) 10%,transparent);border-color:color-mix(in srgb,var(--bad) 28%,transparent)}
+.chips .confpill{margin-right:0}
+html body .lstate{display:flex;align-items:center;justify-content:flex-end}
+.resetf{font-size:13px;white-space:nowrap;margin-left:4px}
+html body .cardshead{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.cardsgap{flex:1}
+.fixhead{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}.fixhead h2{margin-bottom:8px}
+form.autofix{margin:0}
+html body button.afbtn{display:inline-flex;align-items:center;gap:7px;padding:8px 16px;border-radius:999px;border:0;color:#fff;font-weight:620;background:linear-gradient(135deg,#6d4aff,#2d6bd8);box-shadow:0 4px 14px -6px rgba(77,74,255,.6);cursor:pointer}
+html body button.afbtn:hover{filter:brightness(1.07);transform:translateY(-1px)}
+html body button.afbtn[disabled]{opacity:.45;cursor:not-allowed;transform:none;box-shadow:none}
+button.afbtn svg{width:16px;height:16px;fill:currentColor;stroke:none}
+.afsum{display:flex;gap:12px;flex-wrap:wrap;margin:6px 0 14px}
+.afk{display:flex;align-items:baseline;gap:8px;padding:12px 18px;border-radius:12px;background:var(--card);border:1px solid var(--line)}
+.afk b{font-size:24px;font-variant-numeric:tabular-nums}.afk span{color:var(--muted);font-size:13px}
+.afk.accept b{color:var(--ok)}.afk.reject b{color:var(--bad)}.afk.leave b{color:var(--muted)}
+.afact{display:inline-block;padding:2px 9px;border-radius:999px;font-size:12px;font-weight:650;white-space:nowrap;border:1px solid var(--line)}
+.afact.accept{color:var(--ok);border-color:color-mix(in srgb,var(--ok) 40%,transparent);background:color-mix(in srgb,var(--ok) 10%,transparent)}
+.afact.reject{color:var(--bad);border-color:color-mix(in srgb,var(--bad) 40%,transparent);background:color-mix(in srgb,var(--bad) 8%,transparent)}
+.afact.leave{color:var(--muted)}
+table.afplan td{vertical-align:top}table.afplan input[type=checkbox]{width:16px;height:16px;min-height:0;accent-color:var(--accent)}
+table.afplan tr.af-leave td{opacity:.8}
+.afapply{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin-top:14px}
+.whygrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(300px,100%),1fr));gap:14px;margin:4px 0 14px}
+.wcard{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px 18px;display:flex;flex-direction:column;gap:10px;min-width:0}
+.wcard header{display:flex;align-items:center;gap:10px}
+.wcard h3{margin:0;font-size:13px;font-weight:650;color:var(--muted);text-transform:uppercase;letter-spacing:.04em}
+.wicon{width:30px;height:30px;border-radius:9px;display:grid;place-items:center;flex:none;background:color-mix(in srgb,var(--accent) 12%,transparent);color:var(--accent)}
+.wicon svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.wicon.prod{background:color-mix(in srgb,var(--bad) 11%,transparent);color:var(--bad)}
+.wicon.risk{background:color-mix(in srgb,var(--warn) 13%,transparent);color:var(--warn)}
+.wicon.fix,.wicon.record{background:color-mix(in srgb,var(--ok) 12%,transparent);color:var(--ok)}
+.wicon.agent{background:color-mix(in srgb,#6d4aff 14%,transparent);color:#7a5cff}
+.wlead{margin:0;font-size:15px;font-weight:560;line-height:1.45;overflow-wrap:anywhere}
+.wnote{margin:-4px 0 0;font-size:13px;color:var(--muted);line-height:1.45}
+.muted-card .wlead{color:var(--muted);font-weight:450}
+.wmeter .wbar{height:8px;border-radius:999px;background:color-mix(in srgb,var(--muted) 16%,transparent);overflow:hidden}
+.wmeter .wbar span{display:block;height:100%;border-radius:999px;background:var(--accent)}
+.wmeter.high .wbar span{background:var(--ok)}.wmeter.medium .wbar span{background:var(--warn)}.wmeter.low .wbar span{background:var(--bad)}
+.wml{display:flex;justify-content:space-between;gap:8px;font-size:12px;color:var(--muted);margin-top:5px}.wml b{color:var(--fg);font-variant-numeric:tabular-nums}
+.wchips{display:flex;flex-wrap:wrap;gap:6px}
+.wchips span{font-size:12px;padding:2px 8px;border-radius:999px;border:1px solid var(--line);color:var(--muted);overflow-wrap:anywhere}
+.wcard ul{list-style:none;margin:0;padding:0;display:grid;gap:5px;font-size:13px}
+.wticks li::before{content:"✓";color:var(--ok);font-weight:700;margin-right:7px}
+.wwarns li::before{content:"!";display:inline-grid;place-items:center;width:15px;height:15px;border-radius:50%;background:color-mix(in srgb,var(--warn) 18%,transparent);color:var(--warn);font-size:11px;font-weight:800;margin-right:7px}
+.wfactors li b{display:inline-block;min-width:30px;font-variant-numeric:tabular-nums}
+.wfactors li.up b{color:var(--ok)}.wfactors li.down b{color:var(--bad)}
+.wmore{margin-top:auto;font-size:13px;color:var(--muted)}
+.wmore summary{cursor:pointer;color:var(--accent);font-weight:560;list-style:none}.wmore summary::-webkit-details-marker{display:none}
+.wmore summary::after{content:" ▾"}.wmore[open] summary::after{content:" ▴"}
+.wmore div{margin-top:4px;overflow-wrap:anywhere}
+details.fulltrail{margin-top:4px}details.fulltrail summary{cursor:pointer;font-weight:600}
+`

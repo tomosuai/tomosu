@@ -9,6 +9,7 @@ import (
 	"path"
 	"strings"
 
+	"github.com/tomosuai/tomosu/engine/autofix"
 	"github.com/tomosuai/tomosu/engine/book"
 	"github.com/tomosuai/tomosu/engine/fixpr"
 )
@@ -33,6 +34,8 @@ type ruleCard struct {
 type cardRow struct {
 	recRow
 	PR *fixpr.Record
+	// Conf is the confidence score of an open finding.
+	Conf *autofix.Confidence
 }
 
 // ruleCards groups findings by rule, keeping the order given (most urgent
@@ -124,7 +127,7 @@ const codeCardsHTML = `{{define "rulecard"}}<section class="rcard sev-{{lower .S
 {{define "locrow"}}<div class="loc" data-finding="{{.ID}}">
 <div class="lwhere"><a class="lfile" href="/findings/{{.ID}}">{{if .Location.File}}{{.Location.File}}:{{.Location.StartLine}}{{else}}production signal{{end}}</a>{{with .Location.Symbol}}<span class="muted">in {{.}}</span>{{end}}</div>
 <div class="lmeta">{{with .Location.Repo}}<span title="Repository"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h11a2 2 0 0 1 2 2v14H7a2 2 0 0 1-2-2zM5 18a2 2 0 0 1 2-2h11"/></svg>{{.}}</span>{{end}}{{with .Location.Branch}}<span title="Branch"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="18" cy="8" r="2"/><path d="M6 7v10M18 10c0 4-6 3-12 7"/></svg>{{.}}</span>{{end}}</div>
-<div class="lstate">{{with .PR}}<a class="prlink {{lower .State}}" href="{{.URL}}" target="_blank" rel="noopener" title="Fix pull request">{{template "pricon"}} #{{.Number}}{{if ne .State "open"}} · {{.State}}{{end}}</a>{{else}}{{with .Reaction}}<span class="pill{{if eq .Reaction "accepted"}} ok{{end}}">{{.Reaction}}</span>{{else}}<span class="pill open">Open</span>{{end}}{{end}}</div>
+<div class="lstate">{{template "confpill" .Conf}}{{with .PR}}<a class="prlink {{lower .State}}" href="{{.URL}}" target="_blank" rel="noopener" title="Fix pull request">{{template "pricon"}} #{{.Number}}{{if ne .State "open"}} · {{.State}}{{end}}</a>{{else}}{{with .Reaction}}<span class="pill{{if eq .Reaction "accepted"}} ok{{end}}">{{.Reaction}}</span>{{else}}<span class="pill open">Open</span>{{end}}{{end}}</div>
 <div class="icons">{{if not .Reaction}}<form method="post" action="/api/findings/{{.ID}}/accept" data-ajax><input type="hidden" name="format" value="html"><input type="hidden" name="back" value="/findings">
 <button class="ib ok" type="submit" title="{{if and .GitHubOn .Fix.HasChange}}Accept: the fix goes into this branch's pull request{{else}}Accept{{end}}" aria-label="Accept"><svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></button></form>
 <details class="pop"><summary class="ib no" title="Reject" aria-label="Reject"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></summary>
