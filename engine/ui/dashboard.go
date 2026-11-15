@@ -131,7 +131,7 @@ func (s *server) recommended(r *http.Request) *startSteps {
 	st := &startSteps{ViewOnly: s.session(r) == nil, Steps: []startStep{
 		{Key: "github", Title: "Connect GitHub", Why: "Your team signs in with GitHub, scans private repositories and gets fix pull requests when they accept a finding.", Href: "/integrations#github", Button: "Connect", Done: gh},
 		{Key: "scan", Title: "Scan a branch", Why: "Check any branch before it merges, of a public repository or of your own.", Href: "/scan", Button: "Scan a branch", Done: scanned},
-		{Key: "otel", Title: "Send production data", Why: "Point your OpenTelemetry Collector here to see which problems happen in production.", Href: "/integrations#otel", Button: "Set up", Done: otel},
+		{Key: "otel", Title: "Send production data", Why: "Point your OpenTelemetry Collector here to see which problems happen in production.", Href: "/health#otel", Button: "Set up", Done: otel},
 		{Key: "model", Title: "Turn on " + finding.Agent(), Why: "It verifies findings, drafts fixes where a rule has none and finds what no rule matched.", Href: "/settings", Button: "Settings", Done: assist},
 	}}
 	for _, x := range st.Steps {
@@ -182,7 +182,7 @@ func (s *server) healthPage(w http.ResponseWriter, r *http.Request) {
 		checks = append([]HealthCheck{{Name: "Restart", Status: "warn", Detail: "settings were saved that apply only after a restart",
 			Fix: "use Restart now in the bar at the top of the page"}}, checks...)
 	}
-	_ = dashTmpl.ExecuteTemplate(w, "health", map[string]any{"Checks": checks})
+	_ = dashTmpl.ExecuteTemplate(w, "health", map[string]any{"Checks": checks, "Otel": s.otelView(r)})
 }
 
 func (s *server) apiHealth(w http.ResponseWriter, r *http.Request) {
@@ -295,10 +295,40 @@ var dashTmpl = template.Must(template.Must(pageTmpl.Clone()).Funcs(template.Func
 <script id="dash-data" type="application/json">{{.Dashboard}}</script>
 </main></body></html>{{end}}
 {{define "health"}}<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Setup health</title>{{template "style"}}` + chartCSS + `</head><body><main>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Setup health</title>{{template "style"}}` + chartCSS + `</head><body{{with .Otel}}{{if not .RT.LastReceived}} data-autorefresh="15"{{end}}{{end}}><main class="wide">
 {{template "nav" "health"}}<h1>Setup health</h1><div class="muted">What this engine checked about its own setup, and how to fix what is missing.</div>
 <div class="card table" style="margin-top:12px"><table><tr><th>Check</th><th>Status</th><th>Detail</th><th>Fix</th></tr>
 {{range .Checks}}<tr><td>{{.Name}}</td><td class="{{if eq .Status "ok"}}ok{{else}}bad{{end}}">{{if eq .Status "ok"}}✓ ok{{else if eq .Status "warn"}}! check{{else}}✗ missing{{end}}</td><td>{{.Detail}}</td><td>{{if ne .Status "ok"}}{{.Fix}}{{end}}</td></tr>{{end}}</table></div>
+{{with .Otel}}{{$v := .}}{{with .RT}}{{$o := .OTLP}}<div class="card ghstatus panel" id="otel" style="margin-top:16px">
+<div class="panel-head"><span class="picon"><svg viewBox="0 0 24 24"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg></span><div><h2>Production: OpenTelemetry <span class="muted" style="font-weight:400">· runtime</span></h2><div class="muted">Runtime findings from your traces, metrics and logs, linked to the code that runs.</div></div>
+{{if .LastReceived}}<span class="pill ok">Receiving</span>{{else}}<span class="pill wait">Waiting for data</span>{{end}}</div>
+<div class="ghrow"><span class="ghstep {{if .LastReceived}}ok{{end}}">1</span><div>{{if .LastReceived}}<strong>Receiving data</strong>, last {{.LastReceived}}{{with $o}}: {{.Spans}} spans, {{.Points}} metric points, {{.Logs}} log records from {{.Services}} service{{if ne .Services 1}}s{{end}}{{end}}.{{else}}<strong>Waiting for data.</strong> Follow <a href="#otel-how">How to receive your data</a> below; this page updates by itself when data arrives.{{end}}</div><a class="btn secondary" href="/runtime">Services</a></div>
+<div class="ghrow"><span class="ghstep {{if .Indexes}}ok{{end}}">2</span><div>{{if .Indexes}}<strong>{{.Indexes}} code index{{if ne .Indexes 1}}es{{end}}</strong> link production data to the code that runs.{{else}}<strong>No code index yet.</strong> Build one per commit so production data is linked to the exact code that runs (step 2 below).{{end}}</div><a class="btn secondary" href="/indexes">Code indexes</a></div>
+<div class="ghrow"><span class="ghstep">3</span><div>Listen address, ports and the index folder are in Settings (changes apply after <strong>Restart now</strong>).</div><a class="btn secondary" href="/settings">Settings</a></div>
+</div>
+{{with $o}}<div class="card panel" id="otel-how"><div class="panel-head"><span class="picon"><svg viewBox="0 0 24 24"><path d="M4 12h12M12 6l6 6-6 6M20 4v16"/></svg></span><div><h2>How to receive your data</h2><div class="muted">Four steps. The engine receives a copy of your telemetry; your current tools keep working as they are.</div></div></div>
+<h3>1. Make sure your apps or collector can reach the engine</h3>
+<dl style="margin-top:8px">{{with .GRPCPort}}<dt>OTLP/gRPC</dt><dd class="code">{{$v.OTLPHost}}:{{.}}</dd>{{end}}{{with .HTTPPort}}<dt>OTLP/HTTP</dt><dd class="code">http://{{$v.OTLPHost}}:{{.}}</dd>{{end}}
+<dt>Listening on</dt><dd class="code">{{.Listen}}</dd>
+<dt>Access</dt><dd>{{if .TokenRequired}}a token is required (<span class="code">Authorization: Bearer …</span>; the engine's <span class="code">--ingest-token-file</span>){{else}}no token: keep these ports private (network policy){{end}}</dd></dl>
+{{if $v.LocalOnly}}<div class="banner bad">The engine only accepts data from this computer (it listens on {{.Listen}}). For a collector or app elsewhere (another machine, or a container), set <span class="code">run.listen</span> to <span class="code">0.0.0.0</span> in <a href="/settings">Settings</a> and press Restart now, or start the engine with <span class="code">--listen 0.0.0.0</span>, and protect the ports.</div>{{end}}
+<p class="muted">Inside Docker or Kubernetes, use the address your app reaches the engine at (the container or service name, or <span class="code">host.docker.internal</span> for an engine on your own computer).</p>
+<h3>2. Build a code index for each service</h3>
+<p class="muted" style="margin-bottom:4px">In the service's git checkout. <span class="code">--service</span> must be exactly the <span class="code">service.name</span> the app reports. In CI, do this on every merge (see Code indexes).</p>
+<pre class="diff"><span>{{$v.Product}} index . --service &lt;your service name&gt; --out {{$v.IndexDir}}/&lt;your service name&gt;.json</span></pre>
+<h3>3. Tell each app who it is</h3>
+<p class="muted" style="margin-bottom:4px">Set these where the app starts. The commit in <span class="code">service.version</span> is what matches production to the indexed code.</p>
+<pre class="diff"><span>OTEL_SERVICE_NAME=&lt;your service name&gt;
+OTEL_RESOURCE_ATTRIBUTES=service.version=&lt;git commit&gt;,deployment.environment.name=&lt;dev|staging|prod&gt;</span></pre>
+<h3>4. Send the data, one of two ways</h3>
+<p class="muted" style="margin-bottom:4px"><strong>a. Straight from the app</strong> (simplest for a trial; no collector):</p>
+<pre class="diff"><span>{{$v.SDKEnv}}</span></pre>
+<p class="muted" style="margin-bottom:4px"><strong>b. Through the OpenTelemetry Collector you already run</strong>: add this next to the exporters you already have. It sends the engine a copy with safe settings, so a stopped or slow engine never backs up your pipeline or your existing backends.</p>
+<pre class="diff"><span>{{$v.Snippet}}</span></pre>
+<h3>Check it worked</h3>
+<p class="muted">Within a minute of traffic, the status above says <strong>Receiving</strong> and your service appears on <a href="/runtime">Runtime</a> with its endpoints linked to code. The checks at the top of this page then flag a missing <span class="code">service.version</span>, missing environment labels or logs without trace IDs. Runtime findings appear on <a href="/findings">Findings</a> once the traffic shows a problem.</p>
+<p class="muted">Only OpenTelemetry (OTLP) goes into the engine; the collector converts other sources (log files, Fluent Bit, syslog, Prometheus). Datadog, Grafana, Sentry and others keep working as they are.</p></div>{{end}}
+{{end}}{{else}}<div class="card panel" id="otel" style="margin-top:16px"><div class="panel-head"><span class="picon"><svg viewBox="0 0 24 24"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg></span><div><h2>Production: OpenTelemetry <span class="muted" style="font-weight:400">· runtime</span></h2><div class="muted">Runtime data needs the running engine (<span class="code">run</span>).</div></div><span class="pill">Not running</span></div></div>{{end}}
 </main></body></html>{{end}}
 {{define "indexes"}}<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Indexes & storage</title>{{template "style"}}</head><body>

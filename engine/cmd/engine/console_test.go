@@ -273,9 +273,19 @@ func TestConsoleIntegrationsAndContributions(t *testing.T) {
 	srv := f.serve(t, "github")
 	e := startConsole(t, fmt.Sprintf("integrations:\n  github:\n    api: %s\n    repo: acme/svc\n    token: t\ncontrib:\n  api: %s\n  repo: acme/rules\n  token: t\n", srv.URL, srv.URL))
 	page := e.get(t, "/integrations")
-	for _, want := range []string{"Connect my personal account", "Production: OpenTelemetry", "sending_queue", "OTLP/gRPC"} {
+	for _, want := range []string{"Connect my personal account", "Production: OpenTelemetry", `href="/health#otel"`} {
 		if !strings.Contains(page, want) {
 			t.Errorf("integrations page lacks %q", want)
+		}
+	}
+	// The OpenTelemetry setup lives on Setup health now.
+	if strings.Contains(page, "sending_queue") {
+		t.Error("integrations page still shows the collector exporter")
+	}
+	health := e.get(t, "/health")
+	for _, want := range []string{"Production: OpenTelemetry", `id="otel"`, "How to receive your data", "sending_queue", "OTLP/gRPC", "OTEL_EXPORTER_OTLP_ENDPOINT=http://", "OTEL_RESOURCE_ATTRIBUTES=service.version=", " index . --service "} {
+		if !strings.Contains(health, want) {
+			t.Errorf("health page lacks %q", want)
 		}
 	}
 	// CI pull request comments are set up from the command line and docs now.
@@ -424,13 +434,13 @@ func TestRulesPageTrackRecordAndReportCard(t *testing.T) {
 func TestDashboardRecommendsWhatIsLeftAndConnectShowsStatus(t *testing.T) {
 	e := startConsole(t, "")
 	page := e.get(t, "/dashboard")
-	for _, want := range []string{"Get started · recommended actions", `data-step="github"`, `href="/integrations#github">Connect</a>`, "of 4 done"} {
+	for _, want := range []string{"Get started · recommended actions", `data-step="github"`, `href="/integrations#github">Connect</a>`, `href="/health#otel"`, "of 4 done"} {
 		if !strings.Contains(page, want) {
 			t.Errorf("dashboard lacks %q", want)
 		}
 	}
 	conn := e.get(t, "/integrations")
-	for _, want := range []string{`<span class="pill">Not connected</span>`, "Production: OpenTelemetry", `id="otel"`, "Connect my personal account"} {
+	for _, want := range []string{`<span class="pill">Not connected</span>`, "Production: OpenTelemetry", "Connect my personal account"} {
 		if !strings.Contains(conn, want) {
 			t.Errorf("connect page lacks %q", want)
 		}
@@ -596,5 +606,22 @@ func TestHealthCoversTheNewerFeatures(t *testing.T) {
 		if !strings.Contains(page, want) {
 			t.Errorf("health lacks %q", want)
 		}
+	}
+}
+
+func TestSettingsShowsOpenTelemetryFirst(t *testing.T) {
+	e := startConsole(t, "")
+	page := e.get(t, "/settings")
+	otel := strings.Index(page, "OpenTelemetry · production data")
+	if otel < 0 {
+		t.Fatal("settings lacks the OpenTelemetry section")
+	}
+	for _, key := range []string{"run.listen", "run.otlp_grpc_port", "run.otlp_http_port", "run.index_dir", "run.sources"} {
+		if !strings.Contains(page, `name="set.`+key+`"`) {
+			t.Errorf("settings essentials lack %s", key)
+		}
+	}
+	if people := strings.Index(page, "<h2>People</h2>"); people >= 0 && people < otel {
+		t.Error("the OpenTelemetry section must come first")
 	}
 }

@@ -49,13 +49,13 @@ The code was downloaded to a temporary folder in the engine, checked and deleted
 
 ## 4. Production data: OpenTelemetry
 
-Open **Connect** (<http://127.0.0.1:7600/integrations>).
+Open **Setup health** (<http://127.0.0.1:7600/health>). (**Connect** has a short box that links here.)
 
 **What "working" looks like:**
 
-- **Code: GitHub · pre-merge** is the GitHub box from earlier guides (here: *Not connected*).
-- **Production: OpenTelemetry · runtime** has three steps, and the first has a tick: **Receiving data**, with how many spans, metric points and log records arrived from how many services.
-- **Send data here** lists the addresses (OTLP/gRPC on port 4317, OTLP/HTTP on port 4318). Below them are the exact lines to add to an OpenTelemetry Collector, with the safe settings that keep a slow or stopped engine from affecting your other tools.
+- Below the checks, **Production: OpenTelemetry · runtime** has three steps, and the first has a tick: **Receiving data**, with how many spans, metric points and log records arrived from how many services.
+- **How to receive your data** lists the addresses (OTLP/gRPC on port 4317, OTLP/HTTP on port 4318), then four steps: reach the engine, build a code index, set `OTEL_SERVICE_NAME` and `service.version`, and send the data, either straight from the app or through an OpenTelemetry Collector with the safe settings that keep a slow or stopped engine from affecting your other tools.
+- **Settings** starts with **OpenTelemetry · production data**: the listen address, the two ports, the index folder and source folders.
 - There's no section for pull request comments from CI any more; that's set up from the command line.
 
 ## 5. Pick a theme
@@ -75,4 +75,4 @@ docker compose -f demo/docker-compose.yml down -v
 | "GitHub has no public repository …" | Check the spelling (`owner/name`), or that it really is public. Private repositories are scanned with the GitHub App (guide 11). |
 | "GitHub is limiting requests from this engine" | You've hit GitHub's limit for anonymous use; wait up to an hour. |
 | The scan window says *failed* | Hover or read the message under the bar; then try again. Very large repositories (over 1 GB or 100,000 files) are refused. |
-| **Waiting for data** on Connect | The demo's load generator needs a minute or two after start. |
+| **Waiting for data** on Setup health | The demo's load generator needs a minute or two after start. |
