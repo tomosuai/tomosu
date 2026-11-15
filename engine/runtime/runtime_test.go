@@ -3,6 +3,7 @@ package runtime
 import (
 	"context"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -65,11 +66,14 @@ func traffic(n int, start time.Time) []otlptest.SpanSpec {
 		}
 		for c := 0; c < calls; c++ {
 			status, isErr := int64(200), false
+			var exc *otlptest.ExceptionSpec
 			if calls == 2 && c == 0 {
 				status, isErr = 503, true
+				exc = &otlptest.ExceptionSpec{Type: "HTTPError", Message: "503 Service Unavailable",
+					Stack: "Traceback (most recent call last):\n  File \"/srv/shop/app.py\", line 7, in checkout\n    return 1\nHTTPError: 503"}
 			}
 			out = append(out, otlptest.SpanSpec{TraceID: tr, SpanID: otlptest.ID(8), ParentID: sid, Name: "POST", Kind: tracepb.Span_SPAN_KIND_CLIENT,
-				Start: t.Add(time.Duration(c*120) * time.Millisecond), Dur: 100 * time.Millisecond, Error: isErr,
+				Start: t.Add(time.Duration(c*120) * time.Millisecond), Dur: 100 * time.Millisecond, Error: isErr, Exception: exc,
 				Attrs: []*commonpb.KeyValue{kv("http.request.method", "POST"), kv("server.address", "payments"), iv("http.response.status_code", status)}})
 		}
 		tr2, sid2 := otlptest.ID(16), otlptest.ID(8)
@@ -140,6 +144,25 @@ func TestSignalsFireOnLiveDataAndResolve(t *testing.T) {
 	if dep.Origin != finding.OriginRuntime || dep.Location.Symbol != "checkout" || dep.Location.File != "shop/app.py" ||
 		dep.Evidence[0].Confidence != 0.9 || dep.Evidence[0].LinkMethod != "http-route" {
 		t.Errorf("dependency finding %+v", dep)
+	}
+	// The investigation starts from what the data points at (§6.3a): the
+	// handler's link and the exception raised on the failing call.
+	if dep.Investigation == nil {
+		t.Fatal("no investigation clues")
+	}
+	kinds := map[string]finding.Clue{}
+	for _, c := range dep.Investigation.Clues {
+		kinds[c.Kind] = c
+	}
+	if c := kinds[finding.ClueLinked]; c.Symbol != "checkout" || c.Repo != "demo/shop" || c.Weight != 0.9 {
+		t.Errorf("linked clue %+v", c)
+	}
+	// Messages are redacted at ingest; the frame is linked to its function.
+	if c := kinds[finding.ClueException]; c.Symbol != "checkout" || !strings.Contains(c.Detail, "raised HTTPError: <num> Service Unavailable (20 times)") {
+		t.Errorf("exception clue %+v (all: %+v)", c, dep.Investigation.Clues)
+	}
+	if c := kinds[finding.ClueCall]; !strings.Contains(c.Detail, "calls POST → payments: 20 of 80 calls failed") {
+		t.Errorf("call clue %+v", c)
 	}
 	if s := dep.Evidence[0].Stats; s["calls"] != float64(80) || s["share_5xx"] == nil {
 		t.Errorf("evidence stats %v", s)

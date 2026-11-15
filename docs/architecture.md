@@ -37,8 +37,8 @@ recommendation:
 | Label | Meaning |
 |---|---|
 | **Pre-merge review** | A check matched your code; no matching runtime signal was observed |
-| **Runtime** | A runtime signal fired and was traced to this code; no pre-merge check matched |
-| **Pre-merge + Runtime** | A check matched code where its paired runtime signal fired — **seen in production**, ranked highest |
+| **Runtime** | A runtime signal fired and was traced to this code; no check matched the code its investigation points at |
+| **Pre-merge + Runtime** | A check matched code where its paired runtime signal fired, or code a runtime signal's investigation names as a likely cause — **seen in production**, ranked highest |
 
 Every finding stores a deterministic reasoning trail — what matched, which runtime signal fired
 and how strongly, how code and production were linked and with what confidence, why it matters,
@@ -99,6 +99,7 @@ Inside the engine:
 | Pre-merge evaluator | Runs applicable checks over indexed code, and over diffs in CI | `engine/premerge` |
 | Runtime evaluator | Runs runtime signals over rolling windows, traced back to code | `engine/runtime` |
 | Correlator | Joins both sides by shared category ID, dedupes, assigns the origin label | `engine/correlate` |
+| Runtime investigation | Traces each runtime signal to its likely cause (evidence, changes, call graph) and routes it through the rules and fix logic | `engine/investigate`, `engine/graph/clues.go` |
 | Rules | Check model, loader, validator, sandboxed CEL, Go analyzers, shadow mode | `engine/rules`, `engine/bundle` |
 | Findings | Recommendation model: origin labels, evidence, reasoning, fix templates | `engine/finding` |
 | Fixes | Verified drop-in fixes from check templates, accept/reject | `engine/fixes` |

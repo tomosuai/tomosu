@@ -119,7 +119,7 @@ func OpenBatch(ctx context.Context, rs []Request) (*BatchResult, error) {
 	var lines []string
 	for _, r := range rs {
 		f := r.Finding
-		if f.Location.File == "" || f.Origin == finding.OriginRuntime {
+		if f.Location.File == "" || (f.Origin == finding.OriginRuntime && !f.Fix.HasChange()) {
 			out.Skipped[f.ID] = ErrNoCode.Error()
 			continue
 		}

@@ -49,7 +49,7 @@ while true; do
 import json, sys
 fs = json.loads(sys.argv[1])["findings"] or []
 got = {f["check_id"] + ":" + f["location"].get("symbol", "") for f in fs}
-missing = [e for e in sys.argv[2].split() if e not in got]
+missing = [e for e in sys.argv[2].split() if not any(a in got for a in e.split("|"))]
 print(" ".join(missing))
 sys.exit(1 if missing else 0)
 PY
@@ -62,8 +62,12 @@ done
 # Recommendations: code findings joined with production. Each planted
 # problem that has a paired production signal must be labeled
 # Pre-merge + Runtime; drop-in fixes must be ready where a template exists.
+# The runtime investigation (CLAUDE.md §6.3a) may also route signals on
+# /quote and /notify to the code findings there, so either label is right
+# ("a|b" accepts either). A signal no rule explains keeps guidance and its
+# suspects (no model in CI, so no agent draft).
 echo "waiting for Pre-merge + Runtime findings (up to ${LIMIT}s)..."
-want='pre-merge+runtime:01.retry-backoff:checkout:template pre-merge+runtime:22.retry-repeats-one-time-action:checkout:template pre-merge+runtime:13.n-plus-one:orders:guidance pre-merge+runtime:E18.openai-429-rate.pre-merge:summarize:guidance pre-merge:01.external-call-timeouts:quote:template pre-merge:27.failure-branch-no-signal:notify:template runtime:E02.http-500.runtime:charge:-'
+want='pre-merge+runtime:01.retry-backoff:checkout:template pre-merge+runtime:22.retry-repeats-one-time-action:checkout:template pre-merge+runtime:13.n-plus-one:orders:guidance pre-merge+runtime:E18.openai-429-rate.pre-merge:summarize:guidance pre-merge:01.external-call-timeouts:quote:template|pre-merge+runtime:01.external-call-timeouts:quote:template pre-merge:27.failure-branch-no-signal:notify:template|pre-merge+runtime:27.failure-branch-no-signal:notify:template runtime:E02.http-500.runtime:charge:guidance'
 start=$(date +%s)
 while true; do
   out=$(curl -fsS "$UI/api/findings" 2>/dev/null || echo '{"findings":[]}')
@@ -71,7 +75,7 @@ while true; do
 import json, sys
 fs = json.loads(sys.argv[1])["findings"] or []
 got = {"%s:%s:%s:%s" % (f["origin"], f["check_id"], f["location"].get("symbol", ""), (f.get("fix") or {}).get("kind", "-")) for f in fs}
-missing = [e for e in sys.argv[2].split() if e not in got]
+missing = [e for e in sys.argv[2].split() if not any(a in got for a in e.split("|"))]
 print(" ".join(missing))
 sys.exit(1 if missing else 0)
 PY

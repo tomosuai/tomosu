@@ -330,3 +330,40 @@ func (s *Store) Summary() Summary {
 	}
 	return out
 }
+
+// Deployed returns the index of a repository at a commit (the newest index
+// of the repository when commit is empty or not indexed) and the index
+// delivered before it with a different commit, so a runtime investigation
+// can see what changed since the previous deploy (CLAUDE.md §6.3a). Either
+// may be nil.
+func (s *Store) Deployed(repo, commit string) (cur, prev *Entry) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	var es []*Entry
+	for _, e := range s.entries {
+		if e.Repo != "" && norm(e.Repo) == norm(repo) {
+			es = append(es, e)
+		}
+	}
+	sort.Slice(es, func(i, j int) bool { return es[i].ModTime.After(es[j].ModTime) })
+	at := -1
+	for i, e := range es {
+		if commit != "" && e.Commit != "" && (strings.HasPrefix(e.Commit, commit) || strings.HasPrefix(commit, e.Commit)) {
+			at = i
+			break
+		}
+	}
+	if at < 0 && len(es) > 0 {
+		at = 0
+	}
+	if at < 0 {
+		return nil, nil
+	}
+	cur = es[at]
+	for _, e := range es[at+1:] {
+		if e.Commit != cur.Commit {
+			return cur, e
+		}
+	}
+	return cur, nil
+}

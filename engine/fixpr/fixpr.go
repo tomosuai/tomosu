@@ -108,7 +108,7 @@ func Branch(findingID string) string {
 // Open opens (or finds the already open) fix pull request for r.
 func Open(ctx context.Context, r Request) (*Record, error) {
 	f := r.Finding
-	if f.Location.File == "" || f.Origin == finding.OriginRuntime {
+	if f.Location.File == "" || (f.Origin == finding.OriginRuntime && !f.Fix.HasChange()) {
 		return nil, ErrNoCode
 	}
 	repo := ghapp.NormalizeRepo(f.Location.Repo, r.Hosts.Web)

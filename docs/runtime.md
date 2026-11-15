@@ -89,16 +89,28 @@ The engine also runs the **pre-merge checks** on the latest code index of each r
 
 | Label | Meaning |
 |---|---|
-| **Pre-merge + Runtime** | A code check matched, and its paired production signal is firing on the same code. Ranked first. |
-| **Runtime** | A production signal is firing and was traced to code, but no code check matched there. |
-| **Pre-merge review** | A code check matched; no paired production signal is firing. |
+| **Pre-merge + Runtime** | A code check matched code where its paired production signal is firing, or code the runtime investigation names as a likely cause of a signal. Ranked first. |
+| **Runtime** | A production signal is firing, and no code check matched the code it points at. It lists the likely causes and the written guidance, or carries a fix drafted by Tomosu Agent. |
+| **Pre-merge review** | A code check matched; no production signal points at it. |
 
-A code finding and a production finding are joined when **both** hold:
+A code finding and a production finding are joined directly when **both** hold:
 
 1. **The checks are paired** in the rules matrix: either lists the other in `pairs_with`, or they are the two halves of one error-code row (`E18.x.pre-merge` and `E18.x.runtime`). Pairings are data in the rules, so they change without code changes.
 2. **They point at the same code:** the same file and function in the same repository. When both sides know the kind of dependency (HTTP, database, cache, AI provider…), it must agree; the HTTP view of an AI provider's calls counts as the same calls. When one side does not know, the join is made by function and the link confidence is lowered (×0.8). The finding says which.
 
 A joined finding keeps the code finding's location and fix and carries the production evidence. A production signal that joins a code finding is not listed again on its own.
+
+### Runtime investigation: from a signal to a code fix
+
+Pre-merge looks for what could break; runtime starts from what is breaking, and the cause can be anywhere in the code. So every production signal the direct join does not explain is **investigated**, and the cause goes through the same rules and fix routes as pre-merge:
+
+1. **Evidence.** When a signal fires, the engine records where the production data points in code: the subject's own link, exceptions raised on the operations involved (by stack frame), and the outbound calls that account for most failed calls or waiting time. For a service-wide or metric signal it uses the service's worst endpoints and its most frequent warning and error logs.
+2. **Changes.** If the index folder holds the index of the previous deploy of the same repository, the engine compares the two and notes which functions changed.
+3. **Suspects.** Functions anywhere in the repository are scored by the evidence pointing at them. The score follows the call graph from each function the evidence names (halving per hop, up to three hops) and is raised for code changed since the previous deploy (doubled for post-deploy signals, R12).
+4. **Rules.** Every code finding in a suspect function, from **any** check in any category, is a candidate cause. A pairing in the rules ranks it highest, then a category the signal's category lists under `investigates` in `runtime-signals.yaml`, or a finding about the kind of dependency that is failing; any other check still counts. Up to three candidates above the threshold take the signal's evidence and become **Pre-merge + Runtime**, each keeping its own route: **Rule fix**, **Fix drafted by Tomosu Agent** or **Guidance only**.
+5. **No rule matched.** The signal stays **Runtime**, with its suspects and the signal's written guidance (**Guidance only**). With model assist on and a source folder for the repository, **Tomosu Agent** reads the top three suspects with a redacted summary of the evidence, names the cause under a rule category and drafts a fix that is checked like any draft. It is listed as **Found by Tomosu Agent**. Causes it names for different signals in the same function and category are listed once, with every signal's evidence.
+
+Each finding's page has a **What production points at** section (the evidence, the likely causes with their scores and reasons, and what changed), and `tomosu explain` prints the same. Runtime findings that carry a change can be accepted and opened as pull requests like any other. Signals no code index covers stay **Runtime signal** and say which index is missing.
 
 **Drop-in fixes need the code.** The engine never needs repository credentials, so by default its findings carry written guidance only. Give it a folder holding the same commit with `--source repo=dir` and it writes drop-in fixes too (the file's checksum must match the index, so stale code is never patched). Without that, developers get the change from their own checkout with `tomosu fix accept <id>` ([scan.md](scan.md#accept-reject-explain)).
 
@@ -109,7 +121,8 @@ A joined finding keeps the code finding's location and fix and carries the produ
 Open `http://localhost:7600`. A menu on the left (icons only, opens when you point at it; **Keep open** pins it) leads to every page: Dashboard, Pre-Merge, Runtime, Findings, Rules, Agent, Contributions, Connect, Indexes & storage, Settings and Setup health. The console pages (dashboard, settings, rules editor, integrations, contributions) are described in [console.md](console.md).
 
 - **Runtime (services):** every service, its instances and versions, requests, error rate and p95 over the last 15 minutes. It also shows how many endpoints are linked to code and which code index applies. It warns when `service.version` or the environment is missing, or when logs carry no trace ids.
-- **A service:** endpoints, dependencies it calls, exceptions, log message templates, instances and metrics. Each item shows its linked code, the method used and the confidence.
+- **Runtime (services)** also has a **To fix** column: how many production signals are on each service and how many of them carry a code change.
+- **A service:** first **What to fix**, every signal on the service after the runtime investigation, as finding cards with the rule's fix, the fix drafted by Tomosu Agent, or the guidance and likely causes, with Accept / Reject. Then endpoints, dependencies it calls, exceptions, log message templates, instances and metrics. Each item shows its linked code, the method used and the confidence.
 - **Findings:** every open recommendation, seen-in-production first, with tabs per label and for accepted, rejected and resolved ones. Each card shows the code location, the production evidence, and the drop-in change or the written guidance. Each finding's own page shows the full reasoning (the same as `tomosu explain`), a patch download, and Accept / Reject.
 - **Engine health,** on every page: load mode, items received, accepted and dropped, when data last arrived, code indexes, uptime.
 
