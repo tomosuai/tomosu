@@ -34,7 +34,7 @@ On the left there is a narrow bar of icons with the logo at the top. Point at it
 
 **What to look at:**
 
-- **The figures at the top:** open findings, findings seen in production, accepted and rejected, median time to fix, scans and model requests.
+- **The figures at the top:** open findings, with a thin bar under it for critical (red), high (amber) and low (grey), findings seen in production, the share accepted, median time to fix, scans and model requests. Hover the bar or the accepted figure for the exact counts.
 - **The charts.** Point at a line or a bar to see its numbers, and open **Table** under a chart to read them as a table. Charts that need data the demo doesn't produce yet say so.
 - **Recent operations**, at the bottom, lists what the engine did.
 - **The filters** above the figures: change the period, or pick the service `shop`.

@@ -68,7 +68,7 @@ Everything the dashboard draws comes from a local log in the data folder (`event
 
 ## Dashboard
 
-At the top are the headline figures: open findings, findings seen in production, accepted and rejected, median time to fix, scans and model requests. Below them are these charts:
+At the top are the headline figures, one number each: open findings (with a thin red, amber and grey bar for critical, high and low; hover a part for its count, click it to filter), findings seen in production, the share accepted (hover for the accepted and rejected counts), median time to fix, scans and model requests. Below them are these charts:
 
 - findings over time, by origin label
 - accepted and rejected per day
