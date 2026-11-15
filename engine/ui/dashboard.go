@@ -221,12 +221,15 @@ const chartCSS = `<style>
 .tableview{margin-top:6px;font-size:12px}.tableview summary{cursor:pointer;color:var(--muted)}
 .filters{display:flex;flex-wrap:wrap;gap:8px;align-items:end;margin:8px 0 4px}.filters label{font-size:12px}
 .ok{color:var(--ok)}.bad{color:var(--bad)}
+.sevbar{display:flex;gap:2px;height:4px;margin-top:10px;border-radius:2px;overflow:hidden}.sevbar a{display:block;min-width:4px;flex-basis:0}
+.sevbar .sev-critical{background:var(--sev-critical)}.sevbar .sev-high{background:var(--sev-high)}.sevbar .sev-low{background:var(--sev-low)}
 </style><script src="{{asset "charts.js"}}"></script>`
 
 var dashTmpl = template.Must(template.Must(pageTmpl.Clone()).Funcs(template.FuncMap{
 	"stamp":     func(t time.Time) string { return t.Local().Format("2006-01-02 15:04") },
 	"pct0":      fmtPct,
 	"fixsource": fixSourceLabel,
+	"sevbar":    sevBar,
 }).Parse(`{{define "dashboard"}}<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Dashboard</title>{{template "style"}}` + chartCSS + `</head><body><main class="wide viz">
 {{template "nav" "dashboard"}}
@@ -243,11 +246,10 @@ var dashTmpl = template.Must(template.Must(pageTmpl.Clone()).Funcs(template.Func
 <label>Environment<select name="env" data-autosubmit><option value="">All</option>{{range .Envs}}<option{{if eq . $.Env}} selected{{end}}>{{.}}</option>{{end}}</select></label>
 </form>
 {{with .Dashboard}}<div class="tiles">
-<div class="tile"><b>{{.Headline.Open}}</b><span>open findings</span></div>
-<div class="tile"><b><a href="/findings?sev=critical" style="color:inherit">{{index .BySeverity "Critical"}}</a> · <a href="/findings?sev=high" style="color:inherit">{{index .BySeverity "High"}}</a> · <a href="/findings?sev=low" style="color:inherit">{{index .BySeverity "Low"}}</a></b><span>critical · high · low</span></div>
-<div class="tile"><b>{{.Headline.SeenInProd}}</b><span>seen in production</span></div>
-<div class="tile"><b>{{.Headline.Accepted}} / {{.Headline.Rejected}}</b><span>accepted / rejected ({{pct0 .Headline.AcceptRate}} accepted)</span></div>
-<div class="tile"><b>{{if .Headline.MedianTTFHrs}}{{printf "%.0f" .Headline.MedianTTFHrs}} h{{else}}—{{end}}</b><span>median time to fix</span></div>
+<div class="tile"><b>{{.Headline.Open}}</b><span>open findings</span>{{with sevbar .BySeverity}}<div class="sevbar" aria-label="Open findings by severity">{{range .}}<a class="sev-{{.Key}}" href="/findings?sev={{.Key}}" style="flex-grow:{{.N}}" title="{{.N}} {{.Key}}" aria-label="{{.N}} {{.Key}}"></a>{{end}}</div>{{end}}</div>
+<div class="tile" title="Open findings also seen in production"><b>{{.Headline.SeenInProd}}</b><span>in production</span></div>
+<div class="tile" title="{{.Headline.Accepted}} accepted, {{.Headline.Rejected}} rejected">{{if or .Headline.Accepted .Headline.Rejected}}<b>{{pct0 .Headline.AcceptRate}}</b><span>accepted</span>{{else}}<b>—</b><span>accepted</span>{{end}}</div>
+<div class="tile" title="Median time from a finding to its fix"><b>{{if .Headline.MedianTTFHrs}}{{printf "%.0f" .Headline.MedianTTFHrs}} h{{else}}—{{end}}</b><span>time to fix</span></div>
 <div class="tile"><b>{{.Headline.Scans}}</b><span>scans</span></div>
 <div class="tile"><b>{{.Headline.ModelRequests}}</b><span>model requests</span></div>
 </div>{{end}}
@@ -363,6 +365,24 @@ OTEL_RESOURCE_ATTRIBUTES=service.version=$(git rev-parse HEAD),deployment.enviro
 </main></body></html>{{end}}`))
 
 func fmtPct(f float64) string { return fmt.Sprintf("%.0f%%", f*100) }
+
+// sevSeg is one part of the dashboard's severity bar.
+type sevSeg struct {
+	Key string
+	N   int
+}
+
+// sevBar splits open findings by severity, most severe first, leaving out
+// severities with none; nil when there are no open findings.
+func sevBar(by map[string]int) []sevSeg {
+	var out []sevSeg
+	for _, k := range []string{"Critical", "High", "Low"} {
+		if n := by[k]; n > 0 {
+			out = append(out, sevSeg{strings.ToLower(k), n})
+		}
+	}
+	return out
+}
 
 // fixSourceLabel names where a fix came from.
 func fixSourceLabel(k string) string {

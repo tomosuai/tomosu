@@ -75,9 +75,6 @@ select.fixedsel{width:260px;max-width:100%}
 .rcards{display:grid;gap:14px}
 .rcard{display:flex;background:var(--card);border:1px solid var(--line);border-radius:10px;box-shadow:var(--shadow);position:relative}
 .rcard:has(details.pop[open]){z-index:20}
-.rcount{border-radius:9px 0 0 9px}
-.rcount{flex:none;width:56px;display:flex;justify-content:center;padding-top:16px;font-weight:700;font-size:15px;color:#fff;background:var(--muted)}
-.rcard.sev-critical .rcount{background:var(--bad)}.rcard.sev-high .rcount{background:#c77700}.rcard.sev-low .rcount{background:color-mix(in srgb,var(--muted) 70%,var(--card))}
 .rmain{flex:1;min-width:0}
 .rhead{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:14px 16px 4px}
 .rname{font-weight:650;font-size:16px;color:var(--fg);text-decoration:none}.rname:hover{text-decoration:underline}
@@ -111,7 +108,7 @@ button.linkbtn{background:none;border:0;padding:2px 4px;color:var(--accent);font
 .toast{background:var(--card);border:1px solid var(--line);border-left:4px solid var(--ok);border-radius:10px;box-shadow:0 8px 28px rgba(0,0,0,.18);padding:10px 14px;font-size:14px;display:flex;gap:10px;align-items:flex-start;animation:toastin .15s ease-out}
 .toast.bad{border-left-color:var(--bad)}.toast a{font-weight:600}.toast button{margin-left:auto;background:none;border:0;color:var(--muted);padding:0 2px;font-size:18px;line-height:1}
 @keyframes toastin{from{transform:translateY(-6px);opacity:0}to{transform:none;opacity:1}}
-@media (max-width:760px){.loc{grid-template-columns:1fr auto auto;}.lmeta{grid-column:1/-1;order:3}.rcount{width:40px}}
+@media (max-width:760px){.loc{grid-template-columns:1fr auto auto;}.lmeta{grid-column:1/-1;order:3}}
 details.cellmore>summary{cursor:pointer;color:var(--accent);font-family:inherit;white-space:nowrap}details.cellmore[open]>summary{margin-bottom:4px}details.cellmore div{padding:1px 0}
 a.tile{color:inherit;text-decoration:none}a.tile:hover{border-color:var(--accent)}
 .actnote{font-size:13px;color:var(--muted);padding-top:12px;border-top:1px solid var(--line)}
@@ -144,8 +141,12 @@ html{scroll-behavior:smooth}
 body{font-size:14.5px;line-height:1.55;font-feature-settings:"cv11","ss01";text-rendering:optimizeLegibility}
 ::selection{background:color-mix(in srgb,var(--accent) 22%,transparent)}
 main{padding:32px 36px 64px}
-@media (prefers-reduced-motion:no-preference){main{animation:pagein .22s ease-out}}
-@keyframes pagein{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
+/* No entrance animation on main: the menu is drawn inside main, and any
+   transform on main pulls the fixed menu into the page while it runs.
+   Moving between pages swaps them in place instead of repainting blank. */
+@view-transition{navigation:auto}
+::view-transition-old(root),::view-transition-new(root){animation-duration:.12s}
+@media (prefers-reduced-motion:reduce){::view-transition-old(root),::view-transition-new(root){animation:none}}
 h1{font-size:26px;font-weight:700;letter-spacing:-.022em;line-height:1.2}
 h2{font-size:15.5px;font-weight:650;letter-spacing:-.01em;margin:32px 0 12px}
 h3{letter-spacing:-.005em}
@@ -208,12 +209,13 @@ label{font-size:13.5px}
 .side a.item.on svg{color:#a9c2ff}
 .side .grp{font-size:10.5px;letter-spacing:.08em;margin-top:6px}
 
-/* Findings cards: a tinted count instead of a heavy block. */
+/* Severity: a thin coloured edge on finding cards and in the dashboard.s
+   severity figures (red critical, amber high, grey low); no count block. */
+:root{--sev-critical:var(--bad);--sev-high:#d97706;--sev-low:color-mix(in srgb,var(--muted) 55%,var(--card))}
 html body .rcard{overflow:hidden}
-html body .rcount{width:52px;padding-top:15px;font-size:16px;border-radius:0;background:color-mix(in srgb,var(--muted) 10%,var(--card));color:var(--muted);border-right:1px solid var(--line)}
-html body .rcard.sev-critical .rcount{background:color-mix(in srgb,var(--bad) 11%,var(--card));color:var(--bad);border-right-color:color-mix(in srgb,var(--bad) 30%,var(--line))}
-html body .rcard.sev-high .rcount{background:color-mix(in srgb,#d97706 12%,var(--card));color:#b45309;border-right-color:color-mix(in srgb,#d97706 30%,var(--line))}
-html body .rcard.sev-critical{border-left:3px solid var(--bad)}html body .rcard.sev-high{border-left:3px solid #d97706}
+html body .rcard.sev-critical{border-left:3px solid var(--sev-critical)}
+html body .rcard.sev-high{border-left:3px solid var(--sev-high)}
+html body .rcard.sev-low{border-left:3px solid var(--sev-low)}
 html body .rcard{transition:box-shadow .15s}html body .rcard:hover{box-shadow:var(--shadow-hi)}
 .rhead{padding:15px 18px 4px}.rdesc{padding:2px 18px 12px;color:color-mix(in srgb,var(--fg) 85%,var(--muted))}.loc{padding:10px 18px}
 
