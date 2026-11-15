@@ -1,11 +1,13 @@
 # Scenario: pre-merge and runtime end to end, on a sample full-stack app
 
-This scenario follows one application from its first pull request to a production incident and back to a merged fix. It shows how Tomosu's two halves work together:
+This scenario follows one application from its first scan, through every pull request after it, to a production incident and back to a merged fix. It shows how Tomosu's two halves work together:
 
 - **Pre-merge** looks at code before it ships and finds what *could* break.
 - **Runtime** watches production through OpenTelemetry, finds what *is* breaking, and traces it back to a code fix.
 
 Both run in the same engine. Two shared values join them: the **service name** and the **commit**.
+
+This version uses the terminal and configuration files. For the same scenario in the console, with the terminal only where it is needed, see [pm-runtime-e2e-ui-workflow.md](pm-runtime-e2e-ui-workflow.md).
 
 ---
 
@@ -23,9 +25,11 @@ Both run in the same engine. Two shared values join them: the **service name** a
 
 ## Part 1: one-time setup
 
+🧑‍💻 **You do** all of Part 1, once per application: usually a platform or SRE engineer.
+
 ### 1. Connect GitHub
 
-In the console, open **Integrations → GitHub**, create your GitHub App in one click and install it on `acme/shop`. People can then sign in with GitHub, and **Accept** on a finding opens a fix pull request in their name. See [docs/github.md](../../docs/github.md).
+In the console, open **Connect** → **Sign in with GitHub**, create your GitHub App in one click and install it on `acme/shop`. From a terminal: `tomosu connect github --org acme`. People can then sign in with GitHub, and **Accept** on a finding opens a fix pull request in their name. See [docs/github.md](../../docs/github.md).
 
 ### 2. Add the GitHub Action
 
@@ -92,7 +96,7 @@ tomosu index push --to s3://acme-tomosu/shop dist/indexes
 What the engine needs:
 
 - **The index of the deployed commit.** This links production to the exact code.
-- **The index of the previous deploy.** This lets the runtime investigation see which functions changed and rank them higher as likely causes (Step 6).
+- **The index of the previous deploy.** This lets the runtime investigation see which functions changed and rank them higher as likely causes (Step 7).
 
 Indexing every merge to main gives you both, without anyone having to remember. An index holds code facts, not code: your source never leaves your environment.
 
@@ -158,7 +162,7 @@ for attempt in range(max_attempts):
 | Setting | Why Tomosu needs it |
 |---|---|
 | `OTEL_SERVICE_NAME` | Must match the `--service` name used in `tomosu index` |
-| `service.version=<git commit>` | Links production to the exact code index (step 4 of Part 2) |
+| `service.version=<git commit>` | Links production to the exact code index (Step 4 of Part 2) |
 | `deployment.environment.name` | Keeps prod separate from staging |
 | Export to your Collector | The Collector sends a copy to Tomosu next to your current backend. The app never talks to Tomosu directly |
 
@@ -202,37 +206,80 @@ That one process receives telemetry on 4317/4318, pulls new code indexes from th
 
 ## Part 2: what happens, step by step
 
-### Step 1. A pull request
+Every step says who does what:
 
-A developer adds a retry loop around the payments call in `checkout()`, with no wait between attempts. The Action runs `tomosu scan --diff origin/main` on the changed lines only.
+| Label | Who |
+|---|---|
+| 🧑‍💻 **You do** | A person: the developer, or the platform or SRE engineer who set Tomosu up |
+| ⚙️ **Tomosu does** | The engine, the GitHub Action or the CLI, on its own |
+| 👀 **You see** | What appears in the console, the terminal or the pull request |
 
-**You see:** one pull request comment with the finding `01.retry-backoff`, labelled **Pre-merge review**, with its risk and a ready-to-apply fix.
+The steps come in three phases. The first runs once, on the code you already have. The second repeats for every change. The third starts whenever production shows a problem.
 
-### Step 2. Accept the fix
+### Phase A: start with the code you already have
 
-In the console (Pre-Merge or Findings), click **Accept**.
+#### Step 1. Scan your existing code
 
-**You see:** a fix pull request opened **as you**, recomputed on the current default branch. What happens next depends on the repository:
+🧑‍💻 **You do:** scan the whole repository once, as it is today, before anything else. Either way works:
+
+- **Terminal**, in your checkout of `acme/shop`:
+  ```bash
+  tomosu scan .                  # every check, on the whole repository
+  tomosu scan . --pdf report.pdf # the same, as a PDF report
+  ```
+- **Console**: **Pre-Merge** → choose `acme/shop` and its main branch → **Scan this branch**.
+
+⚙️ **Tomosu does:** reads the code into facts (functions, calls, clients, loops, error handlers) and runs every pre-merge check on all of it. It ranks each finding by severity and works out how it can be fixed. Branch scans in the console download the code to the engine's machine and delete it after the scan.
+
+👀 **You see:** every reliability weakness already in the code, each labelled **Pre-merge review**, with its severity (Critical, High, Low), its risk and how it would be fixed. For the sample app, that includes:
+- an outbound call to payments with no timeout (`01.external-call-timeouts`, with a rule fix);
+- an N+1 query on the orders page (`13.n-plus-one`, guidance only);
+- a refund worker retrying with no limit or deadline (`22.retry-no-cap-or-deadline`, guidance only).
+
+#### Step 2. Accept the fixes you want, reject the rest
+
+🧑‍💻 **You do:** go through the findings and decide on each:
+- **Accept**:
+  - **Console:** **Findings** → **Accept** on the finding.
+  - **Terminal:** `tomosu fix accept --pr <finding-id>` opens the pull request, or `tomosu fix accept <finding-id>` writes the change into your working tree for you to commit.
+- **Reject**: say why, for example *not applicable* or *handled elsewhere*, and the finding stays away for that code. The terminal equivalent is `tomosu fix reject <finding-id> --reason handled-elsewhere`.
+
+You can also leave a finding open for later. Say you accept the timeout fix now and leave the refund worker for another sprint.
+
+⚙️ **Tomosu does:**
+1. Recomputes the fix on the current default branch. If the problem is already gone, nothing is opened.
+2. Opens a fix pull request **as you**. Later Accepts on the same repository and branch are added to it.
+3. Turns on GitHub auto-merge, so the pull request merges only once your required checks and reviews pass.
+
+Tomosu **never pushes to your main branch** and never bypasses branch protection.
 
 | Repository setting | Result |
 |---|---|
-| Auto-merge allowed, and required checks set | Tomosu turns on GitHub auto-merge: the pull request merges by itself once your required checks and reviews pass |
+| Auto-merge allowed, and required checks set | The pull request merges by itself once your checks and reviews pass |
 | Auto-merge off, or no required checks | The pull request stays open until someone merges it; the console says why |
 | Not signed in with GitHub (machine key only) | No pull request: you get the patch to apply yourself |
 
-Tomosu **never pushes to your main branch** and never bypasses branch protection. Later Accepts on the same repository and branch are added to the pull request already open.
+👀 **You see:** the fix pull request on GitHub and on the finding, and its status under **Dashboard → Fix pull requests**.
 
-### Step 3. Merge, and the index is built
+#### Step 3. Merge, and the index is built
 
-The pull request merges. The Action's `index` job builds the code index for the merge commit and pushes it. Within a minute the engine downloads it, verifies it and starts using it, with no restart.
+🧑‍💻 **You do:** nothing new. The fix pull request merges, by auto-merge or by a reviewer.
 
-**You see:** **Indexes & storage** lists `shop-api` at the new commit.
+⚙️ **Tomosu does:**
+1. The Action's `code-index` workflow builds the code index for the merge commit and pushes it to your bucket.
+2. Within a minute, the engine downloads it, verifies it and starts using it, with no restart.
 
-The engine keeps older indexes too (the newest 20 per repository by default). Keeping the **previous deploy's** index matters: runtime investigation compares the two to see which functions changed (Step 6).
+👀 **You see:** **Indexes & storage** lists `shop-api` at the new commit.
 
-### Step 4. Deploy, and production is matched to code
+The engine keeps older indexes too (the newest 20 per repository by default). Keeping the **previous deploy's** index matters: runtime investigation compares the two to see which functions changed (Step 7).
 
-The new version is deployed and reports `service.version=<merge commit>`. The engine matches it to the index for that commit.
+#### Step 4. Deploy, and production is matched to code
+
+🧑‍💻 **You do:** deploy as usual, passing the commit as `service.version`.
+
+⚙️ **Tomosu does:** matches the running service and version to the index for that commit.
+
+👀 **You see:** `shop-api` on **Runtime**, with its code index and how it matched.
 
 **Tagging the deployed commit.** Most deploy pipelines already have the commit, so pass it through:
 
@@ -262,7 +309,7 @@ Your deploy tool fills in the commit, for example a Helm value (`--set commit=$G
   run: ./deploy.sh
 ```
 
-**Checking the match.** Open `http://<engine>:7600/api/runtime/services`. Each service has a `code` block:
+**Checking the match.** Open `http://<engine>:7600/api/runtime/services`, or run `tomosu runtime`. Each service has a `code` block:
 
 ```json
 {
@@ -288,30 +335,55 @@ Your deploy tool fills in the commit, for example a Helm value (`--set commit=$G
 
 If the service is missing from the list entirely, telemetry is not reaching the engine: check the Collector exporter on **Setup health**.
 
-### Step 5. A production incident: a retry storm
+### Phase B: every change after that, through a pull request
 
-Weeks later the payments service slows down. A refund worker that no pull request ever touched retries failed calls with no limit and no deadline. Every slow response turns into several more calls, and payments cannot recover.
+From now on, each change is checked on its own, before it merges. This is the same check as Step 1, limited to the lines the pull request changes.
 
-The runtime signal **`R11.retry-amplification`** ("Retries multiplying load on a struggling service") fires over its time window, from the traces.
+#### Step 5. A pull request
 
-### Step 6. The engine finds the code behind it
+🧑‍💻 **You do:** a developer opens a pull request that adds a retry loop around the payments call in `checkout()`, with no wait between attempts.
 
-First, the **direct join**: if a code check paired with the signal flags the very function the signal points at, the two are joined at once.
+⚙️ **Tomosu does:** the Action's `reliability` workflow runs `tomosu scan --diff origin/main`. It checks only the changed lines, posts one summary comment and uploads SARIF to GitHub code scanning.
 
-Otherwise the signal is **investigated**, so the cause can be anywhere in the code:
+👀 **You see:** one pull request comment with the finding `01.retry-backoff`, labelled **Pre-merge review**, with its risk and a ready-to-apply fix.
+
+🧑‍💻 **You do:** take the fix in one of three ways:
+- **Your checkout of the branch:** run `tomosu fix accept <finding-id>`, which writes the change into your working tree, then commit it to the same pull request.
+- **The console:** scan the branch on **Pre-Merge** and **Accept** there. Tomosu opens a small pull request *into your branch*, which you merge into it.
+- **By hand:** change the code yourself, following the comment.
+
+⚙️ **Tomosu does:** checks the pull request again on its next push and updates the same comment, so a fixed finding drops off. After the merge, Steps 3 and 4 repeat: the merge is indexed and the deploy is matched.
+
+To check a branch before a pull request even exists, use **Pre-Merge** on that branch, or `tomosu scan --github acme/shop --branch feature/x`.
+
+### Phase C: production shows a problem
+
+#### Step 6. A production incident: a retry storm
+
+🧑‍💻 **You do:** nothing. Production does this on its own.
+
+⚙️ **Tomosu does:** weeks later, the payments service slows down. The refund worker from Step 1, the finding you left open, retries failed calls with no limit and no deadline. Every slow response turns into several more calls, and payments cannot recover. The runtime signal **`R11.retry-amplification`** ("Retries multiplying load on a struggling service") fires over its time window, from the traces.
+
+👀 **You see:** the service's error rate and p95 rise on **Runtime**, and its **To fix** count goes up.
+
+#### Step 7. The engine finds the code behind it
+
+🧑‍💻 **You do:** nothing yet.
+
+⚙️ **Tomosu does:** first, the **direct join**. If a code check paired with the signal flags the very function the signal points at, the two are joined at once. Otherwise the signal is **investigated**, so the cause can be anywhere in the code:
 
 1. **Evidence.** Where production points in code: the signal's own code link, exceptions on the operations involved, and the outbound calls behind most of the failed calls or waiting time.
 2. **Changes.** If the previous deploy's index is in the index folder, the engine notes which functions changed since then.
 3. **Suspects.** Functions anywhere in the repository are scored by that evidence, following the call graph (up to three hops) and raised for recently changed code.
 4. **Rules.** Every code finding in a suspect function, from any check, is a candidate cause. Here `22.retry-no-cap-or-deadline` matches the refund worker. A pairing in the rules ranks a candidate highest. Up to three candidates take the signal's evidence.
 
-**You see:** a finding labelled **Pre-merge + Runtime**, ranked first, with a **What production points at** section: the evidence, the likely causes with their scores, and what changed. `tomosu explain <id>` prints the same.
+👀 **You see:** the refund worker finding from Step 1, now labelled **Pre-merge + Runtime** and ranked first. It has a **What production points at** section: the evidence, the likely causes with their scores, and what changed. You'll find it on the service's page under **What to fix**, on **Findings**, in the service's **Report** on **Runtime**, and with `tomosu explain <id>`. If no rule had matched, the finding would stay **Runtime**, with its suspects and written guidance.
 
-If no rule had matched, the finding would stay **Runtime**, with its suspects and written guidance.
+#### Step 8. The fix
 
-### Step 7. The fix
+🧑‍💻 **You do:** nothing, unless you want a model involved. Then model assist must be on, with your own key (Settings).
 
-The fix follows the same routes as pre-merge:
+⚙️ **Tomosu does:** routes the cause through the same fix routes as pre-merge:
 
 | Situation | Fix |
 |---|---|
@@ -321,17 +393,23 @@ The fix follows the same routes as pre-merge:
 
 Without a model, the rules and guidance still work. Drop-in fixes and drafts need `--source` (Part 1, step 5).
 
-### Step 8. Accept, and the fix ships
+👀 **You see:** the fix, or the guidance, on the finding.
 
-Click **Accept**, as in Step 2. The fix pull request carries the production evidence (never on public repositories) and merges only once your checks pass.
+#### Step 9. Accept, and the fix ships
+
+🧑‍💻 **You do:** **Accept**, as in Step 2.
+
+⚙️ **Tomosu does:** opens the fix pull request as you. It carries the production evidence (never on public repositories) and merges only once your checks pass. Then Steps 3 and 4 repeat.
 
 Without `--source`, the finding carries guidance rather than a ready change. A developer gets the change from their own checkout with `tomosu fix accept <finding-id>`, then opens the pull request as usual.
 
-### Step 9. Measure
+#### Step 10. Measure
 
-After the fixed version is deployed (and indexed, as in Step 3), the engine checks whether `R11.retry-amplification` calmed down, and whether the fix was kept or reverted.
+🧑‍💻 **You do:** nothing.
 
-**You see:** the impact on the finding, and the pull request under **Dashboard → Fix pull requests**. Only an anonymous learning signal (check, outcome, impact bucket; never code, names or paths) goes to Tomosu cloud. `tomosu signals show` prints exactly what would be sent.
+⚙️ **Tomosu does:** after the fixed version is deployed and indexed, the engine checks whether `R11.retry-amplification` calmed down, and whether the fix was kept or reverted. Only an anonymous learning signal (check, outcome, impact bucket; never code, names or paths) goes to Tomosu cloud. `tomosu signals show` prints exactly what would be sent.
+
+👀 **You see:** the impact on the finding, and the pull request under **Dashboard → Fix pull requests**.
 
 ---
 
@@ -404,7 +482,7 @@ File paths are matched by their longest common ending (`/app/shop/app.py` → `s
 
 ### 3. Signals and investigation
 
-Runtime signals fire on per-minute aggregates over time windows: error rate, p95 latency, calls per request, repeated calls to a struggling dependency. When one fires, the runtime investigation (Step 6 above) takes over:
+Runtime signals fire on per-minute aggregates over time windows: error rate, p95 latency, calls per request, repeated calls to a struggling dependency. When one fires, the runtime investigation (Step 7 above) takes over:
 
 - starts from the linked function, the exceptions and the slowest or failing outbound calls;
 - follows the call graph up to three hops, with less weight per hop;
