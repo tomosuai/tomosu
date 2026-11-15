@@ -69,7 +69,11 @@ type RuleRow struct {
 	CategoryName                                   string
 	Pro                                            bool
 	Implemented                                    bool
-	Shown, Accepted, Rejected                      int
+	// Analyzer is "cel" or "go:<name>", and Version the rule's version,
+	// so reports can say what kind of detector found something.
+	Analyzer                  string
+	Version                   int
+	Shown, Accepted, Rejected int
 }
 
 // RuleDetail is one rule for the editor. YAML is empty for Pro rules: their

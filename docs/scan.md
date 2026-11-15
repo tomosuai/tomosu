@@ -9,6 +9,7 @@ tomosu scan .                          # the current directory
 tomosu scan services/payments          # one folder
 tomosu scan . --diff origin/main       # only what this branch changes
 tomosu scan . --format sarif --out tomosu.sarif   # for GitHub code scanning or an IDE
+tomosu scan . --pdf report.pdf         # also a PDF report with charts, for people
 ```
 
 Each finding says what the code does, why it matters in production, and how to fix it. Where the check has a fix template, the fix is a ready, drop-in change to your code:
@@ -155,6 +156,7 @@ If the provider fails, times out or answers badly, the scan warns once, stops as
 | `--config <file>` | `./config.yaml` | Read settings from this file (env `TOMOSU_CONFIG`). See [Running from a config file](#running-from-a-config-file). |
 | `--format text\|json\|sarif` | `text` | Output format. SARIF 2.1.0 is accepted by GitHub code scanning and most IDEs. |
 | `--out <file>` | stdout | Write the report to a file. |
+| `--pdf <file>` | off | Also write a PDF report for people: a summary with charts (severity, how findings were found and fixed, problem categories), the problem categories and the files with most findings, each pattern detector that fired (what it looks for, what kind of detector it is, what it prevents, an example match, its fix), how the rules decide, and the findings, most urgent first (the first 80; the rest are counted). Pro detectors are named with their risk and fix; how they decide is never included. Works with `--github` too; the console's Pre-Merge page offers the same report per scanned branch. |
 | `--diff <ref>` | off | Report only findings on lines added or changed since the merge base with `<ref>`. Includes uncommitted and untracked files. |
 | `--include-tests` | off | Also scan test files: `test_*.py`, `*_test.py`, `conftest.py`, and anything under `tests/`, `test/` or `testing/`. Test files are not even parsed by default. |
 | `--exclude-third-party` | off | Leave vendored and generated files out. By default they are scanned and their findings are labeled **third-party** (`vendored` or `generated`) so they can be told apart from your own code; they never get a drop-in edit (fix the generator or upstream instead). Vendored: files under `vendor/`, `third_party/`, `Godeps/` and similar. Generated: names such as `*.pb.go`, `*_pb2.py`, `zz_generated.*`, or a generator marker such as `Code generated ... DO NOT EDIT` or `@generated` near the top. |

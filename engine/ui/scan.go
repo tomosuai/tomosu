@@ -58,6 +58,7 @@ func (s *server) scanRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /scan", s.scanPost)
 	mux.HandleFunc("POST /scan/forget", s.scanForget)
 	mux.HandleFunc("GET /api/scans", s.apiScans)
+	mux.HandleFunc("GET /scan/report", s.scanReport)
 }
 
 type scanRow struct {
@@ -330,14 +331,15 @@ var scanTmpl = template.Must(template.Must(pageTmpl.Clone()).Funcs(template.Func
 {{else}}<div>Scan your own or your organisation's repositories, private ones included: connect GitHub once.</div>
 <a class="btn" href="/integrations?next=/scan#github">Connect GitHub</a>{{end}}</div>{{end}}
 <h2 id="scanned">Scanned branches</h2>
-<div class="card table" id="scanned-list"><table><tr><th>Repository</th><th>Type</th><th>Branch</th><th>Commit</th><th>When</th><th>By</th><th class="num">Files</th><th>Findings</th><th>{{product}} Agent</th><th></th></tr>
+<div class="card table" id="scanned-list"><table><tr><th>Repository</th><th>Type</th><th>Branch</th><th>Commit</th><th>When</th><th>By</th><th class="num">Files</th><th>Findings</th><th>{{product}} Agent</th><th>Report</th><th></th></tr>
 {{range .Scans}}<tr><td>{{.Repo}}</td><td>{{if eq .Visibility "public"}}<span class="chip">Public</span>{{else if eq .Visibility "private"}}<span class="chip">Private</span>{{else}}<span class="muted">—</span>{{end}}</td><td class="code">{{.Branch}}</td><td class="code">{{printf "%.7s" .Commit}}</td><td style="white-space:nowrap">{{stamp .At}}</td><td>{{.By}}</td><td class="num">{{.Files}}</td>
 <td><a href="/findings?repo={{.Repo}}&branch={{.Branch}}"><span class="sev critical">{{.Critical}}</span> <span class="sev high">{{.High}}</span> <span class="sev low">{{.Low}}</span></a></td>
 <td class="modelcell">{{with .Model}}<span title="{{agentline .}}">{{agentshort .}}</span>{{else}}<span class="muted">rules only</span>{{end}}
 {{$row := .}}{{with .Routes}}<div class="routes">{{range .}}<a class="tag route {{.Key}}" href="/findings?repo={{$row.Repo}}&branch={{$row.Branch}}&how={{.Key}}">{{.Name}} {{.N}}</a>{{end}}</div>{{end}}</td>
+<td><div class="icons"><a class="ib" href="/scan/report?repo={{.Repo}}&branch={{.Branch}}" target="_blank" rel="noopener" title="View the PDF report of {{.Repo}} at {{.Branch}}" aria-label="View report"><svg viewBox="0 0 24 24"><path d="M7 3h7l5 5v13H7zM14 3v5h5M10 13h6M10 17h6"/></svg></a><a class="ib" href="/scan/report?repo={{.Repo}}&branch={{.Branch}}&download=1" title="Download the PDF report" aria-label="Download report" download><svg viewBox="0 0 24 24"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg></a></div></td>
 <td><div class="icons"><a class="btn secondary compact" href="/findings?repo={{.Repo}}&branch={{.Branch}}" title="View the findings of {{.Repo}} at {{.Branch}}">View</a><form method="post" action="/scan" data-scan-form><input type="hidden" name="format" value="html">{{if eq .Visibility "public"}}<input type="hidden" name="public" value="1">{{end}}<input type="hidden" name="repo" value="{{.Repo}}"><input type="hidden" name="branch" value="{{.Branch}}">{{if .Model}}<input type="hidden" name="assist" value="1">{{end}}<button class="ib" type="submit" title="{{if .Model}}Scan again, with {{product}} Agent{{else}}Scan again, rules only{{end}}" aria-label="Scan again"><svg viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.3-5.7M20 4v5h-5"/></svg></button></form>
 <form method="post" action="/scan/forget"><input type="hidden" name="format" value="html"><input type="hidden" name="repo" value="{{.Repo}}"><input type="hidden" name="branch" value="{{.Branch}}"><button class="ib no" type="submit" title="Remove this scan and its findings" aria-label="Remove"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></form></div></td></tr>
-{{else}}<tr><td colspan="10" class="muted">No branch scanned yet.</td></tr>{{end}}</table></div>
+{{else}}<tr><td colspan="11" class="muted">No branch scanned yet.</td></tr>{{end}}</table></div>
 <div id="scanned-pager">{{with .Pager}}{{template "pager" .}}{{end}}</div>
 <p class="muted">From a terminal: <span class="code">{{.Binary}} scan --github owner/name --branch feature/x</span> (add <span class="code">--public</span> for a public repository, without the app)</p>
 </main></body></html>{{end}}`))
