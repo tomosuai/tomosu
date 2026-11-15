@@ -176,7 +176,7 @@ func sevSelect(chosen string, by map[string]int, all int) template.HTML {
 
 func howSelect(chosen string, routes []routeCount, all int) template.HTML {
 	var b strings.Builder
-	b.WriteString(`<label class="inline"><span class="muted" style="font-size:13px">Found by</span><select name="how" data-autosubmit aria-label="How it was found">`)
+	b.WriteString(`<label class="inline"><span class="muted" style="font-size:13px">Group</span><select name="how" data-autosubmit aria-label="Group">`)
 	fmt.Fprintf(&b, `<option value=""%s>Anything (%d)</option>`, map[bool]string{true: " selected"}[chosen == ""], all)
 	for _, r := range routes {
 		sel := ""

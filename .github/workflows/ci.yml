@@ -137,7 +137,7 @@ jobs:
           echo "$out" | grep -q "11 findings"
           echo "$out" | grep -q "Tomosu Agent: verified"
           echo "$out" | grep -q "Tomosu Agent: doubts it, ranked lower"
-          echo "$out" | grep -q "Fix drafted by Tomosu Agent"
+          echo "$out" | grep -q "Rule updated by Tomosu Agent"
           echo "$out" | grep -q "3 fixes drafted"
           echo "$out" | grep -q "Fix (drop-in, unverified until your tests run)"
       - name: A problem no rule covers (step 4)
@@ -434,7 +434,7 @@ jobs:
           curl -fsS -b $JAR -X POST -d reason=false-positive -d csrf=$csrf $UI/api/findings/$id/reject > /dev/null
       - name: Dashboard, settings, integrations (steps 5 and 6)
         run: |
-          curl -fsS $UI/dashboard | grep -q 'critical · high · low'
+          curl -fsS $UI/dashboard | grep -q 'class="sevbar"'
           curl -fsS $UI/dashboard | grep -q 'Open and fixed, by rule'
           curl -fsS $UI/settings | grep -q 'Tomosu Agent · your own model'
           ! curl -fsS $UI/settings | grep -q 'otlp_grpc_port'

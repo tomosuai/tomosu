@@ -54,7 +54,7 @@ func RouteOf(f Finding) Route {
 	agent := Agent()
 	switch {
 	case f.AISuggested():
-		r.Key, r.Case, r.Label = RouteModelFound, 3, "Found by "+agent
+		r.Key, r.Case, r.Label = RouteModelFound, 3, RouteName[RouteModelFound]
 		r.Detail = "No rule matched this code. " + agent + " named the pattern and the engine confirmed it against the indexed code."
 		if f.Fix != nil && f.Fix.Kind == FixAIDraft {
 			r.Detail += " " + agent + " drafted the fix, and it passed the same checks as a rule's fix."
@@ -62,35 +62,35 @@ func RouteOf(f Finding) Route {
 		return r
 
 	case f.Fix != nil && f.Fix.Kind == FixAIDraft:
-		r.Key, r.Case, r.Label = RouteModelFix, 2, "Fix drafted by "+agent
+		r.Key, r.Case, r.Label = RouteModelFix, 2, RouteName[RouteModelFix]
 		r.Detail = "A rule matched but has no ready-made fix, so " + agent + " drafted one. It passed the same checks as a rule's fix."
 		return r
 
 	case f.Fix.DropIn():
-		r.Key, r.Case, r.Label = RouteRuleFix, 1, "Rule fix"
+		r.Key, r.Case, r.Label = RouteRuleFix, 1, RouteName[RouteRuleFix]
 		r.Detail = "A rule matched; the fix is the rule's own."
 		switch r.Verdict {
 		case VerdictConfirmed:
-			r.Label = "Rule fix · verified by " + agent
+			r.Label = RouteName[RouteRuleFix] + " · verified by " + agent
 			r.Detail += " " + agent + " checked it and agrees."
 		case VerdictDoubtful:
-			r.Label = "Rule fix · " + agent + " doubts it"
+			r.Label = RouteName[RouteRuleFix] + " · " + agent + " doubts it"
 			r.Detail += " " + agent + " doubts it, so it ranks lower; the fix is unchanged."
 		case VerdictFixUnsuitable:
-			r.Label = "Rule fix · " + agent + " offers another"
+			r.Label = RouteName[RouteRuleFix] + " · " + agent + " offers another"
 			r.Detail += " " + agent + " judged the fix a poor match and drafted an alternative."
 		}
 		return r
 
 	case f.Fix != nil:
-		r.Key, r.Case, r.Label = RouteGuidance, 2, "Guidance only"
+		r.Key, r.Case, r.Label = RouteGuidance, 2, RouteName[RouteGuidance]
 		r.Detail = "A rule matched, but no change could be made safely."
 		if r.Checked {
 			r.Detail += " " + agent + " tried; no draft passed the checks."
 		}
 		return r
 	}
-	r.Key, r.Case, r.Label = RouteRuntimeOnly, 0, "Runtime signal"
+	r.Key, r.Case, r.Label = RouteRuntimeOnly, 0, RouteName[RouteRuntimeOnly]
 	r.Detail = "Seen in production and traced to this code. There is no code change to offer."
 	return r
 }
@@ -108,12 +108,16 @@ func RouteCounts(fs []Finding) map[string]int {
 	return out
 }
 
-// RouteName is the plain name of a route key, for a heading or a filter.
+// RouteName is the plain name of a route key, for a heading, a filter or a
+// chip; every surface takes the name from here (owner, 2026-11-15). The two
+// Agent groups are the ones a person can contribute once accepted: an
+// updated rule (the Agent drafted the fix a rule lacked) and a newly
+// discovered rule (no rule matched; the Agent named the pattern).
 var RouteName = map[string]string{
-	RouteRuleFix:     "Rule fix",
-	RouteModelFix:    "Fix drafted by " + Agent(),
-	RouteGuidance:    "Guidance only",
-	RouteModelFound:  "Found by " + Agent(),
+	RouteRuleFix:     "Rule Passed with Code Fix",
+	RouteModelFix:    "Rule updated by " + Agent(),
+	RouteGuidance:    "Rule Passed with Guidance",
+	RouteModelFound:  "New rule discovered by " + Agent(),
 	RouteRuntimeOnly: "Runtime signal",
 }
 

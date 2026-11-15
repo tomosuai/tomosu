@@ -304,10 +304,10 @@
     // Route keys are short and stable; the charts show the plain names, in
     // this order, and leave out a route nothing took.
     var ROUTE_NAMES = {
-      "rule-fix": "Rule fix",
-      "model-fix": "Agent validated fix",
-      "guidance": "Guidance only",
-      "model-found": "Model found it",
+      "rule-fix": "Rule Passed with Code Fix",
+      "model-fix": "Rule updated by Tomosu Agent",
+      "guidance": "Rule Passed with Guidance",
+      "model-found": "New rule discovered by Tomosu Agent",
       "runtime": "Runtime signal",
     };
     function named(obj, names) {

@@ -35,13 +35,13 @@ Every finding carries a label saying which of model assist's three cases produce
 
 | Label | What it means |
 |---|---|
-| **Rule fix** | A rule matched and the fix comes from its check's own template. No model needed. With model assist on it also says whether the model agreed, doubted it, or offered an alternative |
-| **Fix drafted by Tomosu Agent** | A rule matched but its check has no drop-in fix, so the model drafted one, and the draft passed the same verification a template fix gets |
-| **Guidance only** | A rule matched and no change could be made safely. It says whether the model tried and failed, or was never asked |
-| **Found by Tomosu Agent** | No rule matched. The model named the pattern, the engine checked the claim against the indexed facts, and the fix was drafted and verified |
+| **Rule Passed with Code Fix** | A rule matched and the fix comes from its check's own template. No model needed. With model assist on it also says whether the model agreed, doubted it, or offered an alternative |
+| **Rule updated by Tomosu Agent** | A rule matched but its check has no drop-in fix, so the model drafted one, and the draft passed the same verification a template fix gets |
+| **Rule Passed with Guidance** | A rule matched and no change could be made safely. It says whether the model tried and failed, or was never asked |
+| **New rule discovered by Tomosu Agent** | No rule matched. The model named the pattern, the engine checked the claim against the indexed facts, and the fix was drafted and verified |
 | **Runtime signal** | Seen in production but not linked to any code index, so there is nothing to investigate yet |
 
-The Contributions page has a second queue, **From Tomosu Agent**: a pattern no rule matched (case 3) that someone accepted can be offered upstream as a candidate rule, and a fix the model wrote where the check had none (case 2) is the evidence for writing that template. Accepting is the filter, and nothing is sent without the usual review and sign-off. Below it, **Waiting for your decision** lists the model's work from your scans that nobody has accepted or rejected yet, each linking to the finding; accept one and it moves up into the queue.
+The Contributions page is grouped the same way. Only two groups need the user, and only once someone accepts them: **Rule updated by Tomosu Agent** (a rule matched with no ready-made fix and Tomosu Agent drafted one; sending it gives the rule that fix) and **New rule discovered by Tomosu Agent** (no rule matched; send one finding as a candidate rule, or use **By pattern → your rules** to make a rule of your own from every accepted finding of that pattern). **Rule Passed with Code Fix** and **Rule Passed with Guidance** need nothing unless rejected, and a rejected finding of any group appears under **Rejected findings → your rules** with its group shown. When nothing in an Agent group has been accepted yet, the section says how many wait for a decision on the Findings page. Nothing is sent without the usual review and sign-off. The Dashboard's Contributions cards follow the same groups.
 
 The Findings page counts them under **How it was found**, and each count filters the list. The same counts appear per scan on **Pre-Merge**, in the **Audit report** (and its JSON, as `by_route`), and the **Agent** page groups this week's work by the three cases.
 
@@ -68,7 +68,7 @@ Everything the dashboard draws comes from a local log in the data folder (`event
 
 ## Dashboard
 
-At the top are the headline figures: open findings, findings seen in production, accepted and rejected, median time to fix, scans and model requests. Below them are these charts:
+At the top are the headline figures, one number each: open findings (with a thin red, amber and grey bar for critical, high and low; hover a part for its count, click it to filter), findings seen in production, the share accepted (hover for the accepted and rejected counts), median time to fix, scans and model requests. Below them are these charts:
 
 - findings over time, by origin label
 - accepted and rejected per day

@@ -44,7 +44,7 @@ Back on **Pre-Merge**, the **Scanned branches** table lists the scan:
 - **Problem categories**: a table per category and a chart of the files with the most findings;
 - **Pattern detectors that fired**: for each one, what it looks for, what kind of detector it is, what it prevents, an example match and what kind of fix it has;
 - **Findings**: the list, most urgent first;
-- **Recommended fixes**, in four groups: **Rule fix**, **Fix drafted by Tomosu Agent**, **Guidance only** and **Found by Tomosu Agent**. Four tiles show how many fall in each group. Each detector appears once, with the places it applies and one example of the change (added lines in green, removed lines in red), or the guidance and the code it is about;
+- **Recommended fixes**, in four groups: **Rule Passed with Code Fix**, **Rule updated by Tomosu Agent**, **Rule Passed with Guidance** and **New rule discovered by Tomosu Agent**. Four tiles show how many fall in each group. Each detector appears once, with the places it applies and one example of the change (added lines in green, removed lines in red), or the guidance and the code it is about;
 - **Appendix: How the rules decide**: a five-step picture (read, index, detect, rank, fix) and short notes on severity and fixes.
 
 Pro detectors are named with their risk and fix, but how they decide is never shown.

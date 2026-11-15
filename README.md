@@ -190,7 +190,7 @@ One routing point decides what the model is asked, in `scan` and in `run`:
 |---|---|---|
 | A finding with a template fix | Checks it: *confirmed*, *doubtful* (ranked lower, still shown) or *fix does not suit* (an alternative fix is offered) | The finding and its template fix |
 | A finding with no template fix | Gives a verdict and drafts a fix in one request; the draft must pass the same checks as a template fix, failures are sent back up to `repair_attempts` times | The finding; without a passing draft the written guidance stays |
-| Nothing, in some functions | Reviews the riskiest functions (chosen from the index); each claim must name a category and exact lines and is **grounded** against the index, wrong claims are dropped. Shown as **Found by Tomosu Agent**, with its own severity rating; `show_suggested: false` keeps them in shadow next to rule findings | The rules' findings |
+| Nothing, in some functions | Reviews the riskiest functions (chosen from the index); each claim must name a category and exact lines and is **grounded** against the index, wrong claims are dropped. Shown as **New rule discovered by Tomosu Agent**, with its own severity rating; `show_suggested: false` keeps them in shadow next to rule findings | The rules' findings |
 
 One budget per run (requests, functions, tokens, time); a missing, slow or failing provider leaves
 the rules' findings exactly as they are. An opening note says what is sent where, and a closing line

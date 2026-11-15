@@ -115,7 +115,6 @@ func (s *server) categoryNames() map[string]string {
 }
 
 const codeCardsHTML = `{{define "rulecard"}}<section class="rcard sev-{{lower .Severity}}">
-<div class="rcount" title="{{.Count}} place{{if ne .Count 1}}s{{end}}">{{.Count}}</div>
 <div class="rmain"><div class="rhead"><span class="sev {{lower .Severity}}">{{.Severity}}</span><a class="rname" href="/findings/{{.Lead.ID}}">{{.Name}}</a>
 <div class="rtags">{{with route .Lead.Finding}}{{if ne .Key "runtime"}}<span class="tag route {{.Key}}" title="{{.Detail}}">{{.Label}}</span>{{end}}{{end}}<span class="tag {{originclass (print .Lead.Origin)}}">{{.Lead.Origin.Label}}</span>{{with .CategoryName}}<span class="rtag">{{.}}</span>{{end}}{{with .Lang}}<span class="rtag"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 7l-5 5 5 5M16 7l5 5-5 5"/></svg>{{.}}</span>{{end}}</div></div>
 {{with .Risk}}<div class="rdesc" data-clamp>{{.}}</div>{{end}}

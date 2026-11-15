@@ -219,7 +219,7 @@ func TestGroupRecsCarriesPageContext(t *testing.T) {
 func TestFindingsPageLabelsAndCountsHowEachWasFound(t *testing.T) {
 	srv, _ := recsServer(t)
 	page := get(t, srv.URL+"/findings")
-	if !strings.Contains(page, "How it was found") {
+	if !strings.Contains(page, `aria-label="Group"`) {
 		t.Fatalf("the page must break findings down by how they were found:\n%s", page)
 	}
 	// The demo's findings come from rules with their own template fixes.
