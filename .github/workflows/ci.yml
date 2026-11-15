@@ -493,6 +493,19 @@ jobs:
           grep -q 'Scanned demo/shop at feature/new-checkout' /tmp/list.html
           grep -q 'branch feature/new-checkout' /tmp/list.html
           curl -fsS -b $JAR $UI/scan | grep -q 'feature/new-checkout'
+      - name: The scan's PDF report (step 3, Report column)
+        run: |
+          curl -fsS $UI/scan | grep -q '<th>Report</th>'
+          curl -fsS -D /tmp/report.h "$UI/scan/report?repo=demo/shop&branch=feature/new-checkout&download=1" -o /tmp/report.pdf
+          head -c 5 /tmp/report.pdf | grep -q '%PDF-'
+          grep -qi 'content-type: application/pdf' /tmp/report.h
+          grep -qi 'content-disposition: attachment' /tmp/report.h
+          command -v pdftotext > /dev/null || (sudo apt-get update -qq && sudo apt-get install -y -qq poppler-utils > /dev/null)
+          pdftotext /tmp/report.pdf - | tee /tmp/report.txt | head -40
+          grep -q 'Pre-merge reliability report' /tmp/report.txt
+          grep -q 'Problem categories' /tmp/report.txt
+          grep -q 'Pattern detectors that fired' /tmp/report.txt
+          grep -q 'How the rules decide' /tmp/report.txt
       - name: Fix it on that branch (step 4)
         run: |
           csrf=$(awk '$6=="eng_csrf"{print $7}' $JAR)

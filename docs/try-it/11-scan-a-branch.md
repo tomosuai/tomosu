@@ -35,7 +35,18 @@ Back on **Pre-Merge**, the **Scanned branches** table lists the scan:
 
 - the commit, when it ran and who ran it;
 - its Critical, High and Low counts, which open those findings;
+- under **Report**, two small icons: the page icon opens a PDF report of the scan in a new tab, and the arrow downloads it;
 - a button to scan again, and one (✗) to remove the scan and its findings.
+
+**The PDF report** has, in a few pages:
+
+- a summary: the counts, three or four sentences on what was found, a severity chart, a chart of how findings were found and fixed, and a chart of findings by problem category (Stability, Traffic Management and so on);
+- **Problem categories**: a table per category and a chart of the files with the most findings;
+- **Pattern detectors that fired**: for each one, what it looks for, what kind of detector it is, what it prevents, an example match and what kind of fix it has;
+- **How the rules decide**: a five-step picture (read, index, detect, rank, fix) and short notes on severity and fixes;
+- **Findings**: the list, most urgent first.
+
+Pro detectors are named with their risk and fix, but how they decide is never shown.
 
 ## 4. Fix it on that branch
 
@@ -49,7 +60,7 @@ On your own computer, after `tomosu connect github` and `tomosu login github`:
 tomosu scan --github your-org/your-repo --branch feature/x
 ```
 
-It prints the findings like any scan, and says the code was downloaded to a temporary folder and deleted afterwards.
+It prints the findings like any scan, and says the code was downloaded to a temporary folder and deleted afterwards. Add `--pdf report.pdf` to get the same PDF report as the console's **Report** column (it works for a folder too: `tomosu scan . --pdf report.pdf`).
 
 ## 6. Reset
 

@@ -200,6 +200,7 @@ func runScan(args []string, out, errw io.Writer) error {
 	ghRepo := fs.String("github", "", "scan a repository on GitHub (owner/name) through your GitHub App, instead of a folder (needs `login github`)")
 	ghBranch := fs.String("branch", "", "with --github: the branch to scan (default: the repository's default branch)")
 	ghPublic := fs.Bool("public", false, "with --github: a public repository, read without the GitHub App or sign-in")
+	pdfFile := fs.String("pdf", "", "also write a PDF report (summary, charts, categories, detectors, findings) to this file")
 	var excludes listFlag
 	fs.Var(&excludes, "exclude", "directory names to skip (repeatable or comma-separated)")
 	pos, err := parseAnywhere(fs, args)
@@ -371,6 +372,20 @@ func runScan(args []string, out, errw io.Writer) error {
 	}
 	if *outFile != "" && *format != "text" {
 		fmt.Fprintf(out, "%d findings written to %s (%s)\n", len(rep.Findings), *outFile, *format)
+	}
+	if *pdfFile != "" {
+		branch := *ghBranch
+		if branch == "" && *ghRepo == "" {
+			branch = gitBranch(root)
+		}
+		vis := ""
+		if *ghRepo != "" {
+			vis = map[bool]string{true: "public", false: "private"}[*ghPublic]
+		}
+		if err := writeScanPDF(*pdfFile, rep, src, byID, res.Stats.Files, branch, vis); err != nil {
+			return fail(err)
+		}
+		fmt.Fprintf(errw, "PDF report written to %s\n", *pdfFile)
 	}
 	if *exitCode && len(rep.Findings) > 0 {
 		return codeError{code: exitFindings}
