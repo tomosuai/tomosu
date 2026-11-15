@@ -18,8 +18,8 @@ func sample() Input {
 	at := time.Date(2026, 11, 15, 10, 0, 0, 0, time.UTC)
 	fs := []finding.Finding{
 		{ID: "f1", CheckID: "22.retry-repeats-one-time-action", CheckVersion: 2, Category: "22", Origin: finding.OriginPreMerge, Weight: 0.9,
-			Risk:      "A POST is retried without an idempotency key.",
-			Location:  finding.Location{File: "app.py", StartLine: 67, Symbol: "checkout"},
+			Risk:     "A POST is retried without an idempotency key.",
+			Location: finding.Location{File: "app.py", StartLine: 67, Symbol: "checkout"},
 			Fix: &finding.Fix{Kind: finding.FixTemplate, Guidance: "Send one idempotency key on every attempt.", BehaviorNote: "The payment service sees the same key on retries.",
 				Patch: "--- a/app.py\n+++ b/app.py\n@@ -64,3 +64,4 @@\n def checkout(order):\n+    key = str(uuid.uuid4())  # tomosu: 22\n     for attempt in range(3):\n-        r = requests.post(URL, json=order)\n+        r = requests.post(URL, json=order, headers={'Idempotency-Key': key})\n"},
 			Reasoning: finding.Reasoning{WhatMatched: []string{"for loop retrying [requests.post]"}, WhyItMatters: "Charges twice."}},
