@@ -1,7 +1,8 @@
 // Package scanreport writes a pre-merge scan as a short PDF report: a summary
 // with charts, the problem categories found, the pattern detectors that
 // fired, the findings, the recommended fixes grouped by how each was made
-// (rule fix, fix drafted by the agent, guidance only, found by the agent),
+// (Rule Passed with Code Fix, Rule updated by the agent, Rule Passed with
+// Guidance, New rule discovered by the agent),
 // and an appendix on how the rules decide.
 //
 // The report holds only what the console already shows for the scan. Pro
@@ -709,22 +710,15 @@ func (d *doc) how(g *detGroup) string {
 
 func fixSummary(g *detGroup, agent string) string {
 	var parts []string
-	if n := g.Routes[finding.RouteRuleFix]; n > 0 {
-		parts = append(parts, fmt.Sprintf("drop-in fix from the rule (%d)", n))
-	}
-	if n := g.Routes[finding.RouteModelFix]; n > 0 {
-		parts = append(parts, fmt.Sprintf("fix drafted by %s and checked (%d)", agent, n))
-	}
-	if n := g.Routes[finding.RouteModelFound]; n > 0 {
-		parts = append(parts, fmt.Sprintf("found by %s (%d)", agent, n))
-	}
-	if n := g.Routes[finding.RouteGuidance]; n > 0 {
-		parts = append(parts, fmt.Sprintf("written guidance; no safe drop-in change (%d)", n))
+	for _, k := range []string{finding.RouteRuleFix, finding.RouteModelFix, finding.RouteModelFound, finding.RouteGuidance} {
+		if n := g.Routes[k]; n > 0 {
+			parts = append(parts, fmt.Sprintf("%s (%d)", routeLabel(k, agent), n))
+		}
 	}
 	if len(parts) == 0 {
 		return "-"
 	}
-	return upperFirst(strings.Join(parts, "; ")) + "."
+	return strings.Join(parts, "; ") + "."
 }
 
 func verdictSummary(v map[string]int, agent string) string {
@@ -897,7 +891,10 @@ func (d *doc) findingsList() {
 		x += cols[2].w
 		d.SetXY(x, y+1)
 		d.font("", 8, cInk2)
-		d.CellFormat(cols[3].w, 4, d.tr(fit(d, routeLabel(finding.RouteOf(f).Key, d.in.Agent), cols[3].w-1)), "", 0, "L", false, 0, "")
+		for _, line := range wrap2(d, routeLabel(finding.RouteOf(f).Key, d.in.Agent), cols[3].w-1) {
+			d.SetX(x)
+			d.CellFormat(cols[3].w, 3.6, d.tr(line), "", 2, "L", false, 0, "")
+		}
 		d.SetY(y + 9.5)
 		d.hair(marginL, d.GetY(), pageW-marginR, d.GetY())
 	}
@@ -1028,17 +1025,40 @@ func (d *doc) routeTiles(byRoute map[string][]*fixGroup) {
 		}
 		x := marginL + float64(i)*(tw+gap)
 		d.fill(cPanel)
-		d.RoundedRect(x, y, tw, 16, 2, "1234", "F")
+		d.RoundedRect(x, y, tw, 19, 2, "1234", "F")
 		d.fill(routeColor(r))
-		d.Rect(x, y+3, 1.2, 10, "F")
+		d.Rect(x, y+3, 1.2, 13, "F")
 		d.SetXY(x+3, y+2)
 		d.font("B", 14, cInk)
 		d.CellFormat(tw-4, 7, fmt.Sprint(n), "", 2, "L", false, 0, "")
-		d.SetX(x + 3)
+		// The group names are long ("New rule discovered by Tomosu
+		// Agent"), so a name wraps onto a second line rather than being cut.
 		d.font("", 7.5, cInk2)
-		d.CellFormat(tw-4, 4.5, d.tr(fit(d, routeLabel(r, d.in.Agent), tw-5)), "", 0, "L", false, 0, "")
+		for _, line := range wrap2(d, routeLabel(r, d.in.Agent), tw-5) {
+			d.SetX(x + 3)
+			d.CellFormat(tw-4, 3.6, d.tr(line), "", 2, "L", false, 0, "")
+		}
 	}
-	d.SetY(y + 21)
+	d.SetY(y + 24)
+}
+
+// wrap2 splits s into at most two lines of width w, shortening the second
+// when it still does not fit.
+func wrap2(d *doc, s string, w float64) []string {
+	s = plain.Replace(s)
+	if d.GetStringWidth(d.tr(s)) <= w {
+		return []string{s}
+	}
+	words := strings.Fields(s)
+	first := ""
+	for i, word := range words {
+		next := strings.TrimSpace(first + " " + word)
+		if first != "" && d.GetStringWidth(d.tr(next)) > w {
+			return []string{first, fit(d, strings.Join(words[i:], " "), w)}
+		}
+		first = next
+	}
+	return []string{fit(d, first, w)}
 }
 
 func (d *doc) fixGroup(g *fixGroup) {
@@ -1495,13 +1515,13 @@ func routeColor(key string) rgb {
 func routeLabel(key, agent string) string {
 	switch key {
 	case finding.RouteRuleFix:
-		return "Rule fix"
+		return "Rule Passed with Code Fix"
 	case finding.RouteModelFix:
-		return "Fix drafted by " + agent
+		return "Rule updated by " + agent
 	case finding.RouteGuidance:
-		return "Guidance only"
+		return "Rule Passed with Guidance"
 	case finding.RouteModelFound:
-		return "Found by " + agent
+		return "New rule discovered by " + agent
 	case finding.RouteRuntimeOnly:
 		return "Runtime"
 	}

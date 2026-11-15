@@ -49,7 +49,7 @@ func Markdown(r *Report, name string, public bool) string {
 		}
 		fmt.Fprintf(&b, "<details><summary><b>%s</b> · <b>%s</b> · %s · %s</summary>\n\n", finding.SeverityOf(sf), f.CheckID, where, label)
 		if f.AISuggested() {
-			b.WriteString("_Found by " + finding.Agent() + " (your own model), not by a rule; check it before acting._\n\n")
+			b.WriteString("_" + finding.RouteName[finding.RouteModelFound] + " (your own model): no existing rule matched; check it before acting._\n\n")
 		}
 		fmt.Fprintf(&b, "**Risk.** %s\n\n", f.Risk)
 		if m := f.Model; m != nil {
@@ -67,7 +67,7 @@ func Markdown(r *Report, name string, public bool) string {
 				fmt.Fprintf(&b, "\n_%s_\n", f.Fix.BehaviorNote)
 			}
 		case f.Fix != nil && f.Fix.Kind == finding.FixAIDraft && f.Fix.Patch != "":
-			b.WriteString("**Fix drafted by " + finding.Agent() + "** (passed the same checks as a rule's fix; run your tests):\n\n```diff\n" + strings.TrimRight(f.Fix.Patch, "\n") + "\n```\n")
+			b.WriteString("**" + finding.RouteName[finding.RouteModelFix] + "**: the fix was drafted by " + finding.Agent() + " (passed the same checks as a rule's fix; run your tests):\n\n```diff\n" + strings.TrimRight(f.Fix.Patch, "\n") + "\n```\n")
 		case f.Fix != nil && f.Fix.Guidance != "":
 			fmt.Fprintf(&b, "**How to fix.** %s\n", f.Fix.Guidance)
 		}

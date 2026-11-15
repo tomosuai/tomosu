@@ -387,9 +387,9 @@ To check a branch before a pull request even exists, use **Pre-Merge** on that b
 
 | Situation | Fix |
 |---|---|
-| The rule matched and has a template fix | **Rule fix**: a deterministic drop-in change |
-| The rule matched, but has no safe template (as for `22.retry-no-cap-or-deadline`, because adding a cap or deadline restructures code) | **Fix drafted by Tomosu Agent** with your own model, checked before it is shown: it parses, compiles, keeps the signature and resolves the finding. A failing draft is sent back with the errors for up to 2 more tries. If none passes: **Guidance only** |
-| No rule matched | With model assist on, Tomosu Agent reads the top suspects with a redacted summary of the evidence, names the cause and drafts a checked fix: **Found by Tomosu Agent**, ranked below rule findings |
+| The rule matched and has a template fix | **Rule Passed with Code Fix**: a deterministic drop-in change |
+| The rule matched, but has no safe template (as for `22.retry-no-cap-or-deadline`, because adding a cap or deadline restructures code) | **Rule updated by Tomosu Agent** with your own model, checked before it is shown: it parses, compiles, keeps the signature and resolves the finding. A failing draft is sent back with the errors for up to 2 more tries. If none passes: **Rule Passed with Guidance** |
+| No rule matched | With model assist on, Tomosu Agent reads the top suspects with a redacted summary of the evidence, names the cause and drafts a checked fix: **New rule discovered by Tomosu Agent**, ranked below rule findings |
 
 Without a model, the rules and guidance still work. Drop-in fixes and drafts need `--source` (Part 1, step 5).
 

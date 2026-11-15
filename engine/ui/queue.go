@@ -31,6 +31,9 @@ type QueueItem struct {
 	At        time.Time `json:"at"`
 	// Kind is what it becomes: negative-example or precision-report.
 	Kind string `json:"kind"`
+	// Route is the finding's group (finding.Route*), as recorded when the
+	// decision was made where known.
+	Route string `json:"route,omitempty"`
 }
 
 // Contributable reports whether a reject reason makes a useful contribution.
@@ -94,7 +97,7 @@ func BuildModelQueue(accepted []book.Item, done []Contribution) []QueueItem {
 			name = it.Title
 		}
 		out = append(out, QueueItem{FindingID: it.ID, CheckID: it.CheckID, Name: name, Repo: it.Location.Repo, File: it.Location.File,
-			Line: it.Location.StartLine, Symbol: it.Location.Symbol, Reason: "accepted", By: by, At: r.At, Kind: kind})
+			Line: it.Location.StartLine, Symbol: it.Location.Symbol, Reason: "accepted", By: by, At: r.At, Kind: kind, Route: finding.RouteOf(it.Finding).Key})
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].At.After(out[j].At) })
 	return out
@@ -119,7 +122,8 @@ func BuildQueue(rejected []book.Item, done []Contribution) []QueueItem {
 			by = who
 		}
 		out = append(out, QueueItem{FindingID: it.ID, CheckID: it.CheckID, Name: it.Name, Repo: it.Location.Repo, File: it.Location.File,
-			Line: it.Location.StartLine, Symbol: it.Location.Symbol, Reason: r.Reason, Note: r.Note, By: by, At: r.At, Kind: ContributionKind(r.Reason)})
+			Line: it.Location.StartLine, Symbol: it.Location.Symbol, Reason: r.Reason, Note: r.Note, By: by, At: r.At, Kind: ContributionKind(r.Reason),
+			Route: finding.RouteOf(it.Finding).Key})
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].At.After(out[j].At) })
 	return out
@@ -130,7 +134,38 @@ func (s *server) queue(r *http.Request) []QueueItem {
 		return []QueueItem{}
 	}
 	items, _ := s.cfg.Recs.List(r.Context(), book.Filter{View: "rejected"})
-	return BuildQueue(items, s.cfg.Console.Contributions())
+	out := BuildQueue(items, s.cfg.Console.Contributions())
+	// The group recorded with the decision wins: a model's draft is on a
+	// finding only while the run that made it is in memory, so the finding
+	// read back later may no longer say Tomosu Agent wrote its fix.
+	if len(out) > 0 {
+		recorded := map[string]string{}
+		es, _ := s.cfg.Console.Events(events.Filter{Kinds: []string{events.KindReaction}, Limit: 2000})
+		for _, e := range es {
+			if id, rt := str(e.Data, "finding_id"), str(e.Data, "route"); e.Label == string(graph.ReactionRejected) && id != "" && rt != "" {
+				if _, seen := recorded[id]; !seen {
+					recorded[id] = rt
+				}
+			}
+		}
+		for i := range out {
+			if rt, ok := recorded[out[i].FindingID]; ok {
+				out[i].Route = rt
+			}
+		}
+	}
+	return out
+}
+
+// byKind splits contribution rows by what they become.
+func byKind(items []QueueItem, kind string) []QueueItem {
+	out := []QueueItem{}
+	for _, q := range items {
+		if q.Kind == kind {
+			out = append(out, q)
+		}
+	}
+	return out
 }
 
 // modelQueue is what the model found or wrote and someone accepted.
@@ -156,7 +191,7 @@ func BuildModelPending(open []book.Item) []QueueItem {
 			name = it.Title
 		}
 		out = append(out, QueueItem{FindingID: it.ID, CheckID: it.CheckID, Name: name, Repo: it.Location.Repo, File: it.Location.File,
-			Line: it.Location.StartLine, Symbol: it.Location.Symbol, At: it.CreatedAt, Kind: kind})
+			Line: it.Location.StartLine, Symbol: it.Location.Symbol, At: it.CreatedAt, Kind: kind, Route: finding.RouteOf(it.Finding).Key})
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].At.After(out[j].At) })
 	return out
@@ -196,8 +231,8 @@ func (s *server) modelQueue(r *http.Request) []QueueItem {
 		if e.Label != string(graph.ReactionAccepted) {
 			continue
 		}
-		kind := ""
-		switch str(e.Data, "route") {
+		kind, route := "", str(e.Data, "route")
+		switch route {
 		case finding.RouteModelFound:
 			kind = "candidate-rule"
 		case finding.RouteModelFix:
@@ -222,7 +257,7 @@ func (s *server) modelQueue(r *http.Request) []QueueItem {
 		}
 		out = append(out, QueueItem{FindingID: id, CheckID: e.CheckID, Name: name, Repo: e.Repo,
 			File: it.Location.File, Line: it.Location.StartLine, Symbol: it.Location.Symbol,
-			Reason: "accepted", By: e.Actor, At: e.At, Kind: kind})
+			Reason: "accepted", By: e.Actor, At: e.At, Kind: kind, Route: route})
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].At.After(out[j].At) })
 	return out

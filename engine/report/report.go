@@ -85,7 +85,7 @@ func Text(w io.Writer, r *Report) error {
 		}
 		fmt.Fprintf(w, "   Risk: %s\n", f.Risk)
 		if f.AISuggested() {
-			fmt.Fprintf(w, "   Found by %s (your own model), not by a rule. Check it before acting on it.\n", finding.Agent())
+			fmt.Fprintf(w, "   %s (your own model): no existing rule matched. Check it before acting on it.\n", finding.RouteName[finding.RouteModelFound])
 		}
 		for _, e := range f.Evidence {
 			fmt.Fprintf(w, "   Seen in production: %s\n", e.Summary)
@@ -111,7 +111,7 @@ func Text(w io.Writer, r *Report) error {
 				fmt.Fprintf(w, "   Fix:  %s\n", f.Reasoning.WhyThisFix)
 			}
 			if f.Fix != nil && f.Fix.Kind == finding.FixAIDraft && f.Fix.Patch != "" {
-				fmt.Fprintf(w, "   Fix drafted by %s (not applied; review it, then apply it yourself):\n", finding.Agent())
+				fmt.Fprintf(w, "   %s: fix drafted by %s (not applied; review it, then apply it yourself):\n", finding.RouteName[finding.RouteModelFix], finding.Agent())
 				for _, l := range strings.Split(strings.TrimRight(f.Fix.Patch, "\n"), "\n") {
 					if strings.HasPrefix(l, "---") || strings.HasPrefix(l, "+++") {
 						continue

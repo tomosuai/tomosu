@@ -553,8 +553,13 @@ func TestAcceptedAgentPatternBecomesARuleFromContributions(t *testing.T) {
 	e := startConsole(t, "")
 	seedPattern(t, e.data, 1)
 	page := e.get(t, "/contributions")
-	if !strings.Contains(page, "Accepted patterns → your rules") || !strings.Contains(page, "File handle leaks on error") || !strings.Contains(page, "Make a rule") {
-		t.Fatalf("an accepted pattern is offered as a rule:\n%s", between(page, "Accepted patterns", "</table>"))
+	// Patterns sit inside the New rule discovered group.
+	disc := between(page, `id="discovered"`, "Sent and saved")
+	if !strings.Contains(disc, "By pattern → your rules") || !strings.Contains(disc, "File handle leaks on error") || !strings.Contains(disc, "Make a rule") {
+		t.Fatalf("an accepted pattern is offered as a rule under New rule discovered:\n%s", disc)
+	}
+	if !strings.Contains(page, `id="updated"`) || !strings.Contains(page, finding.RouteName[finding.RouteModelFix]) {
+		t.Fatal("the page has a Rule updated by Tomosu Agent group")
 	}
 	key := agentmem.PatternKey("23", "File handle leaks on error")
 	r, err := http.PostForm(e.ui+"/api/contributions/propose", url.Values{"format": {"html"}, "pattern": {key}, "token": {consoleToken}})
@@ -588,6 +593,9 @@ func TestCorrectTheRuleFromARejectedFinding(t *testing.T) {
 	page := e.get(t, "/contributions")
 	if !strings.Contains(page, "Rejected findings → your rules (1)") || !strings.Contains(page, "Correct the rule") || strings.Contains(page, "Waiting for your decision") {
 		t.Fatalf("rejected findings offer Correct the rule:\n%s", between(page, "<h2>", "</table>"))
+	}
+	if rej := between(page, "Rejected findings", "</table>"); !strings.Contains(rej, `class="tag route `) {
+		t.Fatalf("a rejected finding shows its group:\n%s", rej)
 	}
 	r, err := http.PostForm(e.ui+"/api/contributions/correct", url.Values{"format": {"html"}, "finding": {id}, "token": {consoleToken}})
 	if err != nil {

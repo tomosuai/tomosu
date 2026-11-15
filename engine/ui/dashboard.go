@@ -255,12 +255,12 @@ var dashTmpl = template.Must(template.Must(pageTmpl.Clone()).Funcs(template.Func
 </div>{{end}}
 {{with .Contrib}}<h2>Contributions</h2>
 <div class="tiles">
-<a class="tile" href="/contributions"><b>{{.Proposed}}</b><span>proposed on GitHub</span></a>
+<a class="tile" href="/contributions#updated" title="{{routename "model-fix"}}: accepted, ready to send"><b>{{.Updated}}</b><span>rules updated</span></a>
+<a class="tile" href="/contributions#discovered" title="{{routename "model-found"}}: accepted, ready to send"><b>{{.Discovered}}</b><span>new rules</span></a>
+<a class="tile" href="/contributions" title="Rejected findings that can make their rule more precise"><b>{{.Rejected}}</b><span>rejected to review</span></a>
+<a class="tile" href="/contributions" title="Proposed on GitHub"><b>{{.Proposed}}</b><span>on GitHub</span></a>
 <a class="tile" href="/contributions"><b>{{.Saved}}</b><span>saved as files</span></a>
-<a class="tile" href="/rules/catalog?origin=proposed"><b>{{.FromAccepted}}</b><span>rules made from accepted {{product}} Agent findings</span></a>
-<a class="tile" href="/rules/catalog?origin=custom"><b>{{.Corrected}}</b><span>rules of your own (custom or corrected)</span></a>
-<a class="tile" href="/contributions"><b>{{.Rejected}}</b><span>rejected findings that can correct a rule</span></a>
-<a class="tile" href="/contributions"><b>{{.Patterns}}</b><span>accepted patterns not yet a rule</span></a>
+<a class="tile" href="/rules/catalog" title="Custom, corrected and proposed rules"><b>{{.Own}}</b><span>rules of your own</span></a>
 </div>{{end}}
 <h2>Fix pull requests</h2>
 {{with .PRs}}<div class="tiles">
@@ -388,18 +388,18 @@ func sevBar(by map[string]int) []sevSeg {
 func fixSourceLabel(k string) string {
 	switch k {
 	case "template", "rule", "":
-		return "Rule fix"
+		return finding.RouteName[finding.RouteRuleFix]
 	case "ai-drafted", "ai-draft", "model":
-		return "Fix drafted by " + finding.Agent()
+		return finding.RouteName[finding.RouteModelFix]
 	case "guidance":
-		return "Guidance"
+		return finding.RouteName[finding.RouteGuidance]
 	}
 	return k
 }
 
 // contribStats are the Dashboard's contribution cards.
 type contribStats struct {
-	Proposed, Saved, FromAccepted, Corrected, Rejected, Patterns int
+	Proposed, Saved, Own, Rejected, Updated, Discovered int
 }
 
 func (s *server) contribStats(r *http.Request) *contribStats {
@@ -416,17 +416,11 @@ func (s *server) contribStats(r *http.Request) *contribStats {
 		}
 	}
 	for _, rr := range s.cfg.Console.Rules() {
-		switch rr.Origin {
-		case "proposed":
-			st.FromAccepted++
-		case "custom":
-			st.Corrected++
+		if rr.Origin == "proposed" || rr.Origin == "custom" {
+			st.Own++
 		}
 	}
-	for _, p := range s.agentPatterns() {
-		if p.RuleID == "" {
-			st.Patterns++
-		}
-	}
+	model := s.modelQueue(r)
+	st.Updated, st.Discovered = len(byKind(model, "fix-template")), len(byKind(model, "candidate-rule"))
 	return st
 }

@@ -919,7 +919,7 @@ func (c *console) CorrectRule(findingID, actor string) (string, string, error) {
 		return "", "", fmt.Errorf("no finding %s", findingID)
 	}
 	if it.AISuggested() {
-		return "", "", fmt.Errorf("this was found by %s, not by a rule: there is no rule to correct", finding.Agent())
+		return "", "", fmt.Errorf("this is a %s: no existing rule matched, so there is no rule to correct", finding.RouteName[finding.RouteModelFound])
 	}
 	id, err := c.CustomizeRule(it.CheckID, actor)
 	if err != nil {

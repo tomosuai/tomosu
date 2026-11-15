@@ -47,7 +47,7 @@ docker compose -f demo/docker-compose.yml -f demo/docker-compose.model.yml run -
 - **The 11 findings are the same 11 as without a model** (guide 3). Under each one you'll see:
   - `Tomosu Agent: verified`. The model agrees with the rule, and the ready-made fix stays as it was.
   - `Tomosu Agent: doubts it, ranked lower: …` on one finding. The model thinks it may not be a real problem here, so it moved down the list. It is still shown.
-  - `Fix drafted by Tomosu Agent` on the N+1 query and the AI rate-limit findings. The rules have no ready-made fix for these, so the model wrote one. It passed the same checks as a ready-made fix: the file still parses, nothing outside the function changed, and the rule no longer matches. It is still marked unverified until your own tests run.
+  - `Rule updated by Tomosu Agent` on the N+1 query and the AI rate-limit findings. The rules have no ready-made fix for these, so the model wrote one. It passed the same checks as a ready-made fix: the file still parses, nothing outside the function changed, and the rule no longer matches. It is still marked unverified until your own tests run.
 - The **cache stampede** finding has no drafted fix. The practice model's draft failed the checks, was sent back twice with the reason, and still failed. So the written advice stays. A note says so.
 - **The last line** counts what happened, for example: `model (openai-compatible practice): 9 confirmed, 1 doubted, 3 fixes drafted, 0 new patterns, 5 of 30 requests used`.
 
@@ -61,7 +61,7 @@ docker compose -f demo/docker-compose.yml -f demo/docker-compose.model.yml run -
 
 **What to look at:**
 
-- Two findings marked **Found by Tomosu Agent (your own model), not by a rule**: *Unbounded in-memory reservations* and *File handle leaks on error*. Each one comes with a fix drafted by Tomosu Agent.
+- Two findings marked **New rule discovered by Tomosu Agent (your own model): no existing rule matched**: *Unbounded in-memory reservations* and *File handle leaks on error*. Each one comes with a fix drafted by Tomosu Agent.
 - The clean functions are not flagged. The practice model also makes **one claim that is wrong**: it quotes code that isn't there. The engine checks each claim against what it knows about the code and **drops** that one.
 - The last line says `2 new patterns`.
 

@@ -203,10 +203,10 @@ It never pushes to main. A rejected finding stays away for that code until the c
 #### Step 8. The fix
 
 ⚙️ **Tomosu does:** routes the cause through the same fixes as pre-merge, and labels how each was made:
-- **Rule fix:** the rule's own drop-in change.
-- **Fix drafted by Tomosu Agent:** when the rule has no safe template, as here. It needs Tomosu Agent on (Part 1, step 3) and the source folder (Part 1, step 6). The draft is checked before it is shown.
-- **Guidance only:** written steps, when no change could be made safely.
-- **Found by Tomosu Agent:** when no rule matched and Tomosu Agent named the cause.
+- **Rule Passed with Code Fix:** the rule's own drop-in change.
+- **Rule updated by Tomosu Agent:** when the rule has no safe template, as here. It needs Tomosu Agent on (Part 1, step 3) and the source folder (Part 1, step 6). The draft is checked before it is shown.
+- **Rule Passed with Guidance:** written steps, when no change could be made safely.
+- **New rule discovered by Tomosu Agent:** when no rule matched and Tomosu Agent named the cause.
 
 👀 **You see:** the label and the change, or the guidance, on the finding's card.
 

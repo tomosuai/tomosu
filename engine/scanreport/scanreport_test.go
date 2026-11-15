@@ -82,7 +82,7 @@ func TestWritesAPDFWithEverySection(t *testing.T) {
 	txt := text(t, b.Bytes())
 	for _, want := range []string{"Pre-merge reliability report", "acme/shop", "At a glance", "Findings by severity",
 		"Findings by problem category", "Problem categories", "Pattern detectors that fired", "How the rules decide", "Findings",
-		"Retry repeats payments", "Partial Failure & Retry Safety", "Found by Tomosu Agent", "feature/checkout -> v2"} {
+		"Retry repeats payments", "Partial Failure & Retry Safety", "New rule discovered by Tomosu Agent", "feature/checkout -> v2"} {
 		if !strings.Contains(txt, want) {
 			t.Errorf("report lacks %q", want)
 		}
@@ -120,7 +120,7 @@ func TestRecommendedFixesAndAppendix(t *testing.T) {
 		t.Fatal(err)
 	}
 	txt := text(t, b.Bytes())
-	order := []string{"Pattern detectors that fired", "(Findings)", "(Recommended fixes)", "(Rule fix)", "(Guidance only)", "(Found by Tomosu Agent)", "(How the rules decide)"}
+	order := []string{"Pattern detectors that fired", "(Findings)", "(Recommended fixes)", "(Rule Passed with Code Fix)", "(Rule Passed with Guidance)", "(New rule discovered by Tomosu Agent)", "(How the rules decide)"}
 	at := -1
 	for _, w := range order {
 		i := strings.Index(txt[max(at, 0):], strings.Trim(w, "()"))
@@ -139,7 +139,7 @@ func TestRecommendedFixesAndAppendix(t *testing.T) {
 	}
 	// An empty route shows in the tiles (as 0) but gets no section: the
 	// sample has no fix drafted by the agent for a rule.
-	if n := strings.Count(txt, "(Fix drafted by Tomosu Agent)"); n != 1 {
+	if n := strings.Count(txt, "(Rule updated by "); n != 1 {
 		t.Errorf("an empty route appears %d times, want only its tile", n)
 	}
 }
