@@ -132,6 +132,9 @@ func Score(f finding.Finding, h History) Confidence {
 	if f.Origin == finding.OriginBoth {
 		add(0.08, "seen in production")
 	}
+	if stillFiring(f) {
+		add(0.04, "still firing in production")
+	}
 	if best := linkConfidence(f); best >= 0.8 {
 		add(0.04, fmt.Sprintf("code linked to production at %d%%", int(math.Round(best*100))))
 	} else if best > 0 && best < 0.5 {
@@ -165,6 +168,15 @@ func Score(f finding.Finding, h History) Confidence {
 // example "retries are spaced out") is the protection itself.
 func Rewrites(f finding.Finding) bool {
 	return f.Fix != nil && strings.Contains(f.Fix.BehaviorNote, "rewrites existing lines")
+}
+
+func stillFiring(f finding.Finding) bool {
+	for _, e := range f.Evidence {
+		if e.Status == "active" {
+			return true
+		}
+	}
+	return false
 }
 
 func linkConfidence(f finding.Finding) float64 {

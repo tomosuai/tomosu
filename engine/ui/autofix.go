@@ -48,12 +48,23 @@ const (
 
 // autofixPlan is one plan, kept in memory until applied or expired.
 type autofixPlan struct {
-	ID    string
-	Repo  string
-	Actor string
-	At    time.Time
-	Rows  []planRow
-	Sum   autofix.Summary
+	ID string
+	// Repo is the repository the plan covers; for a service's plan it is
+	// "" and Service names the service instead.
+	Repo    string
+	Service string
+	// Repos are the repositories the plan's findings belong to; Apply
+	// opens one pull request for each.
+	Repos []string
+	// Back is where the plan's page links back to, and where Apply returns.
+	Back string
+	// NoIndex counts the service's signals left out because no code index
+	// ties them to a repository.
+	NoIndex int
+	Actor   string
+	At      time.Time
+	Rows    []planRow
+	Sum     autofix.Summary
 	// Agent names the model that reviewed the plan, "" when none did.
 	Agent string
 	// AgentNote says why the agent did not review some or all findings.
@@ -148,30 +159,103 @@ func (s *server) agentModel() (models.Config, bool) {
 	return s.cfg.AutoFixModel()
 }
 
-// autofixStart makes a plan for one repository and shows it.
+// autofixStart makes a plan for one repository, or for one service's
+// What to fix (runtime findings), and shows it.
 func (s *server) autofixStart(w http.ResponseWriter, r *http.Request) {
 	repo := strings.TrimSpace(r.FormValue("repo"))
+	svcID := strings.TrimSpace(r.FormValue("service"))
 	back := "/findings"
 	if repo != "" {
 		back = "/findings?repo=" + url.QueryEscape(repo)
 	}
-	if repo == "" {
+	var (
+		items   []book.Item
+		service string
+		noIndex int
+	)
+	switch {
+	case svcID != "":
+		id, err := strconv.ParseInt(svcID, 10, 64)
+		if err != nil || s.cfg.Runtime == nil {
+			redirectOr(w, r, "/runtime", http.StatusBadRequest, "no such service", nil)
+			return
+		}
+		back = "/services/" + svcID + "#fix"
+		d, err := s.cfg.Runtime.Service(id)
+		if err != nil || d == nil {
+			redirectOr(w, r, "/runtime", http.StatusNotFound, "no such service", nil)
+			return
+		}
+		service = firstOr(d.Summary.ServiceKeyString(), "this service")
+		svcKey := d.Summary.ServiceKeyString()
+		for _, it := range s.serviceItems(r, svcKey) {
+			switch {
+			case it.Reaction != nil:
+			case it.Location.Repo == "":
+				noIndex++
+			default:
+				items = append(items, it)
+			}
+		}
+	case repo != "":
+		all, _ := s.cfg.Recs.List(r.Context(), book.Filter{View: "open"})
+		for _, it := range all {
+			if it.Location.Repo == repo && it.Reaction == nil {
+				items = append(items, it)
+			}
+		}
+	default:
 		redirectOr(w, r, back, http.StatusBadRequest, "choose a repository first: Auto Fix works on one repository at a time", nil)
 		return
 	}
-	actor, msg, ok := s.allow(r, scopeWrite, repo)
+	// The right to make changes in every repository the plan touches.
+	repos := reposOf(items)
+	actor, msg, ok := "", "", true
+	if len(repos) == 0 {
+		actor, msg, ok = s.allow(r, scopeWrite, repo)
+	}
+	for _, rp := range repos {
+		if actor, msg, ok = s.allow(r, scopeWrite, rp); !ok {
+			break
+		}
+	}
 	if !ok {
 		redirectOr(w, r, back, http.StatusUnauthorized, msg, nil)
 		return
 	}
-	pl := s.makePlan(r.Context(), repo, actor)
+	pl := s.makePlan(r.Context(), items, actor)
+	pl.Repo, pl.Service, pl.Repos, pl.Back, pl.NoIndex = repo, service, repos, back, noIndex
+	if service != "" {
+		pl.Repo = ""
+	}
 	s.plans.put(pl)
-	s.event("auto fix", actor, fmt.Sprintf("%s planned %d to accept, %d to reject, %d to leave in %s", finding.Agent(), pl.Sum.Accept, pl.Sum.Reject, pl.Sum.Leave, repo))
+	s.event("auto fix", actor, fmt.Sprintf("%s planned %d to accept, %d to reject, %d to leave in %s", finding.Agent(), pl.Sum.Accept, pl.Sum.Reject, pl.Sum.Leave, pl.Scope()))
 	if !wantsHTML(r) {
-		writeJSON(w, http.StatusOK, map[string]any{"plan": pl.ID, "repo": repo, "summary": pl.Sum, "decisions": decisionsOf(pl), "agent": pl.Agent, "agent_note": pl.AgentNote})
+		writeJSON(w, http.StatusOK, map[string]any{"plan": pl.ID, "repo": pl.Repo, "service": pl.Service, "repos": pl.Repos, "summary": pl.Sum, "decisions": decisionsOf(pl), "agent": pl.Agent, "agent_note": pl.AgentNote, "no_index": pl.NoIndex})
 		return
 	}
 	http.Redirect(w, r, "/findings/autofix/"+pl.ID, http.StatusSeeOther)
+}
+
+// Scope names what the plan covers, for its page and the audit log.
+func (pl *autofixPlan) Scope() string {
+	if pl.Service != "" {
+		return "service " + pl.Service
+	}
+	return pl.Repo
+}
+
+// reposOf lists the repositories of the items, in first-seen order.
+func reposOf(items []book.Item) []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, it := range items {
+		if rp := it.Location.Repo; rp != "" && !seen[rp] {
+			seen[rp] = true
+			out = append(out, rp)
+		}
+	}
+	return out
 }
 
 func decisionsOf(pl *autofixPlan) []autofix.Decision {
@@ -182,18 +266,11 @@ func decisionsOf(pl *autofixPlan) []autofix.Decision {
 	return out
 }
 
-// makePlan scores every open finding of the repository, asks the agent
-// when model assist is on, and applies the guardrails.
-func (s *server) makePlan(ctx context.Context, repo, actor string) *autofixPlan {
-	pl := &autofixPlan{ID: newPlanID(), Repo: repo, Actor: actor, At: time.Now()}
-	items, _ := s.cfg.Recs.List(ctx, book.Filter{View: "open"})
+// makePlan scores the open findings given, asks the agent when model
+// assist is on, and applies the guardrails.
+func (s *server) makePlan(ctx context.Context, open []book.Item, actor string) *autofixPlan {
+	pl := &autofixPlan{ID: newPlanID(), Actor: actor, At: time.Now()}
 	hist := s.histories(ctx)
-	var open []book.Item
-	for _, it := range items {
-		if it.Location.Repo == repo && it.Reaction == nil {
-			open = append(open, it)
-		}
-	}
 	p := autofix.DefaultPolicy
 	for _, it := range open {
 		c := autofix.Score(it.Finding, hist[it.CheckID])
@@ -228,7 +305,7 @@ func (s *server) agentReview(ctx context.Context, pl *autofixPlan, mc models.Con
 	var failed error
 	for start := 0; start < n; start += triageBatch {
 		end := min(start+triageBatch, n)
-		in := models.TriageInput{Repo: pl.Repo, Reasons: graph.RejectReasons}
+		in := models.TriageInput{Repo: firstOr(pl.Repo, strings.Join(pl.Repos, ", ")), Reasons: graph.RejectReasons}
 		for i := start; i < end; i++ {
 			in.Cases = append(in.Cases, triageCase(i-start+1, pl.Rows[i], hist))
 		}
@@ -318,6 +395,12 @@ func (s *server) autofixApply(w http.ResponseWriter, r *http.Request) {
 	}
 	self := "/findings/autofix/" + pl.ID
 	actor, msg, ok := s.allow(r, scopeWrite, pl.Repo)
+	for _, rp := range pl.Repos {
+		if !ok {
+			break
+		}
+		actor, msg, ok = s.allow(r, scopeWrite, rp)
+	}
 	if !ok {
 		redirectOr(w, r, self, http.StatusUnauthorized, msg, nil)
 		return
@@ -368,31 +451,50 @@ func (s *server) autofixApply(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	pl.Applied = true
-	s.event("auto fix", actor, fmt.Sprintf("applied the plan for %s: %d accepted, %d rejected", pl.Repo, accepted, rejected))
-	q := url.Values{"repo": {pl.Repo}, "done": {"autofix"}, "na": {strconv.Itoa(accepted)}, "nr": {strconv.Itoa(rejected)}}
+	s.event("auto fix", actor, fmt.Sprintf("applied the plan for %s: %d accepted, %d rejected", pl.Scope(), accepted, rejected))
+	q := url.Values{"done": {"autofix"}, "na": {strconv.Itoa(accepted)}, "nr": {strconv.Itoa(rejected)}}
+	if pl.Repo != "" {
+		q.Set("repo", pl.Repo)
+	}
 	if skipped > 0 {
 		q.Set("skipped", strconv.Itoa(skipped))
 	}
 	if len(problems) > 0 {
 		q.Set("problem", "Some decisions were not recorded: "+strings.Join(problems, "; "))
 	}
-	// One pull request for everything accepted, opened as the person.
+	// One pull request per repository for everything accepted, opened as
+	// the person.
 	var prURL, prNote string
 	if accepted > 0 && s.cfg.FixPRs != nil && s.app() != nil {
 		if s.githubSession(r) == nil {
 			prNote = "Sign in with GitHub to open the pull request for them."
-		} else if items := s.pendingPRs(r)[pl.Repo]; len(items) > 0 {
-			tok, user, err := s.GitHubToken(r.Context(), r)
-			if err == nil {
-				res, perr := s.cfg.FixPRs.OpenBatch(r.Context(), items, tok, user.Login, func(id string) string { return baseURL(r) + "/findings/" + url.PathEscape(id) })
-				if perr == nil {
-					prURL = res.PR.URL
-					s.event("fix pull request", user.Login, "opened one pull request for "+strconv.Itoa(len(res.Records))+" accepted fixes in "+pl.Repo+" (Auto Fix)")
-				} else {
-					prNote = "The pull request did not open: " + perr.Error()
+		} else if tok, user, err := s.GitHubToken(r.Context(), r); err != nil {
+			prNote = "Sign in with GitHub again to open the pull request: " + err.Error()
+		} else {
+			pending := s.pendingPRs(r)
+			var opened []string
+			var failed []string
+			for _, rp := range pl.Repos {
+				items := pending[rp]
+				if len(items) == 0 {
+					continue
 				}
-			} else {
-				prNote = "Sign in with GitHub again to open the pull request: " + err.Error()
+				res, perr := s.cfg.FixPRs.OpenBatch(r.Context(), items, tok, user.Login, func(id string) string { return baseURL(r) + "/findings/" + url.PathEscape(id) })
+				if perr != nil {
+					failed = append(failed, rp+": "+perr.Error())
+					continue
+				}
+				opened = append(opened, res.PR.URL)
+				s.event("fix pull request", user.Login, "opened one pull request for "+strconv.Itoa(len(res.Records))+" accepted fixes in "+rp+" (Auto Fix)")
+			}
+			if len(opened) > 0 {
+				prURL = opened[0]
+			}
+			if len(opened) > 1 {
+				prNote = fmt.Sprintf("Opened %d pull requests, one per repository: %s.", len(opened), strings.Join(opened, " "))
+			}
+			if len(failed) > 0 {
+				prNote = strings.TrimSpace(prNote + " Did not open: " + strings.Join(failed, "; "))
 			}
 		}
 	}
@@ -406,7 +508,15 @@ func (s *server) autofixApply(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"accepted": accepted, "rejected": rejected, "skipped": skipped, "pull_request": prURL, "note": prNote, "problems": problems})
 		return
 	}
-	http.Redirect(w, r, "/findings?"+q.Encode(), http.StatusSeeOther)
+	dest := "/findings?" + q.Encode()
+	if pl.Service != "" {
+		path, frag, _ := strings.Cut(pl.Back, "#")
+		dest = path + "?" + q.Encode()
+		if frag != "" {
+			dest += "#" + frag
+		}
+	}
+	http.Redirect(w, r, dest, http.StatusSeeOther)
 }
 
 // withConfidence puts a confidence score on every open row of the cards.
@@ -429,17 +539,21 @@ func withConfidence(cards []ruleCard, hist map[string]autofix.History) {
 const autofixHTML = `{{define "confpill"}}{{with .}}<span class="confpill {{.Band}}" title="{{.Explain}}">{{.Percent}}%</span>{{end}}{{end}}
 {{define "autofixbtn"}}<form method="post" action="/findings/autofix" class="inline autofix"><input type="hidden" name="format" value="html">{{with .Repo}}<input name="repo" value="{{.}}" type="hidden">{{end}}
 <button type="submit" class="afbtn"{{if not .Repo}} disabled title="Choose a repository first: Auto Fix works on one repository at a time"{{else}} title="{{product}} Agent decides every open finding in {{.Repo}}; you apply the plan with one click" data-busy="{{product}} Agent is reviewing…"{{end}}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8zM18 15l.9 2.1L21 18l-2.1.9L18 21l-.9-2.1L15 18l2.1-.9z"/></svg>Auto Fix</button></form>{{end}}
+{{define "autofixsvc"}}<form method="post" action="/findings/autofix" class="inline autofix"><input type="hidden" name="format" value="html"><input name="service" value="{{.ID}}" type="hidden">
+<button type="submit" class="afbtn"{{if not .On}} disabled title="Nothing open with a code index to decide"{{else}} title="{{product}} Agent decides every open finding on this service; you apply the plan with one click" data-busy="{{product}} Agent is reviewing…"{{end}}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8zM18 15l.9 2.1L21 18l-2.1.9L18 21l-.9-2.1L15 18l2.1-.9z"/></svg>Auto Fix</button></form>{{end}}
+{{define "autofixdone"}}{{if eq .Done "autofix"}}<div class="banner good"><strong>Auto Fix applied{{with .Repo}} in {{.}}{{end}}: {{.NA}} accepted, {{.NR}} rejected.</strong> {{with .PR}}<a href="{{.}}">Pull request opened →</a> It merges once the repository's checks pass.{{end}} {{with .PRNote}}{{.}}{{end}}{{if .SkippedN}} {{.SkippedN}} had been decided meanwhile and were left as they were.{{end}}</div>{{end}}{{end}}
 {{define "autofix"}}<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Auto Fix · {{.Product}}</title>{{template "style"}}</head><body><main class="wide">
 {{template "nav" "findings"}}
-<p><a href="/findings?repo={{.Plan.Repo}}">← Findings in {{.Plan.Repo}}</a></p>
+<p><a href="{{.Plan.Back}}">← {{if .Plan.Service}}What to fix on {{.Plan.Service}}{{else}}Findings in {{.Plan.Repo}}{{end}}</a></p>
 {{with .Problem}}<div class="banner bad">{{.}}</div>{{end}}
 {{with .Plan}}
-<div class="pagehead"><div><h1>Auto Fix plan</h1><div class="sub">{{product}} Agent decided every open finding in <strong>{{.Repo}}</strong>{{with .Agent}}, using {{.}}{{end}}. Nothing has changed yet: untick anything you disagree with, then apply.</div></div></div>
+<div class="pagehead"><div><h1>Auto Fix plan</h1><div class="sub">{{product}} Agent decided every open finding {{if .Service}}on the service <strong>{{.Service}}</strong> (what production shows, traced to {{range $i, $r := .Repos}}{{if $i}}, {{end}}<span class="code">{{$r}}</span>{{end}}){{else}}in <strong>{{.Repo}}</strong>{{end}}{{with .Agent}}, using {{.}}{{end}}. Nothing has changed yet: untick anything you disagree with, then apply.</div></div></div>
 <div class="afsum"><div class="afk accept"><b>{{.Sum.Accept}}</b><span>to accept</span></div><div class="afk reject"><b>{{.Sum.Reject}}</b><span>to reject</span></div><div class="afk leave"><b>{{.Sum.Leave}}</b><span>left for you</span></div></div>
 {{with .AgentNote}}<div class="banner">{{.}}</div>{{end}}
-{{if .Applied}}<div class="banner good">This plan was applied. <a href="/findings?repo={{.Repo}}">Back to the findings</a>.</div>{{end}}
+{{with .NoIndex}}<div class="banner">{{.}} signal{{if ne . 1}}s{{end}} on this service {{if eq . 1}}has{{else}}have{{end}} no code index tying {{if eq . 1}}it{{else}}them{{end}} to a repository, so there is no code to fix and {{if eq . 1}}it is{{else}}they are{{end}} left out. Setup health says which index is missing.</div>{{end}}
+{{if .Applied}}<div class="banner good">This plan was applied. <a href="{{.Back}}">Back</a>.</div>{{end}}
 {{if .Rows}}<form method="post" action="/api/findings/autofix/{{.ID}}/apply"><input type="hidden" name="format" value="html">
 <div class="card table"><table class="mt afplan"><tr><th style="width:36px"></th><th>Decision</th><th>Finding</th><th>Why</th><th class="num">Confidence</th></tr>
 {{range .Rows}}<tr class="af-{{.Action}}"><td>{{if ne .Action "leave"}}<input type="checkbox" name="pick" value="{{.FindingID}}" checked aria-label="Apply this decision">{{end}}</td>
@@ -448,8 +562,8 @@ const autofixHTML = `{{define "confpill"}}{{with .}}<span class="confpill {{.Ban
 <td>{{.Reason}}<div class="muted">{{if eq .By "agent"}}by {{product}} Agent{{else}}from the confidence score{{end}}{{with .Overruled}} · guardrail: {{.}}{{end}}</div></td>
 <td class="num">{{template "confpill" .Confidence}}</td></tr>{{end}}</table></div>
 {{if not .Applied}}<div class="afapply"><button type="submit" data-busy="Applying…"{{if and (eq .Sum.Accept 0) (eq .Sum.Reject 0)}} disabled{{end}}>Apply plan</button>
-<span class="muted">{{if $.GitHubOn}}{{if $.SignedIn}}Accepted fixes go into one pull request for {{.Repo}}, opened as you; it merges once the repository's checks pass.{{else}}Accepted fixes are recorded; sign in with GitHub to have them opened as one pull request.{{end}}{{else}}Accepted fixes are recorded with their changes to apply; connect GitHub to get one pull request instead.{{end}} Rejected findings are hidden and listed under Rejected.</span></div>{{end}}
-</form>{{else}}<div class="card empty">Nothing is open in {{.Repo}}.</div>{{end}}
+<span class="muted">{{if $.GitHubOn}}{{if $.SignedIn}}Accepted fixes go into one pull request {{if .Service}}per repository{{else}}for {{.Repo}}{{end}}, opened as you; it merges once the repository's checks pass.{{else}}Accepted fixes are recorded; sign in with GitHub to have them opened as one pull request.{{end}}{{else}}Accepted fixes are recorded with their changes to apply; connect GitHub to get one pull request instead.{{end}} Rejected findings are hidden and listed under Rejected.</span></div>{{end}}
+</form>{{else}}<div class="card empty">Nothing is open {{if .Service}}on {{.Service}}{{else}}in {{.Repo}}{{end}}.</div>{{end}}
 <p class="muted" style="margin-top:14px">Guardrails: {{product}} Agent accepts only a checked code change that adds protective code and does not rewrite existing lines, at {{pct $.Policy.AgentAcceptFloor}} confidence or more; it rejects only with one of the fixed reasons, at {{pct $.Policy.AgentRejectCeil}} or less. Without the agent, the score accepts at {{pct $.Policy.AcceptAt}} and rejects at {{pct $.Policy.RejectAt}} only with a concrete reason. Decisions are recorded as the agent's.</p>
 {{end}}
 </main></body></html>{{end}}`

@@ -250,6 +250,7 @@ html body .lstate{display:flex;align-items:center;justify-content:flex-end}
 .resetf{font-size:13px;white-space:nowrap;margin-left:4px}
 html body .cardshead{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .cardsgap{flex:1}
+.fixhead{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}.fixhead h2{margin-bottom:8px}
 form.autofix{margin:0}
 html body button.afbtn{display:inline-flex;align-items:center;gap:7px;padding:8px 16px;border-radius:999px;border:0;color:#fff;font-weight:620;background:linear-gradient(135deg,#6d4aff,#2d6bd8);box-shadow:0 4px 14px -6px rgba(77,74,255,.6);cursor:pointer}
 html body button.afbtn:hover{filter:brightness(1.07);transform:translateY(-1px)}

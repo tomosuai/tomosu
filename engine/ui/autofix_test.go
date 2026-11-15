@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -10,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/tomosuai/tomosu/engine/graph"
 	"github.com/tomosuai/tomosu/engine/internal/booktest"
 	"github.com/tomosuai/tomosu/engine/models"
 )
@@ -190,5 +192,71 @@ func TestFindingWhyCards(t *testing.T) {
 		if !strings.Contains(page, want) {
 			t.Errorf("finding page lacks %q", want)
 		}
+	}
+}
+
+// svcRuntime sees one service whose findings carry no service name in the
+// test data, so its key matches them.
+type svcRuntime struct{ stubRuntime }
+
+func (svcRuntime) Service(id int64) (*graph.ServiceDetail, error) {
+	if id != 9 {
+		return nil, sql.ErrNoRows
+	}
+	return &graph.ServiceDetail{Summary: graph.ServiceSummary{ID: 9}}, nil
+}
+
+func TestAutoFixOnAServicesWhatToFix(t *testing.T) {
+	b, _, _ := booktest.Setup(t, "../..", true)
+	h, err := Handler(Config{Recs: b, Runtime: svcRuntime{}, Token: testToken})
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(h)
+	defer srv.Close()
+	page := get(t, srv.URL+"/services/9")
+	if !strings.Contains(page, `name="service" value="9"`) || !strings.Contains(page, "Auto Fix") {
+		t.Fatal("What to fix offers Auto Fix for the service")
+	}
+	resp, err := http.PostForm(srv.URL+"/api/findings/autofix", url.Values{"service": {"9"}, "token": {testToken}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var pl struct {
+		Plan      string   `json:"plan"`
+		Repos     []string `json:"repos"`
+		Decisions []struct {
+			FindingID string `json:"finding_id"`
+			Action    string `json:"action"`
+		} `json:"decisions"`
+	}
+	_ = json.NewDecoder(resp.Body).Decode(&pl)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || len(pl.Decisions) == 0 || len(pl.Repos) != 1 || pl.Repos[0] != "demo/shop" {
+		t.Fatalf("service plan: %s %+v", resp.Status, pl)
+	}
+	plan := get(t, srv.URL+"/findings/autofix/"+pl.Plan)
+	if !strings.Contains(plan, `href="/services/9#fix"`) || !strings.Contains(plan, "on the service") {
+		t.Fatal("the plan names the service and links back to its What to fix")
+	}
+	// Apply from the page returns to the service, with the banner.
+	form := url.Values{"token": {testToken}, "format": {"html"}}
+	for _, d := range pl.Decisions {
+		if d.Action != "leave" {
+			form.Add("pick", d.FindingID)
+		}
+	}
+	noFollow := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	r2, err := noFollow.PostForm(srv.URL+"/api/findings/autofix/"+pl.Plan+"/apply", form)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r2.Body.Close()
+	loc := r2.Header.Get("Location")
+	if !strings.HasPrefix(loc, "/services/9?") || !strings.HasSuffix(loc, "#fix") || !strings.Contains(loc, "done=autofix") {
+		t.Fatalf("apply returns to the service: %q", loc)
+	}
+	if !strings.Contains(get(t, srv.URL+strings.TrimSuffix(loc, "#fix")), "Auto Fix applied") {
+		t.Fatal("the service page shows what Auto Fix did")
 	}
 }

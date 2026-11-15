@@ -600,6 +600,15 @@ jobs:
           back=$(curl -s -o /dev/null -w '%{redirect_url}' -b $JAR $picks -d format=html -d csrf=$csrf $UI/api/findings/autofix/$id/apply)
           echo "$back" | grep -q 'done=autofix'
           if [ -n "$picks" ]; then curl -fsS $UI/api/findings?view=accepted | grep -q 'Auto Fix plan'; fi
+      - name: Auto Fix on a service's What to fix (step 4)
+        run: |
+          csrf=$(awk '$6=="eng_csrf"{print $7}' $JAR)
+          sid=$(curl -fsS $UI/api/runtime/services | python3 -c 'import json,sys; print([s["id"] for s in json.load(sys.stdin)["services"] if s["name"]=="shop"][0])')
+          for i in $(seq 1 60); do curl -fsS -b $JAR $UI/services/$sid | grep -q 'name="service" value="'$sid'"' && break; sleep 3; done
+          curl -fsS -b $JAR $UI/services/$sid | grep -q 'name="service" value="'$sid'"'
+          loc=$(curl -s -o /dev/null -w '%{redirect_url}' -b $JAR -d service=$sid -d format=html -d csrf=$csrf $UI/findings/autofix)
+          echo "$loc" | grep -q '/findings/autofix/'
+          curl -fsS -b $JAR "$loc" | grep -q "href=\"/services/$sid#fix\""
       - name: The Why cards (step 5)
         run: |
           fid=$(curl -fsS $UI/api/findings | python3 -c 'import json,sys; print([f["id"] for f in json.load(sys.stdin)["findings"] if f["location"].get("file")][0])')

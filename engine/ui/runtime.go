@@ -122,6 +122,10 @@ func (s *server) servicePage(w http.ResponseWriter, r *http.Request) {
 	if s.cfg.Recs != nil && d != nil {
 		cards, total, n := s.serviceFixes(r, d.Summary.ServiceKeyString())
 		data["Fixes"], data["FixTotal"], data["FixCount"], data["RecsOn"] = cards, total, n, true
+		data["AutoFix"] = map[string]any{"ID": id, "On": total > 0}
+		q := r.URL.Query()
+		data["Done"], data["NA"], data["NR"], data["SkippedN"] = q.Get("done"), q.Get("na"), q.Get("nr"), q.Get("skipped")
+		data["PR"], data["PRNote"], data["Problem"] = safeURL(q.Get("pr")), q.Get("prnote"), q.Get("problem")
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	_ = pageTmpl.ExecuteTemplate(w, "service", data)
@@ -329,7 +333,7 @@ var serviceHTML = `{{define "optable"}}{{if .}}<table><tr><th>Operation</th><th 
 <span class="chip">{{if $s.Code.Indexed}}code <span class="code">{{$s.Code.Repo}}@{{printf "%.7s" $s.Code.Commit}}</span> ({{$s.Code.Match}}){{else}}<span class="warn">{{$s.Code.Reason}}</span>{{end}}</span></div>
 {{range $s.Warnings}}<div class="conf warn">{{.}}</div>{{end}}
 {{end}}
-{{if .RecsOn}}<h2 id="fix">What to fix</h2>
+{{if .RecsOn}}{{with .Problem}}<div class="banner bad">{{.}}</div>{{end}}{{template "autofixdone" .}}<div class="fixhead"><h2 id="fix">What to fix</h2>{{if .Fixes}}{{template "autofixsvc" .AutoFix}}{{end}}</div>
 <p class="muted" style="margin-top:0">Each production signal on this service, traced to the code most likely causing it and routed through the rules into the same groups as pre-merge: {{routename "rule-fix"}}, {{routename "model-fix"}}, {{routename "model-found"}}, or {{routename "guidance"}} with the likely causes. {{.FixCount}} of {{.FixTotal}} carry a code change.</p>
 {{if .Fixes}}<div class="rcards">{{range .Fixes}}{{template "rulecard" .}}{{end}}</div>{{else}}<div class="card muted">No signal is firing on this service.</div>{{end}}
 {{else if .Findings}}<h2>Active findings</h2>{{range .Findings}}{{template "findingcard" .}}{{end}}{{end}}
