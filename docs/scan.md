@@ -106,6 +106,7 @@ tomosu scan                 # scans the configured path
 | `data_dir` | scan, run, explain, fix | `~/.tomosu/data` |
 | `index.out`, `index.services` | index | `code-index.json`, none |
 | `run.listen`, `run.ui`, `run.otlp_grpc_port`, `run.otlp_http_port`, `run.index_dir`, `run.sources` | run | the flag defaults in [runtime.md](runtime.md#options) |
+| `run.otlp_address`, `run.docker_network` | run | empty; only shown in the console's *How to receive your data* (the address and Docker network apps and collectors use to reach the engine) |
 
 ### Environment variables and `.env`
 

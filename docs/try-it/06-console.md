@@ -65,7 +65,7 @@ Back on the **Dashboard**, the rejection appears in *Accepted and rejected* and 
 
 ## 8. Connect and setup health
 
-- **Connect** (formerly Integrations) has two parts. **Code: GitHub** is for sign-in, branch scans and fix pull requests. **Production: OpenTelemetry** shows whether data is arriving, the addresses to send it to, and the exact lines to add to your OpenTelemetry Collector. In the demo it says **Receiving data**. (Pull request comments from CI are set up from the command line with `tomosu publish`; see [integrations.md](../integrations.md).)
+- **Connect** (formerly Integrations) has two parts. **Code: GitHub** is for sign-in, branch scans and fix pull requests. **Production: OpenTelemetry** points to **Setup health**, which shows whether data is arriving, the addresses to send it to, and step-by-step instructions (in the demo it says **Receiving data**). The listen address, ports and index folder are the first section of **Settings**. (Pull request comments from CI are set up from the command line with `tomosu publish`; see [integrations.md](../integrations.md).)
 - **Indexes & storage** lists the code indexes the engine loaded.
 - **Setup health** lists what the engine checked about its own setup, with the fix for anything missing.
 

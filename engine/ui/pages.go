@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"sort"
 	"strconv"
 	"strings"
@@ -110,6 +111,13 @@ var essentialSettings = map[string]struct {
 	"llm.model":             {agentGroup, "The provider's model. Choosing a provider selects its recommended model.", 3},
 	"llm.anthropic_api_key": {agentGroup, "Used when the provider is anthropic. Saved to .env and never shown again.", 4},
 	"llm.openai_api_key":    {agentGroup, "Used when the provider is openai. Saved to .env and never shown again.", 5},
+	"run.listen":            {otelGroup, "Address the OpenTelemetry ports listen on. 127.0.0.1 accepts data only from this computer; 0.0.0.0 accepts it from collectors and apps elsewhere (protect the ports). A --listen flag on the run command wins over this.", 1},
+	"run.otlp_grpc_port":    {otelGroup, "Port for OTLP over gRPC (default 4317). Empty turns it off.", 2},
+	"run.otlp_http_port":    {otelGroup, "Port for OTLP over HTTP (default 4318). Empty turns it off.", 3},
+	"run.otlp_address":      {otelGroup, "The host name your apps and collectors use to reach this engine, for the instructions on Setup health: a container or Kubernetes service name (engine, tomosu.observability.svc) or a host name. Leave empty on a single computer.", 4},
+	"run.docker_network":    {otelGroup, "If the engine runs in Docker: the network an app or collector container must join to reach it (shown by docker network ls, often <project>_default).", 5},
+	"run.index_dir":         {otelGroup, "Folder of code indexes that link production data to code (default: indexes in the data folder). New files are picked up without a restart.", 6},
+	"run.sources":           {otelGroup, "Optional: repo=folder pairs, comma-separated, with each repository's code at the indexed commit, so findings get drop-in fixes.", 7},
 	"run.admins":            {"People", "GitHub logins allowed to change settings (comma-separated). Empty: repository admins.", 1},
 	"contrib.repo":          {"Contributions", "Where contributions go: the rules repository (owner/name), or empty to save them as files.", 1},
 	"events_days":           {"History", "How many days the activity log and audit reports keep.", 1},
@@ -118,7 +126,10 @@ var essentialSettings = map[string]struct {
 // agentGroup is the Settings section for the agent's own model.
 var agentGroup = finding.Agent() + " · your own model (optional)"
 
-var groupRank = map[string]int{"People": 1, agentGroup: 2, "Contributions": 3, "History": 4}
+// otelGroup is the Settings section for receiving OpenTelemetry data.
+const otelGroup = "OpenTelemetry · production data"
+
+var groupRank = map[string]int{otelGroup: 1, "People": 2, agentGroup: 3, "Contributions": 4, "History": 5}
 
 func (s *server) apiSettings(w http.ResponseWriter, r *http.Request) {
 	if s.cfg.Console == nil {
@@ -445,22 +456,123 @@ func (s *server) integrationsPage(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	data := map[string]any{"Hosts": hosts, "GitHubApp": s.githubApp(), "GH": s.ghStatus(r, connectNext(r)), "Done": r.URL.Query().Get("done"), "Problem": r.URL.Query().Get("problem")}
-	if s.cfg.Runtime != nil {
-		st := s.cfg.Runtime.Status()
-		data["RT"] = st
-		if o := st.OTLP; o != nil {
-			host := r.Host
+	_ = pagesTmpl.ExecuteTemplate(w, "integrations", data)
+}
+
+// otelView is what the OpenTelemetry section of Setup health shows: the
+// receiver's status, where to send data from where, and how to index a
+// service. It is general guidance: no service, repository or other
+// customer data appears in it. Nil without the running engine.
+func (s *server) otelView(r *http.Request) map[string]any {
+	if s.cfg.Runtime == nil {
+		return nil
+	}
+	st := s.cfg.Runtime.Status()
+	v := map[string]any{"RT": st, "Product": brand.ProductName}
+	indexDir := ""
+	if s.cfg.Console != nil {
+		indexDir = s.cfg.Console.Indexes().Dir
+		v["IndexDir"] = indexDir
+	}
+	where := hostEnv()
+	v["Where"] = where
+	v["Machine"], _ = os.Hostname()
+	addr, network := "", ""
+	if s.cfg.Console != nil {
+		addr, network = s.settingValue("run.otlp_address"), s.settingValue("run.docker_network")
+	}
+	v["Network"] = network
+	o := st.OTLP
+	if o == nil {
+		return v
+	}
+	local := o.Listen == "127.0.0.1" || o.Listen == "localhost" || o.Listen == "::1"
+	v["LocalOnly"] = local
+	// The address apps and collectors use. In a container the browser's
+	// host (127.0.0.1) is the wrong answer: that is the person's own
+	// computer, where another collector may well hold 4317/4318.
+	host := addr
+	if host == "" {
+		switch {
+		case where != "":
+			host = "<engine address>"
+		case local:
+			host = "127.0.0.1"
+		default:
+			host = r.Host
 			if h, _, err := net.SplitHostPort(host); err == nil {
 				host = h
 			}
-			if o.Listen != "" && o.Listen != "0.0.0.0" && o.Listen != "::" {
-				host = o.Listen
-			}
-			data["OTLPHost"], data["LocalOnly"] = host, o.Listen == "127.0.0.1" || o.Listen == "localhost" || o.Listen == "::1"
-			data["Snippet"] = collectorSnippet(host, o)
 		}
 	}
-	_ = pagesTmpl.ExecuteTemplate(w, "integrations", data)
+	v["OTLPHost"], v["AddressSet"] = host, addr != ""
+	v["Snippet"] = collectorSnippet(host, o)
+	v["SDKEnv"] = sdkEnv(host, o)
+	v["IndexExample"] = indexExample(where, v["Machine"].(string), indexDir)
+	return v
+}
+
+// indexExample is a worked example, for a made-up repository, of building
+// a code index and putting it where this engine reads it, with the
+// settings the app must report so the two are linked.
+func indexExample(where, machine, indexDir string) string {
+	const svc, commit = "payments", "3f9c2e1"
+	dir := indexDir
+	if dir == "" {
+		dir = "<index folder>"
+	}
+	out := svc + ".json"
+	if where == "" {
+		out = dir + "/" + svc + ".json"
+	}
+	var b strings.Builder
+	b.WriteString("# 1. Check out the code at the commit that is deployed\n")
+	b.WriteString("git clone https://github.com/acme/payments-service.git\ncd payments-service\ngit checkout " + commit + "\n\n")
+	b.WriteString("# 2. Build the index (--repo and --commit default to the git origin and HEAD)\n")
+	b.WriteString(brand.ProductName + " index . --service " + svc + " --out " + out + "\n")
+	switch where {
+	case "docker":
+		b.WriteString("\n# 3. Copy it into the engine's index folder (picked up within 15 seconds)\n")
+		b.WriteString("docker cp " + svc + ".json " + machine + ":" + dir + "/\n")
+	case "kubernetes":
+		b.WriteString("\n# 3. Copy it into the engine's index folder (picked up within 15 seconds)\n")
+		b.WriteString("kubectl cp " + svc + ".json " + machine + ":" + dir + "/\n")
+	default:
+		b.WriteString("#    written straight into the engine's index folder (picked up within 15 seconds)\n")
+	}
+	b.WriteString("\n# The app must report the same name and commit\n")
+	b.WriteString("OTEL_SERVICE_NAME=" + svc + "\n")
+	b.WriteString("OTEL_RESOURCE_ATTRIBUTES=service.version=" + commit + ",deployment.environment.name=prod")
+	return b.String()
+}
+
+// hostEnv says whether the engine runs in a container: "docker",
+// "kubernetes" or "" (straight on a computer).
+func hostEnv() string {
+	if os.Getenv("KUBERNETES_SERVICE_HOST") != "" {
+		return "kubernetes"
+	}
+	for _, f := range []string{"/.dockerenv", "/run/.containerenv"} {
+		if _, err := os.Stat(f); err == nil {
+			return "docker"
+		}
+	}
+	return ""
+}
+
+// sdkEnv is the environment for an OpenTelemetry SDK that sends straight to
+// the engine, with no collector in between.
+func sdkEnv(host string, o *OTLPInfo) string {
+	var b strings.Builder
+	if o.HTTPPort != "" {
+		b.WriteString("OTEL_EXPORTER_OTLP_ENDPOINT=http://" + host + ":" + o.HTTPPort + "\nOTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf")
+	} else {
+		b.WriteString("OTEL_EXPORTER_OTLP_ENDPOINT=http://" + host + ":" + o.GRPCPort + "\nOTEL_EXPORTER_OTLP_PROTOCOL=grpc")
+	}
+	if o.TokenRequired {
+		b.WriteString("\nOTEL_EXPORTER_OTLP_HEADERS=Authorization=Bearer%20<ingest token>")
+	}
+	return b.String()
 }
 
 func (s *server) testIntegration(w http.ResponseWriter, r *http.Request) {
@@ -753,26 +865,12 @@ var pagesTmpl = template.Must(template.Must(pageTmpl.Clone()).Parse(`
 <form method="post" action="/api/rules/catalog/{{.ID}}/customize"><input type="hidden" name="format" value="html"><button type="submit">Customize (copy to my rules)</button></form>{{end}}
 {{end}}</main></body></html>{{end}}
 
-{{define "integrations"}}` + head + `<title>Connect</title>{{template "style"}}</head><body data-autorefresh="15"><main class="wide">
+{{define "integrations"}}` + head + `<title>Connect</title>{{template "style"}}</head><body><main class="wide">
 {{template "nav" "integrations"}}<div class="pagehead"><div><h1>Connect</h1>
-<div class="sub">Your code (GitHub) and your production data (OpenTelemetry). Together they show which problems happen in production.</div></div></div>
+<div class="sub">Your code (GitHub). Production data (OpenTelemetry) is set up on <a href="/health#otel">Setup health</a>; together they show which problems happen in production.</div></div></div>
 {{template "msgs" .}}
 {{template "ghstatus" .GH}}
-{{with .RT}}{{$o := .OTLP}}<div class="card ghstatus panel" id="otel">
-<div class="panel-head"><span class="picon"><svg viewBox="0 0 24 24"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg></span><div><h2>Production: OpenTelemetry <span class="muted" style="font-weight:400">· runtime</span></h2><div class="muted">Runtime findings from your traces, metrics and logs, linked to the code that runs.</div></div>
-{{if .LastReceived}}<span class="pill ok">Receiving</span>{{else}}<span class="pill wait">Waiting for data</span>{{end}}</div>
-<div class="ghrow"><span class="ghstep {{if .LastReceived}}ok{{end}}">1</span><div>{{if .LastReceived}}<strong>Receiving data</strong>, last {{.LastReceived}}{{with $o}}: {{.Spans}} spans, {{.Points}} metric points, {{.Logs}} log records from {{.Services}} service{{if ne .Services 1}}s{{end}}{{end}}.{{else}}<strong>Waiting for data.</strong> Point your OpenTelemetry Collector at this engine (below); this page updates by itself when data arrives.{{end}}</div><a class="btn secondary" href="/runtime">Services</a></div>
-<div class="ghrow"><span class="ghstep {{if .Indexes}}ok{{end}}">2</span><div>{{if .Indexes}}<strong>{{.Indexes}} code index{{if ne .Indexes 1}}es{{end}}</strong> link production data to the code that runs.{{else}}<strong>No code index yet.</strong> Build one in CI per commit so production data is linked to the exact code that runs.{{end}}</div><a class="btn secondary" href="/indexes">Code indexes</a></div>
-<div class="ghrow"><span class="ghstep">3</span><div>Check the setup: missing <span class="code">service.version</span> or environment labels, trace IDs in logs, collector settings.</div><a class="btn secondary" href="/health">Setup health</a></div>
-</div>
-{{with $o}}<div class="card panel"><div class="panel-head"><span class="picon"><svg viewBox="0 0 24 24"><path d="M4 12h12M12 6l6 6-6 6M20 4v16"/></svg></span><div><h2>Send data here</h2><div class="muted">Add the engine as one more exporter in your OpenTelemetry Collector.</div></div></div>
-<dl style="margin-top:8px">{{with .GRPCPort}}<dt>OTLP/gRPC</dt><dd class="code">{{$.OTLPHost}}:{{.}}</dd>{{end}}{{with .HTTPPort}}<dt>OTLP/HTTP</dt><dd class="code">http://{{$.OTLPHost}}:{{.}}</dd>{{end}}
-<dt>Access</dt><dd>{{if .TokenRequired}}a token is required (<span class="code">Authorization: Bearer …</span>; the engine's <span class="code">--ingest-token-file</span>){{else}}no token: keep these ports private (network policy){{end}}</dd></dl>
-{{if $.LocalOnly}}<div class="banner bad">The engine only accepts data from this computer (it listens on {{.Listen}}). For a collector elsewhere, start it with <span class="code">--listen 0.0.0.0</span> and protect the ports.</div>{{end}}
-<p class="muted" style="margin-bottom:4px">Add this to your OpenTelemetry Collector, next to the exporters you already have. It sends the engine a copy with safe settings, so a stopped or slow engine never backs up your pipeline or your existing backends. Use the address your collector reaches this engine at (in Kubernetes, the engine's service name).</p>
-<pre class="diff"><span>{{$.Snippet}}</span></pre>
-<p class="muted">Only OpenTelemetry (OTLP) goes into the engine; the collector converts other sources (log files, Fluent Bit, syslog, Prometheus). Datadog, Grafana, Sentry and others keep working as they are.</p></div>{{end}}
-{{else}}<div class="card panel"><div class="panel-head"><span class="picon"><svg viewBox="0 0 24 24"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg></span><div><h2>Production: OpenTelemetry <span class="muted" style="font-weight:400">· runtime</span></h2><div class="muted">Runtime data needs the running engine (<span class="code">run</span>).</div></div><span class="pill">Not running</span></div></div>{{end}}
+<div class="card panel"><div class="panel-head"><span class="picon"><svg viewBox="0 0 24 24"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg></span><div><h2>Production: OpenTelemetry <span class="muted" style="font-weight:400">· runtime</span></h2><div class="muted">Whether data is arriving, where to send it and step-by-step instructions are on Setup health.</div></div><a class="btn secondary" href="/health#otel">Setup health</a></div></div>
 </main></body></html>{{end}}
 
 {{define "contributions"}}` + head + `<title>Contributions</title>{{template "style"}}</head><body><main class="wide">
