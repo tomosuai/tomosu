@@ -8,6 +8,7 @@ package ui
 // wants to read.
 
 import (
+	"context"
 	"net/http"
 	"net/url"
 	"sort"
@@ -21,11 +22,16 @@ import (
 // pendingPRs is the accepted findings of each repository that carry a
 // drop-in fix and are not in a pull request yet, newest first.
 func (s *server) pendingPRs(r *http.Request) map[string][]*book.Item {
+	return s.pendingPRsIn(r.Context())
+}
+
+// pendingPRsIn is pendingPRs without a request, for background tasks.
+func (s *server) pendingPRsIn(ctx context.Context) map[string][]*book.Item {
 	out := map[string][]*book.Item{}
 	if s.cfg.Recs == nil || s.cfg.FixPRs == nil {
 		return out
 	}
-	items, err := s.cfg.Recs.List(r.Context(), book.Filter{View: "accepted"})
+	items, err := s.cfg.Recs.List(ctx, book.Filter{View: "accepted"})
 	if err != nil {
 		return out
 	}

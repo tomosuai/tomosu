@@ -139,6 +139,7 @@ func Handler(cfg Config) (http.Handler, error) {
 	mux.HandleFunc("GET /static/logo-light.svg", serveLogo("light"))
 	mux.HandleFunc("GET /static/logo-dark.svg", serveLogo("dark"))
 	mux.HandleFunc("GET /static/", serveStatic)
+	mux.HandleFunc("GET /api/tasks", s.apiTasks)
 	s.autofixRoutes(mux)
 	s.consoleRoutes(mux)
 	s.authRoutes(mux)
@@ -167,6 +168,8 @@ type server struct {
 	restart pendingRestart
 	// plans are Auto Fix plans waiting to be applied.
 	plans planStore
+	// tasks are console actions running in the background (tasks.go).
+	tasks taskStore
 }
 
 func secure(h http.Handler) http.Handler {
