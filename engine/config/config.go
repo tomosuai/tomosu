@@ -19,6 +19,8 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"net"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -64,6 +66,7 @@ type Config struct {
 	Contrib      Contrib      `yaml:"contrib"`
 	Index        Index        `yaml:"index"`
 	Run          Run          `yaml:"run"`
+	Cloud        Cloud        `yaml:"cloud"`
 
 	// File is the path the config was read from; Dir is its folder.
 	File string `yaml:"-"`
@@ -223,6 +226,42 @@ type Run struct {
 	Admins []string `yaml:"admins"`
 }
 
+// Cloud holds the settings of the link to Tomosu cloud: where it is and how to
+// reach it through a proxy or a gateway. Nothing is sent to it until a person
+// signs up (CLAUDE.md §7, §9); these settings only say how.
+type Cloud struct {
+	// URL is the cloud's address. Empty means the address built into this
+	// binary (branding.yaml cloud_url). http is accepted for localhost only.
+	URL string `yaml:"url"`
+	// Proxy is an HTTP(S) proxy for the cloud link. Empty uses the standard
+	// HTTPS_PROXY / HTTP_PROXY / NO_PROXY variables.
+	Proxy string `yaml:"proxy"`
+	// CAFile is a PEM bundle of extra certificate authorities to trust for
+	// the cloud link, for a gateway or inspecting proxy with a private CA.
+	CAFile string `yaml:"ca_file"`
+	// Timeout is the time one request may take (default 15s).
+	Timeout time.Duration `yaml:"timeout"`
+	// SyncInterval is how often measurements are sent and scores fetched
+	// once signed in (default 1h).
+	SyncInterval time.Duration `yaml:"sync_interval"`
+	Channels     CloudChannels `yaml:"channels"`
+}
+
+// CloudChannels switches on what may be sent to the cloud, one by one.
+type CloudChannels struct {
+	// PRI sends per-index PRI measurements (opaque handles, numbers only)
+	// once signed in. Default true.
+	PRI *bool `yaml:"pri"`
+}
+
+// Defaults for the cloud link when the file leaves them out.
+const (
+	DefaultCloudTimeout      = 15 * time.Second
+	DefaultCloudSyncInterval = time.Hour
+	// MinCloudSyncInterval keeps a typo from turning into a request storm.
+	MinCloudSyncInterval = time.Minute
+)
+
 // Defaults for the model limits when the file leaves them out.
 const (
 	DefaultTimeout      = 60 * time.Second
@@ -356,7 +395,45 @@ func (c *Config) validate() error {
 			return fmt.Errorf("run.sources entry %q must look like repo=folder", s)
 		}
 	}
+	return c.validateCloud()
+}
+
+// validateCloud checks the cloud link settings. A sign-in token travels on
+// this link, so plain http is accepted only for a localhost cloud.
+func (c *Config) validateCloud() error {
+	if c.Cloud.Timeout < 0 || c.Cloud.SyncInterval < 0 {
+		return errors.New("cloud.timeout and cloud.sync_interval cannot be negative")
+	}
+	if c.Cloud.SyncInterval != 0 && c.Cloud.SyncInterval < MinCloudSyncInterval {
+		return fmt.Errorf("cloud.sync_interval %s is too short; use at least %s", c.Cloud.SyncInterval, MinCloudSyncInterval)
+	}
+	if raw := strings.TrimSpace(expand(c.Cloud.URL)); raw != "" {
+		u, err := url.Parse(raw)
+		if err != nil || u.Host == "" {
+			return fmt.Errorf("cloud.url %q is not a web address; use https://host or http://localhost:8001", raw)
+		}
+		switch {
+		case u.Scheme == "https":
+		case u.Scheme == "http" && isLoopbackHost(u.Hostname()):
+		default:
+			return fmt.Errorf("cloud.url %q must use https (plain http is accepted only for localhost), because the sign-in token travels on it", raw)
+		}
+	}
+	if raw := strings.TrimSpace(expand(c.Cloud.Proxy)); raw != "" {
+		u, err := url.Parse(raw)
+		if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https" && u.Scheme != "socks5") {
+			return fmt.Errorf("cloud.proxy %q must look like http://proxy.example.com:3128", raw)
+		}
+	}
 	return nil
+}
+
+func isLoopbackHost(h string) bool {
+	if h == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(h)
+	return ip != nil && ip.IsLoopback()
 }
 
 var envRef = regexp.MustCompile(`\$\{([A-Za-z_][A-Za-z0-9_]*)\}`)
@@ -422,6 +499,15 @@ func (c *Config) resolve() error {
 	}
 	if c.Path != "" {
 		c.Path = c.abs(c.Path)
+	}
+	c.Cloud.URL = strings.TrimRight(strings.TrimSpace(expand(c.Cloud.URL)), "/")
+	c.Cloud.Proxy = strings.TrimSpace(expand(c.Cloud.Proxy))
+	c.Cloud.CAFile = c.absIfSet(strings.TrimSpace(expand(c.Cloud.CAFile)))
+	if c.Cloud.Timeout == 0 {
+		c.Cloud.Timeout = DefaultCloudTimeout
+	}
+	if c.Cloud.SyncInterval == 0 {
+		c.Cloud.SyncInterval = DefaultCloudSyncInterval
 	}
 	c.Rules = c.absIfSet(c.Rules)
 	c.DataDir = c.absIfSet(c.DataDir)

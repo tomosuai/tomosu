@@ -84,6 +84,10 @@ type Config struct {
 	// customer's own OAuth application, sign-in, branch scans and fix
 	// merge or pull requests.
 	Forges *forge.Store
+	// PRI, when set, links the console to Tomosu cloud: sign up with Google
+	// or GitHub from the PRI card, and the card shows the real score. Nil
+	// leaves the card a locked preview.
+	PRI PRI
 }
 
 // Agent supplies model assist's recent work and digest.
@@ -376,7 +380,7 @@ var pageTmpl = template.Must(template.New("page").Funcs(template.FuncMap{
 	"agentshort":    agentShort,
 	"list":          func(v ...string) []string { return v },
 	"lower":         strings.ToLower,
-	"pricard":       func(forWhat, kind, back string) priCard { return priCard{For: forWhat, Kind: kind, Back: back} },
+	"pricard":       newPriCard,
 	"json": func(v any) string {
 		b, _ := json.Marshal(v)
 		return string(b)

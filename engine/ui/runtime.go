@@ -91,7 +91,7 @@ func (s *server) home(w http.ResponseWriter, r *http.Request) {
 	}
 	svcs, err := s.cfg.Runtime.Services()
 	pg := paginate(r.URL.Query(), "page", len(svcs), 25)
-	data := map[string]any{"Product": brand.DisplayName, "Services": pageOf(svcs, pg), "Pager": pg, "Status": s.cfg.Runtime.Status(), "Error": errString(err)}
+	data := map[string]any{"Product": brand.DisplayName, "PRI": s.priView(), "Services": pageOf(svcs, pg), "Pager": pg, "Status": s.cfg.Runtime.Status(), "Error": errString(err)}
 	if s.cfg.Recs != nil {
 		data["Fixes"], data["RecsOn"] = s.fixCounts(r), true
 	}
@@ -118,7 +118,7 @@ func (s *server) servicePage(w http.ResponseWriter, r *http.Request) {
 	if err == nil {
 		err = ferr
 	}
-	data := map[string]any{"Product": brand.DisplayName, "D": d, "Findings": fs, "Status": s.cfg.Runtime.Status(), "Error": errString(err)}
+	data := map[string]any{"Product": brand.DisplayName, "PRI": s.priView(), "D": d, "Findings": fs, "Status": s.cfg.Runtime.Status(), "Error": errString(err)}
 	if s.cfg.Recs != nil && d != nil {
 		cards, total, n := s.serviceFixes(r, d.Summary.ServiceKeyString())
 		data["Fixes"], data["FixTotal"], data["FixCount"], data["RecsOn"] = cards, total, n, true
@@ -310,7 +310,7 @@ var servicesHTML = statusBar + linkCell + `{{define "services"}}<!doctype html>
 <td class="num">{{.Requests}}</td><td class="num{{if ge .ErrorRate 0.05}} bad{{end}}">{{pct1 .ErrorRate}}</td><td class="num">{{msf .P95Ms}}</td>
 <td class="nowrap{{if and .Endpoints (not .LinkedEndpoints)}} warn{{end}}">{{.LinkedEndpoints}} of {{.Endpoints}}</td>
 <td>{{if .Code.Indexed}}<div class="cell2"><span class="code">{{base .Code.Repo}}</span><span class="sub"><span class="code">@{{printf "%.7s" .Code.Commit}}</span> · {{.Code.Match}}</span></div>{{else}}<span class="sub warn">{{.Code.Reason}}</span>{{end}}</td>
-<td>{{template "primini" (pricard .ServiceKeyString "service" "/runtime")}}</td>
+<td>{{template "primini" (pricard $.PRI .ServiceKeyString "service" "/runtime")}}</td>
 {{if $.RecsOn}}<td>{{with index $.Fixes .ServiceKeyString}}{{if .All}}<div class="cell2"><a class="strong" href="/services/{{$sv.ID}}#fix">{{.All}} signal{{if ne .All 1}}s{{end}}</a><span class="sub">{{.Change}} with a code change</span></div>{{else}}<span class="muted">none</span>{{end}}{{else}}<span class="muted">none</span>{{end}}</td>
 <td><span class="report" data-report="{{$sv.ID}}" data-report-version="{{with index $.Fixes .ServiceKeyString}}{{.Version}}{{end}}"><a class="rbtn" href="/runtime/report?service={{$sv.ID}}" target="_blank" rel="noopener" title="Open the PDF report of {{$sv.ServiceKeyString}}; download it from the viewer"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3h7l5 5v13H7zM14 3v5h5M10 13h6M10 17h6"/></svg>Report<span class="newtag" title="What to fix changed since you last opened this report">New</span></a></span></td>{{end}}
 </tr>{{end}}</table>
@@ -334,7 +334,7 @@ var serviceHTML = `{{define "optable"}}{{if .}}<table><tr><th>Operation</th><th 
 <span class="chip">{{$s.Instances}} instance{{if ne $s.Instances 1}}s{{end}}</span>
 <span class="chip">{{if $s.Code.Indexed}}code <span class="code">{{$s.Code.Repo}}@{{printf "%.7s" $s.Code.Commit}}</span> ({{$s.Code.Match}}){{else}}<span class="warn">{{$s.Code.Reason}}</span>{{end}}</span></div>
 {{range $s.Warnings}}<div class="conf warn">{{.}}</div>{{end}}
-</div>{{template "pricard" (pricard $s.ServiceKeyString "service" (printf "/services/%d" $s.ID))}}</div>
+</div>{{template "pricard" (pricard $.PRI $s.ServiceKeyString "service" (printf "/services/%d" $s.ID))}}</div>
 {{end}}
 {{if .RecsOn}}{{with .Problem}}<div class="banner bad">{{.}}</div>{{end}}{{template "autofixdone" .}}<div class="fixhead"><h2 id="fix">What to fix</h2>{{if .Fixes}}{{template "autofixsvc" .AutoFix}}{{end}}</div>
 <p class="muted" style="margin-top:0">Each production signal on this service, traced to the code most likely causing it and routed through the rules into the same groups as pre-merge: {{routename "rule-fix"}}, {{routename "model-fix"}}, {{routename "model-found"}}, or {{routename "guidance"}} with the likely causes. {{.FixCount}} of {{.FixTotal}} carry a code change.</p>

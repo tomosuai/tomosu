@@ -563,9 +563,14 @@ func runEngineCtx(ctx context.Context, args []string, out, errw io.Writer) error
 	}
 	con := &console{cfgFile: cfgFile, dataDir: dataDir, evlog: evlog, live: live, eval: ev, code: code, recs: recs, store: store, puller: puller, view: view}
 	con.reloadCustom()
+	// The link to Tomosu cloud: idle until someone signs up from the PRI card,
+	// and never in the way of findings (every call is time-boxed and any
+	// failure is only recorded for the console).
+	cloud := newCloudLink(cfg, dataDir, &priCollector{recs: recs, view: view, code: code})
+	go cloud.Run(ctx, 45*time.Second, func(f string, a ...any) { fmt.Fprintf(errw, "warning: "+f+"\n", a...) })
 	if *uiAddr != "" {
 		econf := cfg // the engine's configuration; cfg below is the console's
-		cfg := ui.Config{Runtime: view, Installer: inst, Recs: recs, Console: con}
+		cfg := ui.Config{Runtime: view, Installer: inst, Recs: recs, Console: con, PRI: cloud}
 		if mem != nil {
 			cfg.Agent = agentView{mem: mem, store: store}
 		}

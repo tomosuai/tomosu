@@ -19,5 +19,6 @@ Step-by-step guides to see each part of the product working on your own computer
 | [Public repositories, progress, OpenTelemetry, theme](13-public-repos-otel-theme.md) | Scanning any public repository with no setup, a progress window for every scan, the OpenTelemetry part of Integrations, and a System / Light / Dark switch | Public scans, progress, runtime connection, appearance |
 | [Auto Fix and the "Why" cards](14-auto-fix.md) | A confidence score on every finding, Tomosu Agent deciding a whole repository's findings for you to apply with one click, Reset filters, and the reasoning as small cards | Auto Fix |
 | [PRI preview, GitLab and Bitbucket](15-pri-gitlab-bitbucket.md) | A locked PRI card on Findings, services and Runtime; signing in with GitLab or Bitbucket to scan and open merge or pull requests; the agent's week as cards | PRI, GitLab, Bitbucket |
+| [Unlock the PRI](16-unlock-pri.md) | Sign up with Google or GitHub from the PRI card, watch it unlock with a real score, see exactly what is sent, and sign out | PRI, Tomosu cloud |
 
 Later milestones add guides here: the full demo, including applying a fix and watching the problem go away (6), and a real open-source project.
