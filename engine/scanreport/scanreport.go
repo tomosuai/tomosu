@@ -139,7 +139,14 @@ type doc struct {
 }
 
 // Write renders the report.
-func Write(w io.Writer, in Input) error {
+func Write(w io.Writer, in Input) (err error) {
+	// A fault while laying out the PDF becomes an error the page can show,
+	// not a dropped connection and a blank report.
+	defer func() {
+		if p := recover(); p != nil {
+			err = fmt.Errorf("laying out the PDF failed: %v", p)
+		}
+	}()
 	if in.Product == "" {
 		in.Product = "Tomosu"
 	}
@@ -623,6 +630,14 @@ func (d *doc) categories(a analysis) {
 	d.SetY(y + h + 2)
 }
 
+// lineCount is how many lines s wraps to at width w. It measures the
+// font-encoded bytes with SplitLines: SplitText reads its input as UTF-8,
+// so given translated text it sees any character outside ASCII (a dash, an
+// arrow, an accent) as U+FFFD and indexes past the 256-entry width table.
+func (d *doc) lineCount(s string, w float64) int {
+	return len(d.SplitLines([]byte(d.tr(s)), w))
+}
+
 // ---- section 3: pattern detectors ---------------------------------------
 
 func (d *doc) detectors(a analysis) {
@@ -642,10 +657,10 @@ func (d *doc) detector(g *detGroup) {
 	prevents := firstNonEmpty(g.Rule.Prevents, g.Example.Reasoning.WhyItMatters)
 	lines := 4
 	if risk != "" {
-		lines += len(d.SplitText(d.tr(risk), contW-34))
+		lines += d.lineCount(risk, contW-34)
 	}
 	if prevents != "" {
-		lines += len(d.SplitText(d.tr(prevents), contW-34))
+		lines += d.lineCount(prevents, contW-34)
 	}
 	need := float64(lines)*4.4 + 16
 	if d.GetY()+need > pageH-marginB {
@@ -1077,7 +1092,7 @@ func (d *doc) fixGroup(g *fixGroup) {
 		text = strings.TrimSpace(lead.Risk + " " + text)
 	}
 	// Room needed: heading, places, text, and the example change.
-	need := 16.0 + float64(len(d.SplitText(d.tr(text), contW-4)))*4.3
+	need := 16.0 + float64(d.lineCount(text, contW-4))*4.3
 	if len(diff) > 0 {
 		need += float64(len(diff))*3.3 + 10
 	}
