@@ -31,6 +31,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/tomosuai/tomosu/engine/forge"
 	"github.com/tomosuai/tomosu/engine/ghapp"
 	"github.com/tomosuai/tomosu/engine/internal/brand"
 )
@@ -79,7 +80,12 @@ type session struct {
 	// person is the name typed on the Settings page by whoever uses a
 	// key-unlocked browser. It is recorded next to the key ("Ana (start-up
 	// key)"), never instead of it, and kept for the browser's session.
-	person  string
+	person string
+	// host is "gitlab" or "bitbucket" for a session signed in there; ""
+	// for GitHub and key sessions. ftok is that sign-in's token.
+	host    string
+	ftok    forge.Token
+	prsAt   time.Time
 	user    ghapp.User
 	token   ghapp.Token
 	repos   map[string]ghapp.Repo
@@ -161,6 +167,18 @@ func (ss *sessions) drop(id string) {
 	ss.saveLocked()
 }
 
+// dropHost signs out everyone signed in with a host (it was disconnected).
+func (ss *sessions) dropHost(host string) {
+	ss.mu.Lock()
+	defer ss.mu.Unlock()
+	for id, se := range ss.m {
+		if se.host == host {
+			delete(ss.m, id)
+		}
+	}
+	ss.saveLocked()
+}
+
 // setCookies gives the browser its session.
 func setSessionCookies(w http.ResponseWriter, r *http.Request, se *session) {
 	sec := secureCookie(r)
@@ -223,7 +241,14 @@ func (s *server) session(r *http.Request) *session {
 	if se == nil {
 		return nil
 	}
-	if !se.key {
+	switch {
+	case se.key:
+	case se.host != "":
+		// A GitLab or Bitbucket session works while that host is connected.
+		if s.forgeApp(se.host) == nil {
+			return nil
+		}
+	default:
 		// A GitHub session works only with the app it was signed in with.
 		if a := s.app(); a == nil || a.ID != se.appID {
 			return nil
@@ -236,9 +261,10 @@ func (s *server) session(r *http.Request) *session {
 	return se
 }
 
-// githubSession is a session signed in with GitHub (not a key unlock).
+// githubSession is a session signed in with GitHub (not a key unlock, nor
+// GitLab or Bitbucket).
 func (s *server) githubSession(r *http.Request) *session {
-	if se := s.session(r); se != nil && !se.key {
+	if se := s.session(r); se != nil && !se.key && se.host == "" {
 		return se
 	}
 	return nil
@@ -340,7 +366,7 @@ func (s *server) isAdmin(se *session) bool {
 		return true
 	}
 	// The person who owns a personal app is an admin here.
-	if a := s.app(); a != nil && a.PersonalOwner() && strings.EqualFold(a.Owner, se.user.Login) {
+	if a := s.app(); se.host == "" && a != nil && a.PersonalOwner() && strings.EqualFold(a.Owner, se.user.Login) {
 		return true
 	}
 	admins := []string(nil)
@@ -348,7 +374,15 @@ func (s *server) isAdmin(se *session) bool {
 		admins = s.cfg.GitHub.Admins()
 	}
 	for _, a := range admins {
-		if strings.EqualFold(strings.TrimPrefix(a, "@"), se.user.Login) {
+		a = strings.TrimPrefix(a, "@")
+		// run.admins may name a GitLab or Bitbucket login as gitlab:name.
+		if h, name, ok := strings.Cut(a, ":"); ok {
+			if h == se.host && strings.EqualFold(name, se.user.Login) {
+				return true
+			}
+			continue
+		}
+		if se.host == "" && strings.EqualFold(a, se.user.Login) {
 			return true
 		}
 	}
@@ -372,7 +406,11 @@ func (s *server) canWrite(se *session, repo string) bool {
 		return true
 	}
 	if repo != "" {
-		if r, ok := se.repoMap()[strings.ToLower(ghapp.NormalizeRepo(repo, s.hosts().Web))]; ok {
+		key := strings.ToLower(ghapp.NormalizeRepo(repo, s.hosts().Web))
+		if se.host != "" {
+			key = strings.ToLower(strings.Trim(strings.TrimSuffix(repo, ".git"), "/"))
+		}
+		if r, ok := se.repoMap()[key]; ok {
 			return r.Push
 		}
 	}

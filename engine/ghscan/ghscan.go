@@ -152,9 +152,25 @@ func DownloadWithProgress(ctx context.Context, hosts ghapp.Hosts, token, repo, r
 		b, _ := io.ReadAll(io.LimitReader(res.Body, 2000))
 		return &ghapp.Error{Status: res.StatusCode, Body: string(b)}
 	}
-	var body io.Reader = io.LimitReader(res.Body, MaxDownload)
+	return Extract(res.Body, res.ContentLength, repo, ref, dir, progress)
+}
+
+// Source is somewhere else to read a repository from (GitLab, Bitbucket),
+// bound to the person's sign-in. Branch scans use it instead of GitHub
+// when set.
+type Source interface {
+	Head(ctx context.Context, repo, branch string) (string, error)
+	Download(ctx context.Context, repo, ref, dir string, progress func(float64)) error
+}
+
+// Extract unpacks a gzipped tar archive whose entries sit under one top
+// folder (as GitHub, GitLab and Bitbucket all serve them) into dir. It
+// skips links and anything that would land outside dir, and stops at the
+// size limits. size may be -1 when unknown.
+func Extract(r io.Reader, size int64, repo, ref, dir string, progress func(float64)) error {
+	var body io.Reader = io.LimitReader(r, MaxDownload)
 	if progress != nil {
-		body = &countingReader{r: body, size: res.ContentLength, report: progress}
+		body = &countingReader{r: body, size: size, report: progress}
 	}
 	gz, err := gzip.NewReader(body)
 	if err != nil {
@@ -215,9 +231,12 @@ type Scan struct {
 	By     string    `json:"by,omitempty"`
 	Files  int       `json:"files"`
 	// Visibility is "public" or "private" on GitHub ("" for older scans).
-	Visibility string            `json:"visibility,omitempty"`
-	Findings   []finding.Finding `json:"findings"`
-	Rules      string            `json:"rules"`
+	Visibility string `json:"visibility,omitempty"`
+	// Host is "gitlab" or "bitbucket" for a repository read from there;
+	// empty for GitHub.
+	Host     string            `json:"host,omitempty"`
+	Findings []finding.Finding `json:"findings"`
+	Rules    string            `json:"rules"`
 	// Model is what model assist did on this scan, or "" when the scan was
 	// rules only. The page shows it, so a scan that quietly ran without the
 	// model cannot be mistaken for one that ran with it.
@@ -257,6 +276,11 @@ type Request struct {
 	// Progress, when set, is told what the scan is doing and how far it is
 	// (0 to 100).
 	Progress func(stage string, pct int)
+	// Source and Host, when set, read the repository from GitLab or
+	// Bitbucket instead of GitHub; Host is recorded on the scan and its
+	// findings.
+	Source Source
+	Host   string
 }
 
 // Info is what GitHub says about a repository.
@@ -317,7 +341,17 @@ func Run(ctx context.Context, r Request) (*Scan, error) {
 		return pct
 	}
 	step("Finding the branch", 2)
-	sha, err := Head(ctx, r.Hosts, r.Token, r.Repo, r.Branch)
+	head := func() (string, error) { return Head(ctx, r.Hosts, r.Token, r.Repo, r.Branch) }
+	download := func(dir, sha string, progress func(float64)) error {
+		return DownloadWithProgress(ctx, r.Hosts, r.Token, r.Repo, sha, dir, progress)
+	}
+	if r.Source != nil {
+		head = func() (string, error) { return r.Source.Head(ctx, r.Repo, r.Branch) }
+		download = func(dir, sha string, progress func(float64)) error {
+			return r.Source.Download(ctx, r.Repo, sha, dir, progress)
+		}
+	}
+	sha, err := head()
 	if err != nil {
 		return nil, err
 	}
@@ -327,7 +361,7 @@ func Run(ctx context.Context, r Request) (*Scan, error) {
 	}
 	defer os.RemoveAll(dir)
 	step("Downloading the code", scale(5))
-	if err := DownloadWithProgress(ctx, r.Hosts, r.Token, r.Repo, sha, dir, func(f float64) { step("Downloading the code", scale(5+int(f*45))) }); err != nil {
+	if err := download(dir, sha, func(f float64) { step("Downloading the code", scale(5+int(f*45))) }); err != nil {
 		return nil, err
 	}
 	step("Reading the code", scale(52))
@@ -346,14 +380,20 @@ func Run(ctx context.Context, r Request) (*Scan, error) {
 		fs, modelLine = r.Assist(ctx, idx, dir, fs)
 	}
 	step("Saving the findings", 97)
-	out := &Scan{Repo: r.Repo, Branch: r.Branch, Commit: sha, At: time.Now().UTC(), By: r.By, Files: len(idx.Files), Rules: r.RulesVersion, Model: modelLine, Visibility: r.Visibility}
+	out := &Scan{Repo: r.Repo, Branch: r.Branch, Commit: sha, At: time.Now().UTC(), By: r.By, Files: len(idx.Files), Rules: r.RulesVersion, Model: modelLine, Visibility: r.Visibility, Host: r.Host}
 	langs, lines, _, _, contents := codestore.Describe(idx)
 	if len(contents) > maxIndexedFiles {
 		contents = contents[:maxIndexedFiles]
 	}
 	out.Languages, out.Lines, out.Indexed = langs, lines, contents
 	for _, f := range fs {
-		f.ID = ID(f.ID, r.Branch)
+		if r.Host != "" {
+			// The same path and branch on another host is another finding.
+			f.ID = ID(f.ID, r.Host+":"+r.Branch)
+			f.Location.Host = r.Host
+		} else {
+			f.ID = ID(f.ID, r.Branch)
+		}
 		f.Location.Branch = r.Branch
 		out.Findings = append(out.Findings, f)
 	}
@@ -416,7 +456,7 @@ func (s *Store) Put(sc Scan) error {
 	}
 	out := []Scan{sc}
 	for _, o := range all {
-		if o.Repo != sc.Repo || o.Branch != sc.Branch {
+		if o.Repo != sc.Repo || o.Branch != sc.Branch || o.Host != sc.Host {
 			out = append(out, o)
 		}
 	}

@@ -29,6 +29,11 @@ type FixPRs interface {
 	ForFinding(id string) *fixpr.Record
 	// Refresh asks GitHub about open pull requests.
 	Refresh(ctx context.Context) error
+	// OpenOn opens (or adds to) the fix merge request or pull request on
+	// GitLab or Bitbucket, as the accepting person.
+	OpenOn(ctx context.Context, it *book.Item, f fixpr.Forge, login, link string) (*fixpr.Record, error)
+	// RefreshOn checks a host's open requests as the person signed in there.
+	RefreshOn(ctx context.Context, f fixpr.Forge, canRead func(repo string) bool) error
 }
 
 func (s *server) fixPRRoutes(mux *http.ServeMux) {

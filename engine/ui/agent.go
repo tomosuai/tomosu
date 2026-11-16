@@ -51,13 +51,14 @@ var agentTmpl = template.Must(template.Must(pageTmpl.Clone()).Funcs(template.Fun
 {{template "nav" "agent"}}
 <h1>Agent</h1>
 {{if not .On}}<div class="banner">{{product}} Agent is off. Turn it on with <span class="code">llm.enabled: true</span> and your own provider key (see <span class="code">{{.Binary}} config check</span>); nothing is sent anywhere while it is off.</div>
-{{else}}{{with .Digest}}<h2>This week</h2><div class="card">
-<div>{{.Runs}} run(s), {{.Requests}} request(s), about {{.Tokens}} tokens{{with .Provider}} · {{.}}{{end}}</div>
-<div><strong>Case 1 — a rule matched and its check has a fix:</strong> {{.Confirmed}} confirmed, {{.Doubted}} doubted, {{.FixUnsuitable}} with an unsuitable template fix, {{.Reused}} verdicts reused from memory</div>
-<div><strong>Case 2 — a rule matched and its check has no fix:</strong> {{.FixesDrafted}} draft(s) passed verification, {{.DraftsFailed}} failed · {{.AIDraftsTaken}} of {{.AIDraftsShown}} accepted</div>
-<div><strong>Case 3 — no rule matched:</strong> {{.NewPatterns}} pattern(s) found ({{.Shadow}} in shadow, {{.Ungrounded}} dropped as ungrounded)</div>
-<div>Reactions: {{.Accepted}} accepted, {{.Rejected}} rejected</div>
-{{with .ProposeReady}}<div><strong>{{len .}} pattern(s)</strong> accepted often enough to become candidate rules: <span class="code">rules propose</span></div>{{end}}
+{{else}}{{with .Digest}}<h2>This week</h2>
+<div class="weekgrid">
+<section class="wkcard"><h3>Runs</h3><b>{{.Runs}}</b><p>{{.Requests}} request{{if ne .Requests 1}}s{{end}}, about {{.Tokens}} tokens{{with .Provider}}<br><span class="muted">{{.}}</span>{{end}}</p></section>
+<section class="wkcard"><h3>Rule findings checked</h3><b>{{.Confirmed}}</b><p>confirmed · {{.Doubted}} doubted · {{.FixUnsuitable}} with a fix that may not suit{{if .Reused}} · {{.Reused}} reused from memory{{end}}</p><span class="wkcase">A rule matched and has a fix</span></section>
+<section class="wkcard"><h3>Fixes drafted</h3><b>{{.FixesDrafted}}</b><p>passed checks · {{.DraftsFailed}} failed · {{.AIDraftsTaken}} of {{.AIDraftsShown}} accepted</p><span class="wkcase">A rule matched, no fix in the rule</span></section>
+<section class="wkcard"><h3>New patterns</h3><b>{{.NewPatterns}}</b><p>{{.Shadow}} in shadow · {{.Ungrounded}} dropped as ungrounded</p><span class="wkcase">No rule matched</span></section>
+<section class="wkcard"><h3>Your decisions</h3><b>{{.Accepted}}</b><p>accepted · {{.Rejected}} rejected</p></section>
+{{with .ProposeReady}}<section class="wkcard hi"><h3>Ready to become rules</h3><b>{{len .}}</b><p>patterns accepted often enough: <span class="code">rules propose</span></p></section>{{end}}
 </div>{{end}}
 <h2>Recent agent work</h2>
 <table><tr><th>When</th><th>What</th><th>Finding</th><th>Result</th></tr>

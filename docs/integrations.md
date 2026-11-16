@@ -18,6 +18,16 @@ PR comments from CI use the workflow's own `GITHUB_TOKEN` (below). Signing in to
 
 Use the GitHub Action ([`action/README.md`](../action/README.md)). It scans pull requests, posts the comment and uploads SARIF. The console shows a ready workflow file.
 
+## In the console: sign in with GitLab or Bitbucket
+
+Like GitHub, but with an OAuth application you register yourself (gitlab.com, a self-managed GitLab, or a Bitbucket Cloud workspace):
+
+1. **Connect → GitLab** (or **Bitbucket**) → **Connect**. As an admin you see the steps: the page links to the host's "new application" page and shows the **callback address** to paste (`<console>/auth/gitlab/callback` or `/auth/bitbucket/callback`).
+2. GitLab: scopes `api` and `read_user`, *Confidential* ticked. Bitbucket: a private OAuth consumer with *Account: Read*, *Repositories: Write* and *Pull requests: Write*.
+3. Paste the application id (Bitbucket: key) and secret. The secret is kept in `<data-dir>/forges/` (readable by the engine only) and never shown again. *Disconnect* deletes it and signs everyone out of that host.
+
+Then people **Sign in with GitLab / Bitbucket**. They see the repositories they are a member of (push access decides who can accept), scan any of their branches on **Pre-Merge**, and **Accept** opens a fix as them: a **merge request** on GitLab, set to merge when the pipeline succeeds, or a **pull request** on Bitbucket, left open for review. Later accepts in the same repository and branch are added to the open request, and **Auto Fix** plans do the same. `run.admins` can name GitLab or Bitbucket logins as `gitlab:name` or `bitbucket:name`.
+
 ## GitLab
 
 Add to `.gitlab-ci.yml` (also shown in the console):

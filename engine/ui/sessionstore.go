@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/tomosuai/tomosu/engine/forge"
 	"github.com/tomosuai/tomosu/engine/ghapp"
 )
 
@@ -37,6 +38,8 @@ type savedSession struct {
 	Person    string                `json:"person,omitempty"`
 	AppID     int64                 `json:"app_id,omitempty"`
 	Resume    string                `json:"resume,omitempty"`
+	Host      string                `json:"host,omitempty"`
+	FTok      *forge.Token          `json:"forge_token,omitempty"`
 	User      ghapp.User            `json:"user"`
 	Token     ghapp.Token           `json:"token"`
 	Repos     map[string]ghapp.Repo `json:"repos,omitempty"`
@@ -72,8 +75,12 @@ func (ss *sessions) load(token string) {
 		if time.Now().After(v.Expires) || (v.Key && v.AccessKey == "" && v.KeyFP != fp) {
 			continue
 		}
-		ss.m[v.ID] = &session{id: v.ID, csrf: v.CSRF, key: v.Key, keyName: v.KeyName, accessKey: v.AccessKey, keyFP: v.KeyFP,
-			person: v.Person, appID: v.AppID, resume: v.Resume, user: v.User, token: v.Token, repos: v.Repos, reposAt: v.ReposAt, started: v.Started, expires: v.Expires}
+		se := &session{id: v.ID, csrf: v.CSRF, key: v.Key, keyName: v.KeyName, accessKey: v.AccessKey, keyFP: v.KeyFP,
+			person: v.Person, appID: v.AppID, resume: v.Resume, host: v.Host, user: v.User, token: v.Token, repos: v.Repos, reposAt: v.ReposAt, started: v.Started, expires: v.Expires}
+		if v.FTok != nil {
+			se.ftok = *v.FTok
+		}
+		ss.m[v.ID] = se
 	}
 }
 
@@ -85,8 +92,13 @@ func (ss *sessions) saveLocked() {
 	out := make([]savedSession, 0, len(ss.m))
 	for _, se := range ss.m {
 		se.mu.Lock()
-		out = append(out, savedSession{ID: se.id, CSRF: se.csrf, Key: se.key, KeyName: se.keyName, AccessKey: se.accessKey, KeyFP: se.keyFP,
-			Person: se.person, AppID: se.appID, Resume: se.resume, User: se.user, Token: se.token, Repos: se.repos, ReposAt: se.reposAt, Started: se.started, Expires: se.expires})
+		v := savedSession{ID: se.id, CSRF: se.csrf, Key: se.key, KeyName: se.keyName, AccessKey: se.accessKey, KeyFP: se.keyFP,
+			Person: se.person, AppID: se.appID, Resume: se.resume, Host: se.host, User: se.user, Token: se.token, Repos: se.repos, ReposAt: se.reposAt, Started: se.started, Expires: se.expires}
+		if se.host != "" {
+			t := se.ftok
+			v.FTok = &t
+		}
+		out = append(out, v)
 		se.mu.Unlock()
 	}
 	b, err := json.Marshal(out)

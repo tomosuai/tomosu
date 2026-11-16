@@ -45,7 +45,7 @@ func TestAgentPage(t *testing.T) {
 		t.Fatal(err)
 	}
 	page := getPage(t, h, "/agent")
-	for _, want := range []string{"Recent agent work", "f-abc", "doubtful", "4 run(s), 9 request(s)", "7 confirmed"} {
+	for _, want := range []string{"Recent agent work", "f-abc", "doubtful", `class="weekgrid"`, "<h3>Runs</h3><b>4</b><p>9 requests", "<b>7</b><p>confirmed"} {
 		if !strings.Contains(page, want) {
 			t.Errorf("agent page lacks %q", want)
 		}

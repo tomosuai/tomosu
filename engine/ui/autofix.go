@@ -29,6 +29,8 @@ import (
 	"github.com/tomosuai/tomosu/engine/autofix"
 	"github.com/tomosuai/tomosu/engine/book"
 	"github.com/tomosuai/tomosu/engine/finding"
+	"github.com/tomosuai/tomosu/engine/fixpr"
+	"github.com/tomosuai/tomosu/engine/forge"
 	"github.com/tomosuai/tomosu/engine/graph"
 	"github.com/tomosuai/tomosu/engine/internal/brand"
 	"github.com/tomosuai/tomosu/engine/models"
@@ -476,6 +478,10 @@ type applyRequest struct {
 	PRNote string
 	// Base is the console's address, for links in pull requests.
 	Base string
+	// Forge, when set, opens the requests on GitLab or Bitbucket as the
+	// person signed in there; ForgeRepos are the repositories they reach.
+	Forge      fixpr.Forge
+	ForgeRepos map[string]bool
 }
 
 // applyResult is what applying a plan did.
@@ -523,7 +529,18 @@ func (s *server) autofixApply(w http.ResponseWriter, r *http.Request) {
 		ar.Source += ":" + actor
 	}
 	// Pull requests are opened as the person; their sign-in is read now.
-	if s.cfg.FixPRs != nil && s.app() != nil {
+	if fse := s.forgeSession(r); fse != nil && s.cfg.FixPRs != nil {
+		if tok, err := s.forgeToken(r.Context(), r, fse); err != nil {
+			ar.PRNote = "Sign in with " + forge.Title(fse.host) + " again to open the " + forge.RequestWord(fse.host) + ": " + err.Error()
+		} else {
+			ar.PRs, ar.Login = true, fse.user.Login
+			ar.Forge = forge.Bound{C: forge.New(s.forgeApp(fse.host)), Tok: tok}
+			ar.ForgeRepos = map[string]bool{}
+			for k := range fse.repoMap() {
+				ar.ForgeRepos[k] = true
+			}
+		}
+	} else if s.cfg.FixPRs != nil && s.app() != nil {
 		if s.githubSession(r) == nil {
 			ar.PRNote = "Sign in with GitHub to open the pull request for them."
 		} else if tok, user, err := s.GitHubToken(r.Context(), r); err != nil {
@@ -613,7 +630,10 @@ func (s *server) applyPlan(ctx context.Context, ar applyRequest, progress func(s
 	s.event("auto fix", ar.Actor, fmt.Sprintf("applied the plan for %s: %d accepted, %d rejected", pl.Scope(), res.Accepted, res.Rejected))
 	// One pull request per repository for everything accepted, opened as
 	// the person.
-	if res.Accepted > 0 && s.cfg.FixPRs != nil && s.app() != nil {
+	if res.Accepted > 0 && s.cfg.FixPRs != nil && ar.Forge != nil {
+		progress("Opening the "+forge.RequestWord(ar.Forge.Name()), 80)
+		res.PR, res.PRNote = s.applyOnForge(ctx, ar, todo)
+	} else if res.Accepted > 0 && s.cfg.FixPRs != nil && s.app() != nil {
 		if !ar.PRs {
 			res.PRNote = ar.PRNote
 		} else {
@@ -719,3 +739,45 @@ const autofixHTML = `{{define "confpill"}}{{with .}}<span class="confpill {{.Ban
 <p class="muted" style="margin-top:14px">Guardrails: {{product}} Agent accepts only a checked code change that adds protective code and does not rewrite existing lines, at {{pct $.Policy.AgentAcceptFloor}} confidence or more; it rejects only with one of the fixed reasons, at {{pct $.Policy.AgentRejectCeil}} or less. Without the agent, the score accepts at {{pct $.Policy.AcceptAt}} and rejects at {{pct $.Policy.RejectAt}} only with a concrete reason. Decisions are recorded as the agent's.</p>
 {{end}}
 </main></body></html>{{end}}`
+
+// applyOnForge opens the fix requests for an applied plan on GitLab or
+// Bitbucket: the first accepted fix of a repository opens its request and
+// the others are added to it.
+func (s *server) applyOnForge(ctx context.Context, ar applyRequest, rows []planRow) (string, string) {
+	host := ar.Forge.Name()
+	var urls, failed []string
+	seen := map[string]bool{}
+	for _, row := range rows {
+		if row.Action != autofix.Accept {
+			continue
+		}
+		it, err := s.cfg.Recs.Get(ctx, row.FindingID)
+		if err != nil || it == nil || !it.Fix.HasChange() {
+			continue
+		}
+		if (it.Location.Host != "" && it.Location.Host != host) || (it.Location.Host == "" && !ar.ForgeRepos[strings.ToLower(it.Location.Repo)]) {
+			continue
+		}
+		rec, err := s.cfg.FixPRs.OpenOn(ctx, it, ar.Forge, ar.Login, ar.Base+"/findings/"+url.PathEscape(row.FindingID))
+		if err != nil {
+			failed = append(failed, row.FindingID+": "+err.Error())
+			continue
+		}
+		if !seen[rec.URL] {
+			seen[rec.URL] = true
+			urls = append(urls, rec.URL)
+		}
+	}
+	note := ""
+	if len(urls) > 1 {
+		note = fmt.Sprintf("Opened %d %ss, one per repository and branch: %s.", len(urls), forge.RequestWord(host), strings.Join(urls, " "))
+	}
+	if len(failed) > 0 {
+		note = strings.TrimSpace(note + " Not added: " + strings.Join(failed, "; "))
+	}
+	first := ""
+	if len(urls) > 0 {
+		first = urls[0]
+	}
+	return first, note
+}

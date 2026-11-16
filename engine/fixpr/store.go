@@ -27,9 +27,12 @@ type Record struct {
 	CheckID   string `json:"check_id"`
 	Category  string `json:"category,omitempty"`
 	Repo      string `json:"repo"`
-	Number    int    `json:"number"`
-	URL       string `json:"url"`
-	Branch    string `json:"branch"`
+	// Host is "gitlab" or "bitbucket" for a merge or pull request there;
+	// empty for GitHub.
+	Host   string `json:"host,omitempty"`
+	Number int    `json:"number"`
+	URL    string `json:"url"`
+	Branch string `json:"branch"`
 	// Base is the branch the pull request merges into.
 	Base      string     `json:"base,omitempty"`
 	State     string     `json:"state"`
@@ -154,8 +157,8 @@ func (s *Store) Refresh(ctx context.Context, hosts ghapp.Hosts, token func(ctx c
 	var firstErr error
 	now := time.Now().UTC()
 	for _, r := range rs {
-		if r.State != StateOpen {
-			continue
+		if r.State != StateOpen || r.Host != "" {
+			continue // GitLab and Bitbucket are checked with RefreshOn
 		}
 		tok, err := token(ctx, r.Repo)
 		if err != nil {
@@ -174,6 +177,42 @@ func (s *Store) Refresh(ctx context.Context, hosts ghapp.Hosts, token func(ctx c
 			r.State, r.MergedAt = StateMerged, firstTime(p.MergedAt, now)
 		case p.State == "closed":
 			r.State, r.ClosedAt = StateClosed, firstTime(p.ClosedAt, now)
+		}
+		if _, err := s.Put(r); err != nil {
+			return changed, err
+		}
+		if r.State != StateOpen {
+			changed = append(changed, r)
+		}
+	}
+	return changed, firstErr
+}
+
+// RefreshOn asks GitLab or Bitbucket about this host's open requests, as
+// the person signed in there (only the repositories they can reach).
+func (s *Store) RefreshOn(ctx context.Context, f Forge, canRead func(repo string) bool) ([]Record, error) {
+	rs, err := s.List()
+	if err != nil {
+		return nil, err
+	}
+	var changed []Record
+	var firstErr error
+	now := time.Now().UTC()
+	for _, r := range rs {
+		if r.State != StateOpen || r.Host != f.Name() || (canRead != nil && !canRead(r.Repo)) {
+			continue
+		}
+		st, err := f.RequestState(ctx, r.Repo, r.Number)
+		if err != nil {
+			firstErr = errors.Join(firstErr, fmt.Errorf("%s#%d: %w", r.Repo, r.Number, err))
+			continue
+		}
+		r.CheckedAt = &now
+		switch st {
+		case "merged":
+			r.State, r.MergedAt = StateMerged, &now
+		case "closed":
+			r.State, r.ClosedAt = StateClosed, &now
 		}
 		if _, err := s.Put(r); err != nil {
 			return changed, err

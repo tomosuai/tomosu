@@ -20,6 +20,9 @@ var (
 	RulesRegistryURL = "https://rules.example.invalid"
 	// DocsURL is the placeholder documentation site.
 	DocsURL = "https://docs.example.invalid"
+	// CloudURL is Tomosu cloud, where PRI is unlocked by signing up with
+	// Google or GitHub (placeholder until the real domain exists).
+	CloudURL = "https://cloud.example.invalid"
 	// ContainerRegistry is where the engine image is published.
 	ContainerRegistry = "ghcr.io/tomosuai"
 	// Org and Repo name the engine's own source repository (for the GitHub

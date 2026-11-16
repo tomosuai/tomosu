@@ -383,7 +383,7 @@ jobs:
           curl -fsS $UI/contributions | grep -q "name=\"finding\" value=\"$id\""
       - name: Agent memory (step 4)
         run: |
-          curl -fsS $UI/memory | grep -q 'What it stores, and why'
+          curl -fsS $UI/memory | grep -q 'kept, then deleted'
           curl -fsS $UI/memory | grep -q 'kept, then deleted'
       - name: Audit report (step 5)
         run: |
@@ -610,6 +610,16 @@ jobs:
           loc=$(curl -s -o /dev/null -w '%{redirect_url}' -b $JAR -d service=$sid -d format=html -d csrf=$csrf $UI/findings/autofix)
           echo "$loc" | grep -q '/findings/autofix/'
           curl -fsS -b $JAR "$loc" | grep -q "href=\"/services/$sid#fix\""
+      - name: PRI preview and GitLab/Bitbucket on Connect (guide 15)
+        run: |
+          page=$(curl -fsS -b $JAR "$UI/findings?repo=demo/shop")
+          for w in 'class="pricard"' 'Fragile' 'Reliable' 'Unlock with'; do echo "$page" | grep -q "$w" || { echo "findings lacks $w"; exit 1; }; done
+          curl -fsS -b $JAR "$UI/pri?for=demo/shop" | grep -q 'Continue with Google'
+          curl -fsS -b $JAR $UI/runtime | grep -q '<th>Code index</th><th>PRI</th>'
+          conn=$(curl -fsS -b $JAR $UI/integrations)
+          for w in 'Code: GitLab' 'Code: Bitbucket'; do echo "$conn" | grep -q "$w" || { echo "Connect lacks $w"; exit 1; }; done
+          curl -fsS -b $JAR $UI/connect/gitlab | grep -q '/auth/gitlab/callback'
+          curl -fsS -b $JAR $UI/agent > /dev/null
       - name: The Why cards (step 5)
         run: |
           fid=$(curl -fsS $UI/api/findings | python3 -c 'import json,sys; print([f["id"] for f in json.load(sys.stdin)["findings"] if f["location"].get("file")][0])')

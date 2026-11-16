@@ -64,6 +64,9 @@ type Location struct {
 	// Branch is set for findings from a scan of a branch other than the
 	// one the code index follows (Scan a branch).
 	Branch string `json:"branch,omitempty"`
+	// Host is "gitlab" or "bitbucket" when the code was read from there
+	// (Scan a branch); empty for GitHub and for code indexes.
+	Host string `json:"host,omitempty"`
 }
 
 // Evidence is redacted runtime evidence (templates and aggregates, never raw lines).

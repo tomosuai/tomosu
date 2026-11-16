@@ -291,6 +291,18 @@ func (p *testPRs) OpenBatch(ctx context.Context, items []*book.Item, token, logi
 func (p *testPRs) Record(r fixpr.Record) error        { _, err := p.store.Put(r); return err }
 func (p *testPRs) List() ([]fixpr.Record, error)      { return p.store.List() }
 func (p *testPRs) ForFinding(id string) *fixpr.Record { return p.store.ForFinding(id) }
+func (p *testPRs) OpenOn(ctx context.Context, it *book.Item, f fixpr.Forge, login, link string) (*fixpr.Record, error) {
+	ev, _ := rules.NewEvaluator(rules.DefaultLimits)
+	rec, err := fixpr.OpenOn(ctx, fixpr.Request{Finding: it.Finding, Check: p.checks[it.CheckID], Eval: ev, Login: login, Link: link, OpenPRs: p.store.OpenPulls()}, f)
+	if err == nil {
+		_, err = p.store.Put(*rec)
+	}
+	return rec, err
+}
+func (p *testPRs) RefreshOn(ctx context.Context, f fixpr.Forge, canRead func(string) bool) error {
+	_, err := p.store.RefreshOn(ctx, f, canRead)
+	return err
+}
 func (p *testPRs) Refresh(ctx context.Context) error {
 	_, err := p.store.Refresh(ctx, p.gh.Hosts(), func(context.Context, string) (string, error) { return "", nil })
 	return err

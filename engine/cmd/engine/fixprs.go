@@ -61,6 +61,38 @@ func (s *fixPRService) Open(ctx context.Context, it *book.Item, token, login, li
 	return rec, s.Record(*rec)
 }
 
+// OpenOn opens (or adds to) the fix request on GitLab or Bitbucket.
+func (s *fixPRService) OpenOn(ctx context.Context, it *book.Item, f fixpr.Forge, login, link string) (*fixpr.Record, error) {
+	checks, version := s.rules()
+	var check *rules.Check
+	for _, c := range checks {
+		if c.ID == it.CheckID {
+			check = c
+		}
+	}
+	ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
+	defer cancel()
+	src := "template"
+	if it.Fix != nil && it.Fix.Kind == "ai-draft" {
+		src = "ai-drafted"
+	}
+	rec, err := fixpr.OpenOn(ctx, fixpr.Request{Finding: it.Finding, Check: check, Eval: s.eval, RulesVersion: version,
+		Login: login, Link: link, FixSource: src, OpenPRs: s.store.OpenPulls()}, f)
+	if err != nil {
+		return nil, err
+	}
+	return rec, s.Record(*rec)
+}
+
+// RefreshOn checks a host's open requests as the person signed in there.
+func (s *fixPRService) RefreshOn(ctx context.Context, f fixpr.Forge, canRead func(repo string) bool) error {
+	changed, err := s.store.RefreshOn(ctx, f, canRead)
+	for _, r := range changed {
+		s.log(r.State, r)
+	}
+	return err
+}
+
 // OpenBatch opens one pull request for several accepted findings in one
 // repository, instead of one pull request each.
 func (s *fixPRService) OpenBatch(ctx context.Context, items []*book.Item, token, login string, link func(id string) string) (*fixpr.BatchResult, error) {
@@ -275,7 +307,7 @@ func (b branchScanner) StartWith(q ui.ScanStart) error {
 	var h ghapp.Hosts
 	if q.Hosts != nil {
 		h = *q.Hosts
-	} else {
+	} else if q.Source == nil {
 		var err error
 		if h, err = b.hosts(); err != nil {
 			return err
@@ -286,7 +318,8 @@ func (b branchScanner) StartWith(q ui.ScanStart) error {
 	}
 	checks, version := b.rules()
 	req := ghscan.Request{Hosts: h, Token: token, Repo: repo, Branch: branch, By: by, Checks: checks, RulesVersion: version, Eval: b.eval,
-		Visibility: q.Visibility, Progress: func(stage string, pct int) { b.running.progress(repo, branch, stage, pct) }}
+		Visibility: q.Visibility, Progress: func(stage string, pct int) { b.running.progress(repo, branch, stage, pct) },
+		Source: q.Source, Host: q.Host}
 	if assist && b.assist != nil {
 		req.Assist = b.assist
 	}

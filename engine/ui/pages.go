@@ -458,7 +458,7 @@ func (s *server) integrationsPage(w http.ResponseWriter, r *http.Request) {
 			hosts = append(hosts, h)
 		}
 	}
-	data := map[string]any{"Hosts": hosts, "GitHubApp": s.githubApp(), "GH": s.ghStatus(r, connectNext(r)), "Done": r.URL.Query().Get("done"), "Problem": r.URL.Query().Get("problem")}
+	data := map[string]any{"Hosts": hosts, "GitHubApp": s.githubApp(), "GH": s.ghStatus(r, connectNext(r)), "Forges": s.forgeStatuses(r, connectNext(r)), "Done": r.URL.Query().Get("done"), "Problem": r.URL.Query().Get("problem")}
 	_ = pagesTmpl.ExecuteTemplate(w, "integrations", data)
 }
 
@@ -951,9 +951,10 @@ var pagesTmpl = template.Must(template.Must(pageTmpl.Clone()).Parse(`
 
 {{define "integrations"}}` + head + `<title>Connect</title>{{template "style"}}</head><body><main class="wide">
 {{template "nav" "integrations"}}<div class="pagehead"><div><h1>Connect</h1>
-<div class="sub">Your code (GitHub). Production data (OpenTelemetry) is set up on <a href="/health#otel">Setup health</a>; together they show which problems happen in production.</div></div></div>
+<div class="sub">Your code (GitHub, GitLab or Bitbucket). Production data (OpenTelemetry) is set up on <a href="/health#otel">Setup health</a>; together they show which problems happen in production.</div></div></div>
 {{template "msgs" .}}
 {{template "ghstatus" .GH}}
+{{range .Forges}}{{template "forgestatus" .}}{{end}}
 <div class="card panel"><div class="panel-head"><span class="picon"><svg viewBox="0 0 24 24"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg></span><div><h2>Production: OpenTelemetry <span class="muted" style="font-weight:400">· runtime</span></h2><div class="muted">Whether data is arriving, where to send it and step-by-step instructions are on Setup health.</div></div><a class="btn secondary" href="/health#otel">Setup health</a></div></div>
 </main></body></html>{{end}}
 
