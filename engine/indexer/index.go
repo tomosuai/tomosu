@@ -57,6 +57,10 @@ type File struct {
 	ParseErrors int            `json:"parse_errors,omitempty"`
 	Facts       map[string]any `json:"facts"` // file-level facts, exposed to checks as `code`
 	Sites       []Site         `json:"sites"`
+	// FixMarkers are the checks whose applied fixes are marked in this file
+	// (the "# tomosu: <check-id>" comment every fix adds), so each commit's
+	// index says which fixes it contains (fix safety, the design notes).
+	FixMarkers []string `json:"fix_markers,omitempty"`
 }
 
 // Index is the code index for one repository at one commit.

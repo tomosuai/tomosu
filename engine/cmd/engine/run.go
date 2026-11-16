@@ -598,6 +598,9 @@ func runEngineCtx(ctx context.Context, args []string, out, errw io.Writer) error
 		cfg.Memory = memoryView{mem: agentmem.Open(dataDir, memDays)}
 		cfg.Audit = auditView{code: code, recs: recs, evlog: evlog, prs: prs.store}
 		go prs.watch(ctx, 5*time.Minute)
+		fixes := newFixTracker(dataDir, prs.store, recs, code, view)
+		cfg.Fixes = fixes
+		go watchFixes(ctx, fixes, 5*time.Minute)
 		cfg.UnlockCode = ui.NewUnlockCode()
 		cfg.Restart = func() {
 			restart.Store(true)

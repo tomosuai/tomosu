@@ -339,6 +339,7 @@ var serviceHTML = `{{define "optable"}}{{if .}}<table><tr><th>Operation</th><th 
 {{if .RecsOn}}{{with .Problem}}<div class="banner bad">{{.}}</div>{{end}}{{template "autofixdone" .}}<div class="fixhead"><h2 id="fix">What to fix</h2>{{if .Fixes}}{{template "autofixsvc" .AutoFix}}{{end}}</div>
 <p class="muted" style="margin-top:0">Each production signal on this service, traced to the code most likely causing it and routed through the rules into the same groups as pre-merge: {{routename "rule-fix"}}, {{routename "model-fix"}}, {{routename "model-found"}}, or {{routename "guidance"}} with the likely causes. {{.FixCount}} of {{.FixTotal}} carry a code change.</p>
 {{if .Fixes}}<div class="rcards">{{range .Fixes}}{{template "rulecard" .}}{{end}}</div>{{else}}<div class="card muted">No signal is firing on this service.</div>{{end}}
+{{with .D}}<div class="lockrow">{{template "lockcard" (fixlock (printf "/services/%d" .Summary.ID) "Fixes on this service checked after each deploy")}}</div>{{end}}
 {{else if .Findings}}<h2>Active findings</h2>{{range .Findings}}{{template "findingcard" .}}{{end}}{{end}}
 {{with .D}}
 <h2>Endpoints</h2><div class="card table">{{template "optable" .Endpoints}}</div>

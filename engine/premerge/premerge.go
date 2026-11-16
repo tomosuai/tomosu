@@ -110,6 +110,7 @@ func IndexRepo(ctx context.Context, root string, o IndexOptions) (*indexer.Index
 					skips[i] = &indexer.Skip{Path: j.rel, Reason: err.Error()}
 					continue
 				}
+				f.FixMarkers = indexer.FixMarkers(src)
 				if tp := indexer.Classify(j.rel, src); tp != "" {
 					if f.Facts == nil {
 						f.Facts = map[string]any{}

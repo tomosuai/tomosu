@@ -317,6 +317,11 @@ func (s *server) recPage(w http.ResponseWriter, r *http.Request) {
 		data["FixPR"] = s.cfg.FixPRs.ForFinding(it.ID)
 	}
 	if it != nil {
+		if sv := s.safety(it.ID); sv != nil {
+			data["Safety"] = sv
+		}
+	}
+	if it != nil {
 		c := s.cfg.Recs.Checks()[it.CheckID]
 		trail := explain.Trail(it.Finding, c)
 		data["Trail"] = trail
@@ -675,7 +680,7 @@ var recsHTML = `{{define "diff"}}<pre class="diff">{{range diffrows .}}<span cla
 {{with .Problem}}<div class="banner bad">{{.}}</div>{{end}}
 {{with .Item}}
 {{if eq $.Done "accepted"}}<div class="banner good"><strong>Accepted.</strong> {{if $.PRURL}}<a href="{{$.PRURL}}">Pull request opened</a>{{with $.PRNote}}: {{.}}{{end}}.{{else if .Fix.DropIn}}Apply the change in your checkout with <span class="code">{{$.Binary}} fix accept {{.ID}}</span>, or <a href="/api/findings/{{.ID}}/patch">download the patch</a>.{{if not $.GitHubOn}} Connect GitHub (Integrations) and Accept opens a pull request for you instead.{{end}}{{else}}There is no drop-in change for this one; follow the guidance below.{{end}}</div>{{end}}
-{{with $.FixPR}}<div class="banner">Fix pull request <a href="{{.URL}}">{{.Repo}}#{{.Number}}</a>: <strong>{{.State}}</strong>{{if eq .State "open"}}{{if .AutoMerge}}, merges by itself once the repository's checks pass{{else}}, waiting for review{{end}}{{end}}{{with .OpenedBy}} · opened by {{.}}{{end}}.</div>{{end}}
+{{with $.FixPR}}<div class="banner">Fix pull request <a href="{{.URL}}">{{.Repo}}#{{.Number}}</a>: <strong>{{.State}}</strong>{{if eq .State "open"}}{{if .AutoMerge}}, merges by itself once the repository's checks pass{{else}}, waiting for review{{end}}{{end}}{{with .OpenedBy}} · opened by {{.}}{{end}}.</div>{{end}}{{with $.Safety}}{{template "safetytl" .}}{{end}}
 {{if eq $.Done "rejected"}}<div class="banner good"><strong>Rejected.</strong> It is hidden from the open list and comes back only if this code changes. It is listed under Rejected.</div>{{end}}
 {{with .Reaction}}{{if eq .Reaction "rejected"}}{{if or (eq .Reason "false-positive") (eq .Reason "fix-wrong") (eq .Reason "not-applicable") (eq .Reason "handled-elsewhere")}}<div class="banner">You rejected this finding. Help make the rule more precise: <a href="/contributions/new?from=finding:{{$.Item.ID}}">contribute it as {{if eq .Reason "fix-wrong"}}a wrong-fix report{{else}}a negative example{{end}}</a>. You review and edit everything before anything is sent.</div>{{end}}{{end}}{{end}}
 <div class="chips"><span class="sev {{lower .Severity}}">{{.Severity}}</span>{{template "confpill" $.Conf}}{{template "originchip" .Origin}}{{with route .Finding}}{{if ne .Key "runtime"}}<span class="chip route {{.Key}}">{{.Label}}</span>{{end}}{{end}}{{with .Reaction}}<span class="chip">{{.Reaction}}{{with .Reason}} · {{.}}{{end}}</span>{{end}}<span class="chip code">{{.ID}}</span></div>
