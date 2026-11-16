@@ -310,11 +310,14 @@ func runFix(args []string, out, errw io.Writer) error {
 	if len(args) > 0 && args[0] == "draft" {
 		return runFixDraft(args[1:], out, errw)
 	}
+	if len(args) > 0 && args[0] == "timeline" {
+		return runFixTimeline(args[1:], out, errw)
+	}
 	if len(args) > 0 && args[0] == "prs" {
 		return runFixPRs(args[1:], out, errw)
 	}
 	if len(args) == 0 || (args[0] != "accept" && args[0] != "reject") {
-		return usageError{"usage: fix accept|reject|draft [flags] <finding-id> [path]"}
+		return usageError{"usage: fix accept|reject|draft|prs|timeline [flags] <finding-id> [path]"}
 	}
 	action := args[0]
 	fs := flag.NewFlagSet("fix "+action, flag.ContinueOnError)

@@ -1,0 +1,270 @@
+package ui
+
+// Fix safety in the console (the design notes). Phase 1 is free: a
+// safety timeline on each finding whose fix went into a pull request
+// (open → merged → in the code → deployed → kept, or reverted), and a
+// "Fixes in flight" panel on the Dashboard. The paid steps — following the
+// pull request's checks, watching production after the deploy, acting on a
+// regression, automatic revert — are shown as locked, like the PRI card,
+// with "Unlock to get this feature" leading to /unlock/fix-safety.
+
+import (
+	"net/http"
+	"net/url"
+	"strconv"
+	"time"
+
+	"github.com/tomosuai/tomosu/engine/cloudclient"
+	"github.com/tomosuai/tomosu/engine/internal/brand"
+	"github.com/tomosuai/tomosu/engine/outcome"
+)
+
+// FixTimelines is the fix safety tracker (*outcome.Tracker).
+type FixTimelines interface {
+	All() []outcome.Timeline
+	Get(findingID string) *outcome.Timeline
+}
+
+// unlockFixSafety is the page that explains and unlocks the paid steps.
+const unlockFixSafety = "/fix-safety"
+
+func (s *server) fixSafetyRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("GET "+unlockFixSafety, s.fixSafetyPage)
+	if s.cfg.Fixes != nil {
+		mux.HandleFunc("GET /api/fixes/timelines", s.apiTimelines)
+		mux.HandleFunc("GET /api/fixes/{id}/timeline", s.apiTimeline)
+	}
+}
+
+func (s *server) apiTimelines(w http.ResponseWriter, r *http.Request) {
+	ts := s.cfg.Fixes.All()
+	if ts == nil {
+		ts = []outcome.Timeline{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"timelines": ts, "counts": outcome.Count(ts), "paid_steps": "locked"})
+}
+
+func (s *server) apiTimeline(w http.ResponseWriter, r *http.Request) {
+	tl := s.cfg.Fixes.Get(r.PathValue("id"))
+	if tl == nil {
+		writeJSON(w, http.StatusNotFound, map[string]any{"error": "no fix pull request was opened for this finding"})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"timeline": tl, "paid_steps": "locked"})
+}
+
+// fixSafetyLock is what a locked card needs: where to come back to.
+type fixSafetyLock struct {
+	Back string
+	// What names the locked step on this card.
+	What string
+}
+
+// Link is the unlock page, returning to Back.
+func (l fixSafetyLock) Link() string {
+	if l.Back == "" {
+		return unlockFixSafety
+	}
+	return unlockFixSafety + "?" + url.Values{"back": {l.Back}}.Encode()
+}
+
+func (s *server) fixSafetyPage(w http.ResponseWriter, r *http.Request) {
+	back := safeNext(r.URL.Query().Get("back"))
+	data := map[string]any{"Product": brand.DisplayName, "Back": back, "Live": s.cfg.PRI != nil, "Open": false, "St": cloudclient.Status{}}
+	if p := s.cfg.PRI; p != nil {
+		st := p.Status()
+		data["Open"], data["St"] = st.Open, st
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	_ = pageTmpl.ExecuteTemplate(w, "fixsafety", data)
+}
+
+// tlStep is one step of a safety timeline as shown.
+type tlStep struct {
+	Name   string
+	Done   bool
+	Bad    bool // reverted, closed
+	At     *time.Time
+	Detail string
+	Locked bool
+}
+
+// timelineSteps turns a timeline into the steps the page shows, with the
+// paid steps locked in between.
+func timelineSteps(tl *outcome.Timeline) []tlStep {
+	if tl == nil {
+		return nil
+	}
+	reached := map[string]int{outcome.StageOpen: 0, outcome.StageClosed: 0, outcome.StageMerged: 1, outcome.StagePresent: 2,
+		outcome.StageReverted: 2, outcome.StageDeployed: 3, outcome.StageKept: 4}[tl.Stage]
+	if tl.Stage == outcome.StageKept && tl.DeployedAt == nil {
+		reached = 4
+	}
+	op := tlStep{Name: "Pull request opened", Done: true, At: &tl.OpenedAt}
+	if tl.Number > 0 {
+		op.Detail = "#" + itoa(tl.Number)
+	}
+	steps := []tlStep{op, {Name: "Checks followed and repaired", Locked: true}}
+	if tl.Stage == outcome.StageClosed {
+		return append(steps, tlStep{Name: "Closed without merging", Bad: true, At: tl.ClosedAt, Detail: tl.Note})
+	}
+	steps = append(steps,
+		tlStep{Name: "Merged", Done: reached >= 1, At: tl.MergedAt},
+		tlStep{Name: "In the code", Done: tl.PresentAt != nil, At: tl.PresentAt, Detail: shortCommit(tl.PresentCommit)})
+	if tl.RevertedAt != nil {
+		return append(steps, tlStep{Name: "Reverted", Bad: true, At: tl.RevertedAt, Detail: shortCommit(tl.RevertedCommit)})
+	}
+	dep := tlStep{Name: "Deployed", Done: tl.DeployedAt != nil, At: tl.DeployedAt}
+	if len(tl.Services) > 0 {
+		dep.Detail = joinMax(tl.Services, 2)
+	}
+	steps = append(steps, dep,
+		tlStep{Name: "Production checked after the deploy", Locked: true},
+		tlStep{Name: "Kept 14 days", Done: tl.KeptAt != nil, At: tl.KeptAt})
+	return steps
+}
+
+func shortCommit(c string) string {
+	if len(c) > 10 {
+		return c[:10]
+	}
+	return c
+}
+
+func itoa(n int) string { return strconv.Itoa(n) }
+
+func joinMax(ss []string, n int) string {
+	out := ""
+	for i, s := range ss {
+		if i == n {
+			return out + " and " + itoa(len(ss)-n) + " more"
+		}
+		if i > 0 {
+			out += ", "
+		}
+		out += s
+	}
+	return out
+}
+
+// safetyView is the finding page's Fix safety card.
+type safetyView struct {
+	Note  string
+	Steps []tlStep
+	Lock  fixSafetyLock
+}
+
+func (s *server) safety(findingID string) *safetyView {
+	if s.cfg.Fixes == nil {
+		return nil
+	}
+	tl := s.cfg.Fixes.Get(findingID)
+	if tl == nil {
+		return nil
+	}
+	return &safetyView{Note: tl.Note, Steps: timelineSteps(tl), Lock: fixSafetyLock{Back: "/findings/" + url.PathEscape(findingID), What: "Production checked after the deploy"}}
+}
+
+// flightData is the Dashboard's Fixes in flight panel.
+type flightData struct {
+	Counts outcome.Counts
+	Recent []outcome.Timeline
+}
+
+func (s *server) flight() *flightData {
+	if s.cfg.Fixes == nil {
+		return nil
+	}
+	ts := s.cfg.Fixes.All()
+	if len(ts) == 0 {
+		return nil
+	}
+	f := &flightData{Counts: outcome.Count(ts)}
+	for _, t := range ts {
+		if len(f.Recent) == 6 {
+			break
+		}
+		f.Recent = append(f.Recent, t)
+	}
+	return f
+}
+
+// stageLabel is a stage in words.
+func stageLabel(stage string) string {
+	switch stage {
+	case outcome.StageOpen:
+		return "PR open"
+	case outcome.StageMerged:
+		return "Merged"
+	case outcome.StagePresent:
+		return "In the code"
+	case outcome.StageDeployed:
+		return "Deployed"
+	case outcome.StageKept:
+		return "Kept"
+	case outcome.StageReverted:
+		return "Reverted"
+	case outcome.StageClosed:
+		return "Closed"
+	}
+	return stage
+}
+
+const fixSafetyHTML = `{{define "lockicon"}}<svg class="minilock" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>{{end}}
+{{define "lockcard"}}<a class="lockcard" href="{{.Link}}" title="Part of the paid plan: unlock it with {{product}} cloud"><span class="prilock" aria-label="Locked">{{template "lockicon"}}</span><span class="lockbody"><strong>{{.What}}</strong><span class="muted">Following the pull request's checks, watching production after the deploy, and acting on a regression.</span></span><span class="pricta">Unlock to get this feature →</span></a>{{end}}
+{{define "safetytl"}}<div class="card safetytl"><div class="sthead"><h3>Fix safety</h3><span class="muted">{{.Note}}</span></div><ol class="ststeps">{{range .Steps}}<li class="{{if .Locked}}locked{{else if .Bad}}bad{{else if .Done}}done{{else}}todo{{end}}">{{if .Locked}}<a href="{{$.Lock.Link}}" title="Unlock to get this feature">{{end}}<span class="stdot">{{if .Locked}}{{template "lockicon"}}{{else if .Bad}}!{{else if .Done}}✓{{end}}</span><span class="stname">{{.Name}}</span>{{if .Locked}}<span class="stsub">Unlock to get this feature</span></a>{{else}}<span class="stsub">{{with .At}}{{.Local.Format "Jan 2, 15:04"}}{{end}}{{with .Detail}} · {{.}}{{end}}</span>{{end}}</li>{{end}}</ol></div>{{end}}
+{{define "flight"}}<h2>Fixes in flight</h2>
+<div class="tiles">
+<div class="tile"><b>{{.Counts.Open}}</b><span>pull requests open</span></div>
+<div class="tile"><b>{{add .Counts.Merged .Counts.Present}}</b><span>merged, not deployed yet</span></div>
+<div class="tile"><b>{{.Counts.Deployed}}</b><span>deployed</span></div>
+<div class="tile"><b>{{.Counts.Kept}}</b><span>kept 14 days</span></div>
+<div class="tile"><b>{{.Counts.Reverted}}</b><span>reverted</span></div>
+</div>
+<div class="dash">
+<div class="card table"><h3 style="font-size:14px;margin:0 0 8px">Latest fixes</h3><table><tr><th>Fix</th><th>Repository</th><th>Stage</th></tr>
+{{range .Recent}}<tr><td><a href="/findings/{{.FindingID}}">{{.CheckID}}</a></td><td><span class="code">{{.Repo}}</span>{{if .Number}} #{{.Number}}{{end}}</td><td><span class="stage s-{{.Stage}}">{{stagelabel .Stage}}</span></td></tr>{{end}}</table></div>
+{{template "lockcard" (fixlock "/dashboard" "Production checked after every deploy")}}
+</div>{{end}}
+{{define "fixsafety"}}<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Fix safety · {{.Product}}</title>{{template "style"}}</head><body><main>
+{{template "nav" "findings"}}
+{{with .Back}}<p><a href="{{.}}">← Back</a></p>{{end}}
+<div class="pagehead"><div><h1>Fix safety</h1><div class="sub">After you accept a fix, {{product}} follows it to production and calls you back only when something needs a person.</div></div></div>
+<div class="prigrid"><div class="card"><h2 style="margin-top:0">Free</h2><ul class="wticks">
+<li>Each fix is checked before its pull request (parses, keeps the function's signature, stops the rule matching)</li>
+<li>The pull request merges only after your repository's own checks and reviews</li>
+<li>Its timeline: merged, in the code, deployed, kept 14 days, or reverted</li></ul></div>
+<div class="card"><h2 style="margin-top:0">{{template "lockicon"}} Unlock to get this feature</h2><ul class="wticks">
+<li><strong>Following the pull request:</strong> a failing check is read, the fix repaired once or dropped with the reason</li>
+<li><strong>Watching production after the deploy</strong>, continuously: improved, no change or regressed, with how sure</li>
+<li><strong>Acting on a regression:</strong> a Slack or email alert, the finding reopened with before and after charts, a revert pull request ready to open</li>
+<li><strong>Automatic revert</strong> (opt-in): the revert merges itself once your checks pass</li></ul>
+{{if and .Live .St.SignedIn}}<div class="banner">Signed in to {{product}} cloud as <strong>{{.St.Email}}</strong>. Fix safety is part of the paid plan and turns on here when it is added to your account.</div>
+{{else}}<p>Sign up for {{product}} cloud with your Google or GitHub account:</p>
+<div class="prisign">{{if and .Live .Open}}<form method="post" action="/pri/start"><input type="hidden" name="format" value="html"><input type="hidden" name="back" value="{{if .Back}}{{.Back}}{{else}}/fix-safety{{end}}">
+<button class="btn prigo google" type="submit" name="provider" value="google">Continue with Google</button><button class="btn prigo github" type="submit" name="provider" value="github">Continue with GitHub</button></form>{{else}}<span class="btn prigo google" aria-disabled="true">Continue with Google</span><span class="btn prigo github" aria-disabled="true">Continue with GitHub</span>{{end}}</div>
+{{if not (and .Live .Open)}}<p class="muted">{{product}} cloud sign-up is not open yet in this build. When it opens, these buttons take you there.</p>{{end}}{{end}}
+<h3>What is sent</h3><p class="muted">Codes instead of names, the stage of each fix and per-minute production numbers. Never code, file, service or repository names, logs or pull request text. {{product}} cloud never reads your repositories: this engine does, with your own access.</p></div></div>
+</main></body></html>{{end}}`
+
+const fixSafetyCSS = `
+.lockrow{margin:12px 0 4px}
+.prigrid ul.wticks{list-style:none;padding-left:0}
+a.lockcard{display:flex;align-items:center;gap:14px;padding:14px 16px;border:1px dashed color-mix(in srgb,var(--accent) 45%,var(--line));border-radius:12px;background:color-mix(in srgb,var(--accent) 4%,var(--card));color:inherit;text-decoration:none}
+a.lockcard:hover{text-decoration:none;border-style:solid}
+.lockbody{display:flex;flex-direction:column;gap:2px;flex:1;min-width:0}.lockbody .muted{font-size:12.5px}
+.safetytl{padding:14px 18px}.sthead{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap}.sthead h3{margin:0;font-size:14px}
+ol.ststeps{list-style:none;margin:12px 0 2px;padding:0;display:flex;flex-wrap:wrap;gap:8px}
+ol.ststeps li{flex:1 1 130px;display:flex;flex-direction:column;gap:3px;padding:10px 12px;border-radius:10px;border:1px solid var(--line);background:var(--card);min-width:120px}
+ol.ststeps li a{display:flex;flex-direction:column;gap:3px;color:inherit;text-decoration:none}
+.stdot{display:inline-grid;place-items:center;width:20px;height:20px;border-radius:50%;font-size:11px;font-weight:800;background:color-mix(in srgb,var(--muted) 14%,transparent);color:var(--muted)}
+ol.ststeps li.done .stdot{background:color-mix(in srgb,var(--ok) 18%,transparent);color:var(--ok)}
+ol.ststeps li.bad{border-color:color-mix(in srgb,var(--bad) 45%,var(--line))}ol.ststeps li.bad .stdot{background:color-mix(in srgb,var(--bad) 16%,transparent);color:var(--bad)}
+ol.ststeps li.locked{border-style:dashed;background:color-mix(in srgb,var(--accent) 4%,var(--card))}ol.ststeps li.locked .stsub{color:var(--accent);font-weight:600}
+ol.ststeps li.todo{opacity:.65}
+.stname{font-size:13px;font-weight:620}.stsub{font-size:11.5px;color:var(--muted)}
+.stage{font-size:12px;font-weight:620;padding:1px 8px;border-radius:999px;border:1px solid var(--line)}
+.stage.s-kept,.stage.s-deployed{color:var(--ok)}.stage.s-reverted,.stage.s-closed{color:var(--bad)}
+`

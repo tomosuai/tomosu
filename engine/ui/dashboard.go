@@ -97,7 +97,7 @@ func (s *server) dashboardData(r *http.Request) (map[string]any, error) {
 		st := fixpr.Summarise(keep, since)
 		prs = st
 	}
-	return map[string]any{"PRs": prs, "GitHubOn": s.app() != nil, "Start": s.recommended(r), "Contrib": s.contribStats(r), "Dashboard": d, "Digest": s.cfg.Console.Digest(until.AddDate(0, 0, -7)), "Range": rng, "Repo": f.Repo, "Service": f.Service, "Env": f.Env,
+	return map[string]any{"Flight": s.flight(), "PRs": prs, "GitHubOn": s.app() != nil, "Start": s.recommended(r), "Contrib": s.contribStats(r), "Dashboard": d, "Digest": s.cfg.Console.Digest(until.AddDate(0, 0, -7)), "Range": rng, "Repo": f.Repo, "Service": f.Service, "Env": f.Env,
 		"Repos": repos, "Services": services, "Envs": envs}, nil
 }
 
@@ -262,6 +262,7 @@ var dashTmpl = template.Must(template.Must(pageTmpl.Clone()).Funcs(template.Func
 <a class="tile" href="/contributions"><b>{{.Saved}}</b><span>saved as files</span></a>
 <a class="tile" href="/rules/catalog" title="Custom, corrected and proposed rules"><b>{{.Own}}</b><span>rules of your own</span></a>
 </div>{{end}}
+{{with .Flight}}{{template "flight" .}}{{end}}
 <h2>Fix pull requests</h2>
 {{with .PRs}}<div class="tiles">
 <div class="tile"><b>{{.Opened}}</b><span>opened from Accept</span></div>

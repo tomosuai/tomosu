@@ -229,6 +229,18 @@ func (s *Store) Latest() []*Entry {
 	return out
 }
 
+// All returns every loaded index, newest first.
+func (s *Store) All() []*Entry {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	out := make([]*Entry, 0, len(s.entries))
+	for _, e := range s.entries {
+		out = append(out, e)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ModTime.After(out[j].ModTime) })
+	return out
+}
+
 // Summary describes the loaded indexes and load errors.
 type Summary struct {
 	Indexes []IndexInfo       `json:"indexes"`

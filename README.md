@@ -223,6 +223,7 @@ tomosu fix accept|reject <id>    write a fix into your checkout (a drop-in, or w
 tomosu fix draft <id>            ask your own model for a fix as a patch file (never applied for you)
 tomosu fix accept --pr <id>      open the fix as a pull request on GitHub as you, with auto-merge
 tomosu fix prs                   fix pull requests opened from Accept, and their status
+tomosu fix timeline [<id>]       each accepted fix on its way to production: merged, in the code, deployed, kept
 tomosu contrib queue             rejected findings ready to contribute
 tomosu memory stats              what the agent memory stores, why, and how much
 tomosu audit [--since 30d]       audit report (text, JSON or CSV): repos, files, agents, weakness rate

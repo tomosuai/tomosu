@@ -620,6 +620,11 @@ jobs:
           for w in 'Code: GitLab' 'Code: Bitbucket'; do echo "$conn" | grep -q "$w" || { echo "Connect lacks $w"; exit 1; }; done
           curl -fsS -b $JAR $UI/connect/gitlab | grep -q '/auth/gitlab/callback'
           curl -fsS -b $JAR $UI/agent > /dev/null
+      - name: Fix safety, free timeline and locked paid steps (guide 17)
+        run: |
+          curl -fsS $UI/api/fixes/timelines | grep -q '"paid_steps": "locked"'
+          page=$(curl -fsS -b $JAR "$UI/fix-safety?back=/dashboard")
+          for w in 'Fix safety' 'Unlock to get this feature' 'Continue with Google' 'Automatic revert'; do echo "$page" | grep -q "$w" || { echo "fix safety page lacks $w"; exit 1; }; done
       - name: The Why cards (step 5)
         run: |
           fid=$(curl -fsS $UI/api/findings | python3 -c 'import json,sys; print([f["id"] for f in json.load(sys.stdin)["findings"] if f["location"].get("file")][0])')
