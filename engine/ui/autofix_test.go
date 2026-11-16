@@ -468,15 +468,22 @@ func TestAutoFixSecondClickJoinsTheRunningTask(t *testing.T) {
 	}
 	srv := httptest.NewServer(h)
 	defer srv.Close()
-	defer close(release)
 	repo := firstRepo(t, srv)
 	_, one, _ := startTask(t, srv.URL+"/findings/autofix", url.Values{"repo": {repo}, "token": {testToken}})
+	// Let the task finish before the test's database goes away.
+	defer func() { close(release); waitTask(t, srv, one.ID) }()
 	_, two, _ := startTask(t, srv.URL+"/findings/autofix", url.Values{"repo": {repo}, "token": {testToken}})
 	if one.ID == "" || one.ID != two.ID {
 		t.Fatalf("the second click joins the running task: %q, %q", one.ID, two.ID)
 	}
+	// The model is held, so the task reaches the review step and stays there.
 	var out struct{ Tasks []taskJSON }
-	_ = json.Unmarshal([]byte(get(t, srv.URL+"/api/tasks?token="+testToken)), &out)
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+		_ = json.Unmarshal([]byte(get(t, srv.URL+"/api/tasks?token="+testToken)), &out)
+		if len(out.Tasks) == 1 && strings.Contains(out.Tasks[0].Step, "reviewing") {
+			break
+		}
+	}
 	if len(out.Tasks) != 1 || out.Tasks[0].Done || !strings.Contains(out.Tasks[0].Step, "reviewing") {
 		t.Fatalf("the running task shows what it is doing: %+v", out.Tasks)
 	}
