@@ -601,6 +601,7 @@ func runEngineCtx(ctx context.Context, args []string, out, errw io.Writer) error
 		fixes := newFixTracker(dataDir, prs.store, recs, code, view)
 		cfg.Fixes = fixes
 		go watchFixes(ctx, fixes, 5*time.Minute)
+		cfg.Graph = &graphSource{code: code, view: view, recs: recs, prs: prs.store, ttl: 30 * time.Second}
 		cfg.UnlockCode = ui.NewUnlockCode()
 		cfg.Restart = func() {
 			restart.Store(true)

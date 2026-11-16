@@ -20,6 +20,8 @@ var parity = []struct{ Feature, CLI, UI string }{
 	{"Accept and Reject", "fix accept|reject", "/findings"},
 	{"Fix pull request on Accept", "fix accept --pr", "/findings"},
 	{"Fix pull requests and their status", "fix prs", "/dashboard"},
+	{"Fix safety timeline", "fix timeline", "/dashboard"},
+	{"Production Context Graph", "graph", "/graph"},
 	{"AI-drafted fix with your own model", "fix draft", "/findings"},
 	{"Dashboard numbers", "audit", "/dashboard"},
 	{"Audit report", "audit", "/audit"},

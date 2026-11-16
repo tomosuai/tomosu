@@ -147,6 +147,16 @@ The same data is available as JSON:
 
 The UI token is printed when the engine starts, or set with `--ui-token-file` or `TOMOSU_UI_TOKEN` (at least 16 characters).
 
+## The Production Context Graph
+
+The **Context graph** page (`/graph`) draws how code and production connect, from what the engine already holds: repositories, files and functions from the code indexes; services, endpoints and dependencies from production, with each endpoint's link to its function (method and confidence); open findings on the functions and services they concern; and the fix pull requests opened from them. Findings from branch scans are never joined with production.
+
+- **Free:** code and production, for up to **5 repositories** (those production runs first). Scanning, findings and linking are not limited; only this view is.
+- **Paid** (Tomosu cloud, shown locked): every repository, history, infrastructure (Kubernetes, AWS, Terraform), community knowledge and what other customers learned. See [`the design notes`](the design notes).
+- **Also on:** each finding ("How this connects") and each service page ("Map").
+- **API:** `GET /api/graph[?focus=<node>&depth=<1..4>][&format=json|graphml|cypher]`. Node ids look like `svc:7`, `repo:acme/shop`, `fn:acme/shop:app.py:charge`, `find:<finding-id>`.
+- **CLI:** `tomosu graph --engine URL [--focus id] [--depth n] [--format json|graphml|cypher] [--out file]`, or `--index-dir D` (or index files) for the code alone without an engine.
+
 ## Model assist in the running engine
 
 With model assist on (your own model; off by default, see [model-assist.md](model-assist.md)) and `llm.runtime` left on, the engine asks your model about the findings of every repository it has a source folder for (`--source repo=dir`). It works in the background: the findings list shows the rules' findings at once, and the model's verdicts and drafts are added when they are ready. If the model is slow or failing, nothing changes. The UI's **Agent** page (`/agent`, or `/api/agent` as JSON) shows the recent agent work and the week's digest. A finding's page shows the model's verdict and any Change drafted by Tomosu Agent, and a **Seen elsewhere** banner when the same check flags code in other repositories or services.

@@ -224,6 +224,7 @@ tomosu fix draft <id>            ask your own model for a fix as a patch file (n
 tomosu fix accept --pr <id>      open the fix as a pull request on GitHub as you, with auto-merge
 tomosu fix prs                   fix pull requests opened from Accept, and their status
 tomosu fix timeline [<id>]       each accepted fix on its way to production: merged, in the code, deployed, kept
+tomosu graph                     the Production Context Graph: code and production connected (JSON, GraphML, Cypher)
 tomosu contrib queue             rejected findings ready to contribute
 tomosu memory stats              what the agent memory stores, why, and how much
 tomosu audit [--since 30d]       audit report (text, JSON or CSV): repos, files, agents, weakness rate

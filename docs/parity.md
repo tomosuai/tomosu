@@ -15,6 +15,8 @@ Commands that read a running engine take `--engine http://host:7600` (or `TOMOSU
 | Accept and Reject | `fix accept|reject` | `/findings` | On every finding, in the list and on its page. |
 | Fix pull request on Accept | `fix accept --pr` | `/findings` | Signed in with GitHub: a pull request with the fix, as you, with auto-merge. |
 | Fix pull requests and their status | `fix prs` | `/dashboard` | Opened, merged, open, closed; time to merge; by fix source. |
+| Fix safety timeline | `fix timeline` | `/dashboard` | Each accepted fix: merged, in the code, deployed, kept or reverted (also on each finding). |
+| Production Context Graph | `graph` | `/graph` | Code and production connected; export as JSON, GraphML or Cypher. |
 | AI-drafted fix with your own model | `fix draft` | `/findings` | Off unless you configure your own provider. |
 | Dashboard numbers | `audit` | `/dashboard` | The terminal gets the same numbers as an audit report (text, JSON or CSV). |
 | Audit report | `audit` | `/audit` | Repositories, files, when they were checked, agents run, reliability weakness rate, decisions and changes. |
