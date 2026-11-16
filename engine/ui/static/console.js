@@ -276,6 +276,9 @@
     if (every > 0) {
       var touched = false;
       document.addEventListener("input", function () { touched = true; });
+      // A submitted form is waiting on the engine (Auto Fix can take a
+      // couple of minutes); reloading would cancel it and reset the button.
+      document.addEventListener("submit", function (ev) { if (!ev.defaultPrevented) touched = true; });
       setInterval(function () {
         var a = document.activeElement;
         if (touched || (a && /^(INPUT|SELECT|TEXTAREA)$/.test(a.tagName))) return;
@@ -383,7 +386,10 @@
 // Scans run on the engine, so they keep going while you read something
 // else. A small window at the bottom right shows each one: what it is
 // doing and how far it has got, then how many findings it found. Scan
-// buttons start a scan without leaving the page.
+// buttons start a scan without leaving the page. Other slow actions (Auto
+// Fix, Apply plan: forms marked data-task-form) run the same way as
+// background tasks, listed in the same window with a link to their result;
+// a person still on the page that started one is taken to the result.
 (function () {
   "use strict";
   function ready(f) { if (document.readyState !== "loading") f(); else document.addEventListener("DOMContentLoaded", f); }
@@ -392,24 +398,80 @@
     box.className = "scanjobs"; box.hidden = true;
     box.setAttribute("aria-live", "polite");
     document.body.appendChild(box);
-    var jobs = {}, timer = null, hiddenKey = "scan-jobs-hidden";
+    var jobs = {}, tasks = {}, buttons = {}, timer = null, hiddenKey = "scan-jobs-hidden", originKey = "task-origins";
+    function origins() { try { return JSON.parse(sessionStorage.getItem(originKey) || "{}"); } catch (e) { return {}; } }
+    function setOrigin(id, path) { try { var o = origins(); o[id] = path; sessionStorage.setItem(originKey, JSON.stringify(o)); } catch (e) {} }
+    // here is this page without the one-off result notes, to tell whether
+    // the person is still where they started a task.
+    function here() {
+      var q = new URLSearchParams(location.search);
+      ["problem", "done", "na", "nr", "skipped", "pr", "prnote"].forEach(function (k) { q.delete(k); });
+      var qs = q.toString();
+      return location.pathname + (qs ? "?" + qs : "");
+    }
+    function unhide(id) { try { sessionStorage.setItem(hiddenKey, JSON.stringify(hidden().filter(function (x) { return x !== id; }))); } catch (e) {} }
+    function setBusy(b, on) {
+      if (!b) return;
+      if (on) {
+        if (b.classList.contains("busy")) return;
+        b.dataset.idle = b.textContent; b.classList.add("busy"); b.setAttribute("aria-busy", "true"); b.disabled = true;
+        if (b.getAttribute("data-busy")) b.textContent = b.getAttribute("data-busy");
+      } else {
+        b.classList.remove("busy"); b.removeAttribute("aria-busy"); b.disabled = false;
+        if (b.dataset.idle) b.textContent = b.dataset.idle;
+      }
+    }
     function key(repo, branch) { return repo + "@" + branch; }
     function hidden() { try { return JSON.parse(sessionStorage.getItem(hiddenKey) || "[]"); } catch (e) { return []; } }
     function hide(ids) { try { sessionStorage.setItem(hiddenKey, JSON.stringify(hidden().concat(ids))); } catch (e) {} }
     function el(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+    function bar(row, pct) {
+      var b = el("div", "sj-bar"), fill = el("div", "sj-fill");
+      fill.style.width = pct + "%";
+      b.setAttribute("role", "progressbar"); b.setAttribute("aria-valuemin", "0"); b.setAttribute("aria-valuemax", "100"); b.setAttribute("aria-valuenow", String(pct));
+      b.appendChild(fill); row.appendChild(b);
+    }
+    function link(parent, href, text) { var a = el("a", "", text); a.href = href; parent.appendChild(a); }
     function render() {
       var ids = Object.keys(jobs).filter(function (id) { return hidden().indexOf(id) < 0; });
-      box.hidden = ids.length === 0;
+      var tids = Object.keys(tasks).filter(function (id) { return hidden().indexOf("t:" + id) < 0; });
+      box.hidden = ids.length === 0 && tids.length === 0;
       box.textContent = "";
-      if (!ids.length) return;
+      if (!ids.length && !tids.length) return;
       var running = ids.filter(function (id) { return !jobs[id].done; }).length;
+      var runningTasks = tids.filter(function (id) { return !tasks[id].done; }).length;
       var head = el("div", "sj-head");
-      head.appendChild(el("strong", "", running ? "Scanning " + running + (running === 1 ? " branch" : " branches") : "Scans finished"));
+      var title;
+      if (!tids.length) title = running ? "Scanning " + running + (running === 1 ? " branch" : " branches") : "Scans finished";
+      else if (running + runningTasks) title = (running + runningTasks) + " running";
+      else title = "Finished";
+      head.appendChild(el("strong", "", title));
       var close = el("button", "sj-close", "×");
-      close.type = "button"; close.title = "Hide finished scans"; close.setAttribute("aria-label", "Hide finished scans");
-      close.addEventListener("click", function () { hide(ids.filter(function (id) { return jobs[id].done; })); render(); });
+      close.type = "button"; close.title = "Hide finished items"; close.setAttribute("aria-label", "Hide finished items");
+      close.addEventListener("click", function () {
+        hide(ids.filter(function (id) { return jobs[id].done; }).concat(tids.filter(function (id) { return tasks[id].done; }).map(function (id) { return "t:" + id; })));
+        render();
+      });
       head.appendChild(close);
       box.appendChild(head);
+      tids.sort(function (a, b) { return tasks[a].at < tasks[b].at ? 1 : -1; }).forEach(function (id) {
+        var t = tasks[id], row = el("div", "sj-row" + (t.error ? " bad" : t.done ? " ok" : ""));
+        row.setAttribute("data-task", id);
+        var top = el("div", "sj-top");
+        top.appendChild(el("span", "sj-name", t.label));
+        top.appendChild(el("span", "sj-pct", t.error ? "failed" : (t.done ? 100 : t.pct || 0) + "%"));
+        row.appendChild(top);
+        bar(row, t.error || t.done ? 100 : (t.pct || 0));
+        var note = el("div", "sj-note");
+        if (t.error) note.textContent = t.error;
+        else if (t.done) {
+          note.textContent = (t.note || "Finished") + " · ";
+          if (t.link) link(note, t.link, t.link_text || "View");
+          if (t.pr) { note.appendChild(document.createTextNode(" · ")); link(note, t.pr, "Pull request"); }
+        } else note.textContent = (t.step || "Starting") + "…";
+        row.appendChild(note);
+        box.appendChild(row);
+      });
       ids.sort(function (a, b) { return jobs[a].at < jobs[b].at ? 1 : -1; }).forEach(function (id) {
         var j = jobs[id], row = el("div", "sj-row" + (j.error ? " bad" : j.done ? " ok" : ""));
         var top = el("div", "sj-top");
@@ -440,12 +502,33 @@
         });
       }).catch(function () {});
     }
+    function getJSON(u) {
+      return fetch(u, { credentials: "same-origin", headers: { Accept: "application/json" } })
+        .then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; });
+    }
+    function applyTasks(td) {
+      if (!td) return;
+      var fresh = {}, go = "";
+      (td.tasks || []).forEach(function (t) { fresh[t.id] = t; });
+      Object.keys(fresh).forEach(function (id) {
+        var t = fresh[id], before = tasks[id];
+        if (t.done && before && !before.done) {
+          var o = origins()[id];
+          if (!t.error && t.link && o && o === here()) go = t.link;
+          else setBusy(buttons[id], false);
+        }
+        tasks[id] = t;
+      });
+      Object.keys(tasks).forEach(function (id) { if (!fresh[id] && id.indexOf("local-") !== 0) delete tasks[id]; });
+      if (go) location.href = go;
+    }
     function poll() {
       timer = null;
-      fetch("/api/scans", { credentials: "same-origin", headers: { Accept: "application/json" } })
-        .then(function (r) { return r.ok ? r.json() : null; })
-        .then(function (d) {
-          if (!d) return;
+      Promise.all([getJSON("/api/scans"), getJSON("/api/tasks")])
+        .then(function (both) {
+          applyTasks(both[1]);
+          var d = both[0];
+          if (!d) { render(); return; }
           var now = {};
           (d.running || []).forEach(function (s) { var k = key(s.repo, s.branch); now[k] = true; var j = jobs[k] || {}; s.done = false; s.error = j.pending ? "" : j.error; jobs[k] = s; });
           var finished = false;
@@ -463,7 +546,7 @@
         })
         .catch(function () {})
         .then(function () {
-          var busy = Object.keys(jobs).some(function (k) { return !jobs[k].done; });
+          var busy = Object.keys(jobs).some(function (k) { return !jobs[k].done; }) || Object.keys(tasks).some(function (k) { return !tasks[k].done; });
           timer = setTimeout(poll, busy ? 1000 : 8000);
         });
     }
@@ -489,6 +572,34 @@
             render(); kick();
           })
           .catch(function () { Array.prototype.forEach.call(btns, function (b) { b.disabled = false; }); f.submit(); });
+      });
+    });
+    document.querySelectorAll("form[data-task-form]").forEach(function (f) {
+      f.addEventListener("submit", function (ev) {
+        if (ev.defaultPrevented) return;
+        ev.preventDefault();
+        var fd = new FormData(f);
+        fd.set("format", "json");
+        fd.set("background", "1");
+        var b = ev.submitter || f.querySelector("button[type=submit], button:not([type])");
+        setBusy(b, true);
+        fetch(f.action, { method: "POST", body: new URLSearchParams(fd), credentials: "same-origin", headers: { Accept: "application/json" } })
+          .then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j }; }); })
+          .then(function (res) {
+            var t = res.j && res.j.task;
+            if (!res.ok || !t) {
+              setBusy(b, false);
+              var id = "local-" + Date.now();
+              tasks[id] = { id: id, label: (b && b.dataset.idle || "Action").trim(), done: true, error: (res.j && (res.j.error || res.j.message)) || "It could not start.", at: new Date().toISOString() };
+              render();
+              return;
+            }
+            tasks[t.id] = t; buttons[t.id] = b;
+            setOrigin(t.id, here());
+            unhide("t:" + t.id);
+            render(); kick();
+          })
+          .catch(function () { setBusy(b, false); f.submit(); });
       });
     });
     poll();
