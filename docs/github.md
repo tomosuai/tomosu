@@ -92,7 +92,7 @@ To let pull requests merge by themselves, turn on **Settings → General → All
 3. The findings appear on **Findings**, tagged with the branch, with severities and fixes as usual; the engine keeps only the findings (file names, lines and the few lines each fix changes), in its data folder. Production signals are never joined to them, since production runs your deployed code.
 4. **Accept** on a branch finding opens a pull request **into that branch**.
 
-The page lists the scanned branches, with buttons to scan again or remove a scan and its findings. The latest 50 branch scans are kept. From a terminal, `tomosu scan --github owner/name --branch feature/x` does the same with your `login github` sign-in and prints the report (text, JSON or SARIF) like any scan.
+The page lists the scanned branches, one row per scan, newest first, with buttons to scan again or remove a scan. Scanning a branch again adds a row; the newest scan of each branch is the one whose findings are on Findings, and older rows (marked "earlier scan") keep their counts and PDF report as history. The latest 50 branch scans are kept. From a terminal, `tomosu scan --github owner/name --branch feature/x` does the same with your `login github` sign-in and prints the report (text, JSON or SARIF) like any scan.
 
 ## Security notes
 

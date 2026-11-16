@@ -76,7 +76,7 @@ func TestScanABranchAndFixIt(t *testing.T) {
 	st.Put(*sc)
 	st.Put(*sc)
 	if len(st.List()) != 1 || len(st.Findings()) != len(sc.Findings) {
-		t.Fatal("one scan per branch")
+		t.Fatal("putting the same scan twice is one row")
 	}
 
 	// Accepting a branch finding opens the pull request into that branch.

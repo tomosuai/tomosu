@@ -1,0 +1,338 @@
+package cloudclient
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"net/url"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/tomosuai/tomosu/engine/internal/brand"
+	"github.com/tomosuai/tomosu/engine/pri"
+)
+
+// ErrNotSignedIn: an action needs a sign-in that does not exist, has expired,
+// or was issued by a different cloud address than the one now configured.
+var ErrNotSignedIn = errors.New("not signed in to Tomosu cloud")
+
+// Collection is what the engine knows right now, ready to be measured.
+type Collection struct {
+	Measurements []pri.Measurement
+	RulesVersion string
+}
+
+// Collector gathers the measurements. It runs in the engine; the link only asks.
+type Collector interface {
+	Collect(ctx context.Context) (Collection, error)
+}
+
+// Config is the link's settings (from the config file's `cloud:` block).
+type Config struct {
+	Options
+	SyncInterval time.Duration // default 1h
+	SendPRI      bool          // cloud.channels.pri
+}
+
+// Status is what the console shows.
+type Status struct {
+	// Open: a real cloud address is set (not the build's placeholder).
+	Open     bool   `json:"open"`
+	CloudURL string `json:"cloud_url"`
+	SignedIn bool   `json:"signed_in"`
+	// Expired: someone signed in, but the sign-in is no longer usable.
+	Expired   bool      `json:"expired"`
+	Email     string    `json:"email,omitempty"`
+	ExpiresAt time.Time `json:"expires_at,omitempty"`
+	LastSync  time.Time `json:"last_sync,omitempty"`
+	LastError string    `json:"last_error,omitempty"`
+	Scores    int       `json:"scores"`
+	// Enabled is cloud.channels.pri.
+	Enabled bool `json:"enabled"`
+}
+
+type pending struct {
+	verifier string
+	provider string
+	exp      time.Time
+}
+
+// Link ties sign-in, upload and score display together.
+type Link struct {
+	cfg   Config
+	store *Store
+	col   Collector
+
+	mu      sync.Mutex
+	pending map[string]pending
+	trigger chan struct{}
+	syncing sync.Mutex
+	// newClient is replaceable in tests.
+	newClient func(Options) (*Client, error)
+}
+
+// New returns a link. col may be nil (sign-in works, nothing is measured).
+func New(cfg Config, store *Store, col Collector) *Link {
+	if cfg.SyncInterval <= 0 {
+		cfg.SyncInterval = time.Hour
+	}
+	return &Link{cfg: cfg, store: store, col: col, pending: map[string]pending{}, trigger: make(chan struct{}, 1), newClient: NewClient}
+}
+
+// CloudURL is the address in use: the configured one, else the build's.
+func (l *Link) CloudURL() string {
+	if u := strings.TrimRight(strings.TrimSpace(l.cfg.URL), "/"); u != "" {
+		return u
+	}
+	return strings.TrimRight(brand.CloudURL, "/")
+}
+
+// Open reports whether a real cloud address is set.
+func (l *Link) Open() bool { return !IsPlaceholder(l.CloudURL()) }
+
+func (l *Link) client() (*Client, error) {
+	o := l.cfg.Options
+	o.URL = l.CloudURL()
+	return l.newClient(o)
+}
+
+func randToken(n int) string {
+	b := make([]byte, n)
+	_, _ = rand.Read(b)
+	return base64.RawURLEncoding.EncodeToString(b)
+}
+
+// session returns the sign-in if it is usable now and was issued by the cloud
+// address in use. A token is never sent anywhere else.
+func (l *Link) session() *Session {
+	se := l.store.Session()
+	if se == nil || se.CloudURL != l.CloudURL() || !se.ExpiresAt.After(time.Now()) {
+		return nil
+	}
+	return se
+}
+
+// Start begins a sign-up. provider is "google" or "github"; returnURL is this
+// engine's /pri/callback as the browser reaches it. It returns the cloud
+// address to send the browser to. The PKCE verifier stays here, in memory.
+func (l *Link) Start(provider, returnURL string) (string, error) {
+	if provider != "google" && provider != "github" {
+		return "", fmt.Errorf("unknown provider %q", provider)
+	}
+	if !l.Open() {
+		return "", ErrNotConfigured
+	}
+	verifier := randToken(32)
+	state := randToken(16)
+	sum := sha256.Sum256([]byte(verifier))
+	challenge := base64.RawURLEncoding.EncodeToString(sum[:])
+
+	l.mu.Lock()
+	now := time.Now()
+	for k, p := range l.pending {
+		if p.exp.Before(now) {
+			delete(l.pending, k)
+		}
+	}
+	if len(l.pending) >= 20 {
+		l.mu.Unlock()
+		return "", errors.New("too many sign-ins in progress; wait a minute and try again")
+	}
+	l.pending[state] = pending{verifier: verifier, provider: provider, exp: now.Add(10 * time.Minute)}
+	l.mu.Unlock()
+
+	q := url.Values{"provider": {provider}, "state": {state}, "challenge": {challenge}, "return": {returnURL}}
+	return l.CloudURL() + "/api/v1/auth/engine/start?" + q.Encode(), nil
+}
+
+// Complete finishes a sign-up: the browser came back with a code and the state
+// Start made. The state is single use.
+func (l *Link) Complete(ctx context.Context, state, code string) error {
+	l.mu.Lock()
+	p, ok := l.pending[state]
+	delete(l.pending, state)
+	l.mu.Unlock()
+	if !ok || p.exp.Before(time.Now()) {
+		return errors.New("this sign-up link was not started here or has expired; start again from the PRI card")
+	}
+	id, err := l.store.Identity()
+	if err != nil {
+		return err
+	}
+	c, err := l.client()
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(ctx, 2*l.cfg.Timeout+5*time.Second)
+	defer cancel()
+	token, email, exp, err := c.Exchange(ctx, code, p.verifier, id.InstallID)
+	if err != nil {
+		return err
+	}
+	if err := l.store.SaveSession(Session{CloudURL: l.CloudURL(), Token: token, Email: email, InstallID: id.InstallID, SignedIn: time.Now().UTC(), ExpiresAt: exp}); err != nil {
+		return err
+	}
+	l.Trigger()
+	return nil
+}
+
+// SignOut forgets the sign-in and the cached scores. Nothing more is sent.
+func (l *Link) SignOut() error { return l.store.ClearSession() }
+
+// Trigger asks the run loop to sync soon (never blocks).
+func (l *Link) Trigger() {
+	select {
+	case l.trigger <- struct{}{}:
+	default:
+	}
+}
+
+// Status describes the link for the console.
+func (l *Link) Status() Status {
+	st := Status{Open: l.Open(), CloudURL: l.CloudURL(), Enabled: l.cfg.SendPRI}
+	cache := l.store.Scores()
+	st.LastSync, st.LastError, st.Scores = cache.LastSync, cache.LastError, len(cache.Scores)
+	if raw := l.store.Session(); raw != nil {
+		st.Email, st.ExpiresAt = raw.Email, raw.ExpiresAt
+		if l.session() != nil {
+			st.SignedIn = true
+		} else {
+			st.Expired = true
+		}
+	}
+	return st
+}
+
+// ScoreFor returns the cloud's score for a repository or service by name. The
+// name is turned into its handle here; the cloud never learns it.
+func (l *Link) ScoreFor(kind, name string) (Score, bool) { return l.Lookup()(kind, name) }
+
+// Lookup reads the sign-in, this install's identity and the cached scores once
+// and returns a lookup by kind and name, so a page with many cards reads the
+// files once. Before sign-up, or after the sign-in expires, it finds nothing.
+func (l *Link) Lookup() func(kind, name string) (Score, bool) {
+	none := func(string, string) (Score, bool) { return Score{}, false }
+	if l.session() == nil {
+		return none
+	}
+	id, err := l.store.Identity()
+	if err != nil {
+		return none
+	}
+	byHandle := map[string]Score{}
+	for _, s := range l.store.Scores().Scores {
+		byHandle[s.Handle] = s
+	}
+	return func(kind, name string) (Score, bool) {
+		s, ok := byHandle[pri.Handle(id.Salt, kind, name)]
+		return s, ok
+	}
+}
+
+// Preview is exactly what a sync would send, without sending it.
+func (l *Link) Preview(ctx context.Context) (pri.Payload, error) {
+	if l.col == nil {
+		return pri.Payload{}, errors.New("nothing to measure here")
+	}
+	id, err := l.store.Identity()
+	if err != nil {
+		return pri.Payload{}, err
+	}
+	col, err := l.col.Collect(ctx)
+	if err != nil {
+		return pri.Payload{}, err
+	}
+	return pri.Payload{EngineVersion: l.cfg.Version, RulesVersion: col.RulesVersion, MeasuredAt: time.Now().UTC().Format(time.RFC3339),
+		Targets: pri.BuildPayload(id.Salt, col.Measurements)}, nil
+}
+
+func (l *Link) record(mut func(*ScoreCache)) {
+	c := l.store.Scores()
+	mut(&c)
+	_ = l.store.SaveScores(c)
+}
+
+// Sync uploads the current measurements and fetches the scores. It does nothing
+// unless someone is signed in and the pri channel is on. A failure is recorded
+// for the console and returned; it never affects findings. Only one sync runs at a time.
+func (l *Link) Sync(ctx context.Context) error {
+	if !l.syncing.TryLock() {
+		return nil
+	}
+	defer l.syncing.Unlock()
+	if !l.cfg.SendPRI || l.col == nil {
+		return nil
+	}
+	se := l.session()
+	if se == nil {
+		return ErrNotSignedIn
+	}
+	c, err := l.client()
+	if err != nil {
+		l.record(func(c *ScoreCache) { c.LastError = err.Error() })
+		return err
+	}
+	ctx, cancel := context.WithTimeout(ctx, 4*l.cfg.Timeout+10*time.Second)
+	defer cancel()
+
+	p, err := l.Preview(ctx)
+	if err != nil {
+		l.record(func(c *ScoreCache) { c.LastError = "could not measure: " + err.Error() })
+		return err
+	}
+	if len(p.Targets) > 0 {
+		if _, err := c.PostMeasurements(ctx, se.Token, p); err != nil {
+			return l.failed(err)
+		}
+	}
+	scores, err := c.Scores(ctx, se.Token)
+	if err != nil {
+		return l.failed(err)
+	}
+	now := time.Now().UTC()
+	l.record(func(c *ScoreCache) { *c = ScoreCache{Scores: scores, FetchedAt: now, LastSync: now} })
+	return nil
+}
+
+func (l *Link) failed(err error) error {
+	msg := err.Error()
+	if errors.Is(err, ErrAuth) {
+		// The sign-in is no longer valid: forget it so the card offers sign-up again.
+		_ = l.store.ClearSession()
+		msg = "your Tomosu cloud sign-in expired or was revoked; sign in again from the PRI card"
+	}
+	l.record(func(c *ScoreCache) { c.LastError = msg })
+	return err
+}
+
+// Run syncs in the background until ctx ends: once shortly after start, right
+// after a sign-in, and every SyncInterval. It is cheap and silent when nobody
+// has signed in.
+func (l *Link) Run(ctx context.Context, first time.Duration, logf func(format string, a ...any)) {
+	timer := time.NewTimer(first)
+	defer timer.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-l.trigger:
+		case <-timer.C:
+		}
+		if l.session() != nil {
+			if err := l.Sync(ctx); err != nil && ctx.Err() == nil && logf != nil {
+				logf("tomosu cloud sync: %v", err)
+			}
+		}
+		if !timer.Stop() {
+			select {
+			case <-timer.C:
+			default:
+			}
+		}
+		timer.Reset(l.cfg.SyncInterval)
+	}
+}

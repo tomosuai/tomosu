@@ -1,0 +1,327 @@
+// Package cloudclient is the engine's link to Tomosu cloud (the design notes).
+//
+// It is outbound HTTPS only: the engine calls the cloud, the cloud never calls
+// the engine. The link can go straight out, through a proxy (cloud.proxy or the
+// usual HTTPS_PROXY variables), and through a gateway with a private certificate
+// authority (cloud.ca_file). A sign-in token is only ever sent to the address it
+// was issued by, over https (http is accepted for localhost development).
+//
+// Nothing here runs unless a person has signed up from the console; and nothing
+// here can delay findings: every call is time-boxed and its failure is recorded,
+// not raised (CLAUDE.md §13).
+package cloudclient
+
+import (
+	"bytes"
+	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"math/rand/v2"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/tomosuai/tomosu/engine/pri"
+)
+
+// Failure kinds, for errors.Is.
+var (
+	// ErrNotConfigured: there is no real cloud address yet (the build's placeholder ends in .invalid).
+	ErrNotConfigured = errors.New("Tomosu cloud address is not set")
+	// ErrAuth: the cloud refused the token (expired, revoked or unknown).
+	ErrAuth = errors.New("sign-in was refused by Tomosu cloud")
+	// ErrNetwork: the cloud could not be reached.
+	ErrNetwork = errors.New("could not reach Tomosu cloud")
+	// ErrServer: the cloud answered with an error or something unexpected.
+	ErrServer = errors.New("Tomosu cloud returned an error")
+	// ErrRejected: the cloud understood the request and refused it (bad or used code, invalid payload).
+	ErrRejected = errors.New("Tomosu cloud rejected the request")
+)
+
+// Error is a failed call. It never contains a token.
+type Error struct {
+	Kind   error
+	Status int
+	Detail string
+}
+
+func (e *Error) Error() string {
+	s := e.Kind.Error()
+	if e.Status != 0 {
+		s += fmt.Sprintf(" (HTTP %d)", e.Status)
+	}
+	if e.Detail != "" {
+		s += ": " + e.Detail
+	}
+	return s
+}
+func (e *Error) Unwrap() error { return e.Kind }
+
+// Options say where the cloud is and how to reach it.
+type Options struct {
+	URL     string        // base address; https, or http for localhost
+	Proxy   string        // empty: the standard HTTPS_PROXY / HTTP_PROXY / NO_PROXY variables
+	CAFile  string        // PEM bundle of extra certificate authorities
+	Timeout time.Duration // per request; default 15s
+	Version string        // engine version, sent as the User-Agent
+}
+
+// Client calls Tomosu cloud.
+type Client struct {
+	base        *url.URL
+	http        *http.Client
+	ua          string
+	maxAttempts int
+	// backoff is how long to wait before attempt n+1 (n starts at 1); a test replaces it.
+	backoff func(n int) time.Duration
+}
+
+// IsPlaceholder reports whether a cloud address is empty or the build's
+// placeholder (a host ending in .invalid), i.e. sign-up is not open yet.
+func IsPlaceholder(raw string) bool {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	return err != nil || u.Host == "" || strings.HasSuffix(strings.ToLower(u.Hostname()), ".invalid")
+}
+
+func isLoopback(host string) bool {
+	if host == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
+
+// NewClient builds a client. It fails when the address is missing, a placeholder or
+// not https (outside localhost), or when the CA file or proxy is unusable, so
+// a misconfiguration is reported once, at start, with the setting to fix.
+func NewClient(o Options) (*Client, error) {
+	raw := strings.TrimRight(strings.TrimSpace(o.URL), "/")
+	if IsPlaceholder(raw) {
+		return nil, ErrNotConfigured
+	}
+	u, _ := url.Parse(raw)
+	if u.Scheme != "https" && !(u.Scheme == "http" && isLoopback(u.Hostname())) {
+		return nil, fmt.Errorf("cloud.url %q must use https (http is accepted only for localhost), because the sign-in token travels on it", raw)
+	}
+	if o.Timeout <= 0 {
+		o.Timeout = 15 * time.Second
+	}
+
+	tr := http.DefaultTransport.(*http.Transport).Clone()
+	if p := strings.TrimSpace(o.Proxy); p != "" {
+		pu, err := url.Parse(p)
+		if err != nil || pu.Host == "" {
+			return nil, fmt.Errorf("cloud.proxy %q is not a proxy address; use http://proxy.example.com:3128", p)
+		}
+		tr.Proxy = http.ProxyURL(pu)
+	} else {
+		tr.Proxy = http.ProxyFromEnvironment
+	}
+	tlsCfg := &tls.Config{MinVersion: tls.VersionTLS12}
+	if o.CAFile != "" {
+		pem, err := os.ReadFile(o.CAFile)
+		if err != nil {
+			return nil, fmt.Errorf("cloud.ca_file: %v", err)
+		}
+		pool, _ := x509.SystemCertPool()
+		if pool == nil {
+			pool = x509.NewCertPool()
+		}
+		if !pool.AppendCertsFromPEM(pem) {
+			return nil, fmt.Errorf("cloud.ca_file %s holds no PEM certificate", o.CAFile)
+		}
+		tlsCfg.RootCAs = pool
+	}
+	tr.TLSClientConfig = tlsCfg
+
+	ua := "tomosu-engine"
+	if o.Version != "" {
+		ua += "/" + o.Version
+	}
+	return &Client{
+		base: u, ua: ua, maxAttempts: 3,
+		http: &http.Client{
+			Transport: tr, Timeout: o.Timeout,
+			// The API never redirects; following one could carry the token to another host.
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		},
+		backoff: func(n int) time.Duration {
+			d := time.Duration(500*(1<<(n-1))) * time.Millisecond
+			return d + time.Duration(rand.Int64N(int64(d/4)+1)) // jitter up to 25%
+		},
+	}, nil
+}
+
+// BaseURL is the address calls go to.
+func (c *Client) BaseURL() string { return c.base.String() }
+
+func (c *Client) do(ctx context.Context, method, path, token string, attempts int, in, out any) error {
+	var body []byte
+	if in != nil {
+		var err error
+		if body, err = json.Marshal(in); err != nil {
+			return err
+		}
+	}
+	var last error
+	for n := 1; ; n++ {
+		req, err := http.NewRequestWithContext(ctx, method, c.base.String()+path, bytes.NewReader(body))
+		if err != nil {
+			return err
+		}
+		req.Header.Set("Accept", "application/json")
+		req.Header.Set("User-Agent", c.ua)
+		if in != nil {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		if token != "" {
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
+
+		retry := false
+		resp, err := c.http.Do(req)
+		switch {
+		case err != nil:
+			if ctx.Err() != nil {
+				return &Error{Kind: ErrNetwork, Detail: ctx.Err().Error()}
+			}
+			var ue *url.Error
+			cause := err
+			if errors.As(err, &ue) {
+				cause = ue.Err
+			}
+			last, retry = &Error{Kind: ErrNetwork, Detail: cause.Error()}, true
+		default:
+			data, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+			resp.Body.Close()
+			switch {
+			case resp.StatusCode >= 200 && resp.StatusCode < 300:
+				if out == nil {
+					return nil
+				}
+				if err := json.Unmarshal(data, out); err != nil {
+					return &Error{Kind: ErrServer, Status: resp.StatusCode, Detail: "the answer was not understood"}
+				}
+				return nil
+			case resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden:
+				return &Error{Kind: ErrAuth, Status: resp.StatusCode, Detail: detail(data)}
+			case resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500:
+				last, retry = &Error{Kind: ErrServer, Status: resp.StatusCode, Detail: detail(data)}, true
+			case resp.StatusCode >= 300 && resp.StatusCode < 400:
+				return &Error{Kind: ErrServer, Status: resp.StatusCode, Detail: "unexpected redirect; check cloud.url (a gateway or proxy may be redirecting)"}
+			default:
+				return &Error{Kind: ErrRejected, Status: resp.StatusCode, Detail: detail(data)}
+			}
+		}
+		if !retry || n >= attempts {
+			return last
+		}
+		select {
+		case <-ctx.Done():
+			return &Error{Kind: ErrNetwork, Detail: ctx.Err().Error()}
+		case <-time.After(c.backoff(n)):
+		}
+	}
+}
+
+// detail pulls a short, safe message out of an error body.
+func detail(b []byte) string {
+	var j struct {
+		Message string `json:"message"`
+		Detail  string `json:"detail"`
+	}
+	if json.Unmarshal(b, &j) == nil {
+		s := strings.TrimSpace(j.Message)
+		if j.Detail != "" {
+			s += ": " + strings.TrimSpace(j.Detail)
+		}
+		if s != "" {
+			return truncate(s, 200)
+		}
+	}
+	return ""
+}
+
+func truncate(s string, n int) string {
+	if len(s) > n {
+		return s[:n]
+	}
+	return s
+}
+
+// Session is what signing in returns.
+type exchangeResponse struct {
+	Token     string    `json:"token"`
+	ExpiresAt time.Time `json:"expires_at"`
+	User      struct {
+		Email string `json:"email"`
+	} `json:"user"`
+}
+
+// Exchange trades the one-time code from the sign-up redirect (and the PKCE
+// verifier that goes with it) for an engine token. It is tried once: a code
+// can be used once, so a retry could only fail.
+func (c *Client) Exchange(ctx context.Context, code, verifier, installID string) (token, email string, expires time.Time, err error) {
+	var r exchangeResponse
+	err = c.do(ctx, http.MethodPost, "/api/v1/auth/engine/exchange", "", 1,
+		map[string]string{"code": code, "verifier": verifier, "install_id": installID}, &r)
+	if err != nil {
+		return "", "", time.Time{}, err
+	}
+	if r.Token == "" {
+		return "", "", time.Time{}, &Error{Kind: ErrServer, Detail: "the answer held no token"}
+	}
+	return r.Token, r.User.Email, r.ExpiresAt, nil
+}
+
+// IndexScore is one index of a score.
+type IndexScore struct {
+	Value   float64 `json:"value"`
+	HasData bool    `json:"has_data"`
+}
+
+// Score is what the cloud computed for one target.
+type Score struct {
+	Handle        string                `json:"handle"`
+	Kind          string                `json:"kind"`
+	PRI           int                   `json:"pri"`
+	Band          string                `json:"band"`
+	ActiveIndices int                   `json:"active_indices"`
+	Indices       map[string]IndexScore `json:"indices"`
+	PRIVersion    string                `json:"pri_version"`
+	RulesVersion  string                `json:"rules_version,omitempty"`
+	ComputedAt    time.Time             `json:"computed_at"`
+	MeasuredAt    time.Time             `json:"measured_at"`
+	// History is the last scores, oldest first.
+	History []int `json:"history,omitempty"`
+}
+
+// PostResult is the cloud's answer to an upload.
+type PostResult struct {
+	Scores  []Score  `json:"scores"`
+	Skipped []string `json:"skipped"`
+}
+
+// PostMeasurements uploads measurements. The payload type has no field that
+// could hold a name (see package pri).
+func (c *Client) PostMeasurements(ctx context.Context, token string, p pri.Payload) (PostResult, error) {
+	var r PostResult
+	err := c.do(ctx, http.MethodPost, "/api/v1/pri/measurements", token, c.maxAttempts, p, &r)
+	return r, err
+}
+
+// Scores returns the latest score per target for this install, with a short history.
+func (c *Client) Scores(ctx context.Context, token string) ([]Score, error) {
+	var r struct {
+		Scores []Score `json:"scores"`
+	}
+	err := c.do(ctx, http.MethodGet, "/api/v1/pri/scores", token, c.maxAttempts, nil, &r)
+	return r.Scores, err
+}

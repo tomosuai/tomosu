@@ -41,7 +41,8 @@ type BranchScanner interface {
 	// page so nobody has to guess which model answered.
 	ModelName() string
 	Scans() []ghscan.Scan
-	Remove(repo, branch string) error
+	// Remove forgets one scan by its id.
+	Remove(id string) error
 }
 
 // ScanStart is one scan to start.
@@ -64,11 +65,15 @@ func (s *server) scanRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /scan/forget", s.scanForget)
 	mux.HandleFunc("GET /api/scans", s.apiScans)
 	mux.HandleFunc("GET /scan/report", s.scanReport)
+	mux.HandleFunc("GET /scan/findings", s.scanView)
 }
 
 type scanRow struct {
 	ghscan.Scan
 	Critical, High, Low int
+	// Latest is true for the newest scan of its branch, the one whose
+	// findings are on the Findings page; older rows are history.
+	Latest bool
 	// Routes counts the scan's findings by how each was produced, in the
 	// fixed order, so the table says what the scan actually yielded.
 	Routes []routeCount
@@ -76,8 +81,10 @@ type scanRow struct {
 
 func scanRows(sc []ghscan.Scan) []scanRow {
 	out := make([]scanRow, 0, len(sc))
+	seen := map[string]bool{}
 	for _, x := range sc {
-		r := scanRow{Scan: x}
+		r := scanRow{Scan: x, Latest: !seen[x.Key()]}
+		seen[x.Key()] = true
 		r.Routes = routeCounts(finding.RouteCounts(x.Findings))
 		for _, f := range x.Findings {
 			switch finding.SeverityOf(f) {
@@ -375,9 +382,20 @@ func (s *server) scanForget(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if s.cfg.Branches != nil {
-		_ = s.cfg.Branches.Remove(r.FormValue("repo"), r.FormValue("branch"))
+		id := r.FormValue("id")
+		if id == "" { // older links name the branch: its newest scan
+			for _, x := range s.cfg.Branches.Scans() {
+				if strings.EqualFold(x.Repo, r.FormValue("repo")) && x.Branch == r.FormValue("branch") {
+					id = x.ID
+					break
+				}
+			}
+		}
+		if id != "" {
+			_ = s.cfg.Branches.Remove(id)
+		}
 	}
-	redirectOr(w, r, "/scan", http.StatusOK, "Removed the scan of "+r.FormValue("repo")+" at "+r.FormValue("branch")+" and its findings.", nil)
+	redirectOr(w, r, "/scan", http.StatusOK, "Removed the scan of "+r.FormValue("repo")+" at "+r.FormValue("branch")+".", nil)
 }
 
 func (s *server) apiScans(w http.ResponseWriter, r *http.Request) {
@@ -422,12 +440,12 @@ var scanTmpl = template.Must(template.Must(pageTmpl.Clone()).Funcs(template.Func
 <h2 id="scanned">Scanned branches</h2>
 <div class="card table" id="scanned-list"><table class="mt"><tr><th>Repository</th><th>Branch</th><th>Scanned</th><th class="num">Files</th><th>Findings</th><th>{{product}} Agent</th><th>Report</th><th></th></tr>
 {{range .Scans}}<tr><td><div class="cell2"><span class="strong">{{.Repo}}</span><span class="sub">{{if eq .Visibility "public"}}Public{{else if eq .Visibility "private"}}Private{{else}}—{{end}}{{if eq .Host "gitlab"}} · GitLab{{else if eq .Host "bitbucket"}} · Bitbucket{{end}}</span></div></td><td><div class="cell2"><span class="code">{{.Branch}}</span><span class="sub code">{{printf "%.7s" .Commit}}</span></div></td><td><div class="cell2"><span class="nowrap">{{stamp .At}}</span><span class="sub">{{with .By}}by {{.}}{{end}}</span></div></td><td class="num">{{.Files}}</td>
-<td><a href="/findings?repo={{.Repo}}&branch={{.Branch}}"><span class="sev critical">{{.Critical}}</span> <span class="sev high">{{.High}}</span> <span class="sev low">{{.Low}}</span></a></td>
+<td><a href="{{if .Latest}}/findings?repo={{.Repo}}&branch={{.Branch}}{{else}}/scan/findings?id={{.ID}}{{end}}"><span class="sev critical">{{.Critical}}</span> <span class="sev high">{{.High}}</span> <span class="sev low">{{.Low}}</span></a>{{if not .Latest}}<div class="sub" title="A newer scan of this branch holds its findings on the Findings page">earlier scan</div>{{end}}</td>
 <td class="modelcell">{{with .Model}}<span title="{{agentline .}}">{{agentshort .}}</span>{{else}}<span class="muted">rules only</span>{{end}}
 {{$row := .}}{{with .Routes}}<div class="routes">{{range .}}<a class="tag route {{.Key}}" href="/findings?repo={{$row.Repo}}&branch={{$row.Branch}}&how={{.Key}}">{{.Name}} {{.N}}</a>{{end}}</div>{{end}}</td>
-<td><a class="rbtn" href="/scan/report?repo={{.Repo}}&branch={{.Branch}}" target="_blank" rel="noopener" title="Open the PDF report of {{.Repo}} at {{.Branch}}; download it from the viewer"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3h7l5 5v13H7zM14 3v5h5M10 13h6M10 17h6"/></svg>Report</a></td>
-<td><div class="icons"><a class="btn secondary compact" href="/findings?repo={{.Repo}}&branch={{.Branch}}" title="View the findings of {{.Repo}} at {{.Branch}}">View</a><form method="post" action="/scan" data-scan-form><input type="hidden" name="format" value="html">{{if eq .Visibility "public"}}<input type="hidden" name="public" value="1">{{end}}<input type="hidden" name="repo" value="{{.Repo}}"><input type="hidden" name="branch" value="{{.Branch}}">{{if .Model}}<input type="hidden" name="assist" value="1">{{end}}<button class="ib" type="submit" title="{{if .Model}}Scan again, with {{product}} Agent{{else}}Scan again, rules only{{end}}" aria-label="Scan again"><svg viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.3-5.7M20 4v5h-5"/></svg></button></form>
-<form method="post" action="/scan/forget"><input type="hidden" name="format" value="html"><input type="hidden" name="repo" value="{{.Repo}}"><input type="hidden" name="branch" value="{{.Branch}}"><button class="ib no" type="submit" title="Remove this scan and its findings" aria-label="Remove"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></form></div></td></tr>
+<td><a class="rbtn" href="/scan/report?id={{.ID}}" target="_blank" rel="noopener" title="Open the PDF report of {{.Repo}} at {{.Branch}}; download it from the viewer"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3h7l5 5v13H7zM14 3v5h5M10 13h6M10 17h6"/></svg>Report</a></td>
+<td><div class="icons"><a class="btn secondary compact" href="{{if .Latest}}/findings?repo={{.Repo}}&branch={{.Branch}}{{else}}/scan/findings?id={{.ID}}{{end}}" title="{{if .Latest}}View the findings of {{.Repo}} at {{.Branch}}{{else}}An earlier scan: what it found (read-only). Report opens the PDF{{end}}">View</a><form method="post" action="/scan" data-scan-form><input type="hidden" name="format" value="html">{{if eq .Visibility "public"}}<input type="hidden" name="public" value="1">{{end}}<input type="hidden" name="repo" value="{{.Repo}}"><input type="hidden" name="branch" value="{{.Branch}}">{{if .Model}}<input type="hidden" name="assist" value="1">{{end}}<button class="ib" type="submit" title="{{if .Model}}Scan again, with {{product}} Agent{{else}}Scan again, rules only{{end}}" aria-label="Scan again"><svg viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.3-5.7M20 4v5h-5"/></svg></button></form>
+<form method="post" action="/scan/forget"><input type="hidden" name="format" value="html"><input type="hidden" name="id" value="{{.ID}}"><input type="hidden" name="repo" value="{{.Repo}}"><input type="hidden" name="branch" value="{{.Branch}}"><button class="ib no" type="submit" title="Remove this scan" aria-label="Remove"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></form></div></td></tr>
 {{else}}<tr><td colspan="8" class="muted">No branch scanned yet.</td></tr>{{end}}</table></div>
 <div id="scanned-pager">{{with .Pager}}{{template "pager" .}}{{end}}</div>
 <p class="muted">From a terminal: <span class="code">{{.Binary}} scan --github owner/name --branch feature/x</span> (add <span class="code">--public</span> for a public repository, without the app)</p>

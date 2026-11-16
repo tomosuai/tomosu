@@ -172,26 +172,38 @@ func (s *llmStage) apply(ctx context.Context, matched int, findings []finding.Fi
 	work := append([]finding.Finding(nil), findings...)
 	done := make(chan []finding.Finding, 1)
 	go func() { done <- w.run(runCtx, matched, work) }()
-	select {
-	case out := <-done:
+	keep := func(out []finding.Finding) []finding.Finding {
 		s.sum, s.shadow, s.examples = w.sum, w.shadow, w.examples
 		s.remember(out)
 		return out
-	case <-runCtx.Done():
-		select {
-		case out := <-done:
-			s.sum, s.shadow, s.examples = w.sum, w.shadow, w.examples
-			s.remember(out)
-			return out
-		default:
-		}
-		gw.close()
-		s.sum.Stopped = fmt.Sprintf("llm.max_run_time (%s) ran out", limit)
-		fmt.Fprintf(s.errw, "warning: model assist took longer than llm.max_run_time (%s); the findings are shown as the rules found them\n", limit)
-		s.remember(nil)
-		return findings
 	}
+	select {
+	case out := <-done:
+		return keep(out)
+	case <-runCtx.Done():
+	}
+	// Out of time. Every request honours the context, so the run returns at
+	// once with what it had finished; wait a moment for that rather than
+	// throwing the work away (and its request count with it).
+	select {
+	case out := <-done:
+		m := w.sum
+		m.Stopped = fmt.Sprintf("llm.max_run_time (%s) ran out; kept %d verdict(s), %d fix(es) drafted, %d new pattern(s)",
+			limit, m.Confirmed+m.Doubted+m.FixUnsuitable, m.FixesDrafted, m.NewPatterns)
+		fmt.Fprintf(s.errw, "warning: model assist took longer than llm.max_run_time (%s); the work finished by then is kept, the rest was skipped\n", limit)
+		return keep(out)
+	case <-time.After(runGrace):
+	}
+	gw.close()
+	s.sum.Stopped = fmt.Sprintf("llm.max_run_time (%s) ran out", limit)
+	fmt.Fprintf(s.errw, "warning: model assist took longer than llm.max_run_time (%s); the findings are shown as the rules found them\n", limit)
+	s.remember(nil)
+	return findings
 }
+
+// runGrace is how long a run that is out of time is given to hand back the
+// work it had finished.
+const runGrace = 15 * time.Second
 
 // begin sets up a model run: client, budget, memory, and the opening notice
 // saying what is sent where. It returns the run's time limit.
@@ -536,12 +548,15 @@ func (s *llmStage) validate(ctx context.Context, fs []finding.Finding) []int {
 		return alt
 	}
 	s.notify("checking rule findings and their fixes", len(batches), countItems(batches))
-	for _, b := range batches {
+	answers := fetchAll(ctx, s, batches, func(ctx context.Context, b []*planGroup) (map[models.ValidateKey]models.Verdict, error) {
 		in := models.ValidateBatchInput{}
 		for _, g := range b {
 			in.Functions = append(in.Functions, g.vfn)
 		}
-		verdicts, err := models.ValidateBatch(ctx, s.mc, in, nil)
+		return models.ValidateBatch(ctx, s.mc, in, nil)
+	})
+	for bi, b := range batches {
+		verdicts, err := answers[bi].res, answers[bi].err
 		if err != nil {
 			s.stop(err)
 			return alt
@@ -660,7 +675,11 @@ func (s *llmStage) runDrafts(ctx context.Context, fs []finding.Finding, jobs []*
 		}
 		s.notify(label, len(batches), countItems(batches))
 		var next []*draftJob
-		for _, b := range batches {
+		type draftAnswer struct {
+			drafts   map[int]string
+			verdicts map[models.ValidateKey]models.Verdict
+		}
+		answers := fetchAll(ctx, s, batches, func(ctx context.Context, b []*draftJob) (draftAnswer, error) {
 			in := models.DraftBatchInput{}
 			withVerdicts := false
 			for _, j := range b {
@@ -669,14 +688,17 @@ func (s *llmStage) runDrafts(ctx context.Context, fs []finding.Finding, jobs []*
 					withVerdicts = withVerdicts || (attempt == 0 && m.verdict)
 				}
 			}
-			var drafts map[int]string
-			var verdicts map[models.ValidateKey]models.Verdict
+			var a draftAnswer
 			var err error
 			if withVerdicts {
-				drafts, verdicts, err = models.DraftBatchVerdicts(ctx, s.mc, in, nil)
+				a.drafts, a.verdicts, err = models.DraftBatchVerdicts(ctx, s.mc, in, nil)
 			} else {
-				drafts, err = models.DraftBatch(ctx, s.mc, in, nil)
+				a.drafts, err = models.DraftBatch(ctx, s.mc, in, nil)
 			}
+			return a, err
+		})
+		for bi, b := range batches {
+			drafts, verdicts, err := answers[bi].res.drafts, answers[bi].res.verdicts, answers[bi].err
 			if err != nil {
 				s.stop(err)
 				return
@@ -1008,14 +1030,19 @@ func (s *llmStage) review(ctx context.Context, fs []finding.Finding, visible boo
 	var out []finding.Finding
 	var origin = map[string]reviewItem{}
 	rated := map[string]string{} // the agent's severity rating, by finding id
-	for _, b := range batches {
+	answers := fetchAll(ctx, s, batches, func(ctx context.Context, b []reviewItem) ([]models.BatchSuggestion, error) {
 		in := models.ReviewBatchInput{Categories: cats}
-		byID := map[int]reviewItem{}
 		for _, it := range b {
 			in.Functions = append(in.Functions, it.fn)
+		}
+		return models.ReviewBatch(ctx, s.mc, in, nil)
+	})
+	for bi, b := range batches {
+		byID := map[int]reviewItem{}
+		for _, it := range b {
 			byID[it.fn.ID] = it
 		}
-		sugg, err := models.ReviewBatch(ctx, s.mc, in, nil)
+		sugg, err := answers[bi].res, answers[bi].err
 		if err != nil {
 			s.stop(err)
 			break
@@ -1289,4 +1316,53 @@ func agentRanking(o finding.Origin, w float64, category, severity string, checke
 		fix = "fix drafted and checked"
 	}
 	return fmt.Sprintf("%s · weight %.2f (%s) · found by the agent, %s", o.Label(), w, basis, fix)
+}
+
+// fetched is one request's answer, in the order the request was made.
+type fetched[R any] struct {
+	res R
+	err error
+}
+
+// fetchAll sends one request per batch with at most llm.concurrency in flight
+// and returns the answers in batch order. Only the requests run in parallel:
+// the caller reads the answers one by one, so verification, notes and counts
+// are exactly what a sequential run would produce. Once ctx is done the rest
+// fail at once with its error.
+func fetchAll[B, R any](ctx context.Context, s *llmStage, batches []B, call func(context.Context, B) (R, error)) []fetched[R] {
+	out := make([]fetched[R], len(batches))
+	// The first failure stops requests that have not been sent yet: a
+	// provider that is down is not asked again for every remaining batch.
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	workers := s.cfg.LLM.Concurrency
+	if workers < 1 {
+		workers = 1
+	}
+	sem := make(chan struct{}, workers)
+	var wg sync.WaitGroup
+	for i, b := range batches {
+		i, b := i, b
+		select {
+		case sem <- struct{}{}:
+		case <-ctx.Done():
+			out[i].err = ctx.Err()
+			continue
+		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			defer func() { <-sem }()
+			if ctx.Err() != nil {
+				out[i].err = ctx.Err()
+				return
+			}
+			out[i].res, out[i].err = call(ctx, b)
+			if out[i].err != nil {
+				cancel()
+			}
+		}()
+	}
+	wg.Wait()
+	return out
 }

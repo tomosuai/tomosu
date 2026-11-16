@@ -1,21 +1,51 @@
 package ui
 
-// The PRI card: a locked preview of the Production Reliability Index on
-// the Findings page (for the chosen repository), on each service page and
-// as a column on Runtime. PRI is served by Tomosu cloud to people who sign
-// up with Google or GitHub (CLAUDE.md §7); until then the card shows a
-// partly filled ring with a blurred sample score, the three bands, and the
-// way to unlock it. The preview never shows a real score: there is none
-// in the engine. Nothing is sent anywhere until the person signs up.
+// The PRI card: the Production Reliability Index on the Findings page (for the
+// chosen repository), on each service page and as a column on Runtime.
+//
+// It is locked until someone signs up for Tomosu cloud with Google or GitHub
+// (CLAUDE.md §7): the card shows a partly filled ring with a blurred sample,
+// the three bands, and the way to unlock it. Signing up links this engine to
+// the cloud, which scores the measurements the engine sends (package pri, run
+// by package cloudclient); then the card shows the real score.
+//
+// The sign-up is a browser round trip with a one-time code and PKCE: the
+// engine makes a random state and verifier, sends the browser to the cloud
+// (POST /pri/start, an admin action), and the cloud sends it back to
+// /pri/callback with a code. The code is useless without the verifier, which
+// never leaves this process, and the state is single use, so a callback that
+// this engine did not start is refused. Without a PRI link configured (no
+// `cloud` settings), the card stays a locked preview.
 
 import (
+	"context"
+	"fmt"
 	"net/http"
 	"net/url"
-	"os"
 	"strings"
+	"time"
 
+	"github.com/tomosuai/tomosu/engine/cloudclient"
 	"github.com/tomosuai/tomosu/engine/internal/brand"
+	"github.com/tomosuai/tomosu/engine/pri"
 )
+
+// PRI is the link to Tomosu cloud, as the console uses it. *cloudclient.Link
+// implements it; a nil PRI leaves the card a locked preview.
+type PRI interface {
+	Open() bool
+	CloudURL() string
+	Status() cloudclient.Status
+	Start(provider, returnURL string) (string, error)
+	Complete(ctx context.Context, state, code string) error
+	// Lookup snapshots the sign-in and scores once and returns a lookup by
+	// kind (pri.KindRepo or pri.KindService) and name, for a whole page.
+	Lookup() func(kind, name string) (cloudclient.Score, bool)
+	SignOut() error
+	Trigger()
+	// Preview is exactly what the next sync would send, without sending it.
+	Preview(ctx context.Context) (pri.Payload, error)
+}
 
 // priBands are the three PRI bands, worst first, with their lower bounds.
 var priBands = []struct {
@@ -23,53 +53,113 @@ var priBands = []struct {
 	From int
 }{{"Fragile", 0}, {"Good", 50}, {"Reliable", 75}}
 
-// cloudURL is where Tomosu cloud is; TOMOSU_CLOUD_URL overrides the build's.
-func cloudURL() string {
-	if u := strings.TrimRight(os.Getenv(brand.Env("CLOUD_URL")), "/"); u != "" {
-		return u
+// priIndexNames are the indices a score is made of, in display order.
+var priIndexNames = []struct{ Key, Name, About string }{
+	{pri.FI, "Fragility", "stability, observability, dependency resilience and the share of rules that pass"},
+	{pri.GC, "Guardrails", "how many of the rules that matter most are failing"},
+	{pri.CV, "Code volatility", "how widely findings are spread over the code"},
+	{pri.RS, "Runtime signals", "error rate and latency in production (needs OpenTelemetry data)"},
+	{pri.DI, "Drift", "production passing less than pre-merge (needs OpenTelemetry data)"},
+	{"dv", "Deployment velocity", "needs deploy events"},
+	{"eei", "Escalation effort", "needs a ticketing integration"},
+	{"ar", "Agent reliability", "for agentic code"},
+}
+
+// priView is the card lookup for one page: who is signed in and their scores,
+// read once. A nil view (no PRI link) gives locked cards.
+type priView struct {
+	signed bool
+	lookup func(kind, name string) (cloudclient.Score, bool)
+}
+
+func (s *server) priView() *priView {
+	if s.cfg.PRI == nil {
+		return nil
 	}
-	return strings.TrimRight(brand.CloudURL, "/")
+	return &priView{signed: s.cfg.PRI.Status().SignedIn, lookup: s.cfg.PRI.Lookup()}
 }
 
-// cloudOpen reports whether a real Tomosu cloud address is set (the
-// build's placeholder ends in .invalid).
-func cloudOpen() bool {
-	u, err := url.Parse(cloudURL())
-	return err == nil && u.Host != "" && !strings.HasSuffix(u.Hostname(), ".invalid")
-}
-
-// priSignup is the sign-up address for a provider, returning to this
-// engine's PRI page.
-func priSignup(r *http.Request, provider string) string {
-	q := url.Values{"provider": {provider}, "product": {"pri"}, "return": {baseURL(r) + "/pri?signed_up=1"}}
-	return cloudURL() + "/signup?" + q.Encode()
-}
-
-func (s *server) priRoutes(mux *http.ServeMux) {
-	mux.HandleFunc("GET /pri", s.priPage)
-}
-
-func (s *server) priPage(w http.ResponseWriter, r *http.Request) {
-	q := r.URL.Query()
-	data := map[string]any{"Product": brand.DisplayName, "Bands": priBands, "Open": cloudOpen(), "Cloud": cloudURL(),
-		"Google": priSignup(r, "google"), "GitHub": priSignup(r, "github"), "For": q.Get("for"), "Back": safeNext(q.Get("back")),
-		"SignedUp": q.Get("signed_up") != ""}
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	_ = pageTmpl.ExecuteTemplate(w, "pri", data)
-}
-
-// priCard is what a PRI card needs: what it is for, and where to return.
+// priCard is what a PRI card needs: what it is for, where to return, and the
+// score when there is one.
 type priCard struct {
 	For  string // "demo/shop", "prod / shop-api"
 	Kind string // repository, service
 	Back string
+	// Signed says someone is signed in, so the card is no longer a sign-up prompt.
+	Signed bool
+	// Score is the cloud's score for this target, nil until the first sync.
+	Score *cloudclient.Score
 }
 
-// priLink is the PRI page for a card.
+func newPriCard(v *priView, forWhat, kind, back string) priCard {
+	c := priCard{For: forWhat, Kind: kind, Back: back}
+	if v == nil {
+		return c
+	}
+	c.Signed = v.signed
+	if v.signed && forWhat != "" && v.lookup != nil {
+		k := pri.KindService
+		if kind == "repository" {
+			k = pri.KindRepo
+		}
+		if sc, ok := v.lookup(k, forWhat); ok {
+			c.Score = &sc
+		}
+	}
+	return c
+}
+
+// Dash is the stroke length of the big ring (circumference 326.7).
+func (c priCard) Dash() string {
+	if c.Score == nil {
+		return "0 326.7"
+	}
+	return fmt.Sprintf("%.1f 326.7", float64(clampPct(c.Score.PRI))/100*326.7)
+}
+
+// MiniDash is the same for the small ring (circumference 88).
+func (c priCard) MiniDash() string {
+	if c.Score == nil {
+		return "0 88"
+	}
+	return fmt.Sprintf("%.1f 88", float64(clampPct(c.Score.PRI))/100*88)
+}
+
+func clampPct(v int) int {
+	if v < 0 {
+		return 0
+	}
+	if v > 100 {
+		return 100
+	}
+	return v
+}
+
+// Age says how fresh the score is.
+func (c priCard) Age() string {
+	if c.Score == nil || c.Score.ComputedAt.IsZero() {
+		return ""
+	}
+	d := time.Since(c.Score.ComputedAt)
+	switch {
+	case d < time.Minute:
+		return "just now"
+	case d < time.Hour:
+		return fmt.Sprintf("%dm ago", int(d.Minutes()))
+	case d < 48*time.Hour:
+		return fmt.Sprintf("%dh ago", int(d.Hours()))
+	}
+	return fmt.Sprintf("%dd ago", int(d.Hours()/24))
+}
+
+// Link is the PRI page for a card.
 func (c priCard) Link() string {
 	q := url.Values{}
 	if c.For != "" {
 		q.Set("for", c.For)
+	}
+	if c.Kind != "" {
+		q.Set("kind", c.Kind)
 	}
 	if c.Back != "" {
 		q.Set("back", c.Back)
@@ -80,26 +170,260 @@ func (c priCard) Link() string {
 	return "/pri?" + q.Encode()
 }
 
-// The ring: radius 52 (circumference 326.7); the preview fills 62%.
+func (s *server) priRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /pri", s.priPage)
+	if s.cfg.PRI != nil {
+		mux.HandleFunc("POST /pri/start", s.priStart)
+		mux.HandleFunc("GET /pri/callback", s.priCallback)
+		mux.HandleFunc("POST /pri/signout", s.priSignOut)
+		mux.HandleFunc("POST /pri/sync", s.priSync)
+		mux.HandleFunc("GET /api/pri/preview", s.priPreview)
+	}
+}
+
+type priIndexRow struct {
+	Name, About string
+	Value       float64
+	Has         bool
+}
+
+func (s *server) priPage(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	forWhat, kind := q.Get("for"), q.Get("kind")
+	data := map[string]any{"Product": brand.DisplayName, "Bands": priBands, "For": forWhat, "Kind": kind, "Back": priBack(r),
+		"Done": q.Get("done"), "Problem": q.Get("problem"), "Open": false, "Live": s.cfg.PRI != nil}
+	data["Cloud"], data["St"] = "", cloudclient.Status{}
+	data["PRI"] = s.priView()
+	if p := s.cfg.PRI; p != nil {
+		st := p.Status()
+		data["Open"], data["Cloud"], data["St"] = st.Open, st.CloudURL, st
+		if st.SignedIn {
+			if c := newPriCard(s.priView(), forWhat, firstOr(kind, "service"), ""); c.Score != nil {
+				var rows []priIndexRow
+				for _, n := range priIndexNames {
+					row := priIndexRow{Name: n.Name, About: n.About}
+					if v, ok := c.Score.Indices[n.Key]; ok && v.HasData {
+						row.Value, row.Has = v.Value, true
+					}
+					rows = append(rows, row)
+				}
+				data["Rows"], data["Score"] = rows, c.Score
+			}
+		}
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	_ = pageTmpl.ExecuteTemplate(w, "pri", data)
+}
+
+// priReturnCookie remembers which card started a sign-up, so the person lands
+// back on it. The cloud's return address cannot carry a query.
+const priReturnCookie = "eng_pri_return"
+
+func (s *server) priTo(forWhat, kind, back, key, msg string) string {
+	q := url.Values{}
+	if forWhat != "" {
+		q.Set("for", forWhat)
+	}
+	if kind != "" {
+		q.Set("kind", kind)
+	}
+	if back != "" {
+		q.Set("back", back)
+	}
+	if msg != "" {
+		q.Set(key, msg)
+	}
+	return "/pri?" + q.Encode()
+}
+
+func (s *server) priStart(w http.ResponseWriter, r *http.Request) {
+	forWhat, kind, back := trim(r.FormValue("for"), 200), trim(r.FormValue("kind"), 20), r.FormValue("back")
+	if back != "" {
+		back = safeNext(back)
+	}
+	actor, msg, ok := s.allow(r, scopeAdmin, "")
+	if !ok {
+		http.Redirect(w, r, s.priTo(forWhat, kind, back, "problem", msg), http.StatusSeeOther)
+		return
+	}
+	addr, err := s.cfg.PRI.Start(r.FormValue("provider"), baseURL(r)+"/pri/callback")
+	if err != nil {
+		http.Redirect(w, r, s.priTo(forWhat, kind, back, "problem", "Could not start sign-up: "+err.Error()), http.StatusSeeOther)
+		return
+	}
+	http.SetCookie(w, &http.Cookie{Name: priReturnCookie, Value: url.QueryEscape(s.priTo(forWhat, kind, back, "", "")), Path: "/pri",
+		MaxAge: 600, HttpOnly: true, Secure: secureCookie(r), SameSite: http.SameSiteLaxMode})
+	s.event("cloud", actor, "started sign-up with "+r.FormValue("provider")+" for the PRI")
+	// Not a redirect: the console's Content-Security-Policy says form-action
+	// 'self', and browsers apply it to the redirect that follows a form post,
+	// so a 303 to the cloud would be silently refused. This page moves on by an
+	// ordinary navigation instead (a link, with a refresh for convenience).
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	_ = pageTmpl.ExecuteTemplate(w, "priopen", map[string]any{"Product": brand.DisplayName, "Addr": addr, "Provider": map[string]string{"google": "Google", "github": "GitHub"}[r.FormValue("provider")]})
+}
+
+// priCallback is where the cloud sends the browser back with a one-time code.
+// It needs no console login of its own: the state it carries was made by an
+// admin's POST /pri/start, is unguessable and works once, and the code is
+// worthless without the verifier that stays in this process.
+func (s *server) priCallback(w http.ResponseWriter, r *http.Request) {
+	to := "/pri"
+	if c, err := r.Cookie(priReturnCookie); err == nil {
+		if v, err := url.QueryUnescape(c.Value); err == nil && strings.HasPrefix(v, "/pri") && !strings.HasPrefix(v, "//") {
+			to = v
+		}
+		http.SetCookie(w, &http.Cookie{Name: priReturnCookie, Path: "/pri", MaxAge: -1})
+	}
+	sep := "?"
+	if strings.Contains(to, "?") {
+		sep = "&"
+	}
+	fail := func(msg string) {
+		http.Redirect(w, r, to+sep+"problem="+url.QueryEscape(msg), http.StatusSeeOther)
+	}
+	q := r.URL.Query()
+	if e := q.Get("error"); e != "" {
+		fail(priSignUpProblem(e))
+		return
+	}
+	if q.Get("state") == "" || q.Get("code") == "" {
+		fail("The sign-up did not come back with a code. Start again from the PRI card.")
+		return
+	}
+	if err := s.cfg.PRI.Complete(r.Context(), q.Get("state"), q.Get("code")); err != nil {
+		fail("Sign-up failed: " + err.Error())
+		return
+	}
+	email := s.cfg.PRI.Status().Email
+	s.event("cloud", "ui", "signed in to Tomosu cloud as "+email+" (PRI unlocked)")
+	http.Redirect(w, r, to+sep+"done="+url.QueryEscape("Signed in as "+email+". Your score appears here after the first sync."), http.StatusSeeOther)
+}
+
+// priSignUpProblem turns the cloud's short reason into a sentence.
+func priSignUpProblem(code string) string {
+	switch code {
+	case "access_denied":
+		return "Sign-up was cancelled."
+	case "no_verified_email":
+		return "Your account has no verified email address, so Tomosu cloud cannot create or find your account. Verify an email with the provider and try again."
+	case "account_unavailable":
+		return "That account is not available. Contact support if you believe this is a mistake."
+	}
+	return "Tomosu cloud could not finish the sign-up. Try again in a moment."
+}
+
+func (s *server) priSignOut(w http.ResponseWriter, r *http.Request) {
+	actor, msg, ok := s.allow(r, scopeAdmin, "")
+	if !ok {
+		http.Redirect(w, r, "/pri?problem="+url.QueryEscape(msg), http.StatusSeeOther)
+		return
+	}
+	if err := s.cfg.PRI.SignOut(); err != nil {
+		http.Redirect(w, r, "/pri?problem="+url.QueryEscape(err.Error()), http.StatusSeeOther)
+		return
+	}
+	s.event("cloud", actor, "signed out of Tomosu cloud (PRI locked again)")
+	http.Redirect(w, r, "/pri?done="+url.QueryEscape("Signed out. Nothing more is sent to Tomosu cloud."), http.StatusSeeOther)
+}
+
+// priPreview shows exactly what the next sync would send: opaque handles and
+// numbers. Nothing is sent by looking.
+func (s *server) priPreview(w http.ResponseWriter, r *http.Request) {
+	p, err := s.cfg.PRI.Preview(r.Context())
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, p)
+}
+
+func (s *server) priSync(w http.ResponseWriter, r *http.Request) {
+	_, msg, ok := s.allow(r, scopeAdmin, "")
+	if !ok {
+		http.Redirect(w, r, "/pri?problem="+url.QueryEscape(msg), http.StatusSeeOther)
+		return
+	}
+	s.cfg.PRI.Trigger()
+	http.Redirect(w, r, "/pri?done="+url.QueryEscape("Sync started. Reload in a moment."), http.StatusSeeOther)
+}
+
+func trim(s string, n int) string {
+	if len(s) > n {
+		return s[:n]
+	}
+	return s
+}
+
+// The ring: radius 52 (circumference 326.7); the locked preview fills 62%.
 const priHTML = `{{define "priring"}}<svg class="priring" viewBox="0 0 120 120" aria-hidden="true"><defs><linearGradient id="prig" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#e5534b"/><stop offset=".5" stop-color="#d4a017"/><stop offset="1" stop-color="#3fa45b"/></linearGradient></defs><circle cx="60" cy="60" r="52" class="pritrack"/><circle cx="60" cy="60" r="52" class="priarc" stroke="url(#prig)" stroke-dasharray="202.6 326.7" transform="rotate(-90 60 60)"/></svg>{{end}}
-{{define "pricard"}}<a class="pricard" href="{{.Link}}" title="Production Reliability Index{{with .For}} for {{.}}{{end}}: unlock it with {{product}} cloud">
+{{define "priringv"}}<svg class="priring" viewBox="0 0 120 120" aria-hidden="true"><circle cx="60" cy="60" r="52" class="pritrack"/><circle cx="60" cy="60" r="52" class="priarc live" stroke-dasharray="{{.}}" transform="rotate(-90 60 60)"/></svg>{{end}}
+{{define "pricard"}}{{if .Score}}<a class="pricard unlocked band-{{lower .Score.Band}}" href="{{.Link}}" title="Production Reliability Index{{with .For}} for {{.}}{{end}}: {{.Score.PRI}} ({{.Score.Band}}), from {{.Score.ActiveIndices}} indices, {{.Age}}">
+<div class="pritop"><span class="prititle">PRI{{with .For}} <span class="prifor">{{.}}</span>{{end}}</span><span class="prilock open" aria-label="Unlocked"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 7.5-1.5"/></svg></span></div>
+<div class="priwrap">{{template "priringv" .Dash}}<div class="pricenter"><b>{{.Score.PRI}}</b><span class="priband b-{{lower .Score.Band}}">{{.Score.Band}}</span></div></div>
+<div class="pribands"><span class="b-fragile{{if eq .Score.Band "Fragile"}} on{{end}}">Fragile</span><span class="b-good{{if eq .Score.Band "Good"}} on{{end}}">Good</span><span class="b-reliable{{if eq .Score.Band "Reliable"}} on{{end}}">Reliable</span></div>
+<span class="pricta">{{.Score.ActiveIndices}} of 8 indices{{with .Age}} · {{.}}{{end}}</span></a>
+{{else if .Signed}}<a class="pricard pending" href="{{.Link}}" title="Production Reliability Index{{with .For}} for {{.}}{{end}}: signed in, waiting for the first score">
+<div class="pritop"><span class="prititle">PRI{{with .For}} <span class="prifor">{{.}}</span>{{end}}</span><span class="prilock open" aria-label="Unlocked"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 7.5-1.5"/></svg></span></div>
+<div class="priwrap">{{template "priringv" "0 326.7"}}<div class="pricenter"><b class="prinone">–</b><span class="priband">{{if .For}}Waiting{{else}}Pick one{{end}}</span></div></div>
+<span class="pricta">{{if .For}}The first score appears after the next sync{{else}}Choose a repository to see its PRI{{end}}</span></a>
+{{else}}<a class="pricard" href="{{.Link}}" title="Production Reliability Index{{with .For}} for {{.}}{{end}}: unlock it with {{product}} cloud">
 <div class="pritop"><span class="prititle">PRI{{with .For}} <span class="prifor">{{.}}</span>{{end}}</span><span class="prilock" aria-label="Locked"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg></span></div>
 <div class="priwrap">{{template "priring"}}<div class="pricenter"><b class="priblur" aria-hidden="true">76</b><span class="priband">Locked</span></div></div>
 <div class="pribands"><span class="b-fragile">Fragile</span><span class="b-good">Good</span><span class="b-reliable">Reliable</span></div>
-<span class="pricta">Unlock with {{product}} cloud →</span></a>{{end}}
-{{define "primini"}}<a class="primini" href="{{.Link}}" title="PRI{{with .For}} for {{.}}{{end}} is locked: unlock it with {{product}} cloud"><svg viewBox="0 0 36 36" aria-hidden="true"><circle cx="18" cy="18" r="14" class="pritrack"/><circle cx="18" cy="18" r="14" class="priarc mini" stroke-dasharray="54.5 88" transform="rotate(-90 18 18)"/></svg><span class="priblur" aria-hidden="true">76</span><svg class="minilock" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg></a>{{end}}
+<span class="pricta">Unlock with {{product}} cloud →</span></a>{{end}}{{end}}
+{{define "primini"}}{{if .Score}}<a class="primini unlocked band-{{lower .Score.Band}}" href="{{.Link}}" title="PRI{{with .For}} for {{.}}{{end}}: {{.Score.PRI}} ({{.Score.Band}})"><svg viewBox="0 0 36 36" aria-hidden="true"><circle cx="18" cy="18" r="14" class="pritrack"/><circle cx="18" cy="18" r="14" class="priarc mini live" stroke-dasharray="{{.MiniDash}}" transform="rotate(-90 18 18)"/></svg><span class="prinum">{{.Score.PRI}}</span></a>
+{{else if .Signed}}<a class="primini pending" href="{{.Link}}" title="PRI{{with .For}} for {{.}}{{end}}: waiting for the first score"><svg viewBox="0 0 36 36" aria-hidden="true"><circle cx="18" cy="18" r="14" class="pritrack"/></svg><span class="prinum">–</span></a>
+{{else}}<a class="primini" href="{{.Link}}" title="PRI{{with .For}} for {{.}}{{end}} is locked: unlock it with {{product}} cloud"><svg viewBox="0 0 36 36" aria-hidden="true"><circle cx="18" cy="18" r="14" class="pritrack"/><circle cx="18" cy="18" r="14" class="priarc mini" stroke-dasharray="54.5 88" transform="rotate(-90 18 18)"/></svg><span class="priblur" aria-hidden="true">76</span><svg class="minilock" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg></a>{{end}}{{end}}
+{{define "priopen"}}<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="refresh" content="0;url={{.Addr}}">
+<title>Signing in · {{.Product}}</title>{{template "style"}}</head><body><main>
+<div class="pagehead"><div><h1>Opening {{.Provider}} sign-in…</h1><div class="sub">You are being sent to {{.Product}} cloud to sign in with {{.Provider}}.</div></div></div>
+<div class="card"><p>If nothing happens, <a class="btn prigo" href="{{.Addr}}">continue to {{.Provider}}</a>.</p></div>
+</main></body></html>{{end}}
 {{define "pri"}}<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>PRI · {{.Product}}</title>{{template "style"}}</head><body><main>
 {{template "nav" "findings"}}
 {{with .Back}}<p><a href="{{.}}">← Back</a></p>{{end}}
 <div class="pagehead"><div><h1>Production Reliability Index</h1><div class="sub">One score from 0 to 100 for how reliable a repository or service is in production, tracked over time, with what to review first. It is served by {{product}} cloud.</div></div></div>
-{{if .SignedUp}}<div class="banner good">Thanks for signing up. Your scores appear here once {{product}} cloud has your engine's first measurements.</div>{{end}}
-<div class="prigrid"><div class="card pricardbig">{{template "pricard" (pricard .For "" "")}}</div>
+{{with .Done}}<div class="banner good">{{.}}</div>{{end}}{{with .Problem}}<div class="banner bad">{{.}}</div>{{end}}
+{{if and .Live .St.SignedIn}}
+<div class="prigrid"><div class="card pricardbig">{{template "pricard" (pricard .PRI .For .Kind "")}}</div>
+<div class="card"><h2 style="margin-top:0">Signed in</h2>
+<p>Signed in to {{product}} cloud as <strong>{{.St.Email}}</strong>.{{if not .St.LastSync.IsZero}} Last sync {{when .St.LastSync}}.{{else}} The first sync has not finished yet.{{end}}</p>
+{{with .St.LastError}}<div class="banner bad">The last sync failed: {{.}}</div>{{end}}
+{{if .Score}}<h3>What the score is made of</h3>
+<table><tr><th>Index</th><th class="num">Value</th><th>What it measures</th></tr>{{range .Rows}}<tr><td>{{.Name}}</td><td class="num">{{if .Has}}{{printf "%.0f" .Value}}{{else}}<span class="muted">no data</span>{{end}}</td><td class="muted">{{.About}}</td></tr>{{end}}</table>
+<p class="muted">Indices with no data are left out and the rest are weighted up, so a score from code scans alone is still fair. Add OpenTelemetry data to include runtime signals.</p>
+{{else}}<p class="muted">{{if .For}}There is no score for <strong>{{.For}}</strong> yet. It appears after the next sync, once this {{if eq .Kind "repository"}}repository has been checked{{else}}target has data{{end}}.{{else}}Open a repository or service card to see its score.{{end}}</p>{{end}}
+<div class="prisign"><form method="post" action="/pri/sync"><input type="hidden" name="format" value="html"><button class="btn" type="submit">Sync now</button></form>
+<form method="post" action="/pri/signout"><input type="hidden" name="format" value="html"><button class="btn" type="submit">Sign out</button></form></div>
+<h3>What is sent</h3><p class="muted">Only numbers per index, keyed by an opaque code. Names of repositories, services and files never leave this engine, and neither does code. To see exactly what would be sent, open <a href="/api/pri/preview">/api/pri/preview</a>.</p></div></div>
+{{else}}
+<div class="prigrid"><div class="card pricardbig">{{template "pricard" (pricard .PRI .For .Kind "")}}</div>
 <div class="card"><h2 style="margin-top:0">Unlock PRI</h2>
-<p>PRI is part of the paid plans. Sign up for {{product}} cloud with your Google account or your GitHub account; this engine then shows the score{{with .For}} for <strong>{{.}}</strong>{{end}} and its trend.</p>
-<div class="prisign">{{if .Open}}<a class="btn prigo google" href="{{.Google}}">Continue with Google</a><a class="btn prigo github" href="{{.GitHub}}">Continue with GitHub</a>{{else}}<span class="btn prigo google" aria-disabled="true">Continue with Google</span><span class="btn prigo github" aria-disabled="true">Continue with GitHub</span>{{end}}</div>
-{{if not .Open}}<p class="muted">{{product}} cloud sign-up is not open yet in this build. When it opens, these buttons take you there.</p>{{end}}
+{{if and .Live .St.Expired}}<div class="banner bad">Your sign-in to {{product}} cloud expired. Sign in again to see your score.</div>{{end}}
+<p>PRI is free with a {{product}} cloud account. Sign up with your Google account or your GitHub account; this engine then sends numbers (never code or names) and shows the score{{with .For}} for <strong>{{.}}</strong>{{end}} and its trend.</p>
+<div class="prisign">{{if and .Live .Open}}<form method="post" action="/pri/start"><input type="hidden" name="format" value="html"><input type="hidden" name="for" value="{{.For}}"><input type="hidden" name="kind" value="{{.Kind}}"><input type="hidden" name="back" value="{{.Back}}">
+<button class="btn prigo google" type="submit" name="provider" value="google">Continue with Google</button><button class="btn prigo github" type="submit" name="provider" value="github">Continue with GitHub</button></form>{{else}}<span class="btn prigo google" aria-disabled="true">Continue with Google</span><span class="btn prigo github" aria-disabled="true">Continue with GitHub</span>{{end}}</div>
+{{if not (and .Live .Open)}}<p class="muted">{{product}} cloud sign-up is not open yet in this build. When it opens, these buttons take you there.</p>{{end}}
 <h3>The three bands</h3><ul class="pribandlist">{{range .Bands}}<li class="b-{{lower .Name}}"><b>{{.Name}}</b> from {{.From}}</li>{{end}}</ul>
-<h3>What is sent</h3><p class="muted">Only numbers per index, keyed by codes; names of repositories, services and files stay in this engine. Never code. Without signing up, nothing is sent.</p></div></div>
+<h3>What is sent</h3><p class="muted">Only numbers per index, keyed by an opaque code; names of repositories, services and files stay in this engine. Never code. Without signing up, nothing is sent.</p></div></div>
+{{end}}
 </main></body></html>{{end}}`
+
+// priBack is where the PRI page's Back button goes: the page the card was
+// opened from, else the page the browser came from on this engine, else
+// Findings. It never falls through to the dashboard, which is not where
+// anyone looking at a repository's PRI came from.
+func priBack(r *http.Request) string {
+	if b := r.URL.Query().Get("back"); b != "" {
+		return safeNext(b)
+	}
+	if ref, err := url.Parse(r.Referer()); err == nil && ref.Host == r.Host && ref.Path != "" && !strings.HasPrefix(ref.Path, "/pri") {
+		return safeNext(ref.RequestURI())
+	}
+	return "/findings"
+}

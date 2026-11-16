@@ -55,4 +55,17 @@ llm:
   # One budget per run. When it runs out, the findings are shown as the rules
   # found them. 0 means the default.
   max_run_tokens: 0         # most estimated tokens sent (default: max_calls × max_batch_tokens)
-  max_run_time: 5m          # most time model work may take
+  max_run_time: 10m         # most time model work may take; work done by then is kept
+  concurrency: 4            # requests in flight at once (1 = one by one)
+
+# Tomosu cloud. Signing up from the console's PRI card (Google or GitHub) links
+# this engine to Tomosu cloud, which scores your PRI. Nothing is sent before
+# that. These settings say where the cloud is and how to reach it.
+cloud:
+  url: ""                   # empty: the address built into this binary; http is accepted for localhost only
+  proxy: ""                 # empty: use HTTPS_PROXY / HTTP_PROXY / NO_PROXY from the environment
+  ca_file: ""               # extra certificate authorities (PEM) for a gateway or proxy with a private CA
+  timeout: 15s              # per request
+  sync_interval: 1h         # how often measurements are sent and scores fetched (at least 1m)
+  channels:
+    pri: true               # send PRI measurements (numbers per index, opaque handles) once signed in

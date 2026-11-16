@@ -333,6 +333,17 @@ a.primini .minilock{position:absolute;right:-6px;bottom:-2px;width:14px;height:1
 .btn.prigo{display:inline-flex;align-items:center;gap:8px;padding:9px 16px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--fg);font-weight:600;text-decoration:none}
 .btn.prigo.github{background:#24292f;color:#fff;border-color:#24292f}
 .btn.prigo[aria-disabled=true]{opacity:.5;cursor:not-allowed}
+a.pricard.unlocked .priarc,a.pricard.pending .priarc{opacity:1;filter:none}
+.priarc.live{stroke:var(--accent);opacity:1;filter:none}
+.band-fragile .priarc.live{stroke:var(--bad)}.band-good .priarc.live{stroke:var(--warn)}.band-reliable .priarc.live{stroke:var(--ok)}
+.pricard.unlocked .priband.b-fragile{color:var(--bad)}.pricard.unlocked .priband.b-good{color:var(--warn)}.pricard.unlocked .priband.b-reliable{color:var(--ok)}
+.prilock.open{color:var(--ok);background:color-mix(in srgb,var(--ok) 14%,transparent)}
+.pribands span.on{font-weight:760;background:color-mix(in srgb,currentColor 12%,transparent)}
+.pricard.pending .prinone{color:var(--muted);font-weight:500}.pricard.pending .pricta{color:var(--muted);font-weight:500;white-space:normal;text-align:center}
+a.primini .prinum{position:relative;font-size:11px;font-weight:700}
+a.primini.pending .prinum{color:var(--muted);font-weight:500}
+.prisign form{display:flex;gap:10px;flex-wrap:wrap;margin:0}
+button.btn.prigo{cursor:pointer;font:inherit;font-weight:600}
 .pribandlist{list-style:none;padding:0;display:flex;gap:8px;flex-wrap:wrap}
 @media (max-width:760px){.pagehead.withpri,.svchead{flex-direction:column}.prigrid{grid-template-columns:1fr}}
 `

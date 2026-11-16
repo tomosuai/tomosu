@@ -108,7 +108,7 @@ Walkthrough: [`docs/try-it/06-console.md`](docs/try-it/06-console.md).
 
 **Auto Fix and confidence.** Every open finding shows a confidence score (point at it for the reasons: rule match, fix kind, production evidence, Tomosu Agent's verdict, your team's past decisions). **Auto Fix** on the Findings page (one repository) or on a service's *What to fix* has Tomosu Agent decide each finding — accept, reject with a reason, or leave for you — within guardrails. Nothing changes until you click **Apply plan**; accepted fixes then go into one pull or merge request per repository, merging only after its checks pass. Walkthrough: [`docs/try-it/14-auto-fix.md`](docs/try-it/14-auto-fix.md).
 
-**PRI (preview).** The Production Reliability Index (Fragile, Good, Reliable) shows as a locked card on Findings (per repository), on each service page and as a Runtime column. It unlocks by signing up for Tomosu cloud with Google or GitHub (paid plans; `cloud_url` in `branding.yaml`, or `TOMOSU_CLOUD_URL`).
+**PRI (preview).** The Production Reliability Index (Fragile, Good, Reliable) shows as a locked card on Findings (naming the repository when one is chosen, and its Back button returns to the view you came from), on each service page and as a Runtime column. It unlocks by signing up for Tomosu cloud with Google or GitHub (paid plans; `cloud_url` in `branding.yaml`, or `TOMOSU_CLOUD_URL`).
 
 **Contributions.** Accepted Tomosu Agent findings become rules of your own with **Make a rule**; a rejected finding corrects its rule with **Correct the rule** (with Tomosu Agent on, it rewrites and tests the condition). New and corrected rules start in shadow. **Open a pull request on GitHub** proposes a rule from your own GitHub account, in the rules folder layout (`<category>.<rule-name>`), to `contrib.github_repo`. Every feature also works from the terminal: [`docs/parity.md`](docs/parity.md).
 
@@ -529,7 +529,7 @@ step, and CI fails if any occurrence survives. Never write the name in code — 
 | `no finding f-... in ...` | Ids depend on the code, the repository name and the rules. Run `scan` again for current ids, from the folder whose `config.yaml` you use (or pass `--repo`) |
 | `model provider answered 401 Unauthorized` | The API key is wrong, expired or not set in this terminal: `echo ${#OPENAI_API_KEY}`, then export it again |
 | `no drop-in change for this one` | The rule has no template, or it does not fit this file. Use the model (`llm.enabled: true`) or apply the guidance by hand |
-| `model assist took longer than llm.max_run_time` | The provider is slow; the rules' findings are shown unchanged. Raise `TOMOSU_LLM_MAX_RUN_TIME` or lower `TOMOSU_LLM_MAX_FUNCTIONS` |
+| `model assist took longer than llm.max_run_time` | The provider is slow; the rules' findings are shown unchanged. The work finished by then is kept. Raise `TOMOSU_LLM_MAX_RUN_TIME` (default 10m), raise `TOMOSU_LLM_CONCURRENCY` or lower `TOMOSU_LLM_MAX_FUNCTIONS` |
 | Settings page: `... is set by the environment variable ...` | That value comes from where the engine is started (shell, Docker, Kubernetes); change it there |
 | `... is public: while rule tiers are unassigned ...` | Contributions go only to the private rules repository, or choose `bundle` |
 | `.env ... is tracked by git` | Your `.env` may hold a key: `git rm --cached .env` (it is already in `.gitignore`) |

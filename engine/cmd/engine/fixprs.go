@@ -349,5 +349,5 @@ func (b branchScanner) StartWith(q ui.ScanStart) error {
 // model assist and all.
 const scanTimeout = 30 * time.Minute
 
-func (b branchScanner) Scans() []ghscan.Scan             { return b.store.List() }
-func (b branchScanner) Remove(repo, branch string) error { return b.store.Remove(repo, branch) }
+func (b branchScanner) Scans() []ghscan.Scan   { return b.store.List() }
+func (b branchScanner) Remove(id string) error { return b.store.Remove(id) }

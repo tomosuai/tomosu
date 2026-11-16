@@ -93,6 +93,8 @@ Model assist (your own model, off by default; see docs/model-assist.md):
                                          audit report: repositories, files, when, agents run, weakness rate, decisions
   %[1]s contrib queue [--engine URL]     rejected findings ready to contribute
   %[1]s health [--engine URL]            a running engine's setup health, with fixes
+  %[1]s cloud status [--json]            whether this engine is signed in to Tomosu cloud (PRI), and the last sync
+  %[1]s cloud logout                     sign out of Tomosu cloud and forget its scores (nothing more is sent)
   %[1]s unlock-link [--open]             a one-time link that opens the console ready to make changes
   %[1]s keys create --name NAME          an access key for scripts, CI and installs (also: keys list, keys revoke ID)
   %[1]s runtime [--engine URL]           services a running engine sees in production
@@ -200,6 +202,8 @@ func run(args []string, out, errw io.Writer) error {
 		return runUnlockLink(args[1:], out, errw)
 	case "keys":
 		return runKeys(args[1:], out, errw)
+	case "cloud":
+		return runCloud(args[1:], out, errw)
 	case "health":
 		return runHealth(args[1:], out, errw)
 	case "runtime":

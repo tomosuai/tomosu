@@ -19,6 +19,8 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"net"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -64,6 +66,7 @@ type Config struct {
 	Contrib      Contrib      `yaml:"contrib"`
 	Index        Index        `yaml:"index"`
 	Run          Run          `yaml:"run"`
+	Cloud        Cloud        `yaml:"cloud"`
 
 	// File is the path the config was read from; Dir is its folder.
 	File string `yaml:"-"`
@@ -139,10 +142,13 @@ type LLM struct {
 	MemoryDays int `yaml:"memory_days"`
 	// MaxRunTokens caps the estimated tokens sent in one run (default:
 	// max_calls × max_batch_tokens). MaxRunTime caps the time model work may
-	// take in one run (default 5m); when it runs out the findings are shown
-	// as the rules found them.
+	// take in one run (default 10m); when it runs out the work already done is
+	// kept and the rest is skipped.
 	MaxRunTokens int           `yaml:"max_run_tokens"`
 	MaxRunTime   time.Duration `yaml:"max_run_time"`
+	// Concurrency is how many requests may be in flight at once within one
+	// kind of model work. Default 4; 1 sends them one after another.
+	Concurrency int `yaml:"concurrency"`
 }
 
 // On reports a switch, treating unset as on.
@@ -220,6 +226,42 @@ type Run struct {
 	Admins []string `yaml:"admins"`
 }
 
+// Cloud holds the settings of the link to Tomosu cloud: where it is and how to
+// reach it through a proxy or a gateway. Nothing is sent to it until a person
+// signs up (CLAUDE.md §7, §9); these settings only say how.
+type Cloud struct {
+	// URL is the cloud's address. Empty means the address built into this
+	// binary (branding.yaml cloud_url). http is accepted for localhost only.
+	URL string `yaml:"url"`
+	// Proxy is an HTTP(S) proxy for the cloud link. Empty uses the standard
+	// HTTPS_PROXY / HTTP_PROXY / NO_PROXY variables.
+	Proxy string `yaml:"proxy"`
+	// CAFile is a PEM bundle of extra certificate authorities to trust for
+	// the cloud link, for a gateway or inspecting proxy with a private CA.
+	CAFile string `yaml:"ca_file"`
+	// Timeout is the time one request may take (default 15s).
+	Timeout time.Duration `yaml:"timeout"`
+	// SyncInterval is how often measurements are sent and scores fetched
+	// once signed in (default 1h).
+	SyncInterval time.Duration `yaml:"sync_interval"`
+	Channels     CloudChannels `yaml:"channels"`
+}
+
+// CloudChannels switches on what may be sent to the cloud, one by one.
+type CloudChannels struct {
+	// PRI sends per-index PRI measurements (opaque handles, numbers only)
+	// once signed in. Default true.
+	PRI *bool `yaml:"pri"`
+}
+
+// Defaults for the cloud link when the file leaves them out.
+const (
+	DefaultCloudTimeout      = 15 * time.Second
+	DefaultCloudSyncInterval = time.Hour
+	// MinCloudSyncInterval keeps a typo from turning into a request storm.
+	MinCloudSyncInterval = time.Minute
+)
+
 // Defaults for the model limits when the file leaves them out.
 const (
 	DefaultTimeout      = 60 * time.Second
@@ -231,7 +273,8 @@ const (
 	// DefaultRepairAttempts and DefaultMemoryDays: §6.4d.
 	DefaultRepairAttempts = 2
 	DefaultMemoryDays     = 180
-	DefaultMaxRunTime     = 5 * time.Minute
+	DefaultMaxRunTime     = 10 * time.Minute
+	DefaultConcurrency    = 4
 	// MinBatchTokens is the smallest max_batch_tokens accepted: below this a
 	// single ordinary function would not fit in a request.
 	MinBatchTokens = 1000
@@ -341,8 +384,8 @@ func (c *Config) validate() error {
 	if c.EventsDays < 0 {
 		return errors.New("events_days cannot be negative")
 	}
-	if c.LLM.Timeout < 0 || c.LLM.MaxFunctions < 0 || c.LLM.MaxCalls < 0 || c.LLM.MaxBatchTokens < 0 || c.LLM.RepairAttempts < 0 || c.LLM.MemoryDays < 0 || c.LLM.MaxRunTokens < 0 || c.LLM.MaxRunTime < 0 {
-		return errors.New("llm.timeout, llm.max_functions, llm.max_calls, llm.max_batch_tokens, llm.repair_attempts, llm.memory_days, llm.max_run_tokens and llm.max_run_time cannot be negative")
+	if c.LLM.Timeout < 0 || c.LLM.MaxFunctions < 0 || c.LLM.MaxCalls < 0 || c.LLM.MaxBatchTokens < 0 || c.LLM.RepairAttempts < 0 || c.LLM.MemoryDays < 0 || c.LLM.MaxRunTokens < 0 || c.LLM.MaxRunTime < 0 || c.LLM.Concurrency < 0 {
+		return errors.New("llm.timeout, llm.max_functions, llm.max_calls, llm.max_batch_tokens, llm.repair_attempts, llm.memory_days, llm.max_run_tokens, llm.max_run_time and llm.concurrency cannot be negative")
 	}
 	if c.LLM.MaxBatchTokens != 0 && c.LLM.MaxBatchTokens < MinBatchTokens {
 		return fmt.Errorf("llm.max_batch_tokens %d is too small to hold one function; use at least %d (the default is %d)", c.LLM.MaxBatchTokens, MinBatchTokens, DefaultMaxBatchTokens)
@@ -352,7 +395,45 @@ func (c *Config) validate() error {
 			return fmt.Errorf("run.sources entry %q must look like repo=folder", s)
 		}
 	}
+	return c.validateCloud()
+}
+
+// validateCloud checks the cloud link settings. A sign-in token travels on
+// this link, so plain http is accepted only for a localhost cloud.
+func (c *Config) validateCloud() error {
+	if c.Cloud.Timeout < 0 || c.Cloud.SyncInterval < 0 {
+		return errors.New("cloud.timeout and cloud.sync_interval cannot be negative")
+	}
+	if c.Cloud.SyncInterval != 0 && c.Cloud.SyncInterval < MinCloudSyncInterval {
+		return fmt.Errorf("cloud.sync_interval %s is too short; use at least %s", c.Cloud.SyncInterval, MinCloudSyncInterval)
+	}
+	if raw := strings.TrimSpace(expand(c.Cloud.URL)); raw != "" {
+		u, err := url.Parse(raw)
+		if err != nil || u.Host == "" {
+			return fmt.Errorf("cloud.url %q is not a web address; use https://host or http://localhost:8001", raw)
+		}
+		switch {
+		case u.Scheme == "https":
+		case u.Scheme == "http" && isLoopbackHost(u.Hostname()):
+		default:
+			return fmt.Errorf("cloud.url %q must use https (plain http is accepted only for localhost), because the sign-in token travels on it", raw)
+		}
+	}
+	if raw := strings.TrimSpace(expand(c.Cloud.Proxy)); raw != "" {
+		u, err := url.Parse(raw)
+		if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https" && u.Scheme != "socks5") {
+			return fmt.Errorf("cloud.proxy %q must look like http://proxy.example.com:3128", raw)
+		}
+	}
 	return nil
+}
+
+func isLoopbackHost(h string) bool {
+	if h == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(h)
+	return ip != nil && ip.IsLoopback()
 }
 
 var envRef = regexp.MustCompile(`\$\{([A-Za-z_][A-Za-z0-9_]*)\}`)
@@ -397,6 +478,9 @@ func (c *Config) resolve() error {
 	if c.LLM.MaxRunTime == 0 {
 		c.LLM.MaxRunTime = DefaultMaxRunTime
 	}
+	if c.LLM.Concurrency == 0 {
+		c.LLM.Concurrency = DefaultConcurrency
+	}
 	if c.LLM.Provider == "" {
 		c.LLM.Provider = models.OpenAI
 	}
@@ -415,6 +499,15 @@ func (c *Config) resolve() error {
 	}
 	if c.Path != "" {
 		c.Path = c.abs(c.Path)
+	}
+	c.Cloud.URL = strings.TrimRight(strings.TrimSpace(expand(c.Cloud.URL)), "/")
+	c.Cloud.Proxy = strings.TrimSpace(expand(c.Cloud.Proxy))
+	c.Cloud.CAFile = c.absIfSet(strings.TrimSpace(expand(c.Cloud.CAFile)))
+	if c.Cloud.Timeout == 0 {
+		c.Cloud.Timeout = DefaultCloudTimeout
+	}
+	if c.Cloud.SyncInterval == 0 {
+		c.Cloud.SyncInterval = DefaultCloudSyncInterval
 	}
 	c.Rules = c.absIfSet(c.Rules)
 	c.DataDir = c.absIfSet(c.DataDir)

@@ -31,7 +31,7 @@ Every step is recorded on the finding and shown by `tomosu explain`, in the JSON
 
 ## Budget and safety
 
-- **One budget per run:** `llm.max_calls` requests, `llm.max_functions` functions reviewed, `llm.max_run_tokens` estimated tokens and `llm.max_run_time` (default 5 minutes). When it runs out, the work done so far is kept and the rest is skipped.
+- **One budget per run:** `llm.max_calls` requests, `llm.max_functions` functions reviewed, `llm.max_run_tokens` estimated tokens and `llm.max_run_time` (default 10 minutes). Requests of one kind go out `llm.concurrency` at a time (default 4). When time runs out, the work already finished is kept, counted and shown, and the rest is skipped.
 - **Never blocking:** the model works on a copy of the findings. If the provider is missing, fails, is slow or runs out of time, you get exactly the rules' findings. This is enforced by tests.
 - **What is sent:** the function involved (every line numbered, likely secrets replaced by placeholders and restored locally), the file's import lines, the check's public name, risk and guidance, and the template fix's diff (case 1). Never other files, runtime evidence, or any check's detection logic.
 - **Visibility:** an opening notice says what is sent and to which provider, and a closing line counts what the model did, for example `model (openai gpt-x): 9 confirmed, 1 doubted, 3 fixes drafted, 0 new patterns, 5 of 30 requests used`.
@@ -103,7 +103,8 @@ Every setting can also be an environment variable; `engine/.env.example` lists t
 | `llm.max_functions` | `TOMOSU_LLM_MAX_FUNCTIONS` | `20` | Functions reviewed per run (case 3) |
 | `llm.max_batch_tokens` | `TOMOSU_LLM_MAX_BATCH_TOKENS` | `6000` | Estimated tokens per request |
 | `llm.max_run_tokens` | `TOMOSU_LLM_MAX_RUN_TOKENS` | max_calls × max_batch_tokens | Estimated tokens per run |
-| `llm.max_run_time` | `TOMOSU_LLM_MAX_RUN_TIME` | `5m` | Time per run |
+| `llm.max_run_time` | `TOMOSU_LLM_MAX_RUN_TIME` | `10m` | Time per run |
+| `llm.concurrency` | `TOMOSU_LLM_CONCURRENCY` | `4` | Requests in flight at once (1 sends them one by one) |
 
 The earlier variable names `TOMOSU_MODELS_PROVIDER`, `TOMOSU_MODELS_MODEL`, `TOMOSU_MODELS_BASE_URL` and `TOMOSU_MODELS_API_KEY` still work.
 

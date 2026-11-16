@@ -22,17 +22,17 @@ func (s *server) scanReport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	q := r.URL.Query()
-	repo, branch := q.Get("repo"), q.Get("branch")
+	repo, branch, id := q.Get("repo"), q.Get("branch"), q.Get("id")
 	var sc *ghscan.Scan
-	for _, x := range s.cfg.Branches.Scans() {
-		if strings.EqualFold(x.Repo, repo) && x.Branch == branch {
+	for _, x := range s.cfg.Branches.Scans() { // newest first
+		if (id != "" && x.ID == id) || (id == "" && strings.EqualFold(x.Repo, repo) && x.Branch == branch) {
 			x := x
 			sc = &x
 			break
 		}
 	}
 	if sc == nil {
-		http.Error(w, "No scan of "+repo+" at "+branch+". Scan it on the Scan page first.", http.StatusNotFound)
+		http.Error(w, "No scan of "+repo+" at "+branch+". Scan it on the Pre-Merge page first.", http.StatusNotFound)
 		return
 	}
 	var buf bytes.Buffer
