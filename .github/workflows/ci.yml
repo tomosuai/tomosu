@@ -439,7 +439,7 @@ jobs:
           curl -fsS $UI/settings | grep -q 'Tomosu Agent · your own model'
           ! curl -fsS $UI/settings | grep -q 'otlp_grpc_port'
           curl -fsS "$UI/settings?all=1" | grep -q 'otlp_grpc_port'
-          ! curl -fsS $UI/integrations | grep -q 'Bitbucket'
+          curl -fsS $UI/integrations | grep -q 'Code: Bitbucket'
       - name: Make a rule from a few answers (step 7)
         run: |
           csrf=$(awk '$6=="eng_csrf"{print $7}' $JAR)
