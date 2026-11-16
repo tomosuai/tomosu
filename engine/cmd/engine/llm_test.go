@@ -901,7 +901,7 @@ func TestManyFunctionsShareOneRequestUntilTheBudgetIsReached(t *testing.T) {
 	// A small budget: new requests are started, and every function is sent
 	// exactly once, in order.
 	p = fakeProvider(t, 200, "[]")
-	cfg = configFor(t, src, rulesDir, "", llmBatch(p.URL, "  max_functions: 10\n  max_batch_tokens: 1100\n"))
+	cfg = configFor(t, src, rulesDir, "", llmBatch(p.URL, "  max_functions: 10\n  max_batch_tokens: 1100\n  concurrency: 1\n"))
 	out, err = cli(t, "scan", "--config", cfg)
 	if err != nil {
 		t.Fatalf("%v\n%s", err, out)
@@ -968,7 +968,7 @@ func TestAFunctionTooLargeForTheBudgetIsSkippedAndSaid(t *testing.T) {
 func TestAProviderFailureStopsTheRemainingBatches(t *testing.T) {
 	rulesDir, _ := scanFixture(t)
 	p := fakeProvider(t, 500, "")
-	cfg := configFor(t, bigFunctions(t, 4), rulesDir, "", llmBatch(p.URL, "  max_functions: 10\n  max_batch_tokens: 1100\n"))
+	cfg := configFor(t, bigFunctions(t, 4), rulesDir, "", llmBatch(p.URL, "  max_functions: 10\n  max_batch_tokens: 1100\n  concurrency: 1\n"))
 	out, err := cli(t, "scan", "--config", cfg)
 	if err != nil || !strings.Contains(out, "model fallback stopped") {
 		t.Fatalf("want one warning and a normal exit: %v\n%s", err, out)
@@ -1196,5 +1196,52 @@ func TestAgentSeverityRatingDecidesWhenGiven(t *testing.T) {
 		if got := finding.SeverityOf(finding.Finding{Weight: w, Origin: finding.OriginPreMerge}); got != c.want {
 			t.Errorf("rated %q checked=%v: weight %.2f is %s, want %s", c.sev, c.checked, w, got, c.want)
 		}
+	}
+}
+
+// A run that is out of time keeps what the model had finished and says how
+// many requests it made, instead of discarding both.
+func TestARunOutOfTimeKeepsItsRequestCount(t *testing.T) {
+	rulesDir, _ := scanFixture(t)
+	p := fakeProviderHook(t, 200, "[]", func() { time.Sleep(400 * time.Millisecond) })
+	cfg := configFor(t, bigFunctions(t, 4), rulesDir, "", llmBatch(p.URL,
+		"  max_functions: 10\n  max_batch_tokens: 1100\n  concurrency: 1\n  max_run_time: 700ms\n"))
+	out, err := cli(t, "scan", "--config", cfg)
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	var rep struct {
+		Model *struct {
+			Requests int
+			Stopped  string
+		}
+	}
+	decodeFirst(t, out, &rep)
+	m := rep.Model
+	if m == nil || !strings.Contains(m.Stopped, "llm.max_run_time") || !strings.Contains(m.Stopped, "kept") {
+		t.Fatalf("the summary must say the time ran out and what was kept: %+v", m)
+	}
+	if m.Requests < 2 {
+		t.Fatalf("the requests made before the time ran out must be counted, got %d", m.Requests)
+	}
+}
+
+// Requests of one kind go out together: four batches that each take 300ms
+// finish in about one batch's time, not four.
+func TestBatchesAreSentInParallel(t *testing.T) {
+	rulesDir, _ := scanFixture(t)
+	p := fakeProviderHook(t, 200, "[]", func() { time.Sleep(300 * time.Millisecond) })
+	cfg := configFor(t, bigFunctions(t, 4), rulesDir, "", llmBatch(p.URL,
+		"  max_functions: 10\n  max_batch_tokens: 1100\n  concurrency: 4\n"))
+	start := time.Now()
+	out, err := cli(t, "scan", "--config", cfg)
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if p.hits() < 3 {
+		t.Fatalf("expected several requests, got %d", p.hits())
+	}
+	if d := time.Since(start); d > time.Duration(p.hits()-1)*300*time.Millisecond {
+		t.Fatalf("%d requests of 300ms took %v: they were sent one by one", p.hits(), d)
 	}
 }

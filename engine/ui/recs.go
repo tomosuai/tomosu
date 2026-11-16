@@ -144,7 +144,19 @@ func (s *server) recsPage(w http.ResponseWriter, r *http.Request) {
 		picker.Reset = "/findings?view=" + url.QueryEscape(view)
 	}
 	pg := paginate(q, "page", len(cards), findingsPerPage)
-	data := map[string]any{"Product": brand.DisplayName, "Cards": pageOf(cards, pg), "Pager": pg, "Matching": len(items), "View": view, "Views": views, "Counts": counts,
+	// The PRI card names the repository being looked at. A branch alone
+	// (a link from Scanned branches) still belongs to one repository.
+	priRepo := repo
+	if priRepo == "" && branch != "" {
+		for _, it := range all {
+			if priRepo != "" && it.Location.Repo != priRepo {
+				priRepo = "" // the branch name is shared by several repositories
+				break
+			}
+			priRepo = it.Location.Repo
+		}
+	}
+	data := map[string]any{"PRIRepo": priRepo, "PRIBack": findingsBack(q), "Product": brand.DisplayName, "Cards": pageOf(cards, pg), "Pager": pg, "Matching": len(items), "View": view, "Views": views, "Counts": counts,
 		"Sev": sev, "BySev": bySev, "Routes": routes, "How": how, "HowName": finding.RouteName[how],
 		"RepoPicker": picker, "Pending": pending,
 		"Origin": origin, "Origins": origins, "ByOrigin": byOrigin, "Repo": repo, "Branch": branch, "Scanned": q.Get("n"), "SkippedN": q.Get("skipped"), "All": len(all), "GitHubOn": s.app() != nil, "Reasons": graph.RejectReasons,
@@ -635,7 +647,7 @@ var recsHTML = `{{define "diff"}}<pre class="diff">{{range diffrows .}}<span cla
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Findings · {{.Product}}</title>{{template "style"}}</head><body data-autorefresh="30"><main class="wide">
 {{template "nav" "findings"}}
-<div class="pagehead{{if .Repo}} withpri{{end}}"><div><h1>Findings</h1><div class="sub">Reliability findings in your code and in production, most urgent first.</div></div>{{with .Repo}}{{template "pricard" (pricard . "repository" (printf "/findings?repo=%s" .))}}{{end}}</div>
+<div class="pagehead withpri"><div><h1>Findings</h1><div class="sub">Reliability findings in your code and in production, most urgent first.</div></div>{{template "pricard" (pricard .PRIRepo "repository" .PRIBack)}}</div>
 {{template "actionbanner" .}}
 <nav class="tabs">{{$v := .View}}{{$c := .Counts}}{{range .Views}}<a href="/findings?view={{.Key}}{{with $.Origin}}&origin={{.}}{{end}}{{with $.Repo}}&repo={{.}}{{end}}{{with $.Branch}}&branch={{.}}{{end}}" {{if eq $v .Key}}class="on"{{end}}>{{.Label}}{{with count $c .Key}} ({{.}}){{end}}</a>{{end}}</nav>
 {{if eq .Done "batch"}}<div class="banner good"><strong>One pull request for {{.Scanned}} accepted fix(es) in {{.Repo}}.</strong> {{with .PR}}<a href="{{.}}">Open it on GitHub →</a>{{end}}{{if .SkippedN}} {{.SkippedN}} did not apply any more and were left out; each says why on its own page.{{end}}</div>{{end}}
@@ -644,7 +656,7 @@ var recsHTML = `{{define "diff"}}<pre class="diff">{{range diffrows .}}<span cla
 {{template "repopicker" .RepoPicker}}
 {{with .Pending}}{{range .}}{{if and $.GitHubOn .N}}<div class="prstrip">{{template "pricon"}} <span>{{.N}} accepted fix{{if ne .N 1}}es{{end}}{{if not $.Repo}} in <span class="code">{{.Repo}}</span>{{end}} not in a pull request yet.</span>
 <form method="post" action="/api/findings/pr" class="inline"><input type="hidden" name="format" value="html"><input type="hidden" name="repo" value="{{.Repo}}"><button type="submit" class="linkbtn" data-busy="Opening…">Open one pull request</button></form></div>{{end}}{{end}}{{end}}
-{{if .Branch}}<div class="filterbar"><span class="tag state">branch {{.Branch}}{{with .Repo}} · {{.}}{{end}}</span><a href="/findings?view={{.View}}">Show all findings</a><a href="/scan">Scan another branch</a></div>{{end}}
+{{if .Branch}}<div class="filterbar"><span class="tag state">branch {{.Branch}}{{with .Repo}} · {{.}}{{end}}</span><a href="/findings?view={{.View}}{{with .Repo}}&repo={{urlquery .}}{{end}}">{{if .Repo}}Show all branches{{else}}Show all findings{{end}}</a><a href="/scan">Scan another branch</a></div>{{end}}
 {{with .Error}}<div class="banner bad">{{.}}</div>{{end}}
 <div class="cardshead"><strong>{{.Matching}} matching finding{{if ne .Matching 1}}s{{end}}</strong>{{with .Pager}}{{if gt .Pages 1}} <span class="muted">· {{.Total}} rules</span>{{end}}{{end}}{{if eq .View "open"}}<span class="cardsgap"></span>{{template "autofixbtn" .}}{{end}}</div>
 {{if gt .Pager.Pages 1}}<div class="pagertop">{{template "pager" .Pager}}</div>{{end}}
@@ -754,4 +766,22 @@ func (s *server) reactMessage(r *http.Request, reaction string, it *book.Item, p
 		return "Accepted. Apply the change, or connect GitHub to get a pull request."
 	}
 	return "Accepted. Follow the guidance; there is no code change to make."
+}
+
+// findingsBack is this page's own address without the one-time banners, so
+// the PRI page's Back button returns to exactly the view the card was
+// opened from: the same repository, branch and filters.
+func findingsBack(q url.Values) string {
+	v := url.Values{}
+	for k, vals := range q {
+		switch k {
+		case "done", "problem", "id", "pr", "prnote", "n", "skipped", "na", "nr":
+			continue
+		}
+		v[k] = append([]string{}, vals...)
+	}
+	if len(v) == 0 {
+		return "/findings"
+	}
+	return "/findings?" + v.Encode()
 }

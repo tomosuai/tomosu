@@ -139,10 +139,13 @@ type LLM struct {
 	MemoryDays int `yaml:"memory_days"`
 	// MaxRunTokens caps the estimated tokens sent in one run (default:
 	// max_calls × max_batch_tokens). MaxRunTime caps the time model work may
-	// take in one run (default 5m); when it runs out the findings are shown
-	// as the rules found them.
+	// take in one run (default 10m); when it runs out the work already done is
+	// kept and the rest is skipped.
 	MaxRunTokens int           `yaml:"max_run_tokens"`
 	MaxRunTime   time.Duration `yaml:"max_run_time"`
+	// Concurrency is how many requests may be in flight at once within one
+	// kind of model work. Default 4; 1 sends them one after another.
+	Concurrency int `yaml:"concurrency"`
 }
 
 // On reports a switch, treating unset as on.
@@ -231,7 +234,8 @@ const (
 	// DefaultRepairAttempts and DefaultMemoryDays: §6.4d.
 	DefaultRepairAttempts = 2
 	DefaultMemoryDays     = 180
-	DefaultMaxRunTime     = 5 * time.Minute
+	DefaultMaxRunTime     = 10 * time.Minute
+	DefaultConcurrency    = 4
 	// MinBatchTokens is the smallest max_batch_tokens accepted: below this a
 	// single ordinary function would not fit in a request.
 	MinBatchTokens = 1000
@@ -341,8 +345,8 @@ func (c *Config) validate() error {
 	if c.EventsDays < 0 {
 		return errors.New("events_days cannot be negative")
 	}
-	if c.LLM.Timeout < 0 || c.LLM.MaxFunctions < 0 || c.LLM.MaxCalls < 0 || c.LLM.MaxBatchTokens < 0 || c.LLM.RepairAttempts < 0 || c.LLM.MemoryDays < 0 || c.LLM.MaxRunTokens < 0 || c.LLM.MaxRunTime < 0 {
-		return errors.New("llm.timeout, llm.max_functions, llm.max_calls, llm.max_batch_tokens, llm.repair_attempts, llm.memory_days, llm.max_run_tokens and llm.max_run_time cannot be negative")
+	if c.LLM.Timeout < 0 || c.LLM.MaxFunctions < 0 || c.LLM.MaxCalls < 0 || c.LLM.MaxBatchTokens < 0 || c.LLM.RepairAttempts < 0 || c.LLM.MemoryDays < 0 || c.LLM.MaxRunTokens < 0 || c.LLM.MaxRunTime < 0 || c.LLM.Concurrency < 0 {
+		return errors.New("llm.timeout, llm.max_functions, llm.max_calls, llm.max_batch_tokens, llm.repair_attempts, llm.memory_days, llm.max_run_tokens, llm.max_run_time and llm.concurrency cannot be negative")
 	}
 	if c.LLM.MaxBatchTokens != 0 && c.LLM.MaxBatchTokens < MinBatchTokens {
 		return fmt.Errorf("llm.max_batch_tokens %d is too small to hold one function; use at least %d (the default is %d)", c.LLM.MaxBatchTokens, MinBatchTokens, DefaultMaxBatchTokens)
@@ -396,6 +400,9 @@ func (c *Config) resolve() error {
 	}
 	if c.LLM.MaxRunTime == 0 {
 		c.LLM.MaxRunTime = DefaultMaxRunTime
+	}
+	if c.LLM.Concurrency == 0 {
+		c.LLM.Concurrency = DefaultConcurrency
 	}
 	if c.LLM.Provider == "" {
 		c.LLM.Provider = models.OpenAI

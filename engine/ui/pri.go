@@ -52,7 +52,7 @@ func (s *server) priRoutes(mux *http.ServeMux) {
 func (s *server) priPage(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	data := map[string]any{"Product": brand.DisplayName, "Bands": priBands, "Open": cloudOpen(), "Cloud": cloudURL(),
-		"Google": priSignup(r, "google"), "GitHub": priSignup(r, "github"), "For": q.Get("for"), "Back": safeNext(q.Get("back")),
+		"Google": priSignup(r, "google"), "GitHub": priSignup(r, "github"), "For": q.Get("for"), "Back": priBack(r),
 		"SignedUp": q.Get("signed_up") != ""}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	_ = pageTmpl.ExecuteTemplate(w, "pri", data)
@@ -103,3 +103,17 @@ const priHTML = `{{define "priring"}}<svg class="priring" viewBox="0 0 120 120" 
 <h3>The three bands</h3><ul class="pribandlist">{{range .Bands}}<li class="b-{{lower .Name}}"><b>{{.Name}}</b> from {{.From}}</li>{{end}}</ul>
 <h3>What is sent</h3><p class="muted">Only numbers per index, keyed by codes; names of repositories, services and files stay in this engine. Never code. Without signing up, nothing is sent.</p></div></div>
 </main></body></html>{{end}}`
+
+// priBack is where the PRI page's Back button goes: the page the card was
+// opened from, else the page the browser came from on this engine, else
+// Findings. It never falls through to the dashboard, which is not where
+// anyone looking at a repository's PRI came from.
+func priBack(r *http.Request) string {
+	if b := r.URL.Query().Get("back"); b != "" {
+		return safeNext(b)
+	}
+	if ref, err := url.Parse(r.Referer()); err == nil && ref.Host == r.Host && ref.Path != "" && !strings.HasPrefix(ref.Path, "/pri") {
+		return safeNext(ref.RequestURI())
+	}
+	return "/findings"
+}

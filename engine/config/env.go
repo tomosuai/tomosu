@@ -291,7 +291,8 @@ var envKeys = []envKey{
 	{"llm.hide_doubted", func(c *Config, v string) (err error) { c.LLM.HideDoubted, err = boolVal(v); return }, "hide rule findings the model doubts (default: only rank them lower)"},
 	{"llm.show_suggested", func(c *Config, v string) error { b, err := boolVal(v); c.LLM.ShowSuggested = &b; return err }, "show AI-suggested findings next to rule findings (default: on; false keeps them in shadow)"},
 	{"llm.max_run_tokens", func(c *Config, v string) (err error) { c.LLM.MaxRunTokens, err = intVal(v); return }, "most estimated tokens sent in one run"},
-	{"llm.max_run_time", func(c *Config, v string) (err error) { c.LLM.MaxRunTime, err = time.ParseDuration(v); return }, "most time model work may take in one run, e.g. 5m"},
+	{"llm.max_run_time", func(c *Config, v string) (err error) { c.LLM.MaxRunTime, err = time.ParseDuration(v); return }, "most time model work may take in one run, e.g. 10m"},
+	{"llm.concurrency", func(c *Config, v string) (err error) { c.LLM.Concurrency, err = intVal(v); return }, "requests in flight at once (default 4; 1 sends them one by one)"},
 	{"llm.memory_days", func(c *Config, v string) (err error) { c.LLM.MemoryDays, err = intVal(v); return }, "days agent memory is kept"},
 	{"integrations.github.api", func(c *Config, v string) error { c.Integrations.GitHub.API = v; return nil }, "GitHub API URL (empty: the public service)"},
 	{"integrations.github.web", func(c *Config, v string) error { c.Integrations.GitHub.Web = v; return nil }, "GitHub web address (GitHub Enterprise Server only)"},
@@ -512,6 +513,8 @@ func (c *Config) valueOf(key string) string {
 		return strconv.Itoa(c.LLM.MaxRunTokens)
 	case "llm.max_run_time":
 		return c.LLM.MaxRunTime.String()
+	case "llm.concurrency":
+		return strconv.Itoa(c.LLM.Concurrency)
 	case "llm.memory_days":
 		return strconv.Itoa(c.LLM.MemoryDays)
 	case "integrations.github.api":
@@ -606,7 +609,7 @@ var envSections = []envSection{
 	}, []string{"contrib.github_repo", "contrib.repo", "contrib.token", "contrib.api"}},
 	{"Agent: limits and behaviour", []string{
 		"Sensible defaults; change them to spend more or less per run.",
-	}, []string{"llm.max_calls", "llm.max_functions", "llm.max_batch_tokens", "llm.max_run_tokens", "llm.max_run_time", "llm.timeout",
+	}, []string{"llm.max_calls", "llm.max_functions", "llm.max_batch_tokens", "llm.max_run_tokens", "llm.max_run_time", "llm.concurrency", "llm.timeout",
 		"llm.validate", "llm.draft", "llm.review", "llm.runtime", "llm.digest", "llm.repair_attempts",
 		"llm.hide_doubted", "llm.show_suggested", "llm.memory_days", "llm.api_key", "llm.base_url"}},
 }

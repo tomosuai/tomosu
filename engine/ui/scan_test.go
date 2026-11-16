@@ -59,9 +59,9 @@ func (t *testScanner) StartWith(q ScanStart) error {
 	return t.store.Put(*sc)
 }
 
-func (t *testScanner) Running() []ghscan.Running        { return t.running }
-func (t *testScanner) Scans() []ghscan.Scan             { return t.store.List() }
-func (t *testScanner) Remove(repo, branch string) error { return t.store.Remove(repo, branch) }
+func (t *testScanner) Running() []ghscan.Running { return t.running }
+func (t *testScanner) Scans() []ghscan.Scan      { return t.store.List() }
+func (t *testScanner) Remove(id string) error    { return t.store.Remove(id) }
 
 func TestScanABranchFromTheConsole(t *testing.T) {
 	scans := ghscan.OpenStore(t.TempDir())

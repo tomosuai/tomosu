@@ -224,6 +224,9 @@ func Extract(r io.Reader, size int64, repo, ref, dir string, progress func(float
 
 // Scan is one branch scan's result: findings, not the code.
 type Scan struct {
+	// ID names this scan. Scanning a branch again makes a new scan with its
+	// own id; rows stored before ids existed get one when read.
+	ID     string    `json:"id,omitempty"`
 	Repo   string    `json:"repo"`
 	Branch string    `json:"branch"`
 	Commit string    `json:"commit,omitempty"`
@@ -404,8 +407,8 @@ func Run(ctx context.Context, r Request) (*Scan, error) {
 // maxIndexedFiles caps how many files a scan's index summary keeps.
 const maxIndexedFiles = 2000
 
-// Store keeps the latest scan of each repository and branch in the data
-// folder (github/branch-scans.json).
+// Store keeps the branch scans, newest first, in the data folder
+// (github/branch-scans.json).
 type Store struct {
 	path string
 	mu   sync.Mutex
@@ -446,7 +449,10 @@ func (s *Store) save(sc []Scan) error {
 	return os.Rename(tmp, s.path)
 }
 
-// Put keeps a scan, replacing the earlier scan of the same branch.
+// Put keeps a scan as a row of its own: scanning a branch again adds a row
+// and does not replace the earlier one, so the history of scans stays. Only
+// the newest scan of each branch counts as its findings (see Latest). The
+// oldest rows go once more than MaxScans are kept.
 func (s *Store) Put(sc Scan) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -454,20 +460,42 @@ func (s *Store) Put(sc Scan) error {
 	if err != nil {
 		return err
 	}
+	if sc.ID == "" {
+		sc.ID = scanID(sc)
+	}
 	out := []Scan{sc}
 	for _, o := range all {
-		if o.Repo != sc.Repo || o.Branch != sc.Branch || o.Host != sc.Host {
+		if o.ID != sc.ID { // a retry of the same scan replaces itself
 			out = append(out, o)
 		}
 	}
+	sortNewest(out)
 	if len(out) > MaxScans {
 		out = out[:MaxScans]
 	}
 	return s.save(out)
 }
 
-// Remove forgets a branch's scan.
-func (s *Store) Remove(repo, branch string) error {
+// scanID names a scan: stable for the same repository, branch, host and
+// moment, so rows stored before scans had an id get the same one every time
+// they are read.
+func scanID(sc Scan) string {
+	h := sha256.Sum256([]byte(sc.Repo + "\x00" + sc.Branch + "\x00" + sc.Host + "\x00" + sc.At.UTC().Format(time.RFC3339Nano)))
+	return "s-" + hex.EncodeToString(h[:6])
+}
+
+// Key is what makes two scans scans of the same branch.
+func (sc Scan) Key() string {
+	return strings.ToLower(sc.Repo) + "\x00" + sc.Branch + "\x00" + sc.Host
+}
+
+func sortNewest(sc []Scan) {
+	sort.SliceStable(sc, func(i, j int) bool { return sc[i].At.After(sc[j].At) })
+}
+
+// Remove forgets one scan by its id. When it was the newest of its branch,
+// the next older scan of that branch becomes the one whose findings count.
+func (s *Store) Remove(id string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	all, err := s.load()
@@ -476,26 +504,49 @@ func (s *Store) Remove(repo, branch string) error {
 	}
 	var out []Scan
 	for _, o := range all {
-		if o.Repo != repo || o.Branch != branch {
+		if o.ID == "" {
+			o.ID = scanID(o)
+		}
+		if o.ID != id {
 			out = append(out, o)
 		}
 	}
 	return s.save(out)
 }
 
-// List returns the scans, newest first.
+// List returns every kept scan, newest first, each with an id.
 func (s *Store) List() []Scan {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	all, _ := s.load()
-	sort.SliceStable(all, func(i, j int) bool { return all[i].At.After(all[j].At) })
+	for i := range all {
+		if all[i].ID == "" {
+			all[i].ID = scanID(all[i])
+		}
+	}
+	sortNewest(all)
 	return all
 }
 
-// Findings returns the findings of every kept scan.
+// Latest returns the newest scan of each repository, branch and host, newest
+// first. Older scans of a branch are history; their findings are superseded.
+func (s *Store) Latest() []Scan {
+	seen := map[string]bool{}
+	var out []Scan
+	for _, sc := range s.List() {
+		if seen[sc.Key()] {
+			continue
+		}
+		seen[sc.Key()] = true
+		out = append(out, sc)
+	}
+	return out
+}
+
+// Findings returns the findings of the latest scan of every branch.
 func (s *Store) Findings() []finding.Finding {
 	var out []finding.Finding
-	for _, sc := range s.List() {
+	for _, sc := range s.Latest() {
 		out = append(out, sc.Findings...)
 	}
 	return out

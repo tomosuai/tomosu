@@ -573,6 +573,9 @@ func agentShort(s string) string {
 	out := m[1] + " verified · " + m[3] + " fixes drafted · " + m[4] + " found"
 	if strings.Contains(s, "stopped early") {
 		out += " · stopped early"
+		if strings.Contains(s, "llm.max_run_time") {
+			out += ": out of time"
+		}
 	}
 	return out
 }
