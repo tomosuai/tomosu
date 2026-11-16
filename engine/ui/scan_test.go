@@ -52,7 +52,7 @@ func (t *testScanner) StartWith(q ScanStart) error {
 	}
 	t.progress = nil
 	sc, err := ghscan.Run(context.Background(), ghscan.Request{Hosts: h, Token: q.Token, Repo: q.Repo, Branch: q.Branch, By: q.By, Checks: t.checks, Eval: ev,
-		Visibility: q.Visibility, Progress: func(stage string, pct int) { t.progress = append(t.progress, pct) }})
+		Visibility: q.Visibility, Progress: func(stage string, pct int) { t.progress = append(t.progress, pct) }, Source: q.Source, Host: q.Host})
 	if err != nil {
 		return err
 	}

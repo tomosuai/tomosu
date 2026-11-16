@@ -34,6 +34,7 @@ import (
 	"github.com/tomosuai/tomosu/engine/config"
 	"github.com/tomosuai/tomosu/engine/events"
 	"github.com/tomosuai/tomosu/engine/finding"
+	"github.com/tomosuai/tomosu/engine/forge"
 	"github.com/tomosuai/tomosu/engine/graph"
 	"github.com/tomosuai/tomosu/engine/indexer"
 	"github.com/tomosuai/tomosu/engine/ingest"
@@ -581,6 +582,8 @@ func runEngineCtx(ctx context.Context, args []string, out, errw io.Writer) error
 		cfg.Keys = accesskeys.Open(dataDir)
 		cfg.LocalConsole = *localConsole
 		cfg.GitHub = con.github()
+		// GitLab and Bitbucket on Connect: the customer's own OAuth application.
+		cfg.Forges = forge.OpenStore(con.dataDir)
 		prs := &fixPRService{store: fixpr.OpenStore(dataDir), gh: ghapp.OpenStore(dataDir), recs: recs, eval: ev, rules: live.Current, evlog: evlog}
 		cfg.FixPRs = prs
 		memDays := agentmem.DefaultDays

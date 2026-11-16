@@ -90,7 +90,7 @@ You'll see how many runs and requests there were, how many findings were confirm
 The running engine has model assist on too. It works in the background and never slows the page down.
 
 1. Open <http://127.0.0.1:7600/findings> and click a finding. Within a minute of starting, it shows a **model:** chip with the verdict, and any Change drafted by Tomosu Agent under the ready-made one.
-2. Open <http://127.0.0.1:7600/agent>. **This week** sums up the agent's work, and **Recent agent work** lists each step.
+2. Open <http://127.0.0.1:7600/agent>. **This week** sums up the agent's work as cards (runs, rule findings checked, fixes drafted, new patterns, your decisions), and **Recent agent work** lists each step.
 
 ## 8. Using your own model (optional)
 

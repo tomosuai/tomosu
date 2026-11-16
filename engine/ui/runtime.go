@@ -303,13 +303,14 @@ var servicesHTML = statusBar + linkCell + `{{define "services"}}<!doctype html>
 {{template "statusbar" .Status}}
 {{with .Error}}<div class="banner bad">{{.}}</div>{{end}}
 <div class="card table">{{if .Services}}<table class="mt">
-<tr><th>Service</th><th>Version</th><th class="num">Requests</th><th class="num">Errors</th><th class="num">p95</th><th>Linked to code</th><th>Code index</th>{{if .RecsOn}}<th>To fix</th><th>Report</th>{{end}}</tr>
+<tr><th>Service</th><th>Version</th><th class="num">Requests</th><th class="num">Errors</th><th class="num">p95</th><th>Linked to code</th><th>Code index</th><th>PRI</th>{{if .RecsOn}}<th>To fix</th><th>Report</th>{{end}}</tr>
 {{range $sv := .Services}}<tr>
 <td><div class="cell2"><a class="strong" href="/services/{{.ID}}" title="{{.ServiceKeyString}}">{{.Name}}</a><span class="sub">{{.Env}}{{with .Cluster}} · {{.}}{{end}}{{with .Namespace}} · {{.}}{{end}}{{with .Warnings}} <span class="warnmark" title="{{range $i, $w := .}}{{if $i}} · {{end}}{{$w}}{{end}}">⚠ {{len .}} warning{{if ne (len .) 1}}s{{end}}</span>{{end}}</span></div></td>
 <td><div class="cell2"><span class="code clip" title="{{range $i, $v := .Versions}}{{if $i}}, {{end}}{{$v}}{{end}}">{{with .Versions}}{{with index . 0}}{{printf "%.12s" .}}{{else}}(none){{end}}{{else}}(none){{end}}</span><span class="sub">{{.Instances}} instance{{if ne .Instances 1}}s{{end}}{{if gt (len .Versions) 1}} · {{len .Versions}} versions{{end}}</span></div></td>
 <td class="num">{{.Requests}}</td><td class="num{{if ge .ErrorRate 0.05}} bad{{end}}">{{pct1 .ErrorRate}}</td><td class="num">{{msf .P95Ms}}</td>
 <td class="nowrap{{if and .Endpoints (not .LinkedEndpoints)}} warn{{end}}">{{.LinkedEndpoints}} of {{.Endpoints}}</td>
 <td>{{if .Code.Indexed}}<div class="cell2"><span class="code">{{base .Code.Repo}}</span><span class="sub"><span class="code">@{{printf "%.7s" .Code.Commit}}</span> · {{.Code.Match}}</span></div>{{else}}<span class="sub warn">{{.Code.Reason}}</span>{{end}}</td>
+<td>{{template "primini" (pricard .ServiceKeyString "service" "/runtime")}}</td>
 {{if $.RecsOn}}<td>{{with index $.Fixes .ServiceKeyString}}{{if .All}}<div class="cell2"><a class="strong" href="/services/{{$sv.ID}}#fix">{{.All}} signal{{if ne .All 1}}s{{end}}</a><span class="sub">{{.Change}} with a code change</span></div>{{else}}<span class="muted">none</span>{{end}}{{else}}<span class="muted">none</span>{{end}}</td>
 <td><span class="report" data-report="{{$sv.ID}}" data-report-version="{{with index $.Fixes .ServiceKeyString}}{{.Version}}{{end}}"><a class="rbtn" href="/runtime/report?service={{$sv.ID}}" target="_blank" rel="noopener" title="Open the PDF report of {{$sv.ServiceKeyString}}; download it from the viewer"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3h7l5 5v13H7zM14 3v5h5M10 13h6M10 17h6"/></svg>Report<span class="newtag" title="What to fix changed since you last opened this report">New</span></a></span></td>{{end}}
 </tr>{{end}}</table>
@@ -327,11 +328,13 @@ var serviceHTML = `{{define "optable"}}{{if .}}<table><tr><th>Operation</th><th 
 {{template "nav" "services"}}
 {{with .Error}}<div class="banner bad">{{.}}</div>{{end}}
 {{with .D}}{{$s := .Summary}}
+<div class="svchead"><div>
 <h1>{{$s.ServiceKeyString}}</h1>
 <div class="chips"><span class="chip">{{$s.Requests}} requests</span><span class="chip">{{pct1 $s.ErrorRate}} errors</span><span class="chip">p95 {{msf $s.P95Ms}}</span>
 <span class="chip">{{$s.Instances}} instance{{if ne $s.Instances 1}}s{{end}}</span>
 <span class="chip">{{if $s.Code.Indexed}}code <span class="code">{{$s.Code.Repo}}@{{printf "%.7s" $s.Code.Commit}}</span> ({{$s.Code.Match}}){{else}}<span class="warn">{{$s.Code.Reason}}</span>{{end}}</span></div>
 {{range $s.Warnings}}<div class="conf warn">{{.}}</div>{{end}}
+</div>{{template "pricard" (pricard $s.ServiceKeyString "service" (printf "/services/%d" $s.ID))}}</div>
 {{end}}
 {{if .RecsOn}}{{with .Problem}}<div class="banner bad">{{.}}</div>{{end}}{{template "autofixdone" .}}<div class="fixhead"><h2 id="fix">What to fix</h2>{{if .Fixes}}{{template "autofixsvc" .AutoFix}}{{end}}</div>
 <p class="muted" style="margin-top:0">Each production signal on this service, traced to the code most likely causing it and routed through the rules into the same groups as pre-merge: {{routename "rule-fix"}}, {{routename "model-fix"}}, {{routename "model-found"}}, or {{routename "guidance"}} with the likely causes. {{.FixCount}} of {{.FixTotal}} carry a code change.</p>

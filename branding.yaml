@@ -21,3 +21,4 @@ helm_repo_url: https://charts.example.invalid
 install_script_url: https://get.example.invalid
 rules_registry_url: https://rules.example.invalid
 docs_url: https://docs.example.invalid
+cloud_url: https://cloud.example.invalid   # Tomosu cloud: PRI sign-up (Google or GitHub)

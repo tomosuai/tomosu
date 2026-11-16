@@ -24,6 +24,7 @@ import (
 	"github.com/tomosuai/tomosu/engine/agentmem"
 	"github.com/tomosuai/tomosu/engine/explain"
 	"github.com/tomosuai/tomosu/engine/finding"
+	"github.com/tomosuai/tomosu/engine/forge"
 	"github.com/tomosuai/tomosu/engine/graph"
 	"github.com/tomosuai/tomosu/engine/install"
 	"github.com/tomosuai/tomosu/engine/internal/brand"
@@ -79,6 +80,10 @@ type Config struct {
 	// AutoFixModel, when set, returns the customer's own model while model
 	// assist is on, for Tomosu Agent's Auto Fix review on the Findings page.
 	AutoFixModel func() (models.Config, bool)
+	// Forges, when set, offers GitLab and Bitbucket on Connect: the
+	// customer's own OAuth application, sign-in, branch scans and fix
+	// merge or pull requests.
+	Forges *forge.Store
 }
 
 // Agent supplies model assist's recent work and digest.
@@ -141,6 +146,8 @@ func Handler(cfg Config) (http.Handler, error) {
 	mux.HandleFunc("GET /static/", serveStatic)
 	mux.HandleFunc("GET /api/tasks", s.apiTasks)
 	s.autofixRoutes(mux)
+	s.priRoutes(mux)
+	s.forgeRoutes(mux)
 	s.consoleRoutes(mux)
 	s.authRoutes(mux)
 	s.unlockRoutes(mux)
@@ -369,11 +376,12 @@ var pageTmpl = template.Must(template.New("page").Funcs(template.FuncMap{
 	"agentshort":    agentShort,
 	"list":          func(v ...string) []string { return v },
 	"lower":         strings.ToLower,
+	"pricard":       func(forWhat, kind, back string) priCard { return priCard{For: forWhat, Kind: kind, Back: back} },
 	"json": func(v any) string {
 		b, _ := json.Marshal(v)
 		return string(b)
 	},
-}).Parse(navHTML + pagerHTML + repoPickerHTML + ghStatusHTML + pageHTML + styleHTML + servicesHTML + serviceHTML + findingsHTML + recsHTML + restartingHTML + codeCardsHTML + autofixHTML + whyHTML))
+}).Parse(navHTML + pagerHTML + repoPickerHTML + ghStatusHTML + pageHTML + styleHTML + servicesHTML + serviceHTML + findingsHTML + recsHTML + restartingHTML + codeCardsHTML + autofixHTML + whyHTML + priHTML + forgeHTML))
 
 const pageHTML = `{{define "rules"}}<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -541,7 +549,7 @@ details.pop .menu .h{font-size:12px;color:var(--muted);padding:4px 10px}
 .lockbar a{font-weight:600}.btn{display:inline-block;border:1px solid var(--accent);padding:8px 14px;border-radius:6px;background:var(--accent);color:var(--on-accent);text-decoration:none}.btn.secondary{background:transparent;color:var(--accent)}
 form.rulenew{gap:12px}form.rulenew textarea,form.rulenew input[type=text]{width:100%}textarea{font:13px/1.5 ui-monospace,Menlo,monospace;padding:8px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--fg)}
 .empty{padding:28px;text-align:center;color:var(--muted)}
-` + layoutCSS + modernCSS + polishCSS + featureCSS + `</style><link rel="icon" href="/favicon.svg" type="image/svg+xml">{{end}}
+` + layoutCSS + modernCSS + polishCSS + featureCSS + priCSS + weekCSS + `</style><link rel="icon" href="/favicon.svg" type="image/svg+xml">{{end}}
 `
 
 // agentLine names a stored run summary ("model (anthropic x): ...") the way

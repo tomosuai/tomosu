@@ -289,9 +289,15 @@ func TestConsoleIntegrationsAndContributions(t *testing.T) {
 		}
 	}
 	// CI pull request comments are set up from the command line and docs now.
-	for _, gone := range []string{"GitLab", "Bitbucket", "Pull request comments from CI"} {
+	for _, gone := range []string{"Pull request comments from CI"} {
 		if strings.Contains(page, gone) {
 			t.Errorf("integrations page still shows %s", gone)
+		}
+	}
+	// GitLab and Bitbucket connect like GitHub (their own application).
+	for _, want := range []string{"Code: GitLab", "Code: Bitbucket", `href="/connect/gitlab"`, `href="/connect/bitbucket"`} {
+		if !strings.Contains(page, want) {
+			t.Errorf("integrations page lacks %s", want)
 		}
 	}
 	if code, out := e.post(t, "/api/integrations/github/test", url.Values{}); code != 200 || !strings.Contains(fmt.Sprint(out), "acme/shop (private") {

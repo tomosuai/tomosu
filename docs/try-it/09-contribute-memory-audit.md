@@ -41,7 +41,6 @@ Open **Memory** in the left menu.
 
 **What to look at:**
 
-- **What it stores, and why:** one row for each kind of memory. That's the model's verdicts on findings, its suggestions where no rule matched, and a summary of each run, plus your accept and reject decisions.
 - **How much:** the number of entries, the size on disk, how many days they're kept, the oldest entry, model runs and suggested patterns. Below that: verdicts, drafted fixes, the checks remembered most, and entries per day.
 - **Entries:** the latest ones, with tabs for each kind.
 - **Delete it:** type `reset` to start again from nothing.

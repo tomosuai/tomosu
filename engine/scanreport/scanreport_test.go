@@ -236,3 +236,27 @@ func TestRuntimeReport(t *testing.T) {
 		t.Error("an empty runtime report does not say so")
 	}
 }
+
+// Text outside plain ASCII (dashes, arrows, ellipses, accents, superscripts)
+// in a rule's risk or prevents line, or in a fix's explanation, must not
+// break the report: measuring wrapped text used to read the font-encoded
+// bytes back as UTF-8 and crash (index out of range [65533]).
+func TestNonASCIITextDoesNotBreakTheReport(t *testing.T) {
+	in := sample()
+	odd := "Retries – with no backoff → O(n²) load… café “quoted” ‘single’ • bullet"
+	for i := range in.Findings {
+		in.Findings[i].Risk = odd
+		in.Findings[i].Reasoning.WhyItMatters = odd
+		in.Findings[i].Reasoning.WhyThisFix = odd
+	}
+	r := in.Detectors["22.retry-repeats-one-time-action"]
+	r.Risk, r.Prevents = odd, odd
+	in.Detectors["22.retry-repeats-one-time-action"] = r
+	var b bytes.Buffer
+	if err := Write(&b, in); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(text(t, b.Bytes()), "Retries") {
+		t.Error("the report lacks the rule's text")
+	}
+}

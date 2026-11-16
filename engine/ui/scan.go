@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/tomosuai/tomosu/engine/finding"
+	"github.com/tomosuai/tomosu/engine/forge"
 	"github.com/tomosuai/tomosu/engine/ghapp"
 	"github.com/tomosuai/tomosu/engine/ghscan"
 	"github.com/tomosuai/tomosu/engine/internal/brand"
@@ -51,6 +52,10 @@ type ScanStart struct {
 	// are read without the app); otherwise the app's.
 	Hosts      *ghapp.Hosts
 	Visibility string
+	// Source and Host read the repository from GitLab or Bitbucket, as the
+	// signed-in person, instead of GitHub.
+	Source ghscan.Source
+	Host   string
 }
 
 func (s *server) scanRoutes(mux *http.ServeMux) {
@@ -127,6 +132,38 @@ func (s *server) scanPage(w http.ResponseWriter, r *http.Request) {
 			data["Public"], data["PublicBranches"], data["PublicDefault"] = info.FullName, bs, def
 		}
 	}
+	if se := s.forgeSession(r); se != nil && s.cfg.Branches != nil {
+		s.refreshForgeRepos(r.Context(), r, se, reposMaxAge)
+		data["User"], data["HostTitle"], data["Host"] = se.user.Login, forge.Title(se.host), se.host
+		var repos []string
+		for _, rp := range se.repoMap() {
+			repos = append(repos, rp.FullName)
+		}
+		sort.Strings(repos)
+		data["Repos"] = repos
+		if repo := q.Get("repo"); repo != "" {
+			if _, ok := se.repoMap()[strings.ToLower(repo)]; !ok {
+				data["Problem"] = "You cannot reach " + repo + " with your " + forge.Title(se.host) + " sign-in"
+			} else if tok, err := s.forgeToken(r.Context(), r, se); err != nil {
+				data["Problem"] = err.Error()
+			} else {
+				ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+				bs, def, err := forge.New(s.forgeApp(se.host)).Branches(ctx, tok, repo)
+				cancel()
+				if err != nil {
+					data["Problem"] = "Could not list the branches: " + err.Error()
+				}
+				data["BranchList"], data["Default"] = bs, def
+			}
+		}
+	}
+	var logins []forgeStatus
+	for _, st := range s.forgeStatuses(r, "/scan") {
+		if st.App != nil && !st.SignedIn {
+			logins = append(logins, st)
+		}
+	}
+	data["ForgeLogins"] = logins
 	if se := s.githubSession(r); se != nil && s.cfg.Branches != nil {
 		data["User"] = se.user.Login
 		var repos []string
@@ -231,6 +268,10 @@ func (s *server) scanPost(w http.ResponseWriter, r *http.Request) {
 		s.scanPublic(w, r, repo, branch)
 		return
 	}
+	if fse := s.forgeSession(r); fse != nil {
+		s.scanForge(w, r, fse, repo, branch, back)
+		return
+	}
 	se := s.githubSession(r)
 	if se == nil {
 		redirectOr(w, r, back, http.StatusUnauthorized, "sign in with GitHub to scan a branch (the scan reads the code as you)", nil)
@@ -280,6 +321,54 @@ func (s *server) scanPost(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusAccepted, map[string]any{"started": true, "repo": repo, "branch": branch, "assist": assist})
 }
 
+// scanForge scans a GitLab or Bitbucket branch as the signed-in person.
+func (s *server) scanForge(w http.ResponseWriter, r *http.Request, se *session, repo, branch, back string) {
+	title := forge.Title(se.host)
+	if _, msg, ok := s.allow(r, scopeWrite, ""); !ok && !strings.Contains(msg, "no write access") {
+		redirectOr(w, r, back, http.StatusUnauthorized, msg, nil)
+		return
+	}
+	if _, ok := se.repoMap()[strings.ToLower(repo)]; !ok {
+		s.refreshForgeRepos(r.Context(), r, se, 0)
+	}
+	rp, ok := se.repoMap()[strings.ToLower(repo)]
+	if !ok {
+		redirectOr(w, r, back, http.StatusForbidden, "you cannot reach "+repo+" with your "+title+" sign-in", nil)
+		return
+	}
+	tok, err := s.forgeToken(r.Context(), r, se)
+	if err != nil {
+		redirectOr(w, r, back, http.StatusUnauthorized, err.Error(), nil)
+		return
+	}
+	cl := forge.New(s.forgeApp(se.host))
+	if branch == "" {
+		ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+		_, def, err := cl.Branches(ctx, tok, rp.FullName)
+		cancel()
+		if err != nil || def == "" {
+			redirectOr(w, r, back, http.StatusBadGateway, "Could not find the default branch of "+repo+"; choose a branch.", nil)
+			return
+		}
+		branch = def
+	}
+	assist := r.FormValue("assist") != "" && s.cfg.Branches.AssistAvailable()
+	vis := "public"
+	if rp.Private {
+		vis = "private"
+	}
+	if err := s.cfg.Branches.StartWith(ScanStart{Repo: rp.FullName, Branch: branch, By: se.user.Login, Assist: assist, Visibility: vis, Source: cl.Source(tok), Host: se.host}); err != nil {
+		redirectOr(w, r, back, http.StatusConflict, "The scan did not start: "+err.Error(), nil)
+		return
+	}
+	s.event("scan", se.user.Login, "started a scan of "+rp.FullName+" ("+title+") at "+branch)
+	if wantsHTML(r) {
+		http.Redirect(w, r, "/scan?"+url.Values{"repo": {rp.FullName}, "branch": {branch}, "done": {"started"}}.Encode(), http.StatusSeeOther)
+		return
+	}
+	writeJSON(w, http.StatusAccepted, map[string]any{"started": true, "repo": rp.FullName, "branch": branch, "assist": assist, "host": se.host})
+}
+
 func (s *server) scanForget(w http.ResponseWriter, r *http.Request) {
 	if _, msg, ok := s.allow(r, scopeWrite, ""); !ok {
 		redirectOr(w, r, "/scan", http.StatusUnauthorized, msg, nil)
@@ -323,16 +412,16 @@ var scanTmpl = template.Must(template.Must(pageTmpl.Clone()).Funcs(template.Func
 <div class="muted">Verifies findings, drafts missing fixes and finds what no rule matched. Sends those functions to your model provider (secrets removed), within the run budget. Unticked, the scan is rules only and takes seconds.</div>
 {{else}}<div class="muted"><strong>{{product}} Agent is off.</strong> With your model configured it verifies findings, drafts fixes and finds what no rule matched. Turn it on in <a href="/settings">Settings</a> (<span class="code">llm.enabled</span>).</div>{{end}}</div>
 <button type="submit">Scan this branch</button></form>
-<div class="muted" style="margin-top:8px">Signed in as <strong>{{.User}}</strong> · {{len .Repos}} repositor{{if eq (len .Repos) 1}}y{{else}}ies{{end}}. Missing one? Add it on <a href="/integrations?next=/scan#github">Connect</a>. A scan takes a few seconds to a few minutes; Accept on a finding from a branch opens a pull request into that branch.</div></div>
+<div class="muted" style="margin-top:8px">Signed in{{with .HostTitle}} with {{.}}{{end}} as <strong>{{.User}}</strong> · {{len .Repos}} repositor{{if eq (len .Repos) 1}}y{{else}}ies{{end}}. {{if .HostTitle}}You see the repositories you are a member of on {{.HostTitle}}.{{else}}Missing one? Add it on <a href="/integrations?next=/scan#github">Connect</a>.{{end}} A scan takes a few seconds to a few minutes; Accept on a finding from a branch opens a {{if eq .Host "gitlab"}}merge{{else}}pull{{end}} request into that branch.</div></div>
 {{else}}<div class="card" style="display:flex;gap:16px;align-items:center;justify-content:space-between;flex-wrap:wrap">{{if .User}}<div><strong>No repositories yet.</strong> Choose which of your repositories {{.Product}} may read, private ones too.</div>
 <a class="btn" href="/connect/github/install?back=/scan" data-busy="Opening GitHub…">Add repositories</a>
 {{else if .GitHubOn}}<div>GitHub is connected ({{.Owner}}). One click shows your repositories here.</div>
 <a class="btn" href="/auth/github/login?next=/scan" data-busy="Getting your repositories…">Show my repositories</a>
-{{else}}<div>Scan your own or your organisation's repositories, private ones included: connect GitHub once.</div>
-<a class="btn" href="/integrations?next=/scan#github">Connect GitHub</a>{{end}}</div>{{end}}
+{{else}}<div>Scan your own or your organisation's repositories, private ones included: connect GitHub once (or GitLab or Bitbucket, also on Connect).</div>
+<a class="btn" href="/integrations?next=/scan#github">Connect GitHub</a>{{end}}{{range .ForgeLogins}}<a class="btn secondary" href="/auth/{{.Host}}/login?next=/scan" data-busy="Signing in with {{.Title}}…">Sign in with {{.Title}}</a>{{end}}</div>{{end}}
 <h2 id="scanned">Scanned branches</h2>
 <div class="card table" id="scanned-list"><table class="mt"><tr><th>Repository</th><th>Branch</th><th>Scanned</th><th class="num">Files</th><th>Findings</th><th>{{product}} Agent</th><th>Report</th><th></th></tr>
-{{range .Scans}}<tr><td><div class="cell2"><span class="strong">{{.Repo}}</span><span class="sub">{{if eq .Visibility "public"}}Public{{else if eq .Visibility "private"}}Private{{else}}—{{end}}</span></div></td><td><div class="cell2"><span class="code">{{.Branch}}</span><span class="sub code">{{printf "%.7s" .Commit}}</span></div></td><td><div class="cell2"><span class="nowrap">{{stamp .At}}</span><span class="sub">{{with .By}}by {{.}}{{end}}</span></div></td><td class="num">{{.Files}}</td>
+{{range .Scans}}<tr><td><div class="cell2"><span class="strong">{{.Repo}}</span><span class="sub">{{if eq .Visibility "public"}}Public{{else if eq .Visibility "private"}}Private{{else}}—{{end}}{{if eq .Host "gitlab"}} · GitLab{{else if eq .Host "bitbucket"}} · Bitbucket{{end}}</span></div></td><td><div class="cell2"><span class="code">{{.Branch}}</span><span class="sub code">{{printf "%.7s" .Commit}}</span></div></td><td><div class="cell2"><span class="nowrap">{{stamp .At}}</span><span class="sub">{{with .By}}by {{.}}{{end}}</span></div></td><td class="num">{{.Files}}</td>
 <td><a href="/findings?repo={{.Repo}}&branch={{.Branch}}"><span class="sev critical">{{.Critical}}</span> <span class="sev high">{{.High}}</span> <span class="sev low">{{.Low}}</span></a></td>
 <td class="modelcell">{{with .Model}}<span title="{{agentline .}}">{{agentshort .}}</span>{{else}}<span class="muted">rules only</span>{{end}}
 {{$row := .}}{{with .Routes}}<div class="routes">{{range .}}<a class="tag route {{.Key}}" href="/findings?repo={{$row.Repo}}&branch={{$row.Branch}}&how={{.Key}}">{{.Name}} {{.N}}</a>{{end}}</div>{{end}}</td>

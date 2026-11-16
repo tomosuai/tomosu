@@ -297,3 +297,53 @@ table.afplan tr.af-leave td{opacity:.8}
 .wmore div{margin-top:4px;overflow-wrap:anywhere}
 details.fulltrail{margin-top:4px}details.fulltrail summary{cursor:pointer;font-weight:600}
 `
+
+// priCSS styles the locked PRI preview (card, Runtime column, PRI page).
+const priCSS = `
+.pagehead.withpri{display:flex;align-items:flex-start;justify-content:space-between;gap:20px}
+.svchead{display:flex;align-items:flex-start;justify-content:space-between;gap:20px;margin-bottom:8px}
+a.pricard{display:flex;flex-direction:column;align-items:center;gap:5px;width:204px;flex:none;padding:12px 14px 12px;border:1px solid var(--line);border-radius:14px;background:var(--card);color:inherit;text-decoration:none;position:relative;transition:box-shadow .15s,transform .15s}
+a.pricard:hover{box-shadow:0 8px 24px -14px rgba(0,0,0,.35);transform:translateY(-1px);text-decoration:none}
+.pritop{display:flex;align-items:center;justify-content:space-between;width:100%}
+.prititle{font-size:11.5px;font-weight:700;letter-spacing:.06em;color:var(--muted);text-transform:uppercase;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:140px}
+.prifor{text-transform:none;letter-spacing:0;font-weight:550}
+.prilock{display:grid;place-items:center;width:24px;height:24px;border-radius:50%;background:color-mix(in srgb,var(--muted) 14%,transparent);color:var(--muted)}
+.prilock svg,.minilock{width:13px;height:13px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round}
+.priwrap{position:relative;width:96px;height:96px}
+.priring{width:96px;height:96px;display:block}
+.pritrack{fill:none;stroke:color-mix(in srgb,var(--muted) 18%,transparent);stroke-width:10}
+.priarc{fill:none;stroke-width:10;stroke-linecap:round;opacity:.55;filter:saturate(.7)}
+.priarc.mini{stroke:#4caf6a;stroke-width:4;opacity:.6}
+.pritrack{stroke-width:10}.primini .pritrack{stroke-width:4}
+.pricenter{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px}
+.priblur{filter:blur(6px);user-select:none;opacity:.75}
+.pricenter b{font-size:30px;font-weight:600;line-height:1}
+.priband{font-size:10.5px;letter-spacing:.12em;text-transform:uppercase;color:var(--muted);font-weight:650}
+.pribands{display:flex;gap:4px;font-size:10.5px;font-weight:600}
+.pribands span,.pribandlist li{padding:1px 6px;border-radius:999px;border:1px solid var(--line)}
+.b-fragile{color:var(--bad)}.b-good{color:var(--warn)}.b-reliable{color:var(--ok)}
+.pricta{font-size:12px;font-weight:620;color:var(--accent);white-space:nowrap}
+a.primini{position:relative;display:inline-grid;place-items:center;width:36px;height:36px;color:inherit;text-decoration:none}
+a.primini svg:first-child{width:36px;height:36px;position:absolute;inset:0}
+a.primini .priblur{font-size:11px;font-weight:700;filter:blur(2.5px)}
+a.primini .minilock{position:absolute;right:-6px;bottom:-2px;width:14px;height:14px;padding:2px;border-radius:50%;background:var(--card);color:var(--muted);box-shadow:0 0 0 1px var(--line)}
+.prigrid{display:grid;grid-template-columns:minmax(220px,260px) 1fr;gap:16px;align-items:start}
+.pricardbig{display:grid;place-items:center;padding:18px}.pricardbig a.pricard{border:0;width:100%;pointer-events:none}
+.prisign{display:flex;gap:10px;flex-wrap:wrap;margin:10px 0}
+.btn.prigo{display:inline-flex;align-items:center;gap:8px;padding:9px 16px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--fg);font-weight:600;text-decoration:none}
+.btn.prigo.github{background:#24292f;color:#fff;border-color:#24292f}
+.btn.prigo[aria-disabled=true]{opacity:.5;cursor:not-allowed}
+.pribandlist{list-style:none;padding:0;display:flex;gap:8px;flex-wrap:wrap}
+@media (max-width:760px){.pagehead.withpri,.svchead{flex-direction:column}.prigrid{grid-template-columns:1fr}}
+`
+
+// weekCSS styles the agent's This week cards.
+const weekCSS = `
+.weekgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(200px,100%),1fr));gap:12px;margin-bottom:8px}
+.wkcard{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px 16px;display:flex;flex-direction:column;gap:4px}
+.wkcard h3{margin:0;font-size:12px;font-weight:650;color:var(--muted);text-transform:uppercase;letter-spacing:.05em}
+.wkcard b{font-size:28px;font-weight:650;font-variant-numeric:tabular-nums;line-height:1.1}
+.wkcard p{margin:0;font-size:13px;color:var(--muted);line-height:1.45}
+.wkcase{margin-top:auto;padding-top:6px;font-size:11.5px;color:var(--accent)}
+.wkcard.hi{border-color:color-mix(in srgb,var(--accent) 45%,var(--line))}
+`

@@ -29,6 +29,10 @@ func (s *server) refreshRepos(ctx context.Context, r *http.Request, se *session,
 	if se == nil || se.key {
 		return
 	}
+	if se.host != "" {
+		s.refreshForgeRepos(ctx, r, se, maxAge)
+		return
+	}
 	se.mu.Lock()
 	fresh := maxAge > 0 && time.Since(se.reposAt) < maxAge
 	se.mu.Unlock()

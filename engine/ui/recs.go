@@ -18,6 +18,7 @@ import (
 	"github.com/tomosuai/tomosu/engine/book"
 	"github.com/tomosuai/tomosu/engine/explain"
 	"github.com/tomosuai/tomosu/engine/fixpr"
+	"github.com/tomosuai/tomosu/engine/forge"
 	"github.com/tomosuai/tomosu/engine/graph"
 	"github.com/tomosuai/tomosu/engine/internal/brand"
 	"github.com/tomosuai/tomosu/engine/rules"
@@ -57,6 +58,7 @@ var originOf = map[string]finding.Origin{
 const findingsPerPage = 15
 
 func (s *server) recsPage(w http.ResponseWriter, r *http.Request) {
+	s.refreshForgePRs(r)
 	q := r.URL.Query()
 	view := firstOr(q.Get("view"), "open")
 	origin := q.Get("origin")
@@ -451,7 +453,20 @@ func (s *server) react(reaction string) http.HandlerFunc {
 					fail(http.StatusInternalServerError, err.Error())
 					return
 				}
-			case r.FormValue("pr") != "0" && cur.Fix.HasChange() && s.githubSession(r) != nil:
+			case r.FormValue("pr") != "0" && cur.Fix.HasChange() && s.forgeFor(r, cur) != nil:
+				fse := s.forgeFor(r, cur)
+				tok, err := s.forgeToken(r.Context(), r, fse)
+				if err != nil {
+					fail(http.StatusUnauthorized, "sign in with "+forge.Title(fse.host)+" again: "+err.Error())
+					return
+				}
+				opened, err := s.cfg.FixPRs.OpenOn(r.Context(), cur, forge.Bound{C: forge.New(s.forgeApp(fse.host)), Tok: tok}, fse.user.Login, baseURL(r)+"/findings/"+url.PathEscape(id))
+				if err != nil {
+					fail(http.StatusConflict, "no "+forge.RequestWord(fse.host)+" was opened: "+err.Error())
+					return
+				}
+				pr = opened
+			case r.FormValue("pr") != "0" && cur.Fix.HasChange() && s.githubSession(r) != nil && cur.Location.Host == "":
 				tok, user, err := s.GitHubToken(r.Context(), r)
 				if err != nil {
 					fail(http.StatusUnauthorized, "sign in with GitHub again: "+err.Error())
@@ -620,7 +635,7 @@ var recsHTML = `{{define "diff"}}<pre class="diff">{{range diffrows .}}<span cla
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Findings · {{.Product}}</title>{{template "style"}}</head><body data-autorefresh="30"><main class="wide">
 {{template "nav" "findings"}}
-<div class="pagehead"><div><h1>Findings</h1><div class="sub">Reliability findings in your code and in production, most urgent first.</div></div></div>
+<div class="pagehead{{if .Repo}} withpri{{end}}"><div><h1>Findings</h1><div class="sub">Reliability findings in your code and in production, most urgent first.</div></div>{{with .Repo}}{{template "pricard" (pricard . "repository" (printf "/findings?repo=%s" .))}}{{end}}</div>
 {{template "actionbanner" .}}
 <nav class="tabs">{{$v := .View}}{{$c := .Counts}}{{range .Views}}<a href="/findings?view={{.Key}}{{with $.Origin}}&origin={{.}}{{end}}{{with $.Repo}}&repo={{.}}{{end}}{{with $.Branch}}&branch={{.}}{{end}}" {{if eq $v .Key}}class="on"{{end}}>{{.Label}}{{with count $c .Key}} ({{.}}){{end}}</a>{{end}}</nav>
 {{if eq .Done "batch"}}<div class="banner good"><strong>One pull request for {{.Scanned}} accepted fix(es) in {{.Repo}}.</strong> {{with .PR}}<a href="{{.}}">Open it on GitHub →</a>{{end}}{{if .SkippedN}} {{.SkippedN}} did not apply any more and were left out; each says why on its own page.{{end}}</div>{{end}}

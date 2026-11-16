@@ -49,7 +49,7 @@ func TestQueueMemoryAuditInTerminalAndConsole(t *testing.T) {
 	}
 
 	// Agent memory: explained, with statistics, in both.
-	if page := e.get(t, "/memory"); !strings.Contains(page, "What it stores, and why") || !strings.Contains(page, "kept, then deleted") {
+	if page := e.get(t, "/memory"); strings.Contains(page, "What it stores, and why") || !strings.Contains(page, "kept, then deleted") {
 		t.Fatalf("memory page:\n%.500s", page)
 	}
 	out, err = cli(t, "memory", "stats", "--data-dir", e.data)

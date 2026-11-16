@@ -83,14 +83,14 @@ opens on hover and **Keep open** pins it) leads to every page:
 | Page | What you do there |
 |---|---|
 | Dashboard | Recommended actions until setup is done, then charts, fix pull requests and contributions |
-| Pre-Merge | Scan any branch of a public repository, or of your own after connecting GitHub (optionally with Tomosu Agent) |
-| Runtime | Services and endpoints, linked to code |
-| Findings | One card per rule with every place it matched; Accept / Reject in place. Accepted fixes go into **one pull request per repository and branch** |
+| Pre-Merge | Scan any branch of a public repository, or of your own after connecting GitHub, GitLab or Bitbucket (optionally with Tomosu Agent) |
+| Runtime | Services and endpoints linked to code, what to fix per service, a PDF report, **Auto Fix** per service and a PRI column |
+| Findings | One card per rule with every place it matched, each with a **confidence score**; Accept / Reject in place, **Auto Fix** for a repository, **Reset filters**, and the reasoning as **Why** cards. Accepted fixes go into **one pull or merge request per repository and branch** |
 | Rules | The catalogue with each rule's track record and a report card; customize, edit, test, roll back |
 | Contributions | Make rules from accepted Tomosu Agent findings, correct a rule from a rejected finding, and propose them on GitHub |
-| Agent, Agent memory | What Tomosu Agent did and remembers |
+| Agent, Memory | What Tomosu Agent did this week (as cards) and what it remembers |
 | Audit reports | Repositories, files, decisions and the reliability weakness rate |
-| Connect | GitHub (organisation or personal account) and OpenTelemetry |
+| Connect | GitHub (organisation or personal account), GitLab and Bitbucket; OpenTelemetry lives on Setup health |
 | Indexes & storage | Code indexes, and what each branch scan indexed |
 | Settings | Every setting with its source; **Restart now** applies changes from the console |
 | Setup health | What is set up and what is missing, with the fix |
@@ -102,7 +102,13 @@ Walkthrough: [`docs/try-it/06-console.md`](docs/try-it/06-console.md).
 
 **Sign in with GitHub.** On *Connect*, **Sign in with GitHub** asks one question: an organisation or your personal account. The first time, it creates **your own private GitHub App** for that account (contents and pull requests write, no webhook, only the repositories you pick); connecting the same account again reuses it. People stay signed in across restarts. From a terminal: `tomosu connect github`, `tomosu login github`. Details: [`docs/github.md`](docs/github.md).
 
+**GitLab and Bitbucket.** On *Connect*, an admin registers your own OAuth application on gitlab.com, your self-managed GitLab or a Bitbucket Cloud workspace (the page shows the callback address and scopes to paste), and pastes its id and secret once. People then **Sign in with GitLab / Bitbucket**: they see the repositories they can open there, scan their branches on Pre-Merge, and Accept opens a **merge request** (GitLab, set to merge when the pipeline succeeds) or a **pull request** (Bitbucket, left open for review) as them. Details: [`docs/integrations.md`](docs/integrations.md).
+
 **Accept opens a fix pull request.** Signed in with GitHub, Accept puts the fix into the repository and branch's pull request **as you**, opening it if there is none, with auto-merge on: it merges once the repository's own checks pass. Fixes drafted by Tomosu Agent go in too. From a terminal: `tomosu fix accept --pr <id>`. Walkthrough: [`docs/try-it/08-accept-opens-a-pull-request.md`](docs/try-it/08-accept-opens-a-pull-request.md).
+
+**Auto Fix and confidence.** Every open finding shows a confidence score (point at it for the reasons: rule match, fix kind, production evidence, Tomosu Agent's verdict, your team's past decisions). **Auto Fix** on the Findings page (one repository) or on a service's *What to fix* has Tomosu Agent decide each finding — accept, reject with a reason, or leave for you — within guardrails. Nothing changes until you click **Apply plan**; accepted fixes then go into one pull or merge request per repository, merging only after its checks pass. Walkthrough: [`docs/try-it/14-auto-fix.md`](docs/try-it/14-auto-fix.md).
+
+**PRI (preview).** The Production Reliability Index (Fragile, Good, Reliable) shows as a locked card on Findings (per repository), on each service page and as a Runtime column. It unlocks by signing up for Tomosu cloud with Google or GitHub (paid plans; `cloud_url` in `branding.yaml`, or `TOMOSU_CLOUD_URL`).
 
 **Contributions.** Accepted Tomosu Agent findings become rules of your own with **Make a rule**; a rejected finding corrects its rule with **Correct the rule** (with Tomosu Agent on, it rewrites and tests the condition). New and corrected rules start in shadow. **Open a pull request on GitHub** proposes a rule from your own GitHub account, in the rules folder layout (`<category>.<rule-name>`), to `contrib.github_repo`. Every feature also works from the terminal: [`docs/parity.md`](docs/parity.md).
 
@@ -237,11 +243,27 @@ Details: [`docs/scan.md`](docs/scan.md), [`docs/runtime.md`](docs/runtime.md),
 
 ### Pull and merge requests on GitHub, GitLab and Bitbucket
 
-Every run updates one comment on the pull or merge request; it never adds a second one. Each host
+From CI, every run updates one comment on the pull or merge request; it never adds a second one. Each host
 also gets its native report: SARIF in GitHub code scanning, the Code Quality report in GitLab
 (`scan --format gitlab`), and a Code Insights report with annotations in Bitbucket. A public
 repository never receives runtime evidence. The console's Connect page shows the CI file for
-each host. Details: [`docs/integrations.md`](docs/integrations.md).
+each host. In the console, GitLab and Bitbucket also connect like GitHub (sign-in, branch scans, Accept opening the merge or pull request; see *The console* above). Details: [`docs/integrations.md`](docs/integrations.md).
+
+## Work with Claude
+
+Claude (Claude Code in your terminal, or the Claude app with access to your machine) can run Tomosu for you through the same CLI and console API you use. Give it an access key so it acts under its own name in the audit log: `tomosu keys create --name claude` (send it as `Authorization: Bearer <key>`). The rules still hold: a person's Accept or **Apply plan** is what changes code, and nothing merges without your checks.
+
+| Ask Claude | What it runs |
+|---|---|
+| "Scan this repo with Tomosu and fix the critical findings." | `tomosu scan . --format json`, `tomosu explain <id>`, `tomosu fix accept <id> --dry-run`, then `fix accept` and your tests |
+| "Why is R11.retry-amplification firing on shop?" | `tomosu runtime --json`, `tomosu explain <id> --json`; summarises the signal → code → rule chain |
+| "Make Tomosu link my service to its code." | Reads Setup health, sets `OTEL_SERVICE_NAME` and `service.version`, adds the Collector exporter, runs `tomosu index` |
+| "Write a rule for retries without backoff and test it on our code." | `tomosu rules new`, edits the YAML and examples, `tomosu rules test`, `tomosu rules try <dir> .` |
+| "Plan Auto Fix for acme/shop and show me what it would do." | `POST /api/findings/autofix` with `repo=acme/shop`; you apply the plan in the console |
+| "Give me the runtime report for shop." | `tomosu runtime --pdf shop.pdf --service shop` |
+| "Open the fix for f-3cc5af783824 as a pull request." | `tomosu fix accept --pr f-3cc5af783824` (as the signed-in person) |
+
+An MCP server, so agents can call Tomosu directly, is milestone 10.
 
 ## Connect your own telemetry
 
@@ -429,7 +451,7 @@ Full details: [`docs/code-indexes.md`](docs/code-indexes.md). To try the whole f
 
 ## How the GitHub connection works (and keeps your code yours)
 
-Connecting GitHub lets your team sign in with their GitHub accounts, and lets **Accept** open a pull request with the fix.
+Connecting GitHub lets your team sign in with their GitHub accounts, and lets **Accept** open a pull request with the fix. GitLab and Bitbucket work the same way with your own OAuth application: its secret stays in the engine's data folder, people act as themselves, and only findings are kept.
 
 - **It is your app, not ours.** *Connect GitHub* sends you to GitHub to create a small, private app in your own account or organisation. Its keys go straight to your engine and are kept in one file only the engine can read; we never see them. You choose which repositories it may use, and can change that or delete the app at any time.
 - **Your code stays on your machine.** Accept fetches the one file it is fixing; **Pre-Merge** (scan a branch) downloads that branch to a temporary folder and deletes it when the scan ends. Only findings and a pull request number are kept. Nothing reaches Tomosu's servers — not your code, not the keys, not your sign-ins.
@@ -458,8 +480,9 @@ UI, and the whole rule-delivery path including air-gapped transfers. Also workin
 for `scan`, `index`, `run`, `explain` and `fix` (also as `.env` and environment variables), and
 optional Tomosu Agent with your own model: verdicts on rule findings, checked fixes it drafts, with
 repair, grounded findings from Tomosu Agent, local memory, a digest, rule proposals and a benchmark. The
-web console has a dashboard, settings, a rules editor, GitHub/GitLab/Bitbucket integrations and
-contributions from the product.
+web console has a dashboard, settings, a rules editor, GitHub/GitLab/Bitbucket sign-in with branch
+scans and fix requests, runtime investigation, Auto Fix with confidence scores, and contributions
+from the product.
 
 | Still to come | Milestone |
 |---|---|
