@@ -92,6 +92,9 @@ type Config struct {
 	// production (fix safety, phase 1): a timeline on the finding page and
 	// Fixes in flight on the Dashboard. Nil hides both.
 	Fixes FixTimelines
+	// Graph, when set, is the free Production Context Graph (/graph and
+	// the "How this connects" card on findings). Nil hides both.
+	Graph ContextGraph
 }
 
 // Agent supplies model assist's recent work and digest.
@@ -156,6 +159,7 @@ func Handler(cfg Config) (http.Handler, error) {
 	s.autofixRoutes(mux)
 	s.priRoutes(mux)
 	s.fixSafetyRoutes(mux)
+	s.graphRoutes(mux)
 	s.forgeRoutes(mux)
 	s.consoleRoutes(mux)
 	s.authRoutes(mux)
@@ -375,6 +379,7 @@ var pageTmpl = template.Must(template.New("page").Funcs(template.FuncMap{
 	"sub":           func(a, b int) int { return a - b },
 	"add":           func(a, b int) int { return a + b },
 	"stagelabel":    stageLabel,
+	"gcolor":        gColor,
 	"fixlock":       func(back, what string) fixSafetyLock { return fixSafetyLock{Back: back, What: what} },
 	"navitems":      func() []navItem { return navItems },
 	"icon":          func(s string) template.HTML { return template.HTML(s) },
@@ -393,7 +398,7 @@ var pageTmpl = template.Must(template.New("page").Funcs(template.FuncMap{
 		b, _ := json.Marshal(v)
 		return string(b)
 	},
-}).Parse(navHTML + pagerHTML + repoPickerHTML + ghStatusHTML + pageHTML + styleHTML + servicesHTML + serviceHTML + findingsHTML + recsHTML + restartingHTML + codeCardsHTML + autofixHTML + whyHTML + priHTML + forgeHTML + fixSafetyHTML))
+}).Parse(navHTML + pagerHTML + repoPickerHTML + ghStatusHTML + pageHTML + styleHTML + servicesHTML + serviceHTML + findingsHTML + recsHTML + restartingHTML + codeCardsHTML + autofixHTML + whyHTML + priHTML + forgeHTML + fixSafetyHTML + ctxGraphHTML))
 
 const pageHTML = `{{define "rules"}}<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -561,7 +566,7 @@ details.pop .menu .h{font-size:12px;color:var(--muted);padding:4px 10px}
 .lockbar a{font-weight:600}.btn{display:inline-block;border:1px solid var(--accent);padding:8px 14px;border-radius:6px;background:var(--accent);color:var(--on-accent);text-decoration:none}.btn.secondary{background:transparent;color:var(--accent)}
 form.rulenew{gap:12px}form.rulenew textarea,form.rulenew input[type=text]{width:100%}textarea{font:13px/1.5 ui-monospace,Menlo,monospace;padding:8px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--fg)}
 .empty{padding:28px;text-align:center;color:var(--muted)}
-` + layoutCSS + modernCSS + polishCSS + featureCSS + priCSS + weekCSS + fixSafetyCSS + `</style><link rel="icon" href="/favicon.svg" type="image/svg+xml">{{end}}
+` + layoutCSS + modernCSS + polishCSS + featureCSS + priCSS + weekCSS + fixSafetyCSS + ctxGraphCSS + `</style><link rel="icon" href="/favicon.svg" type="image/svg+xml">{{end}}
 `
 
 // agentLine names a stored run summary ("model (anthropic x): ...") the way

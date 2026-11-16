@@ -320,6 +320,9 @@ func (s *server) recPage(w http.ResponseWriter, r *http.Request) {
 		if sv := s.safety(it.ID); sv != nil {
 			data["Safety"] = sv
 		}
+		if cv := s.connects(it.ID); cv != nil {
+			data["Connects"] = cv
+		}
 	}
 	if it != nil {
 		c := s.cfg.Recs.Checks()[it.CheckID]
@@ -697,7 +700,7 @@ var recsHTML = `{{define "diff"}}<pre class="diff">{{range diffrows .}}<span cla
 {{if .Fix.DropIn}}<h2>The change</h2>{{template "diff" .Fix.Patch}}<p class="muted">Unverified until your build and tests run with it. <a href="/api/findings/{{.ID}}/patch">Download patch</a></p>{{end}}
 {{if and .Fix (eq .Fix.Kind "ai-draft")}}<h2>Change drafted by {{product}} Agent</h2>{{template "diff" .Fix.Patch}}<p class="muted">Passed the same checks as a rule's fix; run your tests before merging.</p>{{end}}
 {{with .Model}}{{with .AlternativeFix}}<h2>Alternative change by {{product}} Agent</h2>{{template "diff" .Patch}}<p class="muted">{{product}} Agent judged the rule's fix a poor match here; that fix is unchanged.</p>{{end}}{{end}}
-<h2>Why</h2>
+{{with $.Connects}}{{template "connects" .}}{{end}}<h2>Why</h2>
 {{template "whycards" $.Why}}
 <details class="card fulltrail"><summary>Full reasoning trail</summary><ol class="trail">{{range $.Trail}}<li><strong>{{.Title}}</strong>{{range .Lines}}<div>{{.}}</div>{{end}}</li>{{end}}</ol></details>
 {{if not .Reaction}}<h2>Your decision</h2>

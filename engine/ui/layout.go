@@ -100,6 +100,7 @@ var navItems = []navItem{
 	{"dashboard", "/dashboard", "Dashboard", `<path d="M4 13h6V4H4zM14 20h6v-9h-6zM4 20h6v-4H4zM14 4v4h6V4z"/>`, "Work", false},
 	{"scan", "/scan", "Pre-Merge", `<circle cx="6" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="18" cy="9" r="2"/><path d="M6 7v10M18 11c0 4-6 3-6 6M16 18l2.5 2.5M20 16.5a3 3 0 1 1-6 0 3 3 0 0 1 6 0z"/>`, "Work", false},
 	{"services", "/runtime", "Runtime", `<path d="M3 12h4l3-8 4 16 3-8h4"/>`, "Work", false},
+	{"graph", "/graph", "Context graph", `<circle cx="5" cy="6" r="2.2"/><circle cx="19" cy="6" r="2.2"/><circle cx="12" cy="18" r="2.2"/><circle cx="12" cy="9.5" r="1.6"/><path d="M7 6.6l3.6 2.2M17 6.6l-3.6 2.2M12 11.1v4.7"/>`, "Work", false},
 	{"findings", "/findings", "Findings", `<path d="M8 7l-5 5 5 5M16 7l5 5-5 5M13.5 4l-3 16"/>`, "Work", false},
 	{"rules", "/rules/catalog", "Rules", `<path d="M5 4h11l3 3v13H5z"/><path d="M8 10h8M8 14h8M8 18h5"/>`, "Rules", false},
 	{"contributions", "/contributions", "Contributions", `<path d="M12 21s-7-4.5-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 11c0 5.5-7 10-7 10z"/>`, "Rules", false},

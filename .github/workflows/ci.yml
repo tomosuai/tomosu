@@ -620,6 +620,12 @@ jobs:
           for w in 'Code: GitLab' 'Code: Bitbucket'; do echo "$conn" | grep -q "$w" || { echo "Connect lacks $w"; exit 1; }; done
           curl -fsS -b $JAR $UI/connect/gitlab | grep -q '/auth/gitlab/callback'
           curl -fsS -b $JAR $UI/agent > /dev/null
+      - name: Context graph (guide 18)
+        run: |
+          page=$(curl -fsS -b $JAR $UI/graph)
+          for w in 'Context graph' 'Infrastructure' 'Unlock to get this feature' 'services linked to code'; do echo "$page" | grep -q "$w" || { echo "graph page lacks $w"; exit 1; }; done
+          curl -fsS "$UI/api/graph" | python3 -c 'import json,sys; g=json.load(sys.stdin); assert g["nodes"] and len(g["locked_layers"])==4, g.keys()'
+          curl -fsS "$UI/api/graph?format=cypher" | grep -q 'MERGE (n:Repository'
       - name: Fix safety, free timeline and locked paid steps (guide 17)
         run: |
           curl -fsS $UI/api/fixes/timelines | grep -q '"paid_steps": "locked"'

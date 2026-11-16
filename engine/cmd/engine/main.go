@@ -117,6 +117,8 @@ Pre-merge analysis (see docs/scan.md):
   %[1]s scan --pdf report.pdf [path | --github owner/name ...]   also write a PDF report: summary and charts, problem categories, pattern detectors, findings, recommended fixes, how the rules decide
   %[1]s fix accept --pr <finding-id>      open the fix as a pull request on GitHub as you, with auto-merge (needs login github)
   %[1]s fix prs [--refresh] [--json]      fix pull requests opened from Accept, and their status
+  %[1]s fix timeline [<finding-id>]       each accepted fix on its way to production: merged, in the code, deployed, kept or reverted
+  %[1]s graph [--engine URL | --index-dir D] [--focus id] [--format json|graphml|cypher]   the Production Context Graph: code and production connected
   %[1]s rules contribute finding:<id> [path]   turn a rejected finding into a contribution (shown in full; sent only with --yes)
   %[1]s publish --to github|gitlab|bitbucket --report results.json   post or update the PR/MR comment (and Bitbucket Code Insights) from CI
 
@@ -186,6 +188,8 @@ func run(args []string, out, errw io.Writer) error {
 		return runExplain(args[1:], out, errw)
 	case "fix":
 		return runFix(args[1:], out, errw)
+	case "graph":
+		return runGraph(args[1:], out, errw)
 	case "ui":
 		return runUI(args[1:], out, errw)
 	case "memory":
