@@ -50,6 +50,15 @@ func TestContextGraphPage(t *testing.T) {
 			t.Errorf("graph page lacks %q", want)
 		}
 	}
+	// The console's Content-Security-Policy blocks inline handlers, so the
+	// pickers submit through console.js (data-autosubmit), and a button.
+	if strings.Contains(page, "onchange=") || strings.Count(page, "data-autosubmit") != 2 {
+		t.Error("the Start from and Depth pickers must not use inline handlers")
+	}
+	// Picking a repository draws that repository.
+	if p := getPage(t, h, "/graph?focus=repo%3Ademo%2Fshop"); !strings.Contains(p, `class="gn focus`) || !strings.Contains(p, "app.py") || !strings.Contains(p, `<option value="repo:demo/shop" selected>`) {
+		t.Error("choosing a repository draws its graph")
+	}
 	// Clicking a node refocuses the graph on it.
 	if p := getPage(t, h, "/graph?focus=fn%3Ademo%2Fshop%3Aapp.py%3Acharge&depth=1"); !strings.Contains(p, "app.py:70") || !strings.Contains(p, "Critical: open findings here") {
 		t.Error("focus on a function shows it with its finding")
