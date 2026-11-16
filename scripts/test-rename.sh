@@ -10,7 +10,12 @@ cd "$tmp"
 git init -q && git add -A && git -c user.name=ci -c user.email=ci@example.invalid commit -qm scratch
 scripts/rename.sh acmerel
 git add -A
-make build test >/dev/null
+# Quiet when it passes; on failure, show which tests failed and why.
+make build test >"$tmp/rename-test.log" 2>&1 || {
+  echo "rename test: build or tests failed in the renamed copy:" >&2
+  grep -E -B2 -A25 '^(--- FAIL|FAIL|panic:)|cannot|undefined:' "$tmp/rename-test.log" | head -200 >&2
+  exit 1
+}
 ./bin/acmerel version | grep -q '^acmerel ' || { echo "binary did not pick up the new name" >&2; exit 1; }
 ./bin/acmerel --help | grep -q 'ACMEREL_RULES_DIR' || { echo "env prefix did not change" >&2; exit 1; }
 echo "rename test passed"
