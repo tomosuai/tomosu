@@ -56,22 +56,50 @@ type Factor struct {
 // Up reports whether the factor raised the score.
 func (f Factor) Up() bool { return f.Effect > 0 }
 
+// Base says the factor is where the score started, not a change to it.
+func (f Factor) Base() bool { return f.Effect == 0 }
+
 // Points is the effect in whole percentage points, without its sign.
 func (f Factor) Points() int { return int(math.Round(math.Abs(f.Effect) * 100)) }
 
-// Confidence is how sure the engine is that accepting the finding's fix is
-// right, from 0 to 1, and why.
+// Confidence is how sure the engine is that the finding is real, from 0 to
+// 1, and why; Fix says separately how ready its fix is to apply (owner,
+// 2026-11-17: one blended number made real problems with a fix to review
+// look like doubtful findings).
 type Confidence struct {
 	Score   float64  `json:"score"`
 	Factors []Factor `json:"factors"`
+	// Fix is FixReady, FixReview or FixGuidance; FixNote says what to check.
+	Fix     string `json:"fix_readiness,omitempty"`
+	FixNote string `json:"fix_note,omitempty"`
+}
+
+// Fix readiness.
+const (
+	FixReady    = "ready"    // a checked change that only adds protective code
+	FixReview   = "review"   // a change to existing lines or behaviour: read the pull request
+	FixGuidance = "guidance" // written advice, no code change
+)
+
+// FixLabel is the readiness in words.
+func (c Confidence) FixLabel() string {
+	switch c.Fix {
+	case FixReady:
+		return "Ready to apply"
+	case FixReview:
+		return "Needs your review"
+	case FixGuidance:
+		return "Guidance only"
+	}
+	return ""
 }
 
 // Band is high, medium or low.
 func (c Confidence) Band() string {
 	switch {
-	case c.Score >= 0.75:
+	case c.Score >= 0.7:
 		return "high"
-	case c.Score > 0.4:
+	case c.Score >= 0.5:
 		return "medium"
 	}
 	return "low"
@@ -82,23 +110,37 @@ func (c Confidence) Percent() int { return int(math.Round(c.Score * 100)) }
 
 // Explain is the score and its factors in one line, for a tooltip.
 func (c Confidence) Explain() string {
-	parts := make([]string, 0, len(c.Factors))
+	parts := make([]string, 0, len(c.Factors)+1)
 	for _, f := range c.Factors {
-		sign := "+"
-		if !f.Up() {
-			sign = "−"
+		switch {
+		case f.Effect == 0:
+			parts = append(parts, "starts from "+f.Label)
+		case f.Up():
+			parts = append(parts, fmt.Sprintf("+%d %s", f.Points(), f.Label))
+		default:
+			parts = append(parts, fmt.Sprintf("−%d %s", f.Points(), f.Label))
 		}
-		parts = append(parts, fmt.Sprintf("%s%d %s", sign, f.Points(), f.Label))
+	}
+	if l := c.FixLabel(); l != "" {
+		parts = append(parts, "fix: "+strings.ToLower(l))
 	}
 	return fmt.Sprintf("Confidence %d%%: %s", c.Percent(), strings.Join(parts, " · "))
 }
 
-// base is where every score starts.
-const base = 0.5
+// Where a score starts: a deterministic rule matched, or Tomosu Agent found
+// the problem and the engine grounded it against the code.
+const (
+	baseRule  = 0.7
+	baseAgent = 0.6
+)
 
-// Score rates a finding. It uses only facts shown to the user already.
+// Score is how sure the engine is that a finding is real. It rises with
+// evidence (production, the agent confirming it, your build verifying the
+// fix, your team accepting the rule) and falls only for real doubt (the
+// agent doubts it, your team rejected the rule). How ready the fix is
+// goes in Fix, not in the score.
 func Score(f finding.Finding, h History) Confidence {
-	c := Confidence{Score: base}
+	c := Confidence{}
 	add := func(effect float64, label string) {
 		if effect == 0 {
 			return
@@ -107,27 +149,14 @@ func Score(f finding.Finding, h History) Confidence {
 		c.Factors = append(c.Factors, Factor{Label: label, Effect: effect})
 	}
 	if f.AISuggested() {
-		add(-0.15, "found by "+finding.Agent()+", no rule matched")
+		c.Score = baseAgent
+		c.Factors = append(c.Factors, Factor{Label: "found by " + finding.Agent() + " and checked against the code", Effect: 0})
 	} else {
-		add(0.1, "a deterministic rule matched")
+		c.Score = baseRule
+		c.Factors = append(c.Factors, Factor{Label: "a deterministic rule matched", Effect: 0})
 	}
-	switch {
-	case f.Fix.DropIn() && f.Fix.Verified:
-		add(0.2, "drop-in fix, verified by your build")
-	case f.Fix.DropIn():
-		add(0.15, "drop-in fix from the rule's template")
-	case f.Fix.HasChange():
-		add(0.05, "fix drafted by "+finding.Agent()+" and checked")
-	case f.Fix != nil:
-		add(-0.1, "guidance only, no code change")
-	default:
-		add(-0.1, "no fix yet")
-	}
-	switch {
-	case Rewrites(f):
-		add(-0.2, "the change rewrites existing lines")
-	case f.Fix != nil && f.Fix.BehaviorNote != "":
-		add(-0.05, "the fix states a behaviour change")
+	if f.Fix != nil && f.Fix.HasChange() && f.Fix.Verified {
+		add(0.05, "fix verified by your build")
 	}
 	if f.Origin == finding.OriginBoth {
 		add(0.08, "seen in production")
@@ -145,20 +174,36 @@ func Score(f finding.Finding, h History) Confidence {
 		case finding.VerdictConfirmed:
 			add(0.1, finding.Agent()+" verified it")
 		case finding.VerdictDoubtful:
-			add(-0.2, finding.Agent()+" doubts it")
-		case finding.VerdictFixUnsuitable:
-			add(-0.15, finding.Agent()+" says the fix may not suit")
+			add(-0.25, finding.Agent()+" doubts it")
 		}
 	}
 	if n := h.Decided(); n >= 2 {
 		rate := float64(h.Accepted) / float64(n)
-		add(round2((rate-0.5)*0.3), fmt.Sprintf("your team accepted %d of %d on this rule", h.Accepted, n))
+		add(round2((rate-0.5)*0.6), fmt.Sprintf("your team accepted %d of %d on this rule", h.Accepted, n))
 		if h.Reasons["false-positive"] >= 2 {
 			add(-0.1, "rejected as a false positive before")
 		}
 	}
 	c.Score = math.Max(0.02, math.Min(0.99, round2(c.Score)))
+	c.Fix, c.FixNote = readiness(f)
 	return c
+}
+
+func readinessOf(f finding.Finding) string { r, _ := readiness(f); return r }
+
+// readiness says how ready a finding's fix is to apply, and what to check.
+func readiness(f finding.Finding) (string, string) {
+	switch {
+	case f.Fix == nil || !f.Fix.HasChange():
+		return FixGuidance, "no code change to apply; follow the guidance"
+	case Rewrites(f):
+		return FixReview, "the change rewrites existing lines"
+	case f.Fix.BehaviorNote != "":
+		return FixReview, f.Fix.BehaviorNote
+	case f.Fix.Kind == finding.FixAIDraft:
+		return FixReview, "drafted by " + finding.Agent() + "; check the pull request"
+	}
+	return FixReady, "a checked change that only adds protective code"
 }
 
 // Rewrites reports whether the fix is a proposal that rewrites existing
@@ -211,7 +256,12 @@ type Policy struct {
 }
 
 // DefaultPolicy is the policy used unless one is set.
-var DefaultPolicy = Policy{AcceptAt: 0.75, RejectAt: 0.25, AgentAcceptFloor: 0.5, AgentRejectCeil: 0.6}
+// Every finding at 50% or more with a code change is accepted by default,
+// whatever its severity or origin, fixes to review included (owner,
+// 2026-11-17): nothing applies until a person presses Apply plan, and the
+// pull request still has to pass the repository's checks. Rejects need a
+// concrete reason and a score under 50%.
+var DefaultPolicy = Policy{AcceptAt: 0.5, RejectAt: 0.49, AgentAcceptFloor: 0.5, AgentRejectCeil: 0.49}
 
 // Decision is the plan for one finding.
 type Decision struct {
@@ -230,15 +280,16 @@ type Decision struct {
 func ByScore(f finding.Finding, c Confidence, h History, p Policy) Decision {
 	d := Decision{FindingID: f.ID, Action: Leave, By: "score", Confidence: c}
 	switch {
-	case Rewrites(f):
-		d.Reason = "The change rewrites existing lines, so a person should read it."
-	case !f.Fix.HasChange() && c.Score >= p.AcceptAt:
-		d.Reason = "There is no code change to make; a person should follow the guidance."
-	case c.Score >= p.AcceptAt:
-		d.Action, d.Reason = Accept, fmt.Sprintf("High confidence (%d%%) and a checked drop-in change.", c.Percent())
 	case c.Score <= p.RejectAt && rejectAs(f, h) != "":
 		d.Action, d.RejectAs = Reject, rejectAs(f, h)
-		d.Reason = fmt.Sprintf("Low confidence (%d%%): %s.", c.Percent(), rejectWords(f, h))
+		d.Reason = fmt.Sprintf("Confidence %d%%: %s.", c.Percent(), rejectWords(f, h))
+	case !f.Fix.HasChange():
+		d.Reason = "There is no code change to make; follow the guidance."
+	case c.Score >= p.AcceptAt && readinessOf(f) == FixReview:
+		_, note := readiness(f)
+		d.Action, d.Reason = Accept, fmt.Sprintf("Confidence %d%%. The fix needs your review: %s.", c.Percent(), strings.TrimSuffix(note, "."))
+	case c.Score >= p.AcceptAt:
+		d.Action, d.Reason = Accept, fmt.Sprintf("Confidence %d%% and a checked change that only adds protective code.", c.Percent())
 	default:
 		d.Reason = fmt.Sprintf("Confidence %d%% is not enough to decide without a person.", c.Percent())
 	}
@@ -296,13 +347,17 @@ func Guard(f finding.Finding, byScore Decision, call AgentCall, valid func(strin
 	c := byScore.Confidence
 	switch call.Action {
 	case Leave:
+		if byScore.Action == Accept {
+			// Accepted by default at this confidence (owner, 2026-11-17); the
+			// agent's caution goes with it for the pull request's reviewer.
+			d.Reason = byScore.Reason + " " + finding.Agent() + " says: " + reason
+			break
+		}
 		d.Action, d.RejectAs, d.By, d.Reason = Leave, "", "agent", reason
 	case Accept:
 		switch {
 		case !f.Fix.HasChange():
 			d.Overruled = "wanted to accept, but there is no code change to accept"
-		case Rewrites(f):
-			d.Overruled = "wanted to accept, but the change rewrites existing lines"
 		case c.Score < p.AgentAcceptFloor:
 			d.Overruled = fmt.Sprintf("wanted to accept, but confidence %d%% is under %d%%", c.Percent(), int(p.AgentAcceptFloor*100))
 		default:

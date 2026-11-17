@@ -244,6 +244,8 @@ html body .side .brand .label{font-size:19px;font-weight:700;letter-spacing:-.01
 .confpill{display:inline-flex;align-items:center;justify-content:center;min-width:40px;height:22px;padding:0 7px;margin-right:8px;border-radius:999px;font-size:11.5px;font-weight:650;font-variant-numeric:tabular-nums;cursor:help;border:1px solid transparent;vertical-align:middle}
 .confpill.high{color:var(--ok);background:color-mix(in srgb,var(--ok) 12%,transparent);border-color:color-mix(in srgb,var(--ok) 30%,transparent)}
 .confpill.medium{color:var(--warn);background:color-mix(in srgb,var(--warn) 12%,transparent);border-color:color-mix(in srgb,var(--warn) 30%,transparent)}
+.fixready{display:inline-block;font-size:11px;font-weight:600;padding:1px 7px;border-radius:6px;border:1px solid var(--line);color:var(--muted);vertical-align:middle;cursor:help;white-space:nowrap;margin-right:6px}.fixready.fr-ready{color:var(--ok);border-color:color-mix(in srgb,var(--ok) 30%,transparent)}.fixready.fr-review{color:var(--fg)}
+.wfactors li.base{color:var(--muted);list-style:none}
 .confpill.low{color:var(--bad);background:color-mix(in srgb,var(--bad) 10%,transparent);border-color:color-mix(in srgb,var(--bad) 28%,transparent)}
 .chips .confpill{margin-right:0}
 html body .lstate{display:flex;align-items:center;justify-content:flex-end}

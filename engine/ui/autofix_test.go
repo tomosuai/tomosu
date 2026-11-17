@@ -94,7 +94,7 @@ func TestAutoFixPlansThenAppliesOnlyOnClick(t *testing.T) {
 		t.Fatal("a plan must not accept anything by itself")
 	}
 	page := get(t, srv.URL+"/findings/autofix/"+pl.Plan)
-	for _, want := range []string{"Auto Fix plan", "Apply plan", "accepted automatically"} {
+	for _, want := range []string{"Auto Fix plan", "Apply plan", "is ticked to accept"} {
 		if !strings.Contains(page, want) {
 			t.Errorf("plan page lacks %q", want)
 		}

@@ -410,7 +410,7 @@ func (b *Book) List(ctx context.Context, f Filter) ([]Item, error) {
 	checks := b.Checks()
 	if f.View == "resolved" {
 		rt, err := b.cfg.Runtime("resolved")
-		return wrap(rt, reacts, checks, nil), err
+		return wrap(rt, reacts, checks, b.categoryNames(), nil), err
 	}
 	code, cerr := b.Code(ctx)
 	rt, err := b.cfg.Runtime("active")
@@ -439,17 +439,48 @@ func (b *Book) List(ctx context.Context, f Filter) ([]Item, error) {
 		}
 		return !rejected
 	}
-	return wrap(all, reacts, checks, keep), cerr
+	return wrap(all, reacts, checks, b.categoryNames(), keep), cerr
 }
 
-func wrap(fs []finding.Finding, reacts map[string]graph.Reaction, checks map[string]*rules.Check, keep func(Item) bool) []Item {
+// categoryNames maps category ids to names, when the rules know them.
+func (b *Book) categoryNames() map[string]string {
+	out := map[string]string{}
+	if cr, ok := b.cfg.Rules.(interface{ Categories() []rules.Category }); ok {
+		for _, c := range cr.Categories() {
+			out[c.ID] = c.Name
+		}
+	}
+	return out
+}
+
+// DisplayName is what a finding is called on every surface: its rule's
+// name; for a finding Tomosu Agent found, the pattern it named, else its
+// category's name; never a bare "ai.21".
+func DisplayName(f finding.Finding, checks map[string]*rules.Check, cats map[string]string) string {
+	if c := checks[f.CheckID]; c != nil && c.Name != "" {
+		return c.Name
+	}
+	if t := strings.TrimSpace(f.Title); t != "" {
+		return t
+	}
+	if f.AISuggested() {
+		cat := f.Category
+		if cat == "" {
+			cat = strings.TrimPrefix(f.CheckID, finding.AICheckPrefix)
+		}
+		if n := cats[cat]; n != "" {
+			return n + " (found by " + finding.Agent() + ")"
+		}
+		return "Found by " + finding.Agent()
+	}
+	return f.CheckID
+}
+
+func wrap(fs []finding.Finding, reacts map[string]graph.Reaction, checks map[string]*rules.Check, cats map[string]string, keep func(Item) bool) []Item {
 	out := make([]Item, 0, len(fs))
 	for _, f := range fs {
 		f.Severity = finding.SeverityOf(f)
-		it := Item{Finding: f, Name: f.CheckID}
-		if c := checks[f.CheckID]; c != nil && c.Name != "" {
-			it.Name = c.Name
-		}
+		it := Item{Finding: f, Name: DisplayName(f, checks, cats)}
 		if r, ok := reacts[f.ID]; ok {
 			it.Reaction = &r
 		}

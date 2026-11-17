@@ -282,7 +282,7 @@ func analyse(in Input) analysis {
 			r, ok := in.Detectors[f.CheckID]
 			dg = &detGroup{CheckID: f.CheckID, Category: f.Category, Version: f.CheckVersion, Rule: r, Known: ok,
 				Agent: f.AISuggested(), Routes: map[string]int{}, Example: f, Files: map[string]bool{}, Verdicts: map[string]int{}}
-			dg.Name = firstNonEmpty(r.Name, f.Title, f.CheckID)
+			dg.Name = firstNonEmpty(r.Name, finding.FallbackName(f))
 			if ok && r.Version > 0 {
 				dg.Version = r.Version
 			}
@@ -872,11 +872,9 @@ func (d *doc) findingsList() {
 		y := d.GetY()
 		sev := finding.SeverityOf(f)
 		d.chip(marginL, y+2, sev, sevColor(sev))
-		name := f.CheckID
+		name := finding.FallbackName(f)
 		if r, ok := d.in.Detectors[f.CheckID]; ok && r.Name != "" {
 			name = r.Name
-		} else if f.Title != "" {
-			name = f.Title
 		}
 		x := marginL + cols[0].w
 		d.SetXY(x, y+1)
@@ -1025,7 +1023,7 @@ func (d *doc) detectorName(f finding.Finding) string {
 	if r, ok := d.in.Detectors[f.CheckID]; ok && r.Name != "" {
 		return r.Name
 	}
-	return firstNonEmpty(f.Title, f.CheckID)
+	return finding.FallbackName(f)
 }
 
 // routeTiles shows the count of each route, in its colour.

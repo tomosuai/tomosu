@@ -36,14 +36,22 @@ func TestScoreLearnsFromTheTeam(t *testing.T) {
 	}
 }
 
-func TestByScoreNeverAcceptsBehaviourChangesOrGuidance(t *testing.T) {
+// At 50% or more every finding with a code change is accepted by default,
+// fixes to review included (owner, 2026-11-17); guidance never is.
+func TestByScoreAcceptsAtFiftyPercentButNeverGuidance(t *testing.T) {
 	p := DefaultPolicy
 	beh := dropIn()
 	beh.Kind = finding.FixAIDraft
 	beh.BehaviorNote = "The draft rewrites existing lines, not only adds code; review the behavior change."
 	f := finding.Finding{ID: "a", CheckID: "01.x", Fix: beh, Origin: finding.OriginBoth}
-	if d := ByScore(f, Confidence{Score: 0.95}, History{}, p); d.Action != Leave {
-		t.Fatalf("a draft that rewrites lines: %s", d.Action)
+	if d := ByScore(f, Confidence{Score: 0.95}, History{}, p); d.Action != Accept || !strings.Contains(d.Reason, "needs your review") {
+		t.Fatalf("a draft that rewrites lines: %+v", d)
+	}
+	if d := ByScore(f, Confidence{Score: 0.5}, History{}, p); d.Action != Accept {
+		t.Fatalf("at 50%%: %s", d.Action)
+	}
+	if d := ByScore(f, Confidence{Score: 0.45}, History{}, p); d.Action != Leave {
+		t.Fatalf("under 50%% with no reason to reject: %s", d.Action)
 	}
 	g := finding.Finding{ID: "b", CheckID: "01.x", Fix: &finding.Fix{Kind: finding.FixGuidance}}
 	if d := ByScore(g, Confidence{Score: 0.95}, History{}, p); d.Action != Leave {
@@ -66,6 +74,33 @@ func TestByScoreRejectsOnlyWithAConcreteReason(t *testing.T) {
 	d := ByScore(f, Confidence{Score: 0.1}, History{}, p)
 	if d.Action != Reject || d.RejectAs != "false-positive" {
 		t.Fatalf("doubted and low: %+v", d)
+	}
+}
+
+// The confidence says how sure the engine is the problem is real; how ready
+// the fix is goes beside it. A real problem with a fix to review is not a
+// doubtful finding.
+func TestConfidenceIsAboutTheProblemNotTheFix(t *testing.T) {
+	draft := &finding.Fix{Kind: finding.FixAIDraft, Patch: "--- a\n+++ b\n", BehaviorNote: "The draft rewrites existing lines, not only adds code; review the behavior change."}
+	agent := finding.Finding{ID: "a", CheckID: finding.AICheckPrefix + "21", Fix: draft}
+	c := Score(agent, History{})
+	if c.Score < 0.5 || c.Fix != FixReview || c.FixLabel() != "Needs your review" {
+		t.Fatalf("an agent finding with a draft to review: %+v", c)
+	}
+	rule := Score(finding.Finding{ID: "b", CheckID: "01.x", Fix: dropIn()}, History{})
+	if rule.Score < 0.7 || rule.Fix != FixReady || rule.Band() != "high" {
+		t.Fatalf("a rule with a drop-in fix: %+v", rule)
+	}
+	doubted := Score(finding.Finding{ID: "c", CheckID: "01.x", Fix: dropIn(), Model: &finding.ModelNote{Verdict: finding.VerdictDoubtful}}, History{})
+	if doubted.Score >= 0.5 || doubted.Band() != "low" {
+		t.Fatalf("real doubt still lowers it: %+v", doubted)
+	}
+	if g := Score(finding.Finding{ID: "d", CheckID: "01.x", Fix: &finding.Fix{Kind: finding.FixGuidance}}, History{}); g.Fix != FixGuidance {
+		t.Fatalf("guidance: %+v", g)
+	}
+	// The team rejecting a rule pulls it under 50%.
+	if h := Score(finding.Finding{ID: "e", CheckID: "01.x", Fix: dropIn()}, History{Rejected: 2}); h.Score >= 0.5 {
+		t.Fatalf("rejected twice: %v", h.Score)
 	}
 }
 
@@ -94,8 +129,13 @@ func TestGuardKeepsTheAgentInsideTheRails(t *testing.T) {
 	if d := Guard(g, hi, AgentCall{Action: Reject, RejectAs: "false-positive"}, valid, p); d.Action != Leave {
 		t.Fatalf("the agent disagreeing with a confident score leaves it for a person: %+v", d)
 	}
-	if d := Guard(g, hi, AgentCall{Action: Leave, Reason: "unsure about the caller"}, valid, p); d.Action != Leave || d.Reason != "unsure about the caller" {
-		t.Fatalf("leave is always allowed: %+v", d)
+	// The agent's caution does not untick a finding accepted by default; it
+	// goes with it for the reviewer.
+	if d := Guard(g, hi, AgentCall{Action: Leave, Reason: "unsure about the caller"}, valid, p); d.Action != Accept || !strings.Contains(d.Reason, "unsure about the caller") {
+		t.Fatalf("leave on a default accept: %+v", d)
+	}
+	if d := Guard(g, mid, AgentCall{Action: Leave, Reason: "unsure"}, valid, p); d.Action != Leave {
+		t.Fatalf("leave is allowed when nothing was accepted: %+v", d)
 	}
 }
 

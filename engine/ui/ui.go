@@ -403,6 +403,7 @@ var pageTmpl = template.Must(template.New("page").Funcs(template.FuncMap{
 	"lower":         strings.ToLower,
 	"pricard":       newPriCard,
 	"stamp":         func(t time.Time) string { return t.Local().Format("2006-01-02 15:04") },
+	"flightrow":     newFlightRow,
 	"json": func(v any) string {
 		b, _ := json.Marshal(v)
 		return string(b)

@@ -591,7 +591,7 @@ jobs:
           loc=$(curl -s -o /dev/null -w '%{redirect_url}' -b $JAR -d repo=demo/shop -d format=html -d csrf=$csrf $UI/findings/autofix)
           echo "$loc" | grep -q '/findings/autofix/'
           curl -fsS -b $JAR "$loc" > /tmp/plan.html
-          grep -q 'Auto Fix plan' /tmp/plan.html && grep -q 'Apply plan' /tmp/plan.html && grep -q 'additive fixes' /tmp/plan.html
+          grep -q 'Auto Fix plan' /tmp/plan.html && grep -q 'Apply plan' /tmp/plan.html && grep -q 'ticked to accept' /tmp/plan.html
           curl -fsS $UI/api/findings?view=accepted > /tmp/before.json
           ! grep -q 'Auto Fix plan' /tmp/before.json
           id=${loc##*/}

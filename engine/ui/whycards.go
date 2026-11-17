@@ -47,9 +47,9 @@ func meterOf(label string, f float64) *whyMeter {
 	p := int(math.Round(f * 100))
 	b := "low"
 	switch {
-	case f >= 0.75:
+	case f >= 0.7:
 		b = "high"
-	case f > 0.4:
+	case f >= 0.5:
 		b = "medium"
 	}
 	return &whyMeter{Label: label, Percent: p, Band: b}
@@ -144,16 +144,17 @@ func whyCards(it *book.Item, trail []explain.Step, conf autofix.Confidence, h au
 	}
 	out = append(out, fix)
 
-	cc := whyCard{Key: "conf", Title: "Confidence", Meter: meterOf("How sure "+finding.Agent()+" is that accepting is right", conf.Score), Factors: conf.Factors, More: stepLines(trail, "Ranking")}
+	cc := whyCard{Key: "conf", Title: "Confidence", Meter: meterOf("How sure "+finding.Agent()+" is that the problem is real", conf.Score), Factors: conf.Factors, More: stepLines(trail, "Ranking")}
 	switch {
-	case autofix.Rewrites(f):
-		cc.Lead = "Read the change first: it rewrites existing lines."
 	case conf.Band() == "high":
-		cc.Lead = "High: the evidence supports accepting."
+		cc.Lead = "High: the evidence says this problem is real."
 	case conf.Band() == "medium":
-		cc.Lead = "Medium: worth a quick look before accepting."
+		cc.Lead = "Medium: likely real; worth a quick look."
 	default:
-		cc.Lead = "Low: check it carefully before accepting."
+		cc.Lead = "Low: there is a reason to doubt it; check it before accepting."
+	}
+	if l := conf.FixLabel(); l != "" {
+		cc.Lead += " Fix: " + l + " (" + conf.FixNote + ")."
 	}
 	out = append(out, cc)
 
@@ -195,7 +196,7 @@ const whyHTML = `{{define "whyicon"}}<span class="wicon {{.}}" aria-hidden="true
 <p class="wlead">{{.Lead}}</p>{{with .Note}}<p class="wnote">{{.}}</p>{{end}}
 {{with .Meter}}<div class="wmeter {{.Band}}"><div class="wbar"><span style="width:{{.Percent}}%"></span></div><div class="wml"><span>{{.Label}}</span><b>{{.Percent}}%</b></div></div>{{end}}
 {{with .Chips}}<div class="wchips">{{range .}}<span>{{.}}</span>{{end}}</div>{{end}}
-{{with .Factors}}<ul class="wfactors">{{range .}}<li class="{{if .Up}}up{{else}}down{{end}}"><b>{{if .Up}}+{{else}}−{{end}}{{.Points}}</b> {{.Label}}</li>{{end}}</ul>{{end}}
+{{with .Factors}}<ul class="wfactors">{{range .}}{{if .Base}}<li class="base">Starts from: {{.Label}}</li>{{else}}<li class="{{if .Up}}up{{else}}down{{end}}"><b>{{if .Up}}+{{else}}−{{end}}{{.Points}}</b> {{.Label}}</li>{{end}}{{end}}</ul>{{end}}
 {{with .Ticks}}<ul class="wticks">{{range .}}<li>{{.}}</li>{{end}}</ul>{{end}}
 {{with .Warns}}<ul class="wwarns">{{range .}}<li>{{.}}</li>{{end}}</ul>{{end}}
 {{with .More}}<details class="wmore"><summary>More</summary>{{range .}}<div>{{.}}</div>{{end}}</details>{{end}}

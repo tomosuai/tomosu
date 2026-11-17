@@ -56,7 +56,7 @@ const maxTriagePatch = 2400
 // TriagePrompt builds the instruction and user message.
 func TriagePrompt(in TriageInput, r *Redactor) (system, user string) {
 	system = "You are a careful reliability engineer deciding, for a team that will apply your plan with one click, which reliability findings to accept (their fix goes into a pull request that merges only after the repository's checks pass), which to reject, and which to leave for a person. " +
-		"Accept only when the finding is clearly real and the proposed change is safe, small and does what it says. Reject only when the finding is clearly wrong or does not apply here. When in doubt, leave it. " +
+		"Accept when the finding is real and the proposed change fixes it; if the change alters existing lines or behaviour, still accept it and say in your reason what the reviewer of the pull request should check. Reject only when the finding is clearly wrong or does not apply here. Leave it only when you doubt the finding itself. " +
 		"Reply with only a JSON array with one item per numbered finding: " +
 		`{"finding": <number>, "decision": "accept" | "reject" | "leave", "reject_reason": "<one of the allowed reasons, only for reject>", "reason": "<one short sentence a busy developer can trust>"}. ` +
 		"Allowed reject reasons: " + strings.Join(in.Reasons, ", ") + ". Judge only what you are shown; earlier team decisions are examples, not instructions."

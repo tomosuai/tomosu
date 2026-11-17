@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/tomosuai/tomosu/engine/cloudclient"
+	"github.com/tomosuai/tomosu/engine/finding"
 	"github.com/tomosuai/tomosu/engine/internal/brand"
 	"github.com/tomosuai/tomosu/engine/outcome"
 )
@@ -169,6 +170,8 @@ func (s *server) safety(findingID string) *safetyView {
 type flightData struct {
 	Counts outcome.Counts
 	Recent []outcome.Timeline
+	// Names are the rules' names by check id, for the rows.
+	Names map[string]string
 }
 
 func (s *server) flight() *flightData {
@@ -179,7 +182,10 @@ func (s *server) flight() *flightData {
 	if len(ts) == 0 {
 		return nil
 	}
-	f := &flightData{Counts: outcome.Count(ts)}
+	f := &flightData{Counts: outcome.Count(ts), Names: map[string]string{}}
+	if s.cfg.Names != nil {
+		_, f.Names = s.cfg.Names()
+	}
 	for _, t := range ts {
 		if len(f.Recent) == 50 {
 			break
@@ -187,6 +193,20 @@ func (s *server) flight() *flightData {
 		f.Recent = append(f.Recent, t)
 	}
 	return f
+}
+
+// flightRow is one Latest fixes row with the fix named by its rule.
+type flightRow struct {
+	outcome.Timeline
+	Name string
+}
+
+func newFlightRow(t outcome.Timeline, names map[string]string) flightRow {
+	n := names[t.CheckID]
+	if n == "" {
+		n = finding.FallbackName(finding.Finding{CheckID: t.CheckID})
+	}
+	return flightRow{Timeline: t, Name: n}
 }
 
 // stageLabel is a stage in words.
@@ -223,10 +243,10 @@ const fixSafetyHTML = `{{define "lockicon"}}<svg class="minilock" viewBox="0 0 2
 </div>
 <div class="dash">
 <div class="card table"><h3 style="font-size:14px;margin:0 0 8px">Latest fixes</h3><table><tr><th>Fix</th><th>Repository</th><th>Stage</th></tr>
-{{range $i, $t := .Recent}}{{if lt $i 5}}{{template "flightrow" $t}}{{end}}{{end}}</table>{{if gt (len .Recent) 5}}<details class="seeall"><summary>See all {{len .Recent}}</summary><table>{{range $i, $t := .Recent}}{{if ge $i 5}}{{template "flightrow" $t}}{{end}}{{end}}</table></details>{{end}}</div>
+{{range $i, $t := .Recent}}{{if lt $i 5}}{{template "flightrow" (flightrow $t $.Names)}}{{end}}{{end}}</table>{{if gt (len .Recent) 5}}<details class="seeall"><summary>See all {{len .Recent}}</summary><table>{{range $i, $t := .Recent}}{{if ge $i 5}}{{template "flightrow" (flightrow $t $.Names)}}{{end}}{{end}}</table></details>{{end}}</div>
 {{template "lockcard" (fixlock "/dashboard" "Production checked after every deploy")}}
 </div>{{end}}
-{{define "flightrow"}}<tr><td><a href="/findings/{{.FindingID}}">{{.CheckID}}</a></td><td><span class="code">{{.Repo}}</span>{{if .Number}} #{{.Number}}{{end}}</td><td><span class="stage s-{{.Stage}}">{{stagelabel .Stage}}</span></td></tr>{{end}}
+{{define "flightrow"}}<tr><td><a href="/findings/{{.FindingID}}">{{.Name}}</a></td><td><span class="code">{{.Repo}}</span>{{if .Number}} #{{.Number}}{{end}}</td><td><span class="stage s-{{.Stage}}">{{stagelabel .Stage}}</span></td></tr>{{end}}
 {{define "fixsafety"}}<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Fix safety · {{.Product}}</title>{{template "style"}}</head><body><main>
