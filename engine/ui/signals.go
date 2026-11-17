@@ -5,6 +5,7 @@ import (
 	"html/template"
 	"net/http"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -20,6 +21,23 @@ import (
 // engine implements it).
 type SignalsSource interface {
 	Preview() (any, SignalsStatus, error)
+}
+
+// EveryText is the interval in words: "6 hours", "30 minutes".
+func (st SignalsStatus) EveryText() string {
+	d := st.Every
+	switch {
+	case d <= 0:
+		return "—"
+	case d%time.Hour == 0:
+		n := int(d / time.Hour)
+		if n == 1 {
+			return "hour"
+		}
+		return strconv.Itoa(n) + " hours"
+	default:
+		return strconv.Itoa(int(d/time.Minute)) + " minutes"
+	}
 }
 
 // SignalsStatus is the state of the learning-signals channel.
@@ -72,7 +90,7 @@ var signalsTmpl = template.Must(template.Must(pageTmpl.Clone()).Parse(`{{define 
 <div class="pagehead"><div><h1>Shared data</h1><div class="sub">The anonymous learning signals this engine sends to {{product}} cloud, so rules get more precise for everyone.</div></div></div>
 {{if .Live}}{{with .St}}<div class="card"><table class="kv">
 <tr><th>Sharing</th><td>{{if .On}}On{{else}}Off: nothing is sent{{end}}</td></tr>
-<tr><th>How often</th><td>Every {{.Every}}</td></tr>
+<tr><th>How often</th><td>Every {{.EveryText}}</td></tr>
 <tr><th>Sent so far</th><td>{{.Sent}}{{if not .LastSent.IsZero}} · last {{stamp .LastSent}}{{end}}</td></tr>
 {{if not .Open}}<tr><th>{{product}} cloud</th><td>Not set up in this build yet, so nothing leaves this engine.</td></tr>{{end}}
 {{with .LastError}}<tr><th>Last try</th><td class="bad">{{.}} (it is tried again next time)</td></tr>{{end}}</table>
