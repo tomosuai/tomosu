@@ -246,6 +246,19 @@ type Cloud struct {
 	// Reject, a finished scan, a fix pull request closing). Default 1m.
 	SyncInterval time.Duration `yaml:"sync_interval"`
 	Channels     CloudChannels `yaml:"channels"`
+	// ProRules are the Pro rules a Pro account receives (CLAUDE.md §23).
+	ProRules CloudProRules `yaml:"pro_rules"`
+}
+
+// CloudProRules sets how Pro rules are kept current.
+type CloudProRules struct {
+	// UpdateInterval is how often newer Pro rules are fetched: 24h (daily,
+	// the default) or 168h (weekly). A sign-in and Update now fetch at once.
+	UpdateInterval time.Duration `yaml:"update_interval"`
+	// AllowReadable accepts Pro rules sent signed but not encrypted. For
+	// development and testing with the owner's own account only; off by
+	// default, and the console says when it is on.
+	AllowReadable bool `yaml:"allow_readable"`
 }
 
 // CloudChannels switches on what may be sent to the cloud, one by one.

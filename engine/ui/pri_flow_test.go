@@ -230,6 +230,10 @@ func TestPRIUnlocksAfterSignUpAndRelocksOnSignOut(t *testing.T) {
 	if !strings.Contains(page, "updated just now") {
 		t.Error("the card must say how fresh the score is")
 	}
+	// The profile shows the Tomosu account and its plan: Pro for any cloud account.
+	if pf := get(t, srv.URL+"/profile"); !strings.Contains(pf, `class="planbadge plan-pro"`) || !strings.Contains(pf, "dev@example.com") || !strings.Contains(pf, "Signed up with") {
+		t.Errorf("profile after sign-up:\n%s", pf)
+	}
 	// Changes are sent as they happen: there is nothing to press.
 	if pg := get(t, srv.URL+"/pri?for="+url.QueryEscape(repo)+"&kind=repository"); strings.Contains(pg, "Sync now") || strings.Contains(pg, `action="/pri/sync"`) {
 		t.Error("the PRI page must not ask people to sync by hand")

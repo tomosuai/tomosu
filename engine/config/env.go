@@ -325,6 +325,11 @@ var envKeys = []envKey{
 	{"cloud.timeout", func(c *Config, v string) (err error) { c.Cloud.Timeout, err = time.ParseDuration(v); return }, "time one cloud request may take, e.g. 15s"},
 	{"cloud.sync_interval", func(c *Config, v string) (err error) { c.Cloud.SyncInterval, err = time.ParseDuration(v); return }, "how often the PRI score refreshes, e.g. 5m (at least 1m)"},
 	{"cloud.channels.pri", func(c *Config, v string) error { b, err := boolVal(v); c.Cloud.Channels.PRI = &b; return err }, "send PRI data to the cloud (default: on)"},
+	{"cloud.pro_rules.update_interval", func(c *Config, v string) (err error) {
+		c.Cloud.ProRules.UpdateInterval, err = time.ParseDuration(v)
+		return
+	}, "how often Pro rules are fetched: 24h (daily, default) or 168h (weekly)"},
+	{"cloud.pro_rules.allow_readable", func(c *Config, v string) (err error) { c.Cloud.ProRules.AllowReadable, err = boolVal(v); return }, "accept Pro rules signed but not encrypted (development only; default off)"},
 }
 
 // pathKeys are folders or files. A relative path in a variable is taken
@@ -585,6 +590,13 @@ func (c *Config) valueOf(key string) string {
 		return c.Cloud.SyncInterval.String()
 	case "cloud.channels.pri":
 		return b(c.Cloud.Channels.PRI, true)
+	case "cloud.pro_rules.update_interval":
+		if c.Cloud.ProRules.UpdateInterval == 0 {
+			return "24h0m0s"
+		}
+		return c.Cloud.ProRules.UpdateInterval.String()
+	case "cloud.pro_rules.allow_readable":
+		return strconv.FormatBool(c.Cloud.ProRules.AllowReadable)
 	}
 	return ""
 }
@@ -627,7 +639,7 @@ var envSections = []envSection{
 	}, []string{"contrib.github_repo", "contrib.repo", "contrib.token", "contrib.api"}},
 	{"Tomosu cloud", []string{
 		"Where Tomosu cloud is, how to reach it, and whether to send PRI data.",
-	}, []string{"cloud.url", "cloud.proxy", "cloud.ca_file", "cloud.timeout", "cloud.sync_interval", "cloud.channels.pri"}},
+	}, []string{"cloud.url", "cloud.proxy", "cloud.ca_file", "cloud.timeout", "cloud.sync_interval", "cloud.channels.pri", "cloud.pro_rules.update_interval", "cloud.pro_rules.allow_readable"}},
 	{"Agent: limits and behaviour", []string{
 		"Sensible defaults; change them to spend more or less per run.",
 	}, []string{"llm.max_calls", "llm.max_functions", "llm.max_batch_tokens", "llm.max_run_tokens", "llm.max_run_time", "llm.concurrency", "llm.timeout",
@@ -643,7 +655,7 @@ var envExampleValue = map[string]string{
 	"run.listen": "0.0.0.0", "run.ui": "127.0.0.1:7600", "run.admins": "alice,bob",
 	"contrib.github_repo": "tomosuai/tomosu", "llm.max_calls": "30", "llm.timeout": "60s",
 	"cloud.url": "https://cloud.example.com", "cloud.proxy": "http://proxy.example.com:3128", "cloud.ca_file": "/etc/ssl/corp-ca.pem",
-	"cloud.timeout": "15s", "cloud.sync_interval": "1m", "cloud.channels.pri": "true",
+	"cloud.timeout": "15s", "cloud.sync_interval": "1m", "cloud.channels.pri": "true", "cloud.pro_rules.update_interval": "24h", "cloud.pro_rules.allow_readable": "false",
 }
 
 // EnvExample is a commented .env with every variable, for `config init --env`.

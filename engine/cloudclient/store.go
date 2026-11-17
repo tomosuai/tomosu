@@ -47,6 +47,10 @@ type Session struct {
 	InstallID string    `json:"install_id"`
 	SignedIn  time.Time `json:"signed_in"`
 	ExpiresAt time.Time `json:"expires_at"`
+	// Provider is how the person signed up (google, github); Plan the plan
+	// the cloud gave the account, "" when the cloud did not say.
+	Provider string `json:"provider,omitempty"`
+	Plan     string `json:"plan,omitempty"`
 }
 
 // Identity is this install: a random id the cloud files scores under, and the

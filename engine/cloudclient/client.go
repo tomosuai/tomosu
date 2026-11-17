@@ -262,23 +262,40 @@ type exchangeResponse struct {
 	ExpiresAt time.Time `json:"expires_at"`
 	User      struct {
 		Email string `json:"email"`
+		// Plan and Provider are optional: a cloud that sends them tells the
+		// engine the account's plan ("pro", "community") and how the person
+		// signed up ("google", "github").
+		Plan     string `json:"plan"`
+		Provider string `json:"provider"`
 	} `json:"user"`
+}
+
+// Account is what signing in tells the engine about the person.
+type Account struct {
+	Token, Email, Plan, Provider string
+	ExpiresAt                    time.Time
 }
 
 // Exchange trades the one-time code from the sign-up redirect (and the PKCE
 // verifier that goes with it) for an engine token. It is tried once: a code
 // can be used once, so a retry could only fail.
 func (c *Client) Exchange(ctx context.Context, code, verifier, installID string) (token, email string, expires time.Time, err error) {
+	a, err := c.ExchangeAccount(ctx, code, verifier, installID)
+	return a.Token, a.Email, a.ExpiresAt, err
+}
+
+// ExchangeAccount is Exchange with everything the cloud says about the account.
+func (c *Client) ExchangeAccount(ctx context.Context, code, verifier, installID string) (Account, error) {
 	var r exchangeResponse
-	err = c.do(ctx, http.MethodPost, "/api/v1/auth/engine/exchange", "", 1,
+	err := c.do(ctx, http.MethodPost, "/api/v1/auth/engine/exchange", "", 1,
 		map[string]string{"code": code, "verifier": verifier, "install_id": installID}, &r)
 	if err != nil {
-		return "", "", time.Time{}, err
+		return Account{}, err
 	}
 	if r.Token == "" {
-		return "", "", time.Time{}, &Error{Kind: ErrServer, Detail: "the answer held no token"}
+		return Account{}, &Error{Kind: ErrServer, Detail: "the answer held no token"}
 	}
-	return r.Token, r.User.Email, r.ExpiresAt, nil
+	return Account{Token: r.Token, Email: r.User.Email, Plan: r.User.Plan, Provider: r.User.Provider, ExpiresAt: r.ExpiresAt}, nil
 }
 
 // IndexScore is one index of a score.

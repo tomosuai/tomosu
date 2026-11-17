@@ -210,7 +210,7 @@
       if (who) {
         who.hidden = false;
         if (me.can_change) {
-          who.innerHTML = '<span class="dot"></span><span class="label"><span class="u"></span> · <form method="post" action="/auth/logout" style="display:inline"><button type="submit">' + (me.signed_in ? "Sign out" : "Lock") + '</button></form></span>';
+          who.innerHTML = '<span class="dot"></span><span class="label"><a class="u" href="/profile" title="Your profile and plan"></a> · <form method="post" action="/auth/logout" style="display:inline"><button type="submit">' + (me.signed_in ? "Sign out" : "Lock") + '</button></form></span>';
           who.querySelector(".dot").textContent = me.signed_in ? (me.user || "?").slice(0, 1).toUpperCase() : "🔓";
           who.querySelector(".u").textContent = me.signed_in ? me.user : "Unlocked";
         } else {

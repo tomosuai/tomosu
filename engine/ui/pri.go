@@ -339,6 +339,9 @@ func (s *server) priCallback(w http.ResponseWriter, r *http.Request) {
 	}
 	email := s.cfg.PRI.Status().Email
 	s.event("cloud", "ui", "signed in to Tomosu cloud as "+email+" (PRI unlocked)")
+	if t, ok := s.cfg.ProRules.(interface{ Trigger() }); ok {
+		t.Trigger() // a Pro account's rules arrive at once
+	}
 	http.Redirect(w, r, to+sep+"done="+url.QueryEscape("Signed in as "+email+"."), http.StatusSeeOther)
 }
 

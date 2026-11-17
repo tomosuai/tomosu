@@ -61,6 +61,12 @@ type Status struct {
 	Scores    int       `json:"scores"`
 	// Enabled is cloud.channels.pri.
 	Enabled bool `json:"enabled"`
+	// Provider is how the person signed up (google, github); SignedInAt when.
+	Provider   string    `json:"provider,omitempty"`
+	SignedInAt time.Time `json:"signed_in_at,omitempty"`
+	// Plan is the account's plan: what the cloud said, or "pro" for any
+	// Tomosu cloud account when it said nothing (owner, 2026-11-17).
+	Plan string `json:"plan,omitempty"`
 }
 
 type pending struct {
@@ -68,6 +74,12 @@ type pending struct {
 	provider string
 	exp      time.Time
 }
+
+// Plans.
+const (
+	PlanPro       = "pro"
+	PlanCommunity = "community"
+)
 
 // Link ties sign-in, upload and score display together.
 type Link struct {
@@ -188,11 +200,16 @@ func (l *Link) Complete(ctx context.Context, state, code string) error {
 	}
 	ctx, cancel := context.WithTimeout(ctx, 2*l.cfg.Timeout+5*time.Second)
 	defer cancel()
-	token, email, exp, err := c.Exchange(ctx, code, p.verifier, id.InstallID)
+	a, err := c.ExchangeAccount(ctx, code, p.verifier, id.InstallID)
 	if err != nil {
 		return err
 	}
-	if err := l.store.SaveSession(Session{CloudURL: l.CloudURL(), Token: token, Email: email, InstallID: id.InstallID, SignedIn: time.Now().UTC(), ExpiresAt: exp}); err != nil {
+	provider := a.Provider
+	if provider == "" {
+		provider = p.provider
+	}
+	if err := l.store.SaveSession(Session{CloudURL: l.CloudURL(), Token: a.Token, Email: a.Email, InstallID: id.InstallID, SignedIn: time.Now().UTC(), ExpiresAt: a.ExpiresAt,
+		Provider: provider, Plan: a.Plan}); err != nil {
 		return err
 	}
 	l.forget()
@@ -227,9 +244,13 @@ func (l *Link) Status() Status {
 	cache := l.store.Scores()
 	st.LastSync, st.LastError, st.Scores = cache.LastSync, cache.LastError, len(cache.Scores)
 	if raw := l.store.Session(); raw != nil {
-		st.Email, st.ExpiresAt = raw.Email, raw.ExpiresAt
+		st.Email, st.ExpiresAt, st.Provider, st.SignedInAt = raw.Email, raw.ExpiresAt, raw.Provider, raw.SignedIn
 		if l.session() != nil {
 			st.SignedIn = true
+			st.Plan = raw.Plan
+			if st.Plan == "" {
+				st.Plan = PlanPro
+			}
 		} else {
 			st.Expired = true
 		}

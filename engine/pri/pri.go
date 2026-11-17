@@ -446,10 +446,10 @@ type TargetPayload struct {
 
 // Payload is the whole upload. It is what `cloud sync --dry-run` prints.
 type Payload struct {
-	PayloadVersion int             `json:"payload_version"`
-	EngineVersion  string          `json:"engine_version,omitempty"`
-	RulesVersion   string          `json:"rules_version,omitempty"`
-	MeasuredAt     string          `json:"measured_at"`
+	PayloadVersion int    `json:"payload_version"`
+	EngineVersion  string `json:"engine_version,omitempty"`
+	RulesVersion   string `json:"rules_version,omitempty"`
+	MeasuredAt     string `json:"measured_at"`
 	// Backfill marks measurements of saved scans sent after the fact, with
 	// the scan's own date: the cloud files them in the history, marked as
 	// calculated later, and never lets them replace a newer score.

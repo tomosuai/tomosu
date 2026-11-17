@@ -283,6 +283,9 @@ func (c *console) Rules() []ui.RuleRow {
 			out = append(out, row(ch, "shipped", shown, acc, rej))
 		}
 	}
+	for _, ch := range c.live.proChecks() {
+		out = append(out, row(ch, "pro", shown, acc, rej))
+	}
 	for _, r := range c.localRules() {
 		out = append(out, row(r.check, r.origin, shown, acc, rej))
 	}
@@ -315,6 +318,11 @@ func (c *console) find(id string) (*rules.Check, *ruleFile) {
 			if ch.ID == id {
 				return ch, nil
 			}
+		}
+	}
+	for _, ch := range c.live.proChecks() {
+		if ch.ID == id {
+			return ch, nil
 		}
 	}
 	return nil, nil
