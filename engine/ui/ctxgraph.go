@@ -14,6 +14,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/tomosuai/tomosu/engine/cloudclient"
 	"github.com/tomosuai/tomosu/engine/ctxgraph"
@@ -183,7 +184,7 @@ func (s *server) graphPage(w http.ResponseWriter, r *http.Request) {
 	if full.Node(focus) == nil {
 		focus = full.DefaultFocus()
 	}
-	data := map[string]any{"Product": brand.DisplayName, "Depth": depth, "Focus": focus, "Stats": full.Stats(), "Full": full,
+	data := map[string]any{"Updated": time.Now().Local().Format("15:04:05"), "Product": brand.DisplayName, "Depth": depth, "Focus": focus, "Stats": full.Stats(), "Full": full,
 		"Locked": ctxgraph.LockedLayers, "Free": ctxgraph.FreeRepos, "Depths": []int{1, 2, 3, 4}}
 	var svcs, repos []focusOpt
 	for _, n := range full.Nodes {
@@ -202,7 +203,7 @@ func (s *server) graphPage(w http.ResponseWriter, r *http.Request) {
 	if focus != "" {
 		g := full.Focus(focus, depth, 12)
 		nodes, edges, titles, wd, ht := layout(g, focus, depth)
-		data["Nodes"], data["Edges"], data["W"], data["H"], data["ColTitles"], data["MinW"] = nodes, edges, wd, ht, titles, wd*9/10
+		data["Nodes"], data["Edges"], data["W"], data["H"], data["ColTitles"], data["MinW"] = nodes, edges, wd, ht, titles, wd*3/4
 		sel := *full.Node(focus)
 		data["Sel"] = sel
 		data["SelLink"] = nodeLink(sel)
@@ -216,6 +217,7 @@ func (s *server) graphPage(w http.ResponseWriter, r *http.Request) {
 		sort.Slice(props, func(i, j int) bool { return props[i].ID < props[j].ID })
 		data["Props"] = props
 		data["Export"] = url.Values{"focus": {focus}, "depth": {strconv.Itoa(depth)}}.Encode()
+		data["Cards"] = graphCards(g)
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	if err := pageTmpl.ExecuteTemplate(w, "ctxgraph", data); err != nil {
@@ -297,9 +299,9 @@ const ctxGraphHTML = `{{define "graphlock"}}<a class="glayer locked" href="/grap
 {{define "connects"}}<div class="card gconn"><div class="sthead"><h3>How this connects</h3><a class="muted" href="{{.Href}}">Open in Context graph →</a></div><div class="gchain">{{range $i, $n := .Chain}}{{if $i}}<span class="garrow">→</span>{{end}}<span class="gpill" style="--gc:{{gcolor $n.Type}}"><b>{{$n.Label}}</b><small>{{$n.Type}}{{with $n.Sub}} · {{.}}{{end}}</small></span>{{end}}</div>
 <a class="glocked" href="/graph/unlock?back=/findings">{{template "lockicon"}} Seen at other customers, and the infrastructure behind it · Unlock to get this feature</a></div>{{end}}
 {{define "ctxgraph"}}<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Context graph · {{.Product}}</title>{{template "style"}}</head><body><main class="wide">
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Context graph · {{.Product}}</title>{{template "style"}}</head><body data-autorefresh="15"><main class="wide">
 {{template "nav" "graph"}}
-<div class="pagehead"><div><h1>Context graph</h1><div class="sub">How your code and production connect: repositories, functions, the endpoints that run them, the services and dependencies they call, and the findings on them.</div></div></div>
+<div class="pagehead"><div><h1>Context graph</h1><div class="sub">How your code and production connect: repositories, functions, the endpoints that run them, the services and dependencies they call, and the findings on them.</div></div><div class="gupd" title="The graph updates by itself every 15 seconds, like Runtime">Live · updated {{.Updated}}</div></div>
 <form class="gbar" method="get" action="/graph">
 <label>Start from <select name="focus" data-autosubmit>{{with .Services}}<optgroup label="Services">{{range .}}<option value="{{.ID}}"{{if eq .ID $.Focus}} selected{{end}}>{{.Label}}</option>{{end}}</optgroup>{{end}}{{with .Repos}}<optgroup label="Repositories">{{range .}}<option value="{{.ID}}"{{if eq .ID $.Focus}} selected{{end}}>{{.Label}}</option>{{end}}</optgroup>{{end}}{{if and (ne .Focus "") (not (hasprefix .Focus "svc:")) (not (hasprefix .Focus "repo:"))}}<option value="{{.Focus}}" selected>{{with .Sel}}{{.Label}}{{end}}</option>{{end}}</select></label>
 <label>Depth <select name="depth" data-autosubmit>{{range $d := .Depths}}<option value="{{$d}}"{{if eq $d $.Depth}} selected{{end}}>{{$d}} step{{if gt $d 1}}s{{end}}</option>{{end}}</select></label>
@@ -327,8 +329,16 @@ const ctxGraphHTML = `{{define "graphlock"}}<a class="glayer locked" href="/grap
 {{with .SelLink}}<p><a href="{{.}}">Open this {{$.Sel.Type}} →</a></p>{{end}}
 <h3 class="gh">Export</h3><p class="muted" style="margin:0 0 6px">This view, for your own tools:</p>
 <div class="gexp"><a class="btn secondary compact" href="/api/graph?{{.Export}}&format=json">JSON</a><a class="btn secondary compact" href="/api/graph?{{.Export}}&format=graphml">GraphML</a><a class="btn secondary compact" href="/api/graph?{{.Export}}&format=cypher">Cypher (Neo4j)</a></div>
-<a class="glocked" href="/graph/unlock?back=/graph">{{template "lockicon"}} Infrastructure, history, community knowledge and what other customers learned · Unlock to get this feature</a>
-</div></div>{{end}}
+<a class="glocked" href="/graph/unlock?back=/graph">{{template "lockicon"}} Infrastructure, history, community knowledge and learning signals · Unlock to get this feature</a>
+</div></div>
+{{with .Cards}}<h2>In this view <span class="muted" style="font-weight:400;font-size:13px">· as of {{$.Updated}}</span></h2>
+<div class="gcards">
+{{with .Services}}<div class="card gcard"><div class="gch"><span class="gdot" style="background:{{gcolor "service"}}"></span><h3>Services</h3><span class="muted">{{len .}}</span></div><table class="gt"><tr><th>Service</th><th class="num">Requests</th><th class="num">Errors</th><th class="num">p95</th><th>Runs</th></tr>{{range .}}<tr><td><a href="{{.Href}}">{{.Name}}</a>{{with .Sub}}<div class="muted">{{.}}</div>{{end}}</td><td class="num">{{.Requests}}</td><td class="num{{if .Bad}} bad{{end}}">{{.Errors}}</td><td class="num">{{.P95}}</td><td>{{with .Runs}}<span class="code">{{.}}</span>{{else}}<span class="muted">no code index</span>{{end}}</td></tr>{{end}}</table></div>{{end}}
+{{with .Endpoints}}<div class="card gcard"><div class="gch"><span class="gdot" style="background:{{gcolor "endpoint"}}"></span><h3>Endpoints</h3><span class="muted">{{len .}}</span></div><table class="gt"><tr><th>Endpoint</th><th class="num">Requests</th><th class="num">Errors</th><th class="num">p95</th><th>Handled by</th></tr>{{range .}}<tr><td>{{.Name}}</td><td class="num">{{.Requests}}</td><td class="num{{if .Bad}} bad{{end}}">{{.Errors}}</td><td class="num">{{.P95}}</td><td>{{with .Runs}}<span class="code">{{.}}</span>{{else}}<span class="muted">not linked</span>{{end}}</td></tr>{{end}}</table></div>{{end}}
+{{with .Deps}}<div class="card gcard"><div class="gch"><span class="gdot" style="background:{{gcolor "dependency"}}"></span><h3>Dependencies called</h3><span class="muted">{{len .}}</span></div><table class="gt"><tr><th>From → to</th><th class="num">Calls</th><th class="num">Errors</th><th class="num">p95</th></tr>{{range .}}<tr><td>{{.Name}}{{with .Sub}}<div class="muted">{{.}}</div>{{end}}</td><td class="num">{{.Requests}}</td><td class="num{{if .Bad}} bad{{end}}">{{.Errors}}</td><td class="num">{{.P95}}</td></tr>{{end}}</table></div>{{end}}
+{{with .Findings}}<div class="card gcard"><div class="gch"><span class="gdot" style="background:{{gcolor "finding"}}"></span><h3>Open findings</h3><span class="muted">{{len .}}</span></div><table class="gt"><tr><th></th><th>Finding</th><th>Where</th><th>Fix</th></tr>{{range .}}<tr><td>{{with .Sev}}<span class="sev {{lower .}}">{{.}}</span>{{end}}</td><td><a href="{{.Href}}">{{.Name}}</a><div class="muted">{{.Sub}}</div></td><td>{{with .Runs}}<span class="code">{{.}}</span>{{end}}</td><td>{{with .Fix}}{{.}}{{else}}<span class="muted">—</span>{{end}}</td></tr>{{end}}</table></div>{{end}}
+{{with .Code}}<div class="card gcard"><div class="gch"><span class="gdot" style="background:{{gcolor "repository"}}"></span><h3>Code</h3><span class="muted">{{len .}}</span></div><table class="gt"><tr><th>Repository</th><th>Commit</th><th class="num">Functions in view</th><th>Fixes marked</th></tr>{{range .}}<tr><td><a href="{{.Href}}">{{.Name}}</a></td><td><span class="code">{{.Sub}}</span></td><td class="num">{{.Requests}}</td><td>{{with .Fix}}{{.}}{{else}}<span class="muted">none</span>{{end}}</td></tr>{{end}}</table></div>{{end}}
+</div>{{end}}{{end}}
 </main></body></html>{{end}}
 {{define "graphunlock"}}<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -344,7 +354,7 @@ const ctxGraphHTML = `{{define "graphlock"}}<a class="glayer locked" href="/grap
 <li><strong>Every repository</strong> and months of <strong>history</strong>: every deploy, version and fix over time</li>
 <li><strong>Infrastructure:</strong> Kubernetes, AWS and Terraform, read by this engine with your own read-only access</li>
 <li><strong>Community knowledge:</strong> checks, error codes and public post-mortems linked to your code</li>
-<li><strong>What other customers learned:</strong> which fixes for the same pattern held, anonymous and aggregated</li>
+<li><strong>Learning signals:</strong> which fixes for the same pattern held at other organisations, anonymous and aggregated</li>
 <li><strong>Ask it:</strong> questions in plain words, and tools coding agents call (blast radius, similar incidents, owners)</li></ul>
 {{if and .Live .St.SignedIn}}<div class="banner">Signed in to {{product}} cloud as <strong>{{.St.Email}}</strong>. The enterprise graph turns on here when it is added to your account.</div>
 {{else}}<p>Sign up for {{product}} cloud with your Google or GitHub account:</p>
@@ -355,6 +365,10 @@ const ctxGraphHTML = `{{define "graphlock"}}<a class="glayer locked" href="/grap
 </main></body></html>{{end}}`
 
 const ctxGraphCSS = `
+.gupd{font-size:12px;color:var(--ok);font-weight:600;white-space:nowrap;align-self:flex-start;padding:4px 10px;border:1px solid color-mix(in srgb,var(--ok) 35%,var(--line));border-radius:999px}
+.gcards{display:grid;grid-template-columns:repeat(auto-fit,minmax(380px,1fr));gap:12px}
+.gcard{padding:14px 16px}.gch{display:flex;align-items:center;gap:8px;margin-bottom:6px}.gch h3{margin:0;font-size:14px}.gdot{width:9px;height:9px;border-radius:50%}
+.gt{width:100%;font-size:12.5px;border-collapse:collapse}.gt th{text-align:left;font-size:11px;color:var(--muted);font-weight:600;padding:4px 6px 4px 0}.gt td{padding:5px 6px 5px 0;border-top:1px solid var(--line);vertical-align:top}.gt .num{text-align:right}.gt td.bad{color:var(--bad);font-weight:600}.gt .muted{font-size:11.5px}
 .gbar{display:flex;flex-wrap:wrap;gap:12px;align-items:end;margin:4px 0 12px}.gbar label{font-size:12.5px}
 .glayers{display:flex;flex-wrap:wrap;gap:6px;margin-left:auto}
 .glayer{display:inline-flex;align-items:center;gap:5px;font-size:12px;font-weight:620;padding:4px 10px;border-radius:999px;border:1px solid var(--line);color:var(--muted);text-decoration:none}
@@ -378,3 +392,193 @@ a.glocked{display:flex;gap:8px;align-items:center;margin-top:12px;font-size:12px
 .gpill{display:inline-flex;flex-direction:column;padding:6px 10px;border-radius:9px;border:1px solid var(--line);border-left:4px solid var(--gc);background:var(--card)}
 .gpill b{font-size:12.5px}.gpill small{font-size:11px;color:var(--muted)}.garrow{color:var(--muted)}
 `
+
+// gRow is one row of a card below the graph.
+type gRow struct {
+	Name, Sub, Href, Runs, Fix, Sev string
+	Requests                        string
+	Errors, P95                     string
+	Bad                             bool
+}
+
+// viewCards are the cards below the graph: what is in view, in numbers.
+type viewCards struct {
+	Services, Endpoints, Deps, Findings, Code []gRow
+}
+
+func num(v any) float64 {
+	switch x := v.(type) {
+	case int64:
+		return float64(x)
+	case int:
+		return float64(x)
+	case float64:
+		return x
+	}
+	return 0
+}
+
+func count(v any) string {
+	n := num(v)
+	switch {
+	case n >= 1e6:
+		return strconv.FormatFloat(n/1e6, 'f', 1, 64) + "M"
+	case n >= 1e4:
+		return strconv.FormatFloat(n/1e3, 'f', 0, 64) + "k"
+	}
+	return strconv.FormatFloat(n, 'f', 0, 64)
+}
+
+func rate(v any) (string, bool) {
+	r := num(v)
+	if r == 0 {
+		return "0%", false
+	}
+	return strconv.FormatFloat(r*100, 'f', 1, 64) + "%", r >= 0.01
+}
+
+func millis(v any) string {
+	m := num(v)
+	if m == 0 {
+		return "—"
+	}
+	if m >= 1000 {
+		return strconv.FormatFloat(m/1000, 'f', 2, 64) + " s"
+	}
+	return strconv.FormatFloat(m, 'f', 0, 64) + " ms"
+}
+
+// graphCards summarises the nodes in view, busiest and worst first.
+func graphCards(g *ctxgraph.Graph) *viewCards {
+	if g == nil {
+		return nil
+	}
+	c := &viewCards{}
+	label := func(id string) string {
+		if n := g.Node(id); n != nil {
+			return n.Label
+		}
+		return ""
+	}
+	runs, handled, fixes, found, fnCount := map[string]string{}, map[string]string{}, map[string]string{}, map[string]string{}, map[string]int{}
+	var deps []gRow
+	for _, e := range g.Edges {
+		switch e.Type {
+		case ctxgraph.Runs:
+			runs[e.From] = label(e.To)
+			if cm, _ := e.Props["commit"].(string); cm != "" {
+				runs[e.From] += "@" + shortSHA(cm)
+			}
+		case ctxgraph.HandledBy:
+			h := label(e.To)
+			if cf := num(e.Props["confidence"]); cf > 0 {
+				h += " (" + strconv.Itoa(int(cf*100)) + "%)"
+			}
+			handled[e.From] = h
+		case ctxgraph.FixedBy:
+			if n := g.Node(e.To); n != nil {
+				fixes[e.From] = n.Label + " · " + n.Sub
+			}
+		case ctxgraph.FoundIn:
+			if n := g.Node(e.To); n != nil {
+				found[e.From] = n.Label
+			}
+		case ctxgraph.Calls:
+			from, to := g.Node(e.From), g.Node(e.To)
+			if from == nil || to == nil || from.Type != ctxgraph.Service {
+				continue
+			}
+			er, bad := rate(e.Props["error_rate"])
+			op, _ := e.Props["operation"].(string)
+			deps = append(deps, gRow{Name: from.Label + " → " + to.Label, Sub: strings.TrimSpace(to.Sub + " " + op), Requests: count(e.Props["calls"]), Errors: er, Bad: bad, P95: millis(e.Props["p95_ms"])})
+		case ctxgraph.Contains:
+			if n := g.Node(e.To); n != nil && n.Type == ctxgraph.Function {
+				fnCount[n.Repo]++
+			}
+		}
+	}
+	for _, n := range g.Nodes {
+		switch n.Type {
+		case ctxgraph.Service:
+			er, bad := rate(n.Props["error_rate"])
+			c.Services = append(c.Services, gRow{Name: n.Label, Sub: n.Sub, Href: nodeLink(n), Requests: count(n.Props["requests"]), Errors: er, Bad: bad, P95: millis(n.Props["p95_ms"]), Runs: runs[n.ID]})
+		case ctxgraph.Endpoint:
+			er, bad := rate(n.Props["error_rate"])
+			c.Endpoints = append(c.Endpoints, gRow{Name: n.Label, Sub: n.Sub, Requests: count(n.Props["requests"]), Errors: er, Bad: bad, P95: millis(n.Props["p95_ms"]), Runs: handled[n.ID]})
+		case ctxgraph.Finding:
+			c.Findings = append(c.Findings, gRow{Name: n.Label, Sub: originLabel(n.Sub), Href: nodeLink(n), Sev: n.Severity, Runs: found[n.ID], Fix: fixes[n.ID]})
+		case ctxgraph.Repo:
+			c.Code = append(c.Code, gRow{Name: n.Label, Sub: n.Sub, Href: nodeLink(n), Requests: strconv.Itoa(fnCount[n.Repo])})
+		}
+	}
+	// Fix markers per repository, from files in view.
+	marks := map[string]int{}
+	for _, n := range g.Nodes {
+		if n.Type == ctxgraph.File {
+			if fm, ok := n.Props["fix_markers"].([]string); ok {
+				marks[n.Repo] += len(fm)
+			}
+		}
+	}
+	for i := range c.Code {
+		if m := marks[c.Code[i].Name]; m > 0 {
+			c.Code[i].Fix = strconv.Itoa(m) + " in files in view"
+		}
+	}
+	byReq := func(rows []gRow) {
+		sort.SliceStable(rows, func(i, j int) bool {
+			if rows[i].Bad != rows[j].Bad {
+				return rows[i].Bad
+			}
+			return parseCount(rows[i].Requests) > parseCount(rows[j].Requests)
+		})
+	}
+	byReq(c.Services)
+	byReq(c.Endpoints)
+	byReq(deps)
+	c.Deps = deps
+	sevRank := map[string]int{"Critical": 0, "High": 1, "Low": 2, "": 3}
+	sort.SliceStable(c.Findings, func(i, j int) bool { return sevRank[c.Findings[i].Sev] < sevRank[c.Findings[j].Sev] })
+	cap := func(r []gRow) []gRow {
+		if len(r) > 8 {
+			return r[:8]
+		}
+		return r
+	}
+	c.Services, c.Endpoints, c.Deps, c.Findings, c.Code = cap(c.Services), cap(c.Endpoints), cap(c.Deps), cap(c.Findings), cap(c.Code)
+	if len(c.Services)+len(c.Endpoints)+len(c.Deps)+len(c.Findings)+len(c.Code) == 0 {
+		return nil
+	}
+	return c
+}
+
+func parseCount(s string) float64 {
+	mul := 1.0
+	switch {
+	case strings.HasSuffix(s, "M"):
+		mul, s = 1e6, strings.TrimSuffix(s, "M")
+	case strings.HasSuffix(s, "k"):
+		mul, s = 1e3, strings.TrimSuffix(s, "k")
+	}
+	f, _ := strconv.ParseFloat(s, 64)
+	return f * mul
+}
+
+func shortSHA(c string) string {
+	if len(c) > 7 {
+		return c[:7]
+	}
+	return c
+}
+
+func originLabel(o string) string {
+	switch o {
+	case "pre-merge":
+		return "Pre-merge review"
+	case "runtime":
+		return "Runtime"
+	case "pre-merge+runtime":
+		return "Pre-merge + Runtime"
+	}
+	return o
+}

@@ -415,18 +415,11 @@ var scanTmpl = template.Must(template.Must(pageTmpl.Clone()).Funcs(template.Func
 {{with .Problem}}<div class="banner bad">{{.}}</div>{{end}}
 {{if eq .Done "started"}}<div class="banner good"><strong>Scanning {{.Repo}}{{with .Branch}} at {{.}}{{end}}.</strong> Its progress shows at the bottom right. It runs on the engine, so you can go anywhere and come back; the finished scan appears under Scanned branches.</div>
 {{else}}{{with .Done}}<div class="banner good">{{.}}</div>{{end}}{{end}}
-<h2 id="public">Scan a public repository</h2>
-<div class="card">{{with .PublicProblem}}<div class="banner bad" style="margin-top:0">{{.}}</div>{{end}}
-<form method="get" action="/scan#public" class="grid2" style="align-items:end"><label>Public repository (owner/name, or paste its GitHub address)<input type="text" name="public" value="{{.Public}}" placeholder="for example psf/requests" required></label><button type="submit" class="secondary">Show branches</button></form>
-{{with .PublicBranches}}<form method="post" action="/scan" class="grid2" style="align-items:end;margin-top:12px" data-scan-form><input type="hidden" name="format" value="html"><input type="hidden" name="public" value="1"><input type="hidden" name="repo" value="{{$.Public}}">
-<label>Branch of {{$.Public}}<select name="branch">{{range .}}<option value="{{.Name}}"{{if eq .Name $.PublicDefault}} selected{{end}}>{{.Name}}{{if eq .Name $.PublicDefault}} (default){{end}}</option>{{end}}</select></label>
-<button type="submit">Scan this branch</button></form>{{end}}
-<div class="muted" style="margin-top:8px">No GitHub connection needed: public repositories are read anonymously (GitHub allows about 60 requests an hour this way). The checks are the rules alone.</div></div>
 <h2 id="mine">Scan a branch of your repositories</h2>
 {{if and .User .Repos}}<div class="card"><form id="scanform" method="post" action="/scan" class="scanform" data-scan-form><input type="hidden" name="format" value="html">
 <div class="grid2" style="align-items:end"><label>Repository<select name="repo" required data-reload-repo><option value="">Choose…</option>{{range .Repos}}<option{{if eq . $.Repo}} selected{{end}}>{{.}}</option>{{end}}</select></label>
 <label>Branch<select name="branch">{{with .BranchList}}{{range .}}<option value="{{.Name}}"{{if eq .Name $.Default}} selected{{end}}>{{.Name}}{{if eq .Name $.Default}} (default){{end}}{{if .Protected}} · protected{{end}}</option>{{end}}{{else}}<option value="">Default branch</option>{{end}}</select></label></div>
-<div class="askmodel">{{if $.Assist}}<label class="inlinecheck"><input type="checkbox" name="assist" value="1"{{if $.AssistOn}} checked{{end}}> <strong>Ask {{product}} Agent about these findings</strong> <span class="muted">({{$.Model}})</span></label>
+<div class="askmodel">{{if $.Assist}}<label class="inlinecheck"><input type="checkbox" name="assist" value="1"{{if $.AssistOn}} checked{{end}}> <strong>{{product}} Intelligence: patterns and anti-patterns in your code</strong> <span class="muted">({{$.Model}})</span></label>
 <div class="muted">Verifies findings, drafts missing fixes and finds what no rule matched. Sends those functions to your model provider (secrets removed), within the run budget. Unticked, the scan is rules only and takes seconds.</div>
 {{else}}<div class="muted"><strong>{{product}} Agent is off.</strong> With your model configured it verifies findings, drafts fixes and finds what no rule matched. Turn it on in <a href="/settings">Settings</a> (<span class="code">llm.enabled</span>).</div>{{end}}</div>
 <button type="submit">Scan this branch</button></form>
@@ -448,5 +441,12 @@ var scanTmpl = template.Must(template.Must(pageTmpl.Clone()).Funcs(template.Func
 <form method="post" action="/scan/forget"><input type="hidden" name="format" value="html"><input type="hidden" name="id" value="{{.ID}}"><input type="hidden" name="repo" value="{{.Repo}}"><input type="hidden" name="branch" value="{{.Branch}}"><button class="ib no" type="submit" title="Remove this scan" aria-label="Remove"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></form></div></td></tr>
 {{else}}<tr><td colspan="8" class="muted">No branch scanned yet.</td></tr>{{end}}</table></div>
 <div id="scanned-pager">{{with .Pager}}{{template "pager" .}}{{end}}</div>
+<h2 id="public">Scan a public repository</h2>
+<div class="card">{{with .PublicProblem}}<div class="banner bad" style="margin-top:0">{{.}}</div>{{end}}
+<form method="get" action="/scan#public" class="grid2" style="align-items:end"><label>Public repository (owner/name, or paste its GitHub address)<input type="text" name="public" value="{{.Public}}" placeholder="for example psf/requests" required></label><button type="submit" class="secondary">Show branches</button></form>
+{{with .PublicBranches}}<form method="post" action="/scan" class="grid2" style="align-items:end;margin-top:12px" data-scan-form><input type="hidden" name="format" value="html"><input type="hidden" name="public" value="1"><input type="hidden" name="repo" value="{{$.Public}}">
+<label>Branch of {{$.Public}}<select name="branch">{{range .}}<option value="{{.Name}}"{{if eq .Name $.PublicDefault}} selected{{end}}>{{.Name}}{{if eq .Name $.PublicDefault}} (default){{end}}</option>{{end}}</select></label>
+<button type="submit">Scan this branch</button></form>{{end}}
+<div class="muted" style="margin-top:8px">No GitHub connection needed: public repositories are read anonymously (GitHub allows about 60 requests an hour this way). The checks are the rules alone.</div></div>
 <p class="muted">From a terminal: <span class="code">{{.Binary}} scan --github owner/name --branch feature/x</span> (add <span class="code">--public</span> for a public repository, without the app)</p>
 </main></body></html>{{end}}`))
