@@ -18,7 +18,7 @@ The PRI card on **Findings** is locked until you sign up for Tomosu cloud. This 
 2. Open the console and unlock this browser (guide 12). Open **Findings** and pick a repository. The PRI card shows a lock and a blurred sample.
 3. Click the card, then **Continue with Google**. You go to Google, sign in, and come back to the engine. The page says *Signed in as you@example.com*.
 4. The card now says **Waiting**. The first score appears within a minute (the engine syncs right after you sign in). Click **Sync now** on the PRI page if you do not want to wait.
-5. The card shows a number, a band (Fragile under 50, Good 50 to 74, Reliable 75 and up) and how many of the 8 indices it used. The PRI page lists each index. An index shows *no data* when the engine has nothing to measure: connect OpenTelemetry (guide 3) to add runtime signals.
+5. The card shows a number, a band (Fragile under 50, Good 50 to 74, Reliable 75 and up) and how many of the 8 indices it used. The PRI page lists each index. An index shows *no data* when the engine has nothing to report for it: connect OpenTelemetry (guide 3) to add runtime signals.
 
 ## What to check
 

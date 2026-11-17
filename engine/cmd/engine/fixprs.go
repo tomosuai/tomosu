@@ -214,6 +214,11 @@ type branchScanner struct {
 	// request, navigating away cancelled the context and the scan died
 	// halfway with nothing to show for it.
 	running *runningScans
+	// changed is called when the list of scanned branches changed (a scan
+	// finished, or one was removed), so what depends on it, such as the PRI
+	// sync to Tomosu cloud, can refresh. Nil when nothing needs to know. It
+	// must not block.
+	changed func()
 }
 
 type runningScans struct {
@@ -341,6 +346,9 @@ func (b branchScanner) StartWith(q ui.ScanStart) error {
 			_ = b.evlog.Add(events.Event{Kind: events.KindScan, Repo: repo, Source: "branch scan", Actor: by, Label: branch, Detail: "branch " + branch, Count: len(sc.Findings), Data: d})
 		}
 		_ = b.store.Put(*sc)
+		if b.changed != nil {
+			b.changed()
+		}
 	}()
 	return nil
 }
@@ -349,5 +357,11 @@ func (b branchScanner) StartWith(q ui.ScanStart) error {
 // model assist and all.
 const scanTimeout = 30 * time.Minute
 
-func (b branchScanner) Scans() []ghscan.Scan   { return b.store.List() }
-func (b branchScanner) Remove(id string) error { return b.store.Remove(id) }
+func (b branchScanner) Scans() []ghscan.Scan { return b.store.List() }
+func (b branchScanner) Remove(id string) error {
+	err := b.store.Remove(id)
+	if err == nil && b.changed != nil {
+		b.changed()
+	}
+	return err
+}

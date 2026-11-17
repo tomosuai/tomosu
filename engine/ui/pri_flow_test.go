@@ -64,7 +64,7 @@ func (c *priCloud) handler() http.Handler {
 		_ = json.Unmarshal(raw, &body)
 		var out []cloudclient.Score
 		for _, t := range body.Targets {
-			out = append(out, cloudclient.Score{Handle: t.Handle, Kind: t.Kind, PRI: 71, Band: "Good", ActiveIndices: len(t.Indices), ComputedAt: time.Now()})
+			out = append(out, cloudclient.Score{Handle: t.Handle, Kind: t.Kind, PRI: 71, Band: "Good", ActiveIndices: 3, ComputedAt: time.Now()})
 		}
 		c.mu.Lock()
 		c.scores = out
@@ -84,7 +84,7 @@ type repoCollector struct{ repo string }
 func (c repoCollector) Collect(context.Context) (cloudclient.Collection, error) {
 	chk := []*rules.Check{{ID: "01.t", Category: "01", Kind: rules.KindPreMerge, Status: rules.StatusActive, Weight: 0.9, Detect: &rules.Detect{}}}
 	return cloudclient.Collection{RulesVersion: "v1", Measurements: []pri.Measurement{
-		pri.Measure(pri.Input{Kind: pri.KindRepo, Name: c.repo, Scanned: true, Checks: chk, Files: 5, Findings: []finding.Finding{}}),
+		pri.Collect(pri.Input{Kind: pri.KindRepo, Name: c.repo, Scanned: true, Checks: chk, Files: 5, Findings: []finding.Finding{}}),
 	}}, nil
 }
 

@@ -87,7 +87,7 @@ func (f *fakeCloud) handler() http.Handler {
 		_ = json.Unmarshal(f.posted, &body)
 		var out []Score
 		for _, t := range body.Targets {
-			out = append(out, Score{Handle: t.Handle, Kind: t.Kind, PRI: 71, Band: "Good", ActiveIndices: len(t.Indices), PRIVersion: "engine-1", ComputedAt: time.Now(), History: []int{71}})
+			out = append(out, Score{Handle: t.Handle, Kind: t.Kind, PRI: 71, Band: "Good", ActiveIndices: 3, PRIVersion: "engine-1", ComputedAt: time.Now(), History: []int{71}})
 		}
 		f.mu.Lock()
 		f.scores = out
@@ -133,7 +133,7 @@ func (c collector) Collect(context.Context) (Collection, error) {
 func sampleMeasurements() []pri.Measurement {
 	chk := []*rules.Check{{ID: "01.timeout", Category: "01", Kind: rules.KindPreMerge, Status: rules.StatusActive, Weight: 0.9, Detect: &rules.Detect{}},
 		{ID: "02.logs", Category: "02", Kind: rules.KindPreMerge, Status: rules.StatusActive, Weight: 0.5, Detect: &rules.Detect{}}}
-	return []pri.Measurement{pri.Measure(pri.Input{Kind: pri.KindRepo, Name: "acme/payments-private", Scanned: true, Checks: chk, Files: 20,
+	return []pri.Measurement{pri.Collect(pri.Input{Kind: pri.KindRepo, Name: "acme/payments-private", Scanned: true, Checks: chk, Files: 20,
 		Findings: []finding.Finding{{CheckID: "01.timeout", Weight: 0.9, Origin: finding.OriginPreMerge, Location: finding.Location{File: "secret/checkout.py"}}}})}
 }
 

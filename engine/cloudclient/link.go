@@ -246,7 +246,7 @@ func (l *Link) Preview(ctx context.Context) (pri.Payload, error) {
 	if err != nil {
 		return pri.Payload{}, err
 	}
-	return pri.Payload{EngineVersion: l.cfg.Version, RulesVersion: col.RulesVersion, MeasuredAt: time.Now().UTC().Format(time.RFC3339),
+	return pri.Payload{PayloadVersion: pri.PayloadVersion, EngineVersion: l.cfg.Version, RulesVersion: col.RulesVersion, MeasuredAt: time.Now().UTC().Format(time.RFC3339),
 		Targets: pri.BuildPayload(id.Salt, col.Measurements)}, nil
 }
 

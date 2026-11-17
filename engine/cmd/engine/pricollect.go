@@ -29,18 +29,27 @@ func (c *priCollector) Collect(ctx context.Context) (cloudclient.Collection, err
 	}
 
 	// The rules this engine checks against: scored pre-merge checks are the
-	// denominators of the code indices, scored runtime signals of drift.
-	var preMerge []*rules.Check
-	runtimeSignals := 0
+	// rules of the code side, scored runtime signals those of production.
+	var preMerge, signals []*rules.Check
 	for _, ch := range c.recs.Checks() {
 		switch {
 		case ch.Kind == rules.KindPreMerge && ch.Scored():
 			preMerge = append(preMerge, ch)
 		case ch.Kind == rules.KindRuntime && ch.Scored():
-			runtimeSignals++
+			signals = append(signals, ch)
 		}
 	}
+	catName := func(id string) string {
+		if src := c.view.rules.p.Load(); src != nil {
+			if cat := src.category(id); cat != nil {
+				return cat.Name
+			}
+		}
+		return ""
+	}
 
+	// Every open finding of a repository goes in together: the rule findings
+	// and the ones a model suggested (the Tomosu agent) in the same scan.
 	byRepo := map[string][]finding.Finding{}
 	rulesVersion := ""
 	for _, it := range items {
@@ -76,8 +85,8 @@ func (c *priCollector) Collect(ctx context.Context) (cloudclient.Collection, err
 
 	var out []pri.Measurement
 	for _, repo := range names {
-		out = append(out, pri.Measure(pri.Input{Kind: pri.KindRepo, Name: repo, Scanned: scanned[repo] || len(byRepo[repo]) > 0,
-			Findings: byRepo[repo], Checks: preMerge, Files: files[repo]}))
+		out = append(out, pri.Collect(pri.Input{Kind: pri.KindRepo, Name: repo, Scanned: scanned[repo] || len(byRepo[repo]) > 0,
+			Findings: byRepo[repo], Checks: preMerge, Signals: signals, CategoryName: catName, Files: files[repo]}))
 	}
 
 	// Every service seen in production, with what it did and what code it runs.
@@ -91,15 +100,15 @@ func (c *priCollector) Collect(ctx context.Context) (cloudclient.Collection, err
 		for _, f := range active {
 			firing[f.CheckID] = true
 		}
-		in := pri.Input{Kind: pri.KindService, Name: s.ServiceKeyString(), Checks: preMerge,
-			Runtime: &pri.Runtime{Requests: s.Requests, ErrorRate: s.ErrorRate, P95Ms: s.P95Ms, LogsWithTrace: s.LogsWithTrace,
-				SignalsTotal: runtimeSignals, SignalsFiring: len(firing)}}
+		in := pri.Input{Kind: pri.KindService, Name: s.ServiceKeyString(), Checks: preMerge, Signals: signals, CategoryName: catName,
+			Runtime: &pri.Runtime{Requests: s.Requests, P95Ms: s.P95Ms, LogInfo: s.LogInfo, LogWarn: s.LogWarn, LogError: s.LogError,
+				LogTemplates: s.LogTemplates, LogsWithTrace: s.LogsWithTrace, Firing: firing}}
 		if s.Code.Indexed {
 			in.Scanned = true
 			in.Findings = byRepo[s.Code.Repo]
 			in.Files = files[s.Code.Repo]
 		}
-		out = append(out, pri.Measure(in))
+		out = append(out, pri.Collect(in))
 	}
 	return cloudclient.Collection{Measurements: out, RulesVersion: rulesVersion}, nil
 }

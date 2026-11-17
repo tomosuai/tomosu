@@ -48,3 +48,17 @@ func TestRunningScansAreClaimedOncePerBranch(t *testing.T) {
 	// Finishing something that is not running is harmless.
 	r.done("o/zzz", "main")
 }
+
+// Removing a scanned branch changes what the PRI is measured from, so the
+// cloud sync is asked to refresh.
+func TestRemovingAScanAsksForAPRISync(t *testing.T) {
+	store := ghscan.OpenStore(t.TempDir())
+	if err := store.Put(ghscan.Scan{ID: "s1", Repo: "o/a", Branch: "main", At: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	calls := 0
+	b := branchScanner{store: store, running: newRunningScans(), changed: func() { calls++ }}
+	if err := b.Remove("s1"); err != nil || calls != 1 {
+		t.Fatalf("remove: err=%v, sync requests=%d", err, calls)
+	}
+}

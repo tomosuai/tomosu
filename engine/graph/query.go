@@ -23,25 +23,30 @@ type CodeStatus struct {
 
 // ServiceSummary is one row of the services list.
 type ServiceSummary struct {
-	ID              int64      `json:"id"`
-	Env             string     `json:"env"`
-	Cluster         string     `json:"cluster"`
-	Namespace       string     `json:"namespace,omitempty"`
-	Name            string     `json:"name"`
-	FirstSeen       time.Time  `json:"first_seen"`
-	LastSeen        time.Time  `json:"last_seen"`
-	Instances       int        `json:"instances"`
-	Versions        []string   `json:"versions"`
-	Requests        int64      `json:"requests"`
-	Errors          int64      `json:"errors"`
-	ErrorRate       float64    `json:"error_rate"`
-	P95Ms           float64    `json:"p95_ms"`
-	Endpoints       int        `json:"endpoints"`
-	LinkedEndpoints int        `json:"linked_endpoints"`
-	LogTemplates    int        `json:"log_templates"`
-	LogsWithTrace   float64    `json:"logs_with_trace_ids"`
-	Code            CodeStatus `json:"code"`
-	Warnings        []string   `json:"warnings,omitempty"`
+	ID              int64     `json:"id"`
+	Env             string    `json:"env"`
+	Cluster         string    `json:"cluster"`
+	Namespace       string    `json:"namespace,omitempty"`
+	Name            string    `json:"name"`
+	FirstSeen       time.Time `json:"first_seen"`
+	LastSeen        time.Time `json:"last_seen"`
+	Instances       int       `json:"instances"`
+	Versions        []string  `json:"versions"`
+	Requests        int64     `json:"requests"`
+	Errors          int64     `json:"errors"`
+	ErrorRate       float64   `json:"error_rate"`
+	P95Ms           float64   `json:"p95_ms"`
+	Endpoints       int       `json:"endpoints"`
+	LinkedEndpoints int       `json:"linked_endpoints"`
+	LogTemplates    int       `json:"log_templates"`
+	LogsWithTrace   float64   `json:"logs_with_trace_ids"`
+	// Log lines by level (OpenTelemetry severity number: below 13 info, 13-16
+	// warn, 17 and above error and fatal).
+	LogInfo  int64      `json:"log_info,omitempty"`
+	LogWarn  int64      `json:"log_warn,omitempty"`
+	LogError int64      `json:"log_error,omitempty"`
+	Code     CodeStatus `json:"code"`
+	Warnings []string   `json:"warnings,omitempty"`
 }
 
 // OpView is an endpoint, dependency or internal operation over a window.
@@ -294,6 +299,23 @@ func (s *Store) summaries(where string, args []any, window time.Duration, now ti
 		s.db.QueryRow(`SELECT count(*), sum(with_trace), sum(count) FROM log_templates WHERE service_id=?`, sv.ID).Scan(&sv.LogTemplates, &withTrace, &cnt)
 		if cnt.Int64 > 0 {
 			sv.LogsWithTrace = round(float64(withTrace.Int64) / float64(cnt.Int64))
+		}
+		if lr, err := s.db.Query(`SELECT severity, sum(count) FROM log_templates WHERE service_id=? GROUP BY severity`, sv.ID); err == nil {
+			for lr.Next() {
+				var sev, n int64
+				if lr.Scan(&sev, &n) != nil {
+					continue
+				}
+				switch {
+				case sev >= 17:
+					sv.LogError += n
+				case sev >= 13:
+					sv.LogWarn += n
+				default:
+					sv.LogInfo += n
+				}
+			}
+			lr.Close()
 		}
 		if len(sv.Versions) == 0 || (len(sv.Versions) == 1 && sv.Versions[0] == "") {
 			sv.Warnings = append(sv.Warnings, "service.version is not set: production data cannot be matched to a commit")
