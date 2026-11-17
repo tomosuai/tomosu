@@ -140,7 +140,6 @@ func (c *console) TestIntegration(host string) (string, error) {
 
 type contribRecord struct {
 	ui.Contribution
-	PR    int    `json:"pr,omitempty"`
 	Files int    `json:"files"`
 	Repo  string `json:"repo,omitempty"`
 }

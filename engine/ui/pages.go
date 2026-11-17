@@ -612,7 +612,15 @@ func (s *server) contributionsPage(w http.ResponseWriter, r *http.Request) {
 	updated, discovered := byKind(model, "fix-template"), byKind(model, "candidate-rule")
 	qp, lp := paginate(q, "qpage", len(queue), 15), paginate(q, "page", len(list), 20)
 	up, dp := paginate(q, "upage", len(updated), 15), paginate(q, "dpage", len(discovered), 15)
-	_ = pagesTmpl.ExecuteTemplate(w, "contributions", map[string]any{"List": pageOf(list, lp), "ListPager": lp, "ListTotal": len(list),
+	// While a proposal waits for its pull request, the page checks again by
+	// itself, so the PR number appears once the person creates it.
+	waiting := false
+	for _, c := range list {
+		if strings.HasPrefix(c.Status, "pull request started") {
+			waiting = true
+		}
+	}
+	_ = pagesTmpl.ExecuteTemplate(w, "contributions", map[string]any{"Waiting": waiting, "List": pageOf(list, lp), "ListPager": lp, "ListTotal": len(list),
 		"Queue": pageOf(queue, qp), "QueuePager": qp, "QueueTotal": len(queue),
 		"Updated": pageOf(updated, up), "UpdatedPager": up, "UpdatedTotal": len(updated), "UpdatedPending": len(byKind(pending, "fix-template")),
 		"Discovered": pageOf(discovered, dp), "DiscoveredPager": dp, "DiscoveredTotal": len(discovered), "DiscoveredPending": len(byKind(pending, "candidate-rule")),
@@ -958,7 +966,7 @@ var pagesTmpl = template.Must(template.Must(pageTmpl.Clone()).Parse(`
 <div class="card panel"><div class="panel-head"><span class="picon"><svg viewBox="0 0 24 24"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg></span><div><h2>Production: OpenTelemetry <span class="muted" style="font-weight:400">· runtime</span></h2><div class="muted">Whether data is arriving, where to send it and step-by-step instructions are on Setup health.</div></div><a class="btn secondary" href="/health#otel">Setup health</a></div></div>
 </main></body></html>{{end}}
 
-{{define "contributions"}}` + head + `<title>Contributions</title>{{template "style"}}</head><body><main class="wide">
+{{define "contributions"}}` + head + `<title>Contributions</title>{{template "style"}}</head><body{{if .Waiting}} data-autorefresh="45"{{end}}><main class="wide">
 {{template "nav" "contributions"}}<div class="pagehead"><div><h1>Contributions</h1>
 <div class="sub">Turn reviewed findings into better rules. Two groups need you once someone accepts them: <strong>{{routename "model-fix"}}</strong> and <strong>{{routename "model-found"}}</strong>. <strong>{{routename "rule-fix"}}</strong> and <strong>{{routename "guidance"}}</strong> need nothing unless rejected, and then they appear under Rejected findings. You review exactly what is sent; nothing is sent automatically.</div></div></div>
 {{template "msgs" .}}
@@ -993,8 +1001,8 @@ var pagesTmpl = template.Must(template.Must(pageTmpl.Clone()).Parse(`
 <div class="muted">Contributions you proposed or saved. To start one from your own rules, open a <a href="/rules/catalog?origin=custom">custom</a> or <a href="/rules/catalog?origin=proposed">proposed</a> rule and choose Contribute this rule.</div>
 <div class="card table"><table><tr><th>When</th><th>Contribution</th><th>Status</th><th></th></tr>
 {{range .List}}<tr><td style="white-space:nowrap">{{when .At}}<div class="muted">{{.Actor}}</div></td><td><span class="chip">{{contribkind .Kind}}</span> {{.Title}}</td>
-<td>{{if hasprefix .Status "pull request merged"}}<span class="pill ok">Finished: merged</span>{{else if hasprefix .Status "pull request closed"}}<span class="pill">Closed without merging</span>{{else if hasprefix .Status "pull request open"}}<span class="pill wait">Pull request open</span>{{else if hasprefix .Status "pull request started"}}<span class="pill open">Proposed on GitHub</span>{{else if hasprefix .Status "saved"}}<span class="pill">Saved as a file</span>{{else}}<span class="pill">{{.Status}}</span>{{end}}</td>
-<td style="text-align:right">{{if .URL}}<a class="btn secondary compact" href="{{.URL}}" target="_blank" rel="noopener">{{if hasprefix .Status "pull request started"}}Finish on GitHub ↗{{else}}Open on GitHub ↗{{end}}</a>{{else if hassuffix .Target ".tar.gz"}}<a class="btn secondary compact" href="/contributions/{{.ID}}/download">Download</a>{{else}}<span class="muted code">{{.Target}}</span>{{end}}</td></tr>
+<td>{{if hasprefix .Status "pull request merged"}}<span class="pill ok">PR{{with .PR}} #{{.}}{{end}} merged</span>{{else if hasprefix .Status "pull request closed"}}<span class="pill">PR{{with .PR}} #{{.}}{{end}} closed without merging</span>{{else if hasprefix .Status "pull request open"}}<span class="pill wait">PR{{with .PR}} #{{.}}{{end}} open</span>{{else if hasprefix .Status "pull request started"}}<span class="pill open">Proposed on GitHub</span>{{else if hasprefix .Status "saved"}}<span class="pill">Saved as a file</span>{{else}}<span class="pill">{{.Status}}</span>{{end}}</td>
+<td style="text-align:right">{{if .URL}}<a class="btn secondary compact" href="{{.URL}}" target="_blank" rel="noopener">{{if hasprefix .Status "pull request started"}}Create PR ↗{{else}}Open{{with .PR}} PR #{{.}}{{end}} on GitHub ↗{{end}}</a>{{else if hassuffix .Target ".tar.gz"}}<a class="btn secondary compact" href="/contributions/{{.ID}}/download">Download</a>{{else}}<span class="muted code">{{.Target}}</span>{{end}}</td></tr>
 {{else}}<tr><td colspan="4" class="muted">None yet.</td></tr>{{end}}</table></div>
 {{template "pager" .ListPager}}
 </main></body></html>{{end}}

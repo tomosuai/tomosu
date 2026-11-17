@@ -74,7 +74,7 @@ func TestRefreshProposals(t *testing.T) {
 	for _, r := range loadContribs(dir) {
 		got[r.ID] = r
 	}
-	if r := got["c-merged1"]; r.Status != proposalMerged || r.PR != 42 || r.URL != "https://github.com/tomosuai/tomosu/pull/42" {
+	if r := got["c-merged1"]; r.Status != proposalMerged || r.Contribution.PR != 42 || r.URL != "https://github.com/tomosuai/tomosu/pull/42" {
 		t.Fatalf("merged proposal: %+v", r)
 	}
 	if r := got["c-waiting"]; r.Status != "pull request started on GitHub" {
