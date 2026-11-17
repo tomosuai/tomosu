@@ -5,6 +5,7 @@ package ui
 
 import (
 	"fmt"
+	"github.com/tomosuai/tomosu/engine/cloudclient"
 	"html/template"
 	"net/http"
 	"time"
@@ -16,6 +17,11 @@ import (
 // AuditSource builds audit reports.
 type AuditSource interface {
 	Report(since, until time.Time) audit.Report
+}
+
+// cloudTransfers is what the engine sent to Tomosu cloud (*cloudclient.Link).
+type cloudTransfers interface {
+	Transfers(since time.Time) []cloudclient.Transfer
 }
 
 func (s *server) auditRoutes(mux *http.ServeMux) {
@@ -46,11 +52,17 @@ func (s *server) auditPage(w http.ResponseWriter, r *http.Request) {
 	picker := newRepoPicker("/audit", q.Get("repo"), "findings", rep.RepoCounts(), q)
 	rep = rep.Only(q.Get("repo"))
 	fp, ap := paginate(q, "fpage", len(rep.Files), 25), paginate(q, "apage", len(rep.Activity), 25)
+	var cloud []cloudclient.Transfer
+	if ct, ok := s.cfg.PRI.(cloudTransfers); ok && s.cfg.PRI != nil {
+		cloud = ct.Transfers(rep.Since)
+	}
+	cp := paginate(q, "cpage", len(cloud), 10)
 	sp, gp := paginate(q, "spage", len(rep.Scans), 10), paginate(q, "gpage", len(rep.AgentRuns), 10)
 	_ = auditTmpl.ExecuteTemplate(w, "audit", map[string]any{"Product": brand.DisplayName, "Binary": brand.BinaryName, "R": rep, "Since": since,
 		"RepoPicker": picker, "Repo": q.Get("repo"), "OriginRoute": originRouteTable(rep.Summary),
 		"Files": pageOf(rep.Files, fp), "FP": fp, "Activity": pageOf(rep.Activity, ap), "AP": ap, "Scans": pageOf(rep.Scans, sp), "SP": sp, "Agents": pageOf(rep.AgentRuns, gp), "GP": gp,
-		"Error": errString(err), "Tables": audit.Tables, "On": s.cfg.Audit != nil, "CloudCtx": s.cloudContext(), "PRIOf": s.priByRepo(rep)})
+		"Error": errString(err), "Tables": audit.Tables, "On": s.cfg.Audit != nil, "CloudCtx": s.cloudContext(), "PRIOf": s.priByRepo(rep),
+		"Cloud": pageOf(cloud, cp), "CP": cp, "CloudLinked": s.cfg.PRI != nil && s.cfg.PRI.Status().SignedIn})
 }
 
 // priByRepo is each repository's PRI score and band, when there is one.
@@ -155,6 +167,10 @@ Download: <a href="/api/audit?since={{$.Since}}{{with $.Repo}}&repo={{.}}{{end}}
 <h2>Decisions and changes</h2>
 <div class="card table"><table><tr><th>When</th><th>What</th><th>Who</th><th>Detail</th></tr>
 {{range $.Activity}}<tr><td style="white-space:nowrap">{{stamp .At}}</td><td>{{.Kind}}</td><td>{{.Actor}}</td><td>{{.Repo}}{{if .Repo}} · {{end}}{{.What}}</td></tr>{{else}}<tr><td colspan="4" class="muted">None in this period.</td></tr>{{end}}</table></div>{{template "pager" $.AP}}
+<h2 id="cloud">Sent to {{product}} cloud</h2>
+<div class="muted">What this engine sent to {{product}} cloud, at a high level. Never code, names, paths or secrets. <a href="/api/pri/preview">See exactly what the next upload holds</a>.</div>
+<div class="card table"><table><tr><th>When</th><th>What</th><th>By</th><th>Detail</th></tr>
+{{range $.Cloud}}<tr><td style="white-space:nowrap">{{stamp .At}}</td><td>{{.What}}</td><td>{{or .By "the engine"}}</td><td>{{.Detail}}</td></tr>{{else}}<tr><td colspan="4" class="muted">Nothing sent in this period.{{if not $.CloudLinked}} This engine is not signed in to {{product}} cloud.{{end}}</td></tr>{{end}}</table></div>{{template "pager" $.CP}}
 {{end}}
 </main></body></html>{{end}}`))
 

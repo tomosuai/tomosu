@@ -3,6 +3,7 @@ package cloudclient
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sort"
 	"time"
 
@@ -62,7 +63,12 @@ func (l *Link) Backfill(ctx context.Context, repo string) (int, error) {
 		}
 		p := pri.Payload{PayloadVersion: pri.PayloadVersion, EngineVersion: l.cfg.Version, RulesVersion: d.RulesVersion,
 			MeasuredAt: d.At.UTC().Format(time.RFC3339), Backfill: true, Targets: targets}
-		if _, err := c.PostMeasurements(ctx, se.Token, p); err != nil {
+		res, err := c.PostMeasurements(ctx, se.Token, p)
+		if err == nil {
+			// The scores of a past scan go into the history at its date.
+			_ = l.store.AppendHistory(res.Scores, d.At)
+		}
+		if err != nil {
 			if n > 0 {
 				l.Trigger()
 			}
@@ -71,6 +77,7 @@ func (l *Link) Backfill(ctx context.Context, repo string) (int, error) {
 		n++
 	}
 	if n > 0 {
+		l.store.LogTransfer(Transfer{What: "Past scans", Detail: fmt.Sprintf("Measurements of %d saved scan%s of 1 repository, with their dates: an opaque handle and numbers. No code, names, paths or secrets.", n, map[bool]string{true: "", false: "s"}[n == 1])})
 		l.Trigger() // fetch the scores again
 	}
 	return n, nil

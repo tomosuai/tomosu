@@ -119,9 +119,10 @@ Walkthrough: [`docs/try-it/06-console.md`](docs/try-it/06-console.md).
 
 **PRI.** The Production Reliability Index (0–100; Fragile, Good, Reliable) is a banner of the score and its eight indices on Findings, each service page and the Dashboard (per repository), and a Runtime column. Sign up for Tomosu cloud with Google or GitHub to see it (`cloud_url` in `branding.yaml`, or `TOMOSU_CLOUD_URL`); until then it is locked.
 - **Live:** it updates a few seconds after every Accept, Reject, scan or fix PR change; an accepted fix counts at once (the banner says how many are not merged yet).
-- **Details:** the PRI page shows the score, its trend, what it is based on and each index as cards.
+- **Details:** the PRI page shows the score, a score-over-time chart, what it is based on and each index as a card with its own trend line.
+- **Dashboard:** its second row draws PRI over time, service PRI trends, the PRI now per repository and service (lowest first) and what the score is made of. The engine keeps this history itself, from the scores the cloud returns.
 - **Older repositories:** "PRI unavailable" offers **Rescan**, or **Score past scans** (saved scans scored with their dates, marked as calculated later).
-- **Private:** only opaque handles and numbers leave the engine; see them at `/api/pri/preview`. Auto Fix plans say how many fixes the PRI will count once applied.
+- **Private:** only opaque handles and numbers leave the engine; see them at `/api/pri/preview`. Audit reports list everything sent to Tomosu cloud (**Sent to Tomosu cloud**: measurements, past scans, sign-ins, Pro rules requests), page by page. Auto Fix plans say how many fixes the PRI will count once applied.
 
 **Fix safety.** Every accepted fix is followed after its pull request: merged, in the code at a later commit (its fix marker is recorded in each code index), deployed (a running service reports that commit), kept 14 days, or reverted. The timeline is on the finding, in **Fixes in flight** on the Dashboard and from `tomosu fix timeline`. Following the pull request's checks and checking production after the deploy are part of Tomosu cloud and show as locked. Walkthrough: [`docs/try-it/17-fix-safety.md`](docs/try-it/17-fix-safety.md).
 

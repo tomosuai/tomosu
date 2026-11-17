@@ -1,0 +1,94 @@
+package cloudclient
+
+import (
+	"fmt"
+	"sort"
+	"time"
+
+	"github.com/tomosuai/tomosu/engine/pri"
+)
+
+// The engine keeps a log of what it sent to Tomosu cloud, at a high level,
+// for the audit report (owner, 2026-11-17): when, what kind of data, and how
+// much. It never holds the data itself, and it outlives a sign-out, because
+// an audit is about what left the engine.
+
+// Transfer is one thing sent to Tomosu cloud.
+type Transfer struct {
+	At time.Time `json:"at"`
+	// What is the kind of data: "PRI measurements", "Past scans", "Sign-in",
+	// "Pro rules request".
+	What string `json:"what"`
+	// Detail says what it held, in plain words, and how much.
+	Detail string `json:"detail"`
+	// By is who caused it, "" for the engine's own schedule.
+	By string `json:"by,omitempty"`
+}
+
+// transfersMax is the most entries kept; the oldest go first.
+const transfersMax = 5000
+
+// LogTransfer records something sent to Tomosu cloud.
+func (s *Store) LogTransfer(t Transfer) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var ts []Transfer
+	_ = s.read("transfers", &ts)
+	if t.At.IsZero() {
+		t.At = time.Now().UTC()
+	}
+	ts = append(ts, t)
+	if len(ts) > transfersMax {
+		ts = ts[len(ts)-transfersMax:]
+	}
+	_ = s.write("transfers", ts)
+}
+
+// Transfers are the entries since a time, newest first.
+func (s *Store) Transfers(since time.Time) []Transfer {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var ts []Transfer
+	_ = s.read("transfers", &ts)
+	out := make([]Transfer, 0, len(ts))
+	for _, t := range ts {
+		if !t.At.Before(since) {
+			out = append(out, t)
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].At.After(out[j].At) })
+	return out
+}
+
+// Transfers are what this engine sent to Tomosu cloud since a time.
+func (l *Link) Transfers(since time.Time) []Transfer { return l.store.Transfers(since) }
+
+func targetsWord(repos, services int) string {
+	var parts []string
+	if repos > 0 {
+		parts = append(parts, fmt.Sprintf("%d repositor%s", repos, map[bool]string{true: "y", false: "ies"}[repos == 1]))
+	}
+	if services > 0 {
+		parts = append(parts, fmt.Sprintf("%d service%s", services, map[bool]string{true: "", false: "s"}[services == 1]))
+	}
+	if len(parts) == 0 {
+		return "no targets"
+	}
+	if len(parts) == 2 {
+		return parts[0] + " and " + parts[1]
+	}
+	return parts[0]
+}
+
+// payloadDetail sums up a PRI upload: how many targets of each kind.
+func payloadDetail(ts []pri.TargetPayload) string {
+	r, sv := 0, 0
+	for _, t := range ts {
+		if t.Kind == pri.KindRepo {
+			r++
+		} else {
+			sv++
+		}
+	}
+	return "Measurements for " + targetsWord(r, sv) + ": opaque handles and numbers (counts of findings and rules per index). No code, names, paths or secrets."
+}

@@ -224,8 +224,21 @@ func TestPRIUnlocksAfterSignUpAndRelocksOnSignOut(t *testing.T) {
 	if strings.Contains(page, `class="priblur"`) {
 		t.Error("the unlocked card still shows the blurred sample")
 	}
-	if pg := get(t, srv.URL+"/pri?for="+url.QueryEscape(repo)+"&kind=repository"); !strings.Contains(pg, "dev@example.com") || !strings.Contains(pg, "Sign out") {
-		t.Errorf("the PRI page does not show who is signed in:\n%s", pg)
+	// The account lives on Profile; the PRI page shows the score and its trend.
+	if pg := get(t, srv.URL+"/pri?for="+url.QueryEscape(repo)+"&kind=repository"); strings.Contains(pg, "Your account") || !strings.Contains(pg, `id="c-pri-score"`) || !strings.Contains(pg, `id="pri-data"`) {
+		t.Errorf("the PRI page shows the trend, not the account:\n%s", pg)
+	}
+	// The Dashboard's PRI charts come from the engine's own score history.
+	pc := (&server{cfg: Config{PRI: link}}).dashPRICharts(time.Now().AddDate(0, 0, -6), time.Now(), "", "")
+	if !pc.Signed || len(pc.Days) != 7 || len(pc.Time) == 0 || len(pc.Now) == 0 || pc.Now[0].PRI != 71 {
+		t.Errorf("dashboard PRI charts: %+v", pc)
+	}
+	if v := pc.Time[len(pc.Time)-1].Values; v[len(v)-1] == nil || *v[len(v)-1] != 71 {
+		t.Errorf("PRI over time ends at today's score: %+v", pc.Time)
+	}
+	// The audit report lists what went to the cloud.
+	if pg := get(t, srv.URL+"/audit"); !strings.Contains(pg, "Sent to Tomosu cloud") || !strings.Contains(pg, "PRI measurements") || !strings.Contains(pg, "Sign-in") {
+		t.Errorf("audit: what went to the cloud:\n%s", pg)
 	}
 	if !strings.Contains(page, "updated just now") {
 		t.Error("the card must say how fresh the score is")

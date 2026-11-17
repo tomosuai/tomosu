@@ -96,6 +96,9 @@ type Link struct {
 	// cleared by a failure, a sign-in and a sign-out.
 	lastSent   string
 	lastSentAt time.Time
+	// names maps handles to the kind and name they stand for, from the last
+	// measurement. Kept in memory only: the console draws charts with it.
+	names map[string][2]string
 	// newClient is replaceable in tests.
 	newClient func(Options) (*Client, error)
 }
@@ -212,6 +215,7 @@ func (l *Link) Complete(ctx context.Context, state, code string) error {
 		Provider: provider, Plan: a.Plan}); err != nil {
 		return err
 	}
+	l.store.LogTransfer(Transfer{What: "Sign-in", By: a.Email, Detail: "The sign-in code from " + firstNonEmptyStr(provider, "the provider") + " and this engine's random install id, to open the account. No code or names."})
 	l.forget()
 	l.Trigger()
 	return nil
@@ -331,11 +335,16 @@ func (l *Link) measure(ctx context.Context) (pri.Payload, map[string]local, erro
 		return pri.Payload{}, nil, err
 	}
 	cov := map[string]local{}
+	names := map[string][2]string{}
 	for _, m := range col.Measurements {
+		names[pri.Handle(id.Salt, m.Kind, m.Name)] = [2]string{m.Kind, m.Name}
 		if m.Rules.Total > 0 || m.Accepted > 0 {
 			cov[pri.Handle(id.Salt, m.Kind, m.Name)] = local{rules: m.Rules, accepted: m.Accepted}
 		}
 	}
+	l.mu.Lock()
+	l.names = names
+	l.mu.Unlock()
 	return pri.Payload{PayloadVersion: pri.PayloadVersion, EngineVersion: l.cfg.Version, RulesVersion: col.RulesVersion, MeasuredAt: time.Now().UTC().Format(time.RFC3339),
 		Targets: pri.BuildPayload(id.Salt, col.Measurements)}, cov, nil
 }
@@ -386,6 +395,7 @@ func (l *Link) Sync(ctx context.Context) error {
 		if _, err := c.PostMeasurements(ctx, se.Token, p); err != nil {
 			return l.failed(err)
 		}
+		l.store.LogTransfer(Transfer{At: now, What: "PRI measurements", Detail: payloadDetail(p.Targets)})
 	}
 	scores, err := c.Scores(ctx, se.Token)
 	if err != nil {
@@ -398,6 +408,7 @@ func (l *Link) Sync(ctx context.Context) error {
 		l.mu.Unlock()
 	}
 	l.record(func(c *ScoreCache) { *c = ScoreCache{Scores: scores, FetchedAt: now, LastSync: now} })
+	_ = l.store.AppendHistory(scores, now)
 	return nil
 }
 
@@ -451,4 +462,13 @@ func (l *Link) Run(ctx context.Context, first time.Duration, logf func(format st
 		}
 		timer.Reset(l.cfg.SyncInterval)
 	}
+}
+
+func firstNonEmptyStr(v ...string) string {
+	for _, s := range v {
+		if s != "" {
+			return s
+		}
+	}
+	return ""
 }

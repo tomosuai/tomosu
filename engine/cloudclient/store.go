@@ -132,14 +132,15 @@ func (s *Store) SaveSession(se Session) error {
 	return s.write("session", se)
 }
 
-// ClearSession signs out and forgets the cached scores (they belong to that person).
+// ClearSession signs out and forgets the cached scores and their history
+// (they belong to that person).
 func (s *Store) ClearSession() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.err != nil {
 		return s.err
 	}
-	for _, n := range []string{"session", "scores"} {
+	for _, n := range []string{"session", "scores", "history"} {
 		if err := s.db.DeleteDoc("cloud/" + n); err != nil {
 			return err
 		}

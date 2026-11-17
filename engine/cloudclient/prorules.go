@@ -23,6 +23,9 @@ func (l *Link) ProRules(ctx context.Context, req prorules.Request) (prorules.Res
 	defer cancel()
 	var r prorules.Response
 	err = c.do(ctx, "POST", "/api/v1/rules/pro", se.Token, c.maxAttempts, req, &r)
+	if err == nil && r.Status != prorules.AnswerCurrent {
+		l.store.LogTransfer(Transfer{What: "Pro rules request", Detail: "This engine's public install key and the version of Pro rules it has, so the rules can be encrypted for this engine only."})
+	}
 	return r, err
 }
 

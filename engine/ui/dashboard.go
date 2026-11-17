@@ -101,7 +101,7 @@ func (s *server) dashboardData(r *http.Request) (map[string]any, error) {
 		st := fixpr.Summarise(keep, since)
 		prs = st
 	}
-	return map[string]any{"PRI": s.priView(), "Flight": s.flight(), "PRs": prs, "GitHubOn": s.app() != nil, "Start": s.recommended(r), "Contrib": s.contribStats(r), "Dashboard": d, "Digest": s.cfg.Console.Digest(until.AddDate(0, 0, -7)), "Range": rng, "Repo": f.Repo, "Service": f.Service, "Env": f.Env,
+	return map[string]any{"PRICharts": s.dashPRICharts(since, until, f.Repo, f.Service), "PRI": s.priView(), "Flight": s.flight(), "PRs": prs, "GitHubOn": s.app() != nil, "Start": s.recommended(r), "Contrib": s.contribStats(r), "Dashboard": d, "Digest": s.cfg.Console.Digest(until.AddDate(0, 0, -7)), "Range": rng, "Repo": f.Repo, "Service": f.Service, "Env": f.Env,
 		"Repos": repos, "Services": services, "Envs": envs}, nil
 }
 
@@ -214,8 +214,10 @@ func (s *server) indexesPage(w http.ResponseWriter, r *http.Request) {
 }
 
 const chartCSS = `<style>
-.viz{--series-1:#2a78d6;--series-2:#eb6834;--series-3:#1baf7a}
-@media (prefers-color-scheme:dark){:root:not([data-theme=light]) .viz{--series-1:#3987e5;--series-2:#d95926;--series-3:#199e70}}:root[data-theme=dark] .viz{--series-1:#3987e5;--series-2:#d95926;--series-3:#199e70}
+.viz,.pritrend{--series-1:#2a78d6;--series-2:#eb6834;--series-3:#1baf7a}
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]) .viz,:root:not([data-theme=light]) .pritrend{--series-1:#3987e5;--series-2:#d95926;--series-3:#199e70}}:root[data-theme=dark] .viz,:root[data-theme=dark] .pritrend{--series-1:#3987e5;--series-2:#d95926;--series-3:#199e70}
+.pridash{margin-bottom:18px}.pritrend{margin-bottom:8px}.chart.wide{grid-column:1/-1}
+.prilocked{display:flex;align-items:center;justify-content:space-between;gap:16px;margin-bottom:18px;text-decoration:none;color:inherit}.prilocked div{display:flex;flex-direction:column;gap:4px}.prilocked:hover{border-color:var(--accent,#2563eb)}
 .dash{display:grid;grid-template-columns:repeat(auto-fit,minmax(360px,1fr));gap:12px}
 .chart{position:relative}.chart h3{font-size:14px;margin:0 0 8px}.chart svg{display:block;overflow:visible}
 .chart .grid{stroke:var(--line);stroke-width:1}.chart .axis{fill:var(--muted);font-size:11px}.chart .dlabel{fill:var(--fg);font-size:11px}
@@ -258,6 +260,15 @@ var dashTmpl = template.Must(template.Must(pageTmpl.Clone()).Funcs(template.Func
 <div class="tile"><b>{{.Headline.Scans}}</b><span>scans</span></div>
 <div class="tile"><b>{{.Headline.ModelRequests}}</b><span>model requests</span></div>
 </div>{{end}}
+{{with .PRICharts}}<h2>Production Reliability Index</h2>
+{{if .Signed}}<div class="dash pridash">
+<div class="card chart" id="c-pri-time"><h3>PRI over time</h3></div>
+<div class="card chart" id="c-pri-services"><h3>Service PRI trends</h3></div>
+<div class="card chart" id="c-pri-now"><h3>PRI now, lowest first</h3></div>
+<div class="card chart" id="c-pri-indices"><h3>What the score is made of</h3></div>
+</div>
+<script id="pri-data" type="application/json">{{.}}</script>
+{{else}}<a class="card prilocked" href="/pri?back=%2Fdashboard"><div><strong>See your PRI over time</strong><span class="muted">PRI over time, service trends, the score per repository and service, and what it is made of. Free with a {{product}} cloud account.</span></div><span class="btn">Unlock PRI</span></a>{{end}}{{end}}
 {{with .Contrib}}<h2>Contributions</h2>
 <div class="tiles">
 <a class="tile" href="/contributions#updated" title="{{routename "model-fix"}}: accepted, ready to send"><b>{{.Updated}}</b><span>rules updated</span></a>

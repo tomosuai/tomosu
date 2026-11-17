@@ -448,7 +448,7 @@ func TestRulesPageTrackRecordAndReportCard(t *testing.T) {
 func TestDashboardRecommendsWhatIsLeftAndConnectShowsStatus(t *testing.T) {
 	e := startConsole(t, "")
 	page := e.get(t, "/dashboard")
-	for _, want := range []string{"Get started · recommended actions", `data-step="github"`, `href="/integrations#github">Connect</a>`, `href="/health#otel"`, "of 4 done"} {
+	for _, want := range []string{"Get started · recommended actions", `data-step="github"`, `href="/integrations#github">Connect</a>`, `href="/health#otel"`, "of 4 done", "Production Reliability Index", "See your PRI over time"} {
 		if !strings.Contains(page, want) {
 			t.Errorf("dashboard lacks %q", want)
 		}

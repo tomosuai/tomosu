@@ -236,6 +236,7 @@ func (s *server) priPage(w http.ResponseWriter, r *http.Request) {
 		"Done": q.Get("done"), "Problem": q.Get("problem"), "Open": false, "Live": s.cfg.PRI != nil}
 	data["Cloud"], data["St"] = "", cloudclient.Status{}
 	data["PRI"], data["KindOr"] = s.priView(), firstOr(kind, "service")
+	data["IdxSpark"] = map[string]string{}
 	if p := s.cfg.PRI; p != nil {
 		st := p.Status()
 		data["Open"], data["Cloud"], data["St"] = st.Open, st.CloudURL, st
@@ -251,6 +252,10 @@ func (s *server) priPage(w http.ResponseWriter, r *http.Request) {
 				}
 				data["Rows"], data["Score"] = rows, c.Score
 				data["Card"], data["Spark"] = c, priSpark(c.Score.History)
+				if pc := s.targetPRICharts(firstOr(kind, "service"), forWhat); pc != nil {
+					data["Charts"] = pc
+					data["IdxSpark"] = indexSparks(s.priTargets(), firstOr(kind, "service"), forWhat)
+				}
 			}
 		}
 	}
@@ -270,6 +275,35 @@ func priSpark(h []int) string {
 		fmt.Fprintf(&b, "%.1f,%.1f ", x, y)
 	}
 	return strings.TrimSpace(b.String())
+}
+
+// indexSparks are each index's recent values as sparkline points, by index
+// name, for one target ("" for an index with fewer than two points).
+func indexSparks(ts []cloudclient.Target, kind, name string) map[string]string {
+	k := pri.KindService
+	if kind == "repository" {
+		k = pri.KindRepo
+	}
+	out := map[string]string{}
+	for _, t := range ts {
+		if t.Kind != k || t.Name != name {
+			continue
+		}
+		pts := t.History
+		if len(pts) > 40 {
+			pts = pts[len(pts)-40:]
+		}
+		for _, n := range priIndexNames {
+			var vs []int
+			for _, p := range pts {
+				if v, ok := p.Indices[n.Key]; ok {
+					vs = append(vs, int(v+0.5))
+				}
+			}
+			out[n.Name] = priSpark(vs)
+		}
+	}
+	return out
 }
 
 // priReturnCookie remembers which card started a sign-up, so the person lands
@@ -483,23 +517,22 @@ const priHTML = `{{define "priring"}}<svg class="priring" viewBox="0 0 120 120" 
 </main></body></html>{{end}}
 {{define "pri"}}<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>PRI · {{.Product}}</title>{{template "style"}}</head><body><main>
+<title>PRI · {{.Product}}</title>{{template "style"}}` + chartCSS + `</head><body><main>
 {{template "nav" "findings"}}
 {{with .Back}}<p><a href="{{.}}">← Back</a></p>{{end}}
 <div class="pagehead"><div><h1>Production Reliability Index</h1><div class="sub">One score from 0 to 100 for how reliable a repository or service is, tracked over time.</div></div></div>
 {{with .Done}}<div class="banner good">{{.}}</div>{{end}}{{with .Problem}}<div class="banner bad">{{.}}</div>{{end}}
 {{if and .Live .St.SignedIn}}
+{{with .St.LastError}}<div class="banner bad">Could not update the score: {{.}}</div>{{end}}
 <div class="pricards">
 {{with .Score}}<section class="card pcard"><h3>Score</h3><div class="pcbig"><b>{{.PRI}}</b><span class="pbband b-{{lower .Band}}">{{.Band}}</span></div>
-{{with $.Spark}}<svg class="pcspark" viewBox="0 0 220 48" preserveAspectRatio="none" aria-label="Score over time"><polyline points="{{.}}"/></svg><div class="muted pcnote">Last {{len $.Score.History}} scores</div>{{else}}<div class="muted pcnote">The trend appears after the next change.</div>{{end}}</section>
+{{if $.Charts}}{{with $.Card.Trend}}<div class="muted pcnote">{{.}} since the previous score</div>{{end}}{{else}}{{with $.Spark}}<svg class="pcspark" viewBox="0 0 220 48" preserveAspectRatio="none" aria-label="Score over time"><polyline points="{{.}}"/></svg><div class="muted pcnote">Last {{len $.Score.History}} scores</div>{{else}}<div class="muted pcnote">The trend appears after the next change.</div>{{end}}{{end}}</section>
 <section class="card pcard"><h3>Based on</h3><ul class="pclist"><li><b>{{.ActiveIndices}}</b> of 8 indices with data</li>{{if .RulesTotal}}<li><b>{{.RulesApplied}}</b> of {{.RulesTotal}} rules that apply to this code</li>{{end}}{{if .AcceptedPending}}<li><b>{{.AcceptedPending}}</b> accepted fix{{if ne .AcceptedPending 1}}es{{end}} not merged yet</li>{{end}}</ul>
-<p class="muted pcnote">Add OpenTelemetry data to include production signals.</p></section>{{end}}
-<section class="card pcard"><h3>Your account</h3><p>Signed in to {{product}} cloud as <strong>{{.St.Email}}</strong>.</p>
-<p class="muted pcnote">{{if not .St.LastSync.IsZero}}Updated {{when .St.LastSync}}.{{else}}Your first score is on its way.{{end}} Only scores are shared, no code. <a href="/api/pri/preview">See what's shared</a></p>
-{{with .St.LastError}}<div class="banner bad">Could not update the score: {{.}}</div>{{end}}
-<div class="prisign"><form method="post" action="/pri/signout"><input type="hidden" name="format" value="html"><button class="btn secondary compact" type="submit">Sign out</button></form><a class="btn secondary compact" href="/profile">Profile</a></div></section>
+<p class="muted pcnote">Add OpenTelemetry data to include production signals. {{if not $.St.LastSync.IsZero}}Updated {{when $.St.LastSync}}.{{end}} Only scores are shared, no code: <a href="/api/pri/preview">see what is shared</a>.</p></section>{{end}}
 </div>
-{{if .Score}}<h2 class="pch">The indices</h2><div class="pricards idx">{{range .Card.Cells}}<section class="card pcard{{if not .Has}} none{{end}}"><h3>{{.Name}}</h3><div class="pcval">{{.Value}}</div><i class="pcbar"><s style="width:{{.Pct}}%"></s></i><p class="muted pcnote">{{.About}}</p></section>{{end}}</div>
+{{with .Charts}}<h2 class="pch">Over time</h2><div class="dash pritrend"><div class="card chart wide" id="c-pri-score"><h3>Score over time</h3></div></div>
+<script id="pri-data" type="application/json">{{.}}</script>{{end}}
+{{if .Score}}<h2 class="pch">The indices</h2><div class="pricards idx">{{range .Card.Cells}}<section class="card pcard{{if not .Has}} none{{end}}"><h3>{{.Name}}</h3><div class="pcval">{{.Value}}</div>{{with (index $.IdxSpark .Name)}}<svg class="pcspark idx" viewBox="0 0 220 48" preserveAspectRatio="none" aria-label="{{$.Kind}} index over time"><polyline points="{{.}}"/></svg>{{else}}<i class="pcbar"><s style="width:{{.Pct}}%"></s></i>{{end}}<p class="muted pcnote">{{.About}}</p></section>{{end}}</div>
 {{else}}<div class="card"><p class="muted" style="margin:0">{{if .For}}No score for <strong>{{.For}}</strong> yet. It appears once this {{if eq .Kind "repository"}}repository is scanned{{else}}service has data{{end}}.{{else}}Open a repository or service card to see its score.{{end}}</p></div>{{end}}
 <h2 class="pch">The three bands</h2><div class="pricards bands">{{range .Bands}}<section class="card pcard"><h3 class="b-{{lower .Name}}">{{.Name}}</h3><p class="muted pcnote">from {{.From}}</p></section>{{end}}</div>
 {{else}}

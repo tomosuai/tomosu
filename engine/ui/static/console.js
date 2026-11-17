@@ -646,6 +646,25 @@
   });
 })();
 
+// PRI charts on the Dashboard and the PRI page, from the engine's own
+// history of the scores Tomosu cloud returned.
+(function () {
+  "use strict";
+  function ready(f) { if (document.readyState !== "loading") f(); else document.addEventListener("DOMContentLoaded", f); }
+  ready(function () {
+    var src = document.getElementById("pri-data");
+    if (!src || !window.Charts) return;
+    var d = JSON.parse(src.textContent), C = window.Charts;
+    function draw(id, f) { var e = document.getElementById(id); if (!e) return; var box = document.createElement("div"); e.appendChild(box); f(box); }
+    var none = "The trend builds up as scores arrive (every change, and every few hours).";
+    draw("c-pri-time", function (b) { C.line(b, d.days || [], d.time || [], { title: "PRI over time", max: 100, empty: none }); });
+    draw("c-pri-services", function (b) { C.line(b, d.days || [], d.services || [], { title: "service PRI trends", max: 100, empty: "No service has a score yet (needs OpenTelemetry data linked to a code index)." }); });
+    draw("c-pri-now", function (b) { C.stacked(b, (d.now || []).slice().sort(function (x, y) { return x.value - y.value; }), ["value"], { title: "PRI now", noLegend: true, empty: "No scores yet." }); });
+    draw("c-pri-indices", function (b) { C.bars(b, d.indices || {}, { title: "indices", empty: "No index has data yet." }); });
+    draw("c-pri-score", function (b) { C.line(b, d.days || [], d.time || [], { title: "score over time", max: 100, empty: none }); });
+  });
+})();
+
 // Settings → Appearance: System default, Light or Dark, kept per browser.
 (function () {
   "use strict";
@@ -677,7 +696,7 @@
 (function () {
   "use strict";
   function ready(f) { if (document.readyState !== "loading") f(); else document.addEventListener("DOMContentLoaded", f); }
-  var SKIP = "pre, code, textarea, nav, header, .banner, .pagehead, form.autoform, [data-nofold]";
+  var SKIP = "pre, code, textarea, nav, header, .banner, .pagehead, form.autoform, .chart, .tableview, .dash, [data-nofold]";
   function skipped(el) { return el.closest(SKIP) !== null; }
   function toggleBtn(el) {
     var b = document.createElement("button");
