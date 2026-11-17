@@ -1,7 +1,10 @@
 package cloudclient
 
 import (
+	"context"
+	"errors"
 	"fmt"
+	"net/http"
 	"sort"
 	"time"
 
@@ -91,4 +94,38 @@ func payloadDetail(ts []pri.TargetPayload) string {
 		}
 	}
 	return "Measurements for " + targetsWord(r, sv) + ": opaque handles and numbers (counts of findings and rules per index). No code, names, paths or secrets."
+}
+
+// ErrClosed means no real Tomosu cloud address is set (the build's
+// placeholder), so nothing can be sent.
+var ErrClosed = errors.New("no Tomosu cloud address is set")
+
+// Identity is this install's random id and the secret salt behind its
+// opaque handles and look-alike names. Neither says anything about the
+// customer; the salt never leaves the engine.
+func (l *Link) Identity() (Identity, error) { return l.store.Identity() }
+
+// SendSignals posts anonymous learning signals (package signals) to Tomosu
+// cloud: with the sign-in when someone is signed in, otherwise under this
+// install's random id only. summary says, in plain words, what it held, for
+// the audit report.
+func (l *Link) SendSignals(ctx context.Context, body any, summary string) error {
+	if !l.Open() {
+		return ErrClosed
+	}
+	c, err := l.client()
+	if err != nil {
+		return err
+	}
+	token := ""
+	if se := l.session(); se != nil {
+		token = se.Token
+	}
+	ctx, cancel := context.WithTimeout(ctx, 4*l.cfg.Timeout+10*time.Second)
+	defer cancel()
+	if err := c.do(ctx, http.MethodPost, "/api/v1/signals", token, c.maxAttempts, body, nil); err != nil {
+		return err
+	}
+	l.store.LogTransfer(Transfer{What: "Learning signals", Detail: summary})
+	return nil
 }

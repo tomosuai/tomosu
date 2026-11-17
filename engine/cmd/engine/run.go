@@ -42,6 +42,7 @@ import (
 	"github.com/tomosuai/tomosu/engine/install"
 	"github.com/tomosuai/tomosu/engine/internal/brand"
 	"github.com/tomosuai/tomosu/engine/models"
+	"github.com/tomosuai/tomosu/engine/outcome"
 	"github.com/tomosuai/tomosu/engine/rules"
 	rt "github.com/tomosuai/tomosu/engine/runtime"
 	"github.com/tomosuai/tomosu/engine/ui"
@@ -624,9 +625,32 @@ func runEngineCtx(ctx context.Context, args []string, out, errw io.Writer) error
 		fmt.Fprintf(errw, "warning: pro rules: %v\n", err)
 	}
 	go pro.Run(ctx, 30*time.Second, proInterval(cfg), func(f string, a ...any) { fmt.Fprintf(errw, "warning: "+f+"\n", a...) })
+	// Learning signals: anonymous counts of how rules, fixes, the agent and
+	// the product fare, sent every few hours (never code, paths, real names
+	// or personal data; `signals show`). Never in the way of findings.
+	sig := newSignals(dataDir, evlog, cloud, con.current)
+	sig.known = func(id string) bool {
+		if src := live.p.Load(); src != nil {
+			for _, c := range src.checks {
+				if c.ID == id {
+					return true
+				}
+			}
+		}
+		for _, c := range live.proChecks() {
+			if c.ID == id {
+				return true
+			}
+		}
+		return false
+	}
+	sig.rulesVersion = func() string { _, v := live.Current(); return v }
+	sig.health = con.Health
+	go sig.Run(ctx, 2*time.Minute, signalsInterval(cfg), func(f string, a ...any) { fmt.Fprintf(errw, "warning: "+f+"\n", a...) })
 	if *uiAddr != "" {
 		econf := cfg // the engine's configuration; cfg below is the console's
-		cfg := ui.Config{Runtime: view, Installer: inst, Recs: recs, Console: con, PRI: cloud, ProRules: proView{m: pro, readable: econfAllowsReadable(econf)}}
+		cfg := ui.Config{Runtime: view, Installer: inst, Recs: recs, Console: con, PRI: cloud, ProRules: proView{m: pro, readable: econfAllowsReadable(econf)},
+			Signals: sig, Usage: sig.Use}
 		if mem != nil {
 			cfg.Agent = agentView{mem: mem, store: store}
 		}
@@ -656,6 +680,7 @@ func runEngineCtx(ctx context.Context, args []string, out, errw io.Writer) error
 		go prs.watch(ctx, 5*time.Minute)
 		fixes := newFixTracker(dataDir, prs.store, recs, code, view)
 		cfg.Fixes = fixes
+		sig.outcomes = func() (int, int) { c := outcome.Count(fixes.All()); return c.Kept, c.Reverted }
 		go watchFixes(ctx, fixes, 5*time.Minute)
 		cfg.Graph = &graphSource{code: code, view: view, recs: recs, prs: prs.store, ttl: 10 * time.Second, areasFile: filepath.Join(dataDir, "areas.yaml")}
 		cfg.UnlockCode = ui.NewUnlockCode()

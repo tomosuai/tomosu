@@ -21,6 +21,7 @@ Step-by-step guides to see each part of the product working on your own computer
 | [PRI preview, GitLab and Bitbucket](15-pri-gitlab-bitbucket.md) | A locked PRI card on Findings, services and Runtime; signing in with GitLab or Bitbucket to scan and open merge or pull requests; the agent's week as cards | PRI, GitLab, Bitbucket |
 | [The Production Context Graph](18-context-graph.md) | How code and production connect, on one page: functions, endpoints, services, dependencies and findings; exports for your own tools; the paid layers shown locked | Context graph |
 | [Profile, Pro rules and the PRI banner](19-profile-pro-rules-pri.md) | Your plan, the Pro rules in use, the PRI as a strip of all its indices, and PRI for repositories scanned before sign-up | Profile, Pro rules |
+| [Learning signals](20-learning-signals.md) | The anonymous counts this engine shares with Tomosu cloud, exactly as sent, with look-alike names instead of real ones, and how to turn them off | Shared data |
 | [Fix safety](17-fix-safety.md) | Following an accepted fix after its pull request: merged, in the code, deployed, kept 14 days or reverted, on the finding, the Dashboard and from the terminal; the paid steps shown locked | Fix safety |
 | [Unlock the PRI](16-unlock-pri.md) | Sign up with Google or GitHub from the PRI card, watch it unlock with a real score, see exactly what is sent, and sign out | PRI, Tomosu cloud |
 

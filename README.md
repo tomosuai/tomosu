@@ -36,7 +36,7 @@ reliability patterns and anti-patterns, with the same category IDs before merge 
 Community rules are open and stay open (DCO sign-off, no contributor agreement), and every
 deployment will be able to share anonymous outcome signals — which recommendations were applied,
 kept and made production better — so the checks get sharper for everyone. Never code, names or
-telemetry; you will see exactly what would be sent (`tomosu signals show`, milestone 7) and can turn
+telemetry; you will see exactly what would be sent (`tomosu signals show`, or the console's **Shared data** page) and can turn
 it off with one line. Full design:
 [`docs/architecture.md`](docs/architecture.md).
 
@@ -127,6 +127,8 @@ Walkthrough: [`docs/try-it/06-console.md`](docs/try-it/06-console.md).
 **Fix safety.** Every accepted fix is followed after its pull request: merged, in the code at a later commit (its fix marker is recorded in each code index), deployed (a running service reports that commit), kept 14 days, or reverted. The timeline is on the finding, in **Fixes in flight** on the Dashboard and from `tomosu fix timeline`. Following the pull request's checks and checking production after the deploy are part of Tomosu cloud and show as locked. Walkthrough: [`docs/try-it/17-fix-safety.md`](docs/try-it/17-fix-safety.md).
 
 **Context graph.** Starts from what your system does: business areas (worked out from endpoint paths, folders and call relationships; rename them with `areas.yaml`), the services that serve them and what they depend on, with a **Needs you** column of ranked actions (fix now, prevent, in flight, unblock, rules, contribute) drawn to what each affects. Click an area for its endpoints and code, then any function for the detailed view of how code and production connect, for up to five repositories (scanning and linking stay unlimited), with cards for services, endpoints, dependencies, findings and code below it. Drag, zoom or go full screen; export it for Gephi or your own Neo4j; or `tomosu graph`. Infrastructure, history, community knowledge and learning signals are layers of Tomosu cloud and show as locked. Walkthrough: [`docs/try-it/18-context-graph.md`](docs/try-it/18-context-graph.md).
+
+**Learning signals.** Every few hours the engine sends Tomosu cloud anonymous counts that make the rules more precise for everyone: how each rule fared (shown, accepted, rejected with the reason category, fixes merged, kept or reverted), what Tomosu Agent did, scans by rule and category, which pages and features are used, setup checks, and repositories and services under look-alike names (`repo-amber-falcon-3f2a`). Never code, file paths, real names, personal data, raw logs, secrets or anything you typed. It travels like the PRI (JSON over HTTPS; `signals export --out DIR` for an engine with no connection), is listed in Audit reports, and is shown exactly on **Shared data** (`/signals`) and by `signals show`. On by default; `cloud.channels.signals: false` turns it off.
 
 **Plan and Pro Rules.** **Profile** shows your plan: a Tomosu cloud account is **Pro**; the engine's own GitHub, GitLab or Bitbucket sign-in alone is Community. **Pro Rules** (under Rules, next to **Community Rules**) lists a Pro account's rules by name and what they protect against; they arrive encrypted for this engine, update daily and work offline until they expire, and how they detect is never shown.
 
@@ -255,6 +257,7 @@ tomosu login github | logout | auth status  sign in with GitHub on this machine,
 tomosu keys create --name NAME   an access key for scripts, CI and agents (keys list, keys revoke ID)
 tomosu unlock-link               a one-time link that opens the console ready to make changes
 tomosu cloud status | logout     the Tomosu cloud sign-in (PRI) on this engine
+tomosu signals show | export --out DIR   the anonymous learning signals the next upload holds, or write them to an outbox
 tomosu memory show|stats|reset   what Tomosu Agent remembers locally
 tomosu digest [--since 7d]       summary of the agent's work
 tomosu audit [--since 30d]       audit report (text, JSON or CSV)

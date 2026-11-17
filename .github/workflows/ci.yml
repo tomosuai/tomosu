@@ -193,6 +193,9 @@ jobs:
           done
           curl -fsS -o /dev/null -w '%{redirect_url}' "$UI/" | grep -q '/runtime$' || { echo "/ does not open Runtime"; exit 1; }
           curl -fsS $UI/favicon.svg | grep -q '<svg'
+          # Shared data: the next learning-signals upload, with no real names in it (guide 20).
+          curl -fsS $UI/signals | grep -q 'The next upload, exactly'
+          curl -fsS $UI/api/signals/preview | grep -q '"payload_version":1'
           for i in $(seq 1 60); do
             open=$(curl -fsS $UI/api/dashboard | python3 -c 'import json,sys; print(json.load(sys.stdin)["Dashboard"]["headline"]["open"])')
             [ "$open" -gt 0 ] && break; sleep 3

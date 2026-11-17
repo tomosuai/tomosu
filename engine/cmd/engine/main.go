@@ -208,6 +208,8 @@ func run(args []string, out, errw io.Writer) error {
 		return runKeys(args[1:], out, errw)
 	case "cloud":
 		return runCloud(args[1:], out, errw)
+	case "signals":
+		return signalsCmd(args[1:], out, errw)
 	case "health":
 		return runHealth(args[1:], out, errw)
 	case "runtime":
