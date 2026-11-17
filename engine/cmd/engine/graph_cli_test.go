@@ -2,6 +2,9 @@ package main
 
 import (
 	"bytes"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -43,5 +46,28 @@ func TestGraphCLI(t *testing.T) {
 	}
 	if err := run([]string{"graph", "--focus", "nope", ix}, &out, &errw); err == nil {
 		t.Fatal("unknown focus")
+	}
+}
+
+func TestGraphCLIActions(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/graph/actions" || r.URL.Query().Get("area") != "Checkout" {
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = w.Write([]byte(`{"total":1,"actions":[{"lane_label":"Fix now · runtime","title":"Retry without backoff","detail":"Critical · Checkout","button":"Accept fix →","href":"/findings/f-1"}]}`))
+	}))
+	defer srv.Close()
+	var out bytes.Buffer
+	if err := runGraph([]string{"--engine", srv.URL, "--actions", "--area", "Checkout"}, &out, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"Needs you: 1", "[Fix now · runtime] Retry without backoff", "Accept fix /findings/f-1"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("output lacks %q:\n%s", want, out.String())
+		}
+	}
+	if err := runGraph([]string{"--actions"}, io.Discard, io.Discard); err == nil {
+		t.Error("--actions without --engine is a usage error")
 	}
 }

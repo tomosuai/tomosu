@@ -10,13 +10,14 @@ The **Context graph** page shows how your code and production connect: repositor
 
 1. Open the console and click **Context graph** in the left menu (under Work, below Runtime).
 2. You start on the **System map**: three columns — **Business areas** (Checkout, Orders, Products…), the **Services** that serve them, and what they **Depend on** (databases, caches, outside APIs). Each area shows its traffic and error rate; a red number in a corner counts its open findings. Health checks, metrics and shared code are folded into one **Platform** box.
-3. Click an area, for example **Checkout**. You see its endpoints, the functions behind them (those with findings first) and what that code reaches. The trail at the top (**System › Checkout**) takes you back.
-4. Click a function or endpoint to see the detailed code view around it; change **Depth** there to see more or fewer steps. **Jump to** opens any area, service or repository directly.
-5. The window keeps a standard size. Use the icons in its top-right corner: zoom out, fit, zoom in and full screen (Esc closes it). Drag to move around.
-6. Across the top, **Code** and **Production** are on. **Infrastructure**, **History**, **Community** and **Learning Signals** have a lock: click one to see what the paid graph adds.
-7. Below the graph, **In this view** cards follow the level you are on: business areas, services and dependencies on the system map; endpoints and functions with findings in an area; the full detail at the code level. The page updates itself every 15 seconds; the green **Live** badge shows when.
-8. Open any finding: **How this connects** shows its path to production. Open a service: the **Map** card links to the graph.
-9. Under **Export**, download the current view as **JSON**, **GraphML** or **Cypher** (for your own Neo4j).
+3. The first column, **Needs you**, lists what needs a person, highest impact first: **Fix now** (problems production shows, or a merged fix that disappeared), **Prevent** (code findings before they reach production), **In flight** (fix pull requests waiting), **Unblock** (setup gaps, such as a service with no code index), **Rules** (rules your team keeps rejecting, your rules waiting in shadow) and **Contribute** (rejected findings ready to send, pull requests waiting to be created). A colored line runs from each card to the area or service it affects. The button on a card opens the finding (or pull request), so you read the reasoning before accepting. Hover a card to see why it ranks there; **+N more** shows the rest. Add `?actions=off` to the address to hide the column.
+4. Click an area, for example **Checkout**. You see its endpoints, the functions behind them (those with findings first) and what that code reaches. The trail at the top (**System › Checkout**) takes you back.
+5. Click a function or endpoint to see the detailed code view around it; change **Depth** there to see more or fewer steps. **Jump to** opens any area, service or repository directly.
+6. The window keeps a standard size. Use the icons in its top-right corner: zoom out, fit, zoom in and full screen (Esc closes it). Drag to move around.
+7. Across the top, **Code** and **Production** are on. **Infrastructure**, **History**, **Community** and **Learning Signals** have a lock: click one to see what the paid graph adds.
+8. Below the graph, **In this view** cards follow the level you are on: business areas, services and dependencies on the system map; endpoints and functions with findings in an area; the full detail at the code level. The page updates itself every 15 seconds; the green **Live** badge shows when.
+9. Open any finding: **How this connects** shows its path to production. Open a service: the **Map** card links to the graph.
+10. Under **Export**, download the current view as **JSON**, **GraphML** or **Cypher** (for your own Neo4j).
 
 **Areas are worked out for you** from endpoint paths (`/orders` → Orders), folder and module names, and which code calls what. To rename, merge or split them, put an `areas.yaml` in the engine's data folder:
 
@@ -31,6 +32,7 @@ From the terminal:
 tomosu graph --engine http://localhost:7600                          # a summary, with the business areas
 tomosu graph --engine http://localhost:7600 --view system --format json   # the system map
 tomosu graph --engine http://localhost:7600 --view area --area Checkout  # one area
+tomosu graph --engine http://localhost:7600 --actions                   # what needs you, highest impact first
 tomosu graph --engine http://localhost:7600 --format cypher --out g.cypher
 tomosu graph --index-dir ./indexes                                     # code only, no engine
 ```
