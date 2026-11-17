@@ -47,6 +47,17 @@ func TestQueueMemoryAuditInTerminalAndConsole(t *testing.T) {
 	if page := e.get(t, "/contributions"); strings.Contains(page, "Rejected findings → your rules (1)") {
 		t.Fatal("a contributed finding leaves the queue")
 	}
+	// Auto Contribute sends what was only saved as a file, once.
+	if page := e.get(t, "/contributions"); !strings.Contains(page, "Auto Contribute (1)") || !strings.Contains(page, `action="/api/contributions/auto"`) {
+		t.Fatalf("auto contribute card:\n%.800s", page)
+	}
+	out, err = cli(t, "rules", "contribute", "--all", "--engine", e.ui, "--token", consoleToken, "--signoff", "Ana B <ana@example.com>")
+	if err != nil || !strings.Contains(out, "Auto Contribute: 1 item") || !strings.Contains(out, "https://github.com/") || !strings.Contains(out, "/new/main?") {
+		t.Fatalf("contribute --all: %v\n%s", err, out)
+	}
+	if page := e.get(t, "/contributions"); !strings.Contains(page, "Auto Contribute (0)") || !strings.Contains(page, "Signed off as Ana B") {
+		t.Fatal("after Auto Contribute nothing is left to send, and the sign-off is remembered")
+	}
 
 	// Agent memory: explained, with statistics, in both.
 	if page := e.get(t, "/memory"); strings.Contains(page, "What it stores, and why") || !strings.Contains(page, "kept, then deleted") {

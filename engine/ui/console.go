@@ -139,6 +139,24 @@ type Contribution struct {
 	// PR is the pull request number once the person created it on GitHub
 	// (found by RefreshProposals).
 	PR int `json:"pr,omitempty"`
+	// Sources are the items an Auto Contribute batch carried (finding:<id>,
+	// rule:<id>), so they are not sent again.
+	Sources []string `json:"sources,omitempty"`
+}
+
+// AutoPart is one part of an Auto Contribute batch: one GitHub proposal.
+type AutoPart struct {
+	ID, Title, URL string
+	Items, Passing int
+	// Skipped names items too big for any GitHub link.
+	Skipped []string
+}
+
+// AutoContributor sends everything not yet sent as one contribution. The
+// running engine's console implements it.
+type AutoContributor interface {
+	ProposeBatch(ds []ContributionDraft, signoff, actor string) ([]AutoPart, error)
+	SavedSignOff() string
 }
 
 // ContributionDraft is what will be sent, for the user to review and edit.

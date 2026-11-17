@@ -471,3 +471,16 @@ func callGemini(ctx context.Context, client *http.Client, cfg Config, system, us
 	}
 	return b.String(), nil
 }
+
+// SummarizeContribution writes the short summary a batch contribution opens
+// with, for the maintainers who review it. It is given only the batch's
+// index (rule names, kinds, test results), never code.
+func SummarizeContribution(ctx context.Context, cfg Config, index string) (string, error) {
+	system := "You write the opening summary of a pull request that contributes reliability rules to an open-source rules repository. " +
+		"In 3 to 5 plain sentences, say what the batch adds or corrects, which rules pass their examples and which need work, and what a maintainer should look at first. No headings, no lists, no marketing."
+	reply, err := complete(ctx, cfg, nil, system, index)
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(reply), nil
+}

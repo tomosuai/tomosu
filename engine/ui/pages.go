@@ -629,7 +629,7 @@ func (s *server) contributionsPage(w http.ResponseWriter, r *http.Request) {
 		"Queue": pageOf(queue, qp), "QueuePager": qp, "QueueTotal": len(queue),
 		"Updated": pageOf(updated, up), "UpdatedPager": up, "UpdatedTotal": len(updated), "UpdatedPending": len(byKind(pending, "fix-template")),
 		"Discovered": pageOf(discovered, dp), "DiscoveredPager": dp, "DiscoveredTotal": len(discovered), "DiscoveredPending": len(byKind(pending, "candidate-rule")),
-		"Patterns": s.agentPatterns(), "AgentOn": s.settingValue("llm.enabled") == "true",
+		"Patterns": s.agentPatterns(), "AgentOn": s.settingValue("llm.enabled") == "true", "Auto": s.autoView(r),
 		"Done": r.URL.Query().Get("done"), "Problem": r.URL.Query().Get("problem")})
 }
 
@@ -976,6 +976,9 @@ var pagesTmpl = template.Must(template.Must(pageTmpl.Clone()).Parse(`
 {{template "nav" "contributions"}}<div class="pagehead"><div><h1>Contributions</h1>
 <div class="sub">Turn reviewed findings into better rules. Two groups need you once someone accepts them: <strong>{{routename "model-fix"}}</strong> and <strong>{{routename "model-found"}}</strong>. <strong>{{routename "rule-fix"}}</strong> and <strong>{{routename "guidance"}}</strong> need nothing unless rejected. You review everything before it goes anywhere.</div></div></div>
 {{template "msgs" .}}
+{{with .Auto}}<div class="card autocontrib"><div><h3 style="margin:0 0 4px">Auto Contribute</h3><div class="muted">Sends everything below that has not been sent yet as one pull request to <span class="code">{{.Repo}}</span>: examples cleaned (names, values, paths and secrets removed), each rule tested against its examples, tiers left for the maintainers.{{if $.AgentOn}} {{product}} Agent writes the summary.{{end}} GitHub opens in a new tab: press <strong>Propose changes</strong>, then <strong>Create pull request</strong>.</div></div>
+<form method="post" action="/api/contributions/auto" target="_blank" class="autoform"><input type="hidden" name="format" value="html">{{if .SignOff}}<input type="hidden" name="signoff" value="{{.SignOff}}"><span class="muted">Signed off as {{.SignOff}}</span>{{else}}<label>Sign-off (once)<input name="signoff" placeholder="Your Name &lt;you@example.com&gt;" required></label>{{end}}
+<button type="submit"{{if not .Ready}} disabled title="Nothing new to send"{{end}}>Auto Contribute ({{.Ready}})</button></form></div>{{end}}
 <h2>Rejected findings → your rules{{with .QueueTotal}} ({{.}}){{end}}</h2>
 <div class="muted">Each one can make its rule more precise. Use <strong>Correct the rule</strong>, then contribute it from the rule's page.</div>
 <div class="card table"><table><tr><th>Rejected</th><th>Finding</th><th>Group</th><th>Why</th><th>Becomes</th><th></th></tr>

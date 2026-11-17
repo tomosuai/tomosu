@@ -498,12 +498,16 @@ func rulesContribute(args []string, out, errw io.Writer) error {
 	repo := fs.String("repo", "", "repository name, so finding ids match (for finding:<id> from a checkout)")
 	rulesFlag := fs.String("rules", "", "rules directory or signed bundle (for finding:<id> from a checkout)")
 	reason := fs.String("reason", "", "why it was rejected, when not recorded: "+strings.Join(graph.RejectReasons, ", "))
+	all := fs.Bool("all", false, "Auto Contribute: everything not yet sent, as one contribution through the running engine (--engine)")
 	pos, err := parseAnywhere(fs, args)
 	if err != nil {
 		return err
 	}
+	if *all {
+		return contributeAll(out, *engine, firstNonEmpty(*token, os.Getenv(brand.Env("UI_TOKEN"))), *signoff)
+	}
 	if len(pos) < 1 || len(pos) > 2 || (len(pos) == 2 && !strings.HasPrefix(pos[0], "finding:")) {
-		return usageError{"usage: rules contribute <rule-id> | finding:<id> [path] --signoff \"Name <email>\" [--target owner/repo|bundle] [--engine URL] [--yes]"}
+		return usageError{"usage: rules contribute <rule-id> | finding:<id> [path] --signoff \"Name <email>\" [--target owner/repo|bundle] [--engine URL] [--yes] | --all --engine URL [--signoff \"Name <email>\"]"}
 	}
 	if strings.HasPrefix(pos[0], "finding:") {
 		return contributeFinding(out, errw, ef, *cf, strings.TrimPrefix(pos[0], "finding:"), pos[1:], contribFlags{signoff: *signoff, target: *target,
@@ -853,4 +857,27 @@ func inRulesLayout(d ui.ContributionDraft, folder string) ui.ContributionDraft {
 		out.Files[base+rel] = content
 	}
 	return out
+}
+
+// contributeAll is Auto Contribute from the command line: the running engine
+// gathers and prepares everything not yet sent and returns the GitHub links
+// to open, one per part.
+func contributeAll(out io.Writer, engine, token, signoff string) error {
+	if engine == "" {
+		return usageError{"--all asks a running engine: add --engine URL (and --token)"}
+	}
+	var res struct {
+		Parts []ui.AutoPart `json:"parts"`
+	}
+	if err := newEngineClient(engine, token).post("/api/contributions/auto", url.Values{"signoff": {signoff}}, &res); err != nil {
+		return codeError{code: exitScanError, msg: err.Error()}
+	}
+	for _, p := range res.Parts {
+		fmt.Fprintf(out, "%s: %d item(s), %d rule(s) passing\n  open: %s\n", p.Title, p.Items, p.Passing, p.URL)
+		for _, sk := range p.Skipped {
+			fmt.Fprintf(out, "  left out (too big for a GitHub link): %s\n", sk)
+		}
+	}
+	fmt.Fprintln(out, "On GitHub press Propose changes, then Create pull request.")
+	return nil
 }
