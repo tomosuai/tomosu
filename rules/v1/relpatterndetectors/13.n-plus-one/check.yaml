@@ -12,6 +12,10 @@ checks:
     detect:
       analyzer: cel
       target: call
+      applies: |-
+        (site.name in params.sql_methods && site.sql_verb == "SELECT") ||
+          (site.receiver.matches(params.django_manager) && site.name in params.orm_reads) ||
+          (site.name in params.query_terminals && site.receiver.matches(params.query_chain))
       condition: |-
         site.loop_depth > 0 && !code.path.matches(params.migrations) && (
           (site.name in params.sql_methods && site.sql_verb == "SELECT") ||

@@ -138,7 +138,7 @@ func runConnect(args []string, out, errw io.Writer) error {
 	})
 	srv := &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second}
 	go func() { _ = srv.Serve(ln) }()
-	defer srv.Close()
+	defer shutdownGracefully(srv)
 	fmt.Fprintf(out, "Open %s in a browser on this machine to create the app (opening it now).\n", local)
 	browserOpener(local)
 	select {
@@ -238,6 +238,19 @@ func runLogin(args []string, out, errw io.Writer) error {
 	return nil
 }
 
+// shutdownGracefully stops a one-shot local server after the response being
+// written has been delivered. These servers answer once and the command that
+// started them exits right after the handler hands over its result; closing
+// at that moment can drop the connection before the browser has the page, so
+// the person sees a connection error instead of "Signed in".
+func shutdownGracefully(srv *http.Server) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if srv.Shutdown(ctx) != nil {
+		_ = srv.Close()
+	}
+}
+
 // browserLogin receives the sign-in on the fixed local port registered as
 // one of the app's callback addresses.
 func browserLogin(ctx context.Context, cl *ghapp.Client, a *ghapp.App, out io.Writer) (*ghapp.Token, error) {
@@ -270,7 +283,7 @@ func browserLogin(ctx context.Context, cl *ghapp.Client, a *ghapp.App, out io.Wr
 		got <- result{tok, err}
 	})}
 	go func() { _ = srv.Serve(ln) }()
-	defer srv.Close()
+	defer shutdownGracefully(srv)
 	u := a.AuthorizeURL(redirect, state)
 	fmt.Fprintf(out, "Opening GitHub to sign in. If no browser opens, visit:\n%s\n", u)
 	browserOpener(u)

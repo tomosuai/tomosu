@@ -299,6 +299,12 @@ type Score struct {
 	RulesVersion  string                `json:"rules_version,omitempty"`
 	ComputedAt    time.Time             `json:"computed_at"`
 	MeasuredAt    time.Time             `json:"measured_at"`
+	// RulesApplied and RulesTotal are how many scored rules had something to
+	// check in the target's code. They come from this engine, not the cloud,
+	// and are saved with the score so the card can say what it is based on.
+	RulesApplied   int `json:"rules_applied,omitempty"`
+	RulesTotal     int `json:"rules_total,omitempty"`
+	RulesUncovered int `json:"rules_uncovered,omitempty"`
 	// History is the last scores, oldest first.
 	History []int `json:"history,omitempty"`
 }

@@ -14,6 +14,8 @@ checks:
     detect:
       analyzer: cel
       target: call
+      applies: |-
+        site.callee.matches(params.app) && code.route_count > 0
       condition: |-
         site.callee.matches(params.app) && !code.has_rate_limit && code.route_count > 0 &&
           !(has(code.deps) && code.deps.exists(d, d.matches(params.limiter_deps)))

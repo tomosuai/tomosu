@@ -14,6 +14,8 @@ checks:
     detect:
       analyzer: cel
       target: call
+      applies: |-
+        site.callee.matches(params.async_api)
       condition: |-
         site.discarded && !site.awaited && site.callee.matches(params.async_api) &&
           !site.chain.exists(c, c in ["then", "catch", "finally"])

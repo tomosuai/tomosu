@@ -13,6 +13,8 @@ checks:
     detect:
       analyzer: cel
       target: call
+      applies: |-
+        site.name == "raise_for_status" && site.in_route
       condition: |-
         site.name == "raise_for_status" && site.in_route && !site.in_try
       params:

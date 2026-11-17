@@ -13,6 +13,8 @@ checks:
     detect:
       analyzer: cel
       target: call
+      applies: |-
+        site.name in params.levels && (site.callee.startsWith("logging.") || site.receiver.matches(params.logger)) && site.in_route
       condition: |-
         site.name in params.levels && (site.callee.startsWith("logging.") || site.receiver.matches(params.logger)) &&
           site.loop_depth > 0 && !site.in_except && !site.in_comprehension && site.in_route

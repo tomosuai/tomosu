@@ -566,7 +566,7 @@ func runEngineCtx(ctx context.Context, args []string, out, errw io.Writer) error
 	// The link to Tomosu cloud: idle until someone signs up from the PRI card,
 	// and never in the way of findings (every call is time-boxed and any
 	// failure is only recorded for the console).
-	cloud := newCloudLink(cfg, dataDir, &priCollector{recs: recs, view: view, code: code})
+	cloud := newCloudLink(cfg, dataDir, &priCollector{recs: recs, view: view, code: code, ev: ev, branches: branchScans})
 	go cloud.Run(ctx, 45*time.Second, func(f string, a ...any) { fmt.Fprintf(errw, "warning: "+f+"\n", a...) })
 	if *uiAddr != "" {
 		econf := cfg // the engine's configuration; cfg below is the console's
@@ -607,7 +607,7 @@ func runEngineCtx(ctx context.Context, args []string, out, errw io.Writer) error
 			restart.Store(true)
 			cancelRun()
 		}
-		bs := branchScanner{store: branchScans, gh: ghapp.OpenStore(dataDir), eval: ev, rules: live.Current, evlog: evlog, running: newRunningScans()}
+		bs := branchScanner{store: branchScans, gh: ghapp.OpenStore(dataDir), eval: ev, rules: live.Current, evlog: evlog, running: newRunningScans(), changed: cloud.Trigger}
 		if econf != nil && econf.LLM.Enabled {
 			bs.modelName = econf.ModelsConfig().Name()
 			// Model assist over a branch scan, asked for per scan on the

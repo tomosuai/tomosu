@@ -15,6 +15,8 @@ checks:
     detect:
       analyzer: cel
       target: except
+      applies: |-
+        true
       condition: |-
         site.only_pass &&
           !(size(site.try_calls) > 0 && site.try_calls.all(c, c.matches(params.cleanup)))

@@ -12,6 +12,9 @@ checks:
     detect:
       analyzer: cel
       target: except
+      applies: |-
+        site.try_calls.exists(c, c.matches(params.remote_call)) ||
+          site.try_effects.exists(e, e in params.remote_effects)
       condition: |-
         site.broad && site.returns && !site.raises &&
           site.return_kinds.all(k, k in params.default_kinds) &&

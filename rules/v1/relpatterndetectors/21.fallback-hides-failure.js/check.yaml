@@ -13,6 +13,8 @@ checks:
     detect:
       analyzer: cel
       target: except
+      applies: |-
+        site.try_calls.exists(c, c.matches(params.remote_call))
       condition: |-
         site.returns && !site.raises &&
           size(site.return_kinds) > 0 &&

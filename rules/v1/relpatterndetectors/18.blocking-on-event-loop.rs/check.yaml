@@ -17,6 +17,8 @@ checks:
     detect:
       analyzer: cel
       target: call
+      applies: |-
+        site.in_async
       condition: |-
         site.in_async && !code.is_test && (
           site.callee.matches(params.blocking_path) ||

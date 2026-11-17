@@ -12,6 +12,8 @@ checks:
     detect:
       analyzer: cel
       target: call
+      applies: |-
+        site.name in ["create_task", "ensure_future"]
       condition: |-
         site.discarded && site.name in ["create_task", "ensure_future"] &&
           (site.callee in ["asyncio.create_task", "asyncio.ensure_future"] ||

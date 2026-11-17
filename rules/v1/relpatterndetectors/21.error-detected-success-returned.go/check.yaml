@@ -15,6 +15,8 @@ checks:
     detect:
       analyzer: cel
       target: except
+      applies: |-
+        true
       condition: |-
         !site.raises && !site.continues && !site.breaks &&
           !site.calls.exists(c, c.matches(params.signal))

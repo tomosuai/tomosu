@@ -152,6 +152,19 @@ func TestEndToEndLinkingAndStats(t *testing.T) {
 	if p.Requests != 42 || p.Errors != 1 || p.Endpoints != 2 || p.LinkedEndpoints != 2 || p.Instances != 1 {
 		t.Errorf("prod/shop summary %+v", p)
 	}
+	// Log lines by level, over the same window as the requests.
+	if p.LogError != 1 || p.LogInfo != 1 || p.LogWarn != 0 {
+		t.Errorf("log lines by level: info %d warn %d error %d", p.LogInfo, p.LogWarn, p.LogError)
+	}
+	if later, err := st.Services(time.Hour, now.Add(3*time.Hour)); err != nil {
+		t.Fatal(err)
+	} else {
+		for _, s := range later {
+			if s.Env+"/"+s.Name == "prod/shop" && (s.LogInfo != 0 || s.LogError != 0 || s.Requests != 0) {
+				t.Errorf("logs and requests older than the window must not count: %+v", s)
+			}
+		}
+	}
 
 	d, err := st.Service(p.ID, time.Hour, now)
 	if err != nil {

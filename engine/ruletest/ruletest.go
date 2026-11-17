@@ -128,6 +128,15 @@ func runSource(ctx context.Context, ev *rules.Evaluator, set *rules.Set, def *ru
 		return r
 	}
 	r.Got = len(got) > 0
+	// A rule that fires has, by definition, something it checks: if its
+	// detect.applies says otherwise, the rule would drop out of a score
+	// exactly when it failed.
+	if r.Got && strings.TrimSpace(probe.Detect.Applies) != "" {
+		if ap := premerge.Applicability(ctx, ev, []*rules.Check{&probe}, one, premerge.Options{IncludeTests: true}); !ap[c.ID] {
+			r.Err = fmt.Errorf("%s fired on this example, but its detect.applies says the code has nothing it checks", c.ID)
+			return r
+		}
+	}
 	if want && len(expected) == 0 {
 		r.Err = fmt.Errorf("positive example marks no line with %q", ExpectMarker)
 		return r

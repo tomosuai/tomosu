@@ -12,6 +12,9 @@ checks:
     detect:
       analyzer: cel
       target: loop
+      applies: |-
+        site.infinite && site.try_exits &&
+          site.try_calls.exists(c, c.matches(params.remote_call))
       condition: |-
         site.infinite && site.try_exits &&
           site.handlers.exists(h, !h.raises && !h.returns && !h.breaks) &&

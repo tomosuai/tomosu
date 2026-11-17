@@ -62,6 +62,25 @@ Conditions are [CEL](https://cel.dev) expressions that return a boolean. They se
 
 Evaluation is sandboxed: only CEL's standard library, no I/O, a cost limit and a time budget. A condition that refers to a fact that isn't present simply doesn't match. `params` are compiled in as constants, so regular expressions in params are compiled once. Keep patterns in `params` rather than inline in the condition.
 
+### Saying what a rule is about: `detect.applies`
+
+A score counts a rule only when the code has something the rule checks. Without that, a rule with no finding would count as passed even in a repository that never touches what it is about (a database rule in a project with no database).
+
+`detect.applies` is an optional CEL expression: the half of the rule that recognises the thing, without the half that says it is done wrongly. It sees the same `site`, `code` and `params` as `condition`.
+
+```yaml
+detect:
+  target: call
+  applies: site.callee.matches(params.no_default_timeout)          # an outbound call that can take a timeout
+  condition: site.callee.matches(params.no_default_timeout) && !("timeout" in site.kwargs)   # ...that has none
+```
+
+A rule applies to a repository when at least one site, in a file the rule's `scope` covers, makes `applies` true, whether that site is written correctly or not. Rules that apply but have no finding count as passed; rules that do not apply are left out of the totals and the score says how many apply ("27 of 54 rules").
+
+**A rule without `applies` is not covered by the PRI.** Nothing says what the code would have to contain for the rule to be in play, so the score leaves the rule out altogether, its findings included (they are still reported everywhere else), and says how many rules are not covered. Add `applies` when a rule is ready to count. See [pri.md](pri.md).
+
+Rule of thumb: if the rule fires on a site, `applies` must be true for that site. `tomosu rules test` checks this on every positive example.
+
 `detect.target` picks the kind of site the condition runs against. The indexers produce the sites below. Names are resolved through imports and simple assignments: after `import requests as rq` and `s = rq.Session()`, the call `s.post(...)` has callee `requests.Session.post`. Python is dynamic, so resolution is best effort, and `resolved` says whether the base name was found.
 
 **`code` (every site):** `path`, `language`, `imports` (modules imported, top-level and dotted), `is_test`, `has_main`, `parse_errors`, `third_party` (`vendored` or `generated`; absent for the repository's own code).

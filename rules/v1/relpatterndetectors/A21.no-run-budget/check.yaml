@@ -18,6 +18,8 @@ checks:
     detect:
       analyzer: cel
       target: model_call
+      applies: |-
+        site.in_agent_loop
       condition: |-
         site.in_agent_loop && site.loop_infinite && !site.loop_breaks && !site.loop_returns
     risk: 'This model call runs in a loop with no exit except an error. If the model never produces the answer the loop waits for, the run keeps calling the model and spending tokens until something outside stops the process.'

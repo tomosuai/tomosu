@@ -15,6 +15,8 @@ checks:
     detect:
       analyzer: cel
       target: call
+      applies: |-
+        site.callee.matches(params.default_client) || site.callee == "net/http.Client"
       condition: |-
         (!site.is_new && site.callee.matches(params.default_client)) ||
         (site.is_new && site.callee == "net/http.Client" && !("Timeout" in site.kwargs))
