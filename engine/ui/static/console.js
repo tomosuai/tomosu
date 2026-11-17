@@ -281,7 +281,7 @@
       document.addEventListener("submit", function (ev) { if (!ev.defaultPrevented) touched = true; });
       setInterval(function () {
         var a = document.activeElement;
-        if (touched || (a && /^(INPUT|SELECT|TEXTAREA)$/.test(a.tagName))) return;
+        if (touched || window.__holdRefresh || (a && /^(INPUT|SELECT|TEXTAREA)$/.test(a.tagName))) return;
         location.reload();
       }, every * 1000);
     }
@@ -294,6 +294,46 @@
     // it takes the default branch).
     document.querySelectorAll("select[data-reload-repo]").forEach(function (s) {
       s.addEventListener("change", function () { if (s.value) location.href = "/scan?repo=" + encodeURIComponent(s.value) + "#mine"; });
+    });
+    // Context graph: a fixed-size window over the drawing, with zoom, drag
+    // to move, and full screen. While full screen the page does not reload;
+    // zoom and position are kept across the page's own refresh.
+    document.querySelectorAll("[data-graph]").forEach(function (box) {
+      var sc = box.querySelector(".gscroll"), svg = sc && sc.querySelector("svg");
+      if (!svg) return;
+      var w = parseFloat(svg.getAttribute("data-w")), h = parseFloat(svg.getAttribute("data-h"));
+      var key = "graph:" + location.pathname + location.search, z = 1;
+      function apply() { svg.setAttribute("width", Math.round(w * z)); svg.setAttribute("height", Math.round(h * z)); }
+      function save() { try { sessionStorage.setItem(key, JSON.stringify({ z: z, x: sc.scrollLeft, y: sc.scrollTop })); } catch (e) {} }
+      function fit() { z = Math.max(0.2, Math.min(1.5, (sc.clientWidth - 8) / w)); apply(); }
+      try { var st = JSON.parse(sessionStorage.getItem(key) || "null"); if (st) { z = st.z || 1; apply(); sc.scrollLeft = st.x || 0; sc.scrollTop = st.y || 0; } } catch (e) {}
+      box.querySelectorAll("[data-graph-zoom]").forEach(function (b) {
+        b.addEventListener("click", function () {
+          var k = b.getAttribute("data-graph-zoom");
+          if (k === "fit") fit(); else { z = Math.max(0.2, Math.min(3, z * (k === "in" ? 1.25 : 0.8))); apply(); }
+          save();
+        });
+      });
+      var full = box.querySelector("[data-graph-full]");
+      function setFull(on) {
+        box.classList.toggle("gfullscreen", on); document.body.classList.toggle("gfs-on", on);
+        window.__holdRefresh = on;
+      }
+      if (full) full.addEventListener("click", function () { setFull(!box.classList.contains("gfullscreen")); });
+      document.addEventListener("keydown", function (e) { if (e.key === "Escape" && box.classList.contains("gfullscreen")) setFull(false); });
+      var down = null, moved = false;
+      sc.addEventListener("mousedown", function (e) { if (e.button !== 0) return; down = { x: e.clientX, y: e.clientY, l: sc.scrollLeft, t: sc.scrollTop }; moved = false; });
+      window.addEventListener("mousemove", function (e) {
+        if (!down) return;
+        var dx = e.clientX - down.x, dy = e.clientY - down.y;
+        if (!moved && Math.abs(dx) + Math.abs(dy) < 4) return;
+        moved = true; sc.classList.add("dragging");
+        sc.scrollLeft = down.l - dx; sc.scrollTop = down.t - dy;
+      });
+      window.addEventListener("mouseup", function () { if (down) { down = null; sc.classList.remove("dragging"); save(); } });
+      // A drag must not follow the link under the pointer.
+      sc.addEventListener("click", function (e) { if (moved) { e.preventDefault(); e.stopPropagation(); moved = false; } }, true);
+      sc.addEventListener("scroll", function () { clearTimeout(sc._t); sc._t = setTimeout(save, 150); });
     });
     document.querySelectorAll("select[data-autosubmit]").forEach(function (s) {
       s.addEventListener("change", function () { s.form.submit(); });

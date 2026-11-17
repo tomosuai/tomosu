@@ -11,7 +11,7 @@ The **Context graph** page shows how your code and production connect: repositor
 1. Open the console and click **Context graph** in the left menu (under Work, below Runtime).
 2. The graph starts from your busiest service. Columns go left to right: **Code**, **Functions**, **Endpoints**, **Services**, **Dependencies**, **Findings and fixes**. A red outline means open findings on that node; red dashed lines join a finding to where it was found.
 3. Click any box to start from it instead. The panel on the right shows its details and a link to its own page.
-4. Change **Depth** to see more or fewer steps around it.
+4. Change **Depth** to see more or fewer steps around it. Large graphs stay in a window of fixed size: drag to move around, use **−**, **Fit** and **+** to zoom, and **Full screen** to explore the whole graph (Esc closes it; the page does not refresh while it is open).
 5. Across the top, **Code** and **Production** are on. **Infrastructure**, **History**, **Community** and **Learning Signals** have a lock: click one to see what the paid graph adds and how to unlock it.
 6. Below the graph, **In this view** cards list the services (requests, errors, p95, the commit they run), endpoints (and the function handling each), dependencies called, open findings with their fix, and the code. The page updates by itself every 15 seconds, like Runtime; the green **Live** badge shows the time of the last update.
 7. Open any finding: below the change there is a **How this connects** card (function → endpoint → service → what it calls). Open a service: the **Map** card links to the graph.
