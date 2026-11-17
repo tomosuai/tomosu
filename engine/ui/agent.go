@@ -19,7 +19,7 @@ import (
 const agentRecent = 2000
 
 func (s *server) agentData(q url.Values) map[string]any {
-	data := map[string]any{"Product": brand.DisplayName, "Binary": brand.BinaryName, "On": s.cfg.Agent != nil}
+	data := map[string]any{"Product": brand.DisplayName, "Binary": brand.BinaryName, "On": s.cfg.Agent != nil, "CloudCtx": s.cloudContext()}
 	if s.cfg.Agent != nil {
 		recent := s.cfg.Agent.Recent(agentRecent)
 		pg := paginate(q, "page", len(recent), 25)
@@ -50,14 +50,16 @@ var agentTmpl = template.Must(template.Must(pageTmpl.Clone()).Funcs(template.Fun
 <title>{{.Product}} agent</title>{{template "style"}}</head><body><main style="max-width:1100px">
 {{template "nav" "agent"}}
 <h1>Agent</h1>
-{{if not .On}}<div class="banner">{{product}} Agent is off. Turn it on with <span class="code">llm.enabled: true</span> and your own provider key (see <span class="code">{{.Binary}} config check</span>); nothing is sent anywhere while it is off.</div>
+{{template "cloudstrip" .CloudCtx}}
+{{if .CloudCtx.ProActive}}<p class="muted">{{product}} Agent checks and drafts fixes for findings from community rules. Findings from Pro rules keep their own fix or guidance and are not sent to your model, so how a Pro rule detects never leaves this engine.</p>{{end}}
+{{if not .On}}<div class="banner">{{product}} Agent is off. Turn it on in <a href="/settings">Settings</a> with your own model.</div>
 {{else}}{{with .Digest}}<h2>This week</h2>
 <div class="weekgrid">
 <section class="wkcard"><h3>Runs</h3><b>{{.Runs}}</b><p>{{.Requests}} request{{if ne .Requests 1}}s{{end}}, about {{.Tokens}} tokens{{with .Provider}}<br><span class="muted">{{.}}</span>{{end}}</p></section>
 <section class="wkcard"><h3>Rule findings checked</h3><b>{{.Confirmed}}</b><p>confirmed · {{.Doubted}} doubted · {{.FixUnsuitable}} with a fix that may not suit{{if .Reused}} · {{.Reused}} reused from memory{{end}}</p><span class="wkcase">A rule matched and has a fix</span></section>
 <section class="wkcard"><h3>Fixes drafted</h3><b>{{.FixesDrafted}}</b><p>passed checks · {{.DraftsFailed}} failed · {{.AIDraftsTaken}} of {{.AIDraftsShown}} accepted</p><span class="wkcase">A rule matched, no fix in the rule</span></section>
 <section class="wkcard"><h3>New patterns</h3><b>{{.NewPatterns}}</b><p>{{.Shadow}} in shadow · {{.Ungrounded}} dropped as ungrounded</p><span class="wkcase">No rule matched</span></section>
-<section class="wkcard"><h3>Your decisions</h3><b>{{.Accepted}}</b><p>accepted · {{.Rejected}} rejected</p></section>
+<section class="wkcard"><h3>Your decisions</h3><b>{{.Accepted}}</b><p>accepted · {{.Rejected}} rejected{{if $.CloudCtx.Signed}}<br><span class="muted">each counts in the PRI as soon as it is made</span>{{end}}</p></section>
 {{with .ProposeReady}}<section class="wkcard hi"><h3>Ready to become rules</h3><b>{{len .}}</b><p>patterns accepted often enough: <span class="code">rules propose</span></p></section>{{end}}
 </div>{{end}}
 <h2>Recent agent work</h2>

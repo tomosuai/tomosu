@@ -11,7 +11,7 @@
     if (parent) parent.appendChild(n);
     return n;
   };
-  const fmt = (v) => (Math.abs(v) >= 1000 ? (v / 1000).toFixed(1) + "k" : Number.isInteger(v) ? String(v) : v.toFixed(1));
+  const fmt = (v) => (v === null || v === undefined ? "–" : Math.abs(v) >= 1000 ? (v / 1000).toFixed(1) + "k" : Number.isInteger(v) ? String(v) : v.toFixed(1));
   const color = (i) => "var(--series-" + ((i % 3) + 1) + ")";
 
   function tooltip(host) {
@@ -72,12 +72,14 @@
   function line(host, days, series, opts) {
     opts = opts || {};
     host.innerHTML = "";
-    const total = series.reduce((a, s) => a + s.values.reduce((x, y) => x + y, 0), 0);
+    // A value may be null (no data that day): the line starts where data does.
+    const has = (v) => v !== null && v !== undefined;
+    const total = series.reduce((a, s) => a + s.values.reduce((x, y) => x + (has(y) ? Math.abs(y) + 1 : 0), 0), 0);
     if (!series.length || total === 0) return empty(host, opts.empty);
     const direct = series.length > 1 && series.length <= 4;
     const W = host.clientWidth || 520, H = 180, L = 36, T = 10, B = 22;
     const R = direct ? Math.min(110, 12 + 6.5 * Math.max(...series.map((s) => s.name.length))) : 16;
-    const max = Math.max(1, ...series.flatMap((s) => s.values));
+    const max = opts.max || Math.max(1, ...series.flatMap((s) => s.values.filter(has)));
     const x = (i) => L + (days.length < 2 ? 0 : (i * (W - L - R)) / (days.length - 1));
     const y = (v) => T + (H - T - B) * (1 - v / max);
     const svg = el("svg", { viewBox: "0 0 " + W + " " + H, width: "100%", height: H, role: "img", "aria-label": opts.title || "line chart" }, host);
@@ -91,9 +93,15 @@
       if (i % step === 0 && (days.length - 1 - i >= step / 2 || i === days.length - 1) || i === days.length - 1) el("text", { x: x(i), y: H - 6, "text-anchor": "middle", class: "axis" }, svg).textContent = d.slice(5);
     });
     series.forEach((s, si) => {
-      el("polyline", { points: s.values.map((v, i) => x(i) + "," + y(v)).join(" "), fill: "none", stroke: color(si), "stroke-width": 2, "stroke-linejoin": "round" }, svg);
-      if (direct) {
-        const last = s.values.length - 1;
+      const pts = s.values.map((v, i) => (has(v) ? x(i) + "," + y(v) : null)).filter((p) => p !== null);
+      if (pts.length === 1) {
+        const i = s.values.findIndex(has);
+        el("circle", { cx: x(i), cy: y(s.values[i]), r: 3, fill: color(si) }, svg);
+      }
+      el("polyline", { points: pts.join(" "), fill: "none", stroke: color(si), "stroke-width": 2, "stroke-linejoin": "round" }, svg);
+      let last = s.values.length - 1;
+      while (last > 0 && !has(s.values[last])) last--;
+      if (direct && has(s.values[last])) {
         el("text", { x: x(last) + 6, y: y(s.values[last]) + 4, class: "dlabel" }, svg).textContent = s.name;
       }
     });
@@ -107,7 +115,7 @@
       cross.setAttribute("x1", x(i));
       cross.setAttribute("x2", x(i));
       cross.setAttribute("visibility", "visible");
-      tip.show((x(i) * r.width) / W, (y(Math.max(...series.map((s) => s.values[i]))) * r.height) / H,
+      tip.show((x(i) * r.width) / W, (y(Math.max(0, ...series.map((s) => s.values[i]).filter(has))) * r.height) / H,
         "<b>" + days[i] + "</b>" + series.map((s, si) => '<div><i style="background:' + color(si) + '"></i>' + esc(s.name) + " <b>" + fmt(s.values[i]) + "</b></div>").join(""));
     });
     hit.addEventListener("mouseleave", () => { cross.setAttribute("visibility", "hidden"); tip.hide(); });
@@ -120,6 +128,9 @@
     opts = opts || {};
     host.innerHTML = "";
     if (!rows.length) return empty(host, opts.empty);
+    // Long lists show their largest rows first, with a link to the rest.
+    const all = rows, limit = opts.limit === undefined ? 8 : opts.limit;
+    if (rows.length > limit) rows = rows.slice(0, limit);
     const W = host.clientWidth || 520, rowH = 22, gap = 8, R = 40;
     const names = rows.map((r) => String(opts.label ? opts.label(r.name) : r.name));
     const longest = Math.max(...names.map((n) => n.length));
@@ -153,17 +164,26 @@
       });
       hit.addEventListener("mouseleave", () => tip.hide());
     });
-    legend(host, keys);
-    table(host, ["Name"].concat(keys), rows.map((r) => [opts.label ? opts.label(r.name) : r.name].concat(keys.map((k) => fmt(r[k] || 0)))));
+    if (!opts.noLegend) legend(host, keys);
+    if (all.length > rows.length || opts.expanded) {
+      const more = document.createElement("button");
+      more.type = "button";
+      more.className = "seemore";
+      more.textContent = opts.expanded ? "Show fewer" : "See all " + all.length;
+      more.addEventListener("click", () => {
+        const o = Object.assign({}, opts, opts.expanded ? { limit: undefined, expanded: false } : { limit: Infinity, expanded: true });
+        stacked(host, all, keys, o);
+      });
+      host.appendChild(more);
+    }
+    table(host, ["Name"].concat(keys), all.map((r) => [opts.label ? opts.label(r.name) : r.name].concat(keys.map((k) => fmt(r[k] || 0)))));
   }
 
   // bars: one series of named values, largest first.
   function bars(host, obj, opts) {
     const human = (k) => k.replace(/_/g, " ").replace(/-/g, " ");
     const rows = Object.keys(obj || {}).map((k) => ({ name: human(k), value: obj[k] })).sort((a, b) => b.value - a.value || a.name.localeCompare(b.name));
-    stacked(host, rows, ["value"], opts);
-    const l = host.querySelector(".legend");
-    if (l) l.remove();
+    stacked(host, rows, ["value"], Object.assign({ noLegend: true }, opts));
   }
 
   window.Charts = { line, stacked, bars };

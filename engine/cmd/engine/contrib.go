@@ -498,12 +498,16 @@ func rulesContribute(args []string, out, errw io.Writer) error {
 	repo := fs.String("repo", "", "repository name, so finding ids match (for finding:<id> from a checkout)")
 	rulesFlag := fs.String("rules", "", "rules directory or signed bundle (for finding:<id> from a checkout)")
 	reason := fs.String("reason", "", "why it was rejected, when not recorded: "+strings.Join(graph.RejectReasons, ", "))
+	all := fs.Bool("all", false, "Auto Contribute: everything not yet sent, as one contribution through the running engine (--engine)")
 	pos, err := parseAnywhere(fs, args)
 	if err != nil {
 		return err
 	}
+	if *all {
+		return contributeAll(out, *engine, firstNonEmpty(*token, os.Getenv(brand.Env("UI_TOKEN"))), *signoff)
+	}
 	if len(pos) < 1 || len(pos) > 2 || (len(pos) == 2 && !strings.HasPrefix(pos[0], "finding:")) {
-		return usageError{"usage: rules contribute <rule-id> | finding:<id> [path] --signoff \"Name <email>\" [--target owner/repo|bundle] [--engine URL] [--yes]"}
+		return usageError{"usage: rules contribute <rule-id> | finding:<id> [path] --signoff \"Name <email>\" [--target owner/repo|bundle] [--engine URL] [--yes] | --all --engine URL [--signoff \"Name <email>\"]"}
 	}
 	if strings.HasPrefix(pos[0], "finding:") {
 		return contributeFinding(out, errw, ef, *cf, strings.TrimPrefix(pos[0], "finding:"), pos[1:], contribFlags{signoff: *signoff, target: *target,
@@ -647,9 +651,11 @@ func fixGuidance(f finding.Finding) string {
 	return "TODO: what to do about it."
 }
 
-// maxProposeURL is the longest prefilled GitHub link built; a bigger
-// contribution is saved as a bundle instead.
-const maxProposeURL = 60000
+// maxProposeURL is the longest prefilled GitHub link built: GitHub answers
+// longer ones with "Your request URL is too long" (about 8 KB). A bigger
+// contribution goes as a pull request opened directly (Auto Contribute) or
+// is saved as a bundle.
+const maxProposeURL = 7800
 
 // ProposeOnGitHub turns a reviewed draft into a link to GitHub's "propose a
 // new file" page on the rules repository (contrib.github_repo), prefilled
@@ -706,7 +712,7 @@ func proposeLink(repo string, d ui.ContributionDraft, ruleDir, id string) (strin
 	q := url.Values{"filename": {path}, "value": {md}, "message": {msg}}
 	link := "https://github.com/" + repo + "/new/main?" + q.Encode()
 	if len(link) > maxProposeURL {
-		return "", errors.New("this contribution is too big for a GitHub link; save it as a file (bundle) instead")
+		return "", errors.New("this contribution is too big for a GitHub link (GitHub refuses links over about 8,000 characters); use Auto Contribute, which opens the pull request directly when you are signed in with GitHub, or save it as a file (bundle)")
 	}
 	return link, nil
 }
@@ -853,4 +859,48 @@ func inRulesLayout(d ui.ContributionDraft, folder string) ui.ContributionDraft {
 		out.Files[base+rel] = content
 	}
 	return out
+}
+
+// contributeAll is Auto Contribute from the command line: the running engine
+// gathers and prepares everything not yet sent and returns the GitHub links
+// to open, one per part.
+func contributeAll(out io.Writer, engine, token, signoff string) error {
+	if engine == "" {
+		return usageError{"--all asks a running engine: add --engine URL (and --token)"}
+	}
+	var res struct {
+		Plan  *ui.ContribPlan `json:"plan"`
+		Parts []ui.AutoPart   `json:"parts"`
+		Note  string          `json:"note"`
+	}
+	if err := newEngineClient(engine, token).post("/api/contributions/auto", url.Values{"signoff": {signoff}}, &res); err != nil {
+		return codeError{code: exitScanError, msg: err.Error()}
+	}
+	if pl := res.Plan; pl != nil {
+		fmt.Fprintf(out, "Plan: %d to send, %d merged into duplicates, %d left out\n", pl.Send, pl.Merge, pl.Leave)
+		for _, it := range pl.Items {
+			if it.Decision == "leave" {
+				fmt.Fprintf(out, "  left out: %s (%s)\n", it.Title, it.Reason)
+			}
+		}
+	}
+	links := false
+	for _, p := range res.Parts {
+		if p.Pull {
+			fmt.Fprintf(out, "%s: %d item(s), %d rule(s) passing\n  pull request: %s\n", p.Title, p.Items, p.Passing, p.URL)
+			continue
+		}
+		links = true
+		fmt.Fprintf(out, "%s: %d item(s), %d rule(s) passing\n  open: %s\n", p.Title, p.Items, p.Passing, p.URL)
+		for _, sk := range p.Skipped {
+			fmt.Fprintf(out, "  left out (too big for a GitHub link): %s\n", sk)
+		}
+	}
+	if res.Note != "" {
+		fmt.Fprintln(out, res.Note)
+	}
+	if links {
+		fmt.Fprintln(out, "On GitHub press Propose changes, then Create pull request.")
+	}
+	return nil
 }

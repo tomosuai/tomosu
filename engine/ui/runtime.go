@@ -334,10 +334,11 @@ var serviceHTML = `{{define "optable"}}{{if .}}<table><tr><th>Operation</th><th 
 <span class="chip">{{$s.Instances}} instance{{if ne $s.Instances 1}}s{{end}}</span>
 <span class="chip">{{if $s.Code.Indexed}}code <span class="code">{{$s.Code.Repo}}@{{printf "%.7s" $s.Code.Commit}}</span> ({{$s.Code.Match}}){{else}}<span class="warn">{{$s.Code.Reason}}</span>{{end}}</span></div>
 {{range $s.Warnings}}<div class="conf warn">{{.}}</div>{{end}}
-</div>{{template "pricard" (pricard $.PRI $s.ServiceKeyString "service" (printf "/services/%d" $s.ID))}}</div>
+</div></div>
+{{template "pribanner" (pricard $.PRI $s.ServiceKeyString "service" (printf "/services/%d" $s.ID))}}
 {{end}}
 {{if .RecsOn}}{{with .Problem}}<div class="banner bad">{{.}}</div>{{end}}{{template "autofixdone" .}}<div class="fixhead"><h2 id="fix">What to fix</h2>{{if .Fixes}}{{template "autofixsvc" .AutoFix}}{{end}}</div>
-<p class="muted" style="margin-top:0">Each production signal on this service, traced to the code most likely causing it and routed through the rules into the same groups as pre-merge: {{routename "rule-fix"}}, {{routename "model-fix"}}, {{routename "model-found"}}, or {{routename "guidance"}} with the likely causes. {{.FixCount}} of {{.FixTotal}} carry a code change.</p>
+<p class="muted" style="margin-top:0">Production signals on this service, traced to the code most likely causing them. {{.FixCount}} of {{.FixTotal}} have a fix.</p>
 {{if .Fixes}}<div class="rcards">{{range .Fixes}}{{template "rulecard" .}}{{end}}</div>{{else}}<div class="card muted">No signal is firing on this service.</div>{{end}}
 {{with .D}}<div class="lockrow">{{template "lockcard" (fixlock (printf "/services/%d" .Summary.ID) "Fixes on this service checked after each deploy")}}</div>{{end}}
 {{if .GraphOn}}{{with .D}}<div class="card gconn"><div class="sthead"><h3>Map</h3><span class="muted">What this service serves, what it calls and which code runs it.</span><a href="/graph?focus=svc:{{.Summary.ID}}">Open in Context graph →</a></div><a class="glocked" href="/graph/unlock?back=/services/{{.Summary.ID}}">{{template "lockicon"}} Infrastructure behind this service: pods, nodes, databases and cloud resources · Unlock to get this feature</a></div>{{end}}{{end}}
@@ -347,7 +348,7 @@ var serviceHTML = `{{define "optable"}}{{if .}}<table><tr><th>Operation</th><th 
 <h2>Dependencies it calls</h2><div class="card table">{{template "optable" .Dependencies}}</div>
 <h2>Exceptions</h2><div class="card table">{{if .Exceptions}}<table><tr><th>Exception</th><th>Where</th><th class="num">Count</th><th>Code</th></tr>
 {{range .Exceptions}}<tr><td class="code">{{.Type}}<div class="conf">{{.Message}}</div></td><td class="code">{{.Operation}}</td><td class="num">{{.Count}}</td><td>{{template "link" .Link}}</td></tr>{{end}}</table>{{else}}<span class="muted">None in this window.</span>{{end}}</div>
-<h2>Log messages (redacted templates)</h2><div class="card table">{{if .Logs}}<table><tr><th>Level</th><th>Message</th><th class="num">Count</th><th class="num">With trace id</th><th>Code</th></tr>
+<h2>Log messages</h2><div class="card table">{{if .Logs}}<table><tr><th>Level</th><th>Message</th><th class="num">Count</th><th class="num">With trace id</th><th>Code</th></tr>
 {{range .Logs}}<tr><td>{{sev .Severity}}</td><td class="code">{{.Template}}</td><td class="num">{{.Count}}</td><td class="num">{{.WithTrace}}</td><td>{{template "link" .Link}}</td></tr>{{end}}</table>{{else}}<span class="muted">None in this window.</span>{{end}}</div>
 <h2>Instances</h2><div class="card table"><table><tr><th>Instance</th><th>Version</th><th>Last seen</th></tr>
 {{range .Instances}}<tr><td class="code">{{if .Instance}}{{.Instance}}{{else}}(unnamed){{end}}</td><td class="code">{{if .Version}}{{.Version}}{{else}}(none){{end}}</td><td>{{when .LastSeen}}</td></tr>{{end}}</table></div>

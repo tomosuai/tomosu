@@ -413,17 +413,17 @@ var scanTmpl = template.Must(template.Must(pageTmpl.Clone()).Funcs(template.Func
 {{template "nav" "scan"}}
 <div class="pagehead"><div><h1>Pre-Merge</h1><div class="sub">Check any branch before it merges. Code is checked on this machine and deleted; only findings are kept.</div></div></div>
 {{with .Problem}}<div class="banner bad">{{.}}</div>{{end}}
-{{if eq .Done "started"}}<div class="banner good"><strong>Scanning {{.Repo}}{{with .Branch}} at {{.}}{{end}}.</strong> Its progress shows at the bottom right. It runs on the engine, so you can go anywhere and come back; the finished scan appears under Scanned branches.</div>
+{{if eq .Done "started"}}<div class="banner good"><strong>Scanning {{.Repo}}{{with .Branch}} at {{.}}{{end}}.</strong> Progress shows at the bottom right.</div>
 {{else}}{{with .Done}}<div class="banner good">{{.}}</div>{{end}}{{end}}
 <h2 id="mine">Scan a branch of your repositories</h2>
 {{if and .User .Repos}}<div class="card"><form id="scanform" method="post" action="/scan" class="scanform" data-scan-form><input type="hidden" name="format" value="html">
 <div class="grid2" style="align-items:end"><label>Repository<select name="repo" required data-reload-repo><option value="">Choose…</option>{{range .Repos}}<option{{if eq . $.Repo}} selected{{end}}>{{.}}</option>{{end}}</select></label>
 <label>Branch<select name="branch">{{with .BranchList}}{{range .}}<option value="{{.Name}}"{{if eq .Name $.Default}} selected{{end}}>{{.Name}}{{if eq .Name $.Default}} (default){{end}}{{if .Protected}} · protected{{end}}</option>{{end}}{{else}}<option value="">Default branch</option>{{end}}</select></label></div>
 <div class="askmodel">{{if $.Assist}}<label class="inlinecheck"><input type="checkbox" name="assist" value="1"{{if $.AssistOn}} checked{{end}}> <strong>{{product}} Intelligence: patterns and anti-patterns in your code</strong> <span class="muted">({{$.Model}})</span></label>
-<div class="muted">Verifies findings, drafts missing fixes and finds what no rule matched. Sends those functions to your model provider (secrets removed), within the run budget. Unticked, the scan is rules only and takes seconds.</div>
-{{else}}<div class="muted"><strong>{{product}} Agent is off.</strong> With your model configured it verifies findings, drafts fixes and finds what no rule matched. Turn it on in <a href="/settings">Settings</a> (<span class="code">llm.enabled</span>).</div>{{end}}</div>
+<div class="muted">Verifies findings, drafts fixes and finds what rules miss. Uses your own model.</div>
+{{else}}<div class="muted"><strong>{{product}} Agent is off.</strong> Turn it on in <a href="/settings">Settings</a>.</div>{{end}}</div>
 <button type="submit">Scan this branch</button></form>
-<div class="muted" style="margin-top:8px">Signed in{{with .HostTitle}} with {{.}}{{end}} as <strong>{{.User}}</strong> · {{len .Repos}} repositor{{if eq (len .Repos) 1}}y{{else}}ies{{end}}. {{if .HostTitle}}You see the repositories you are a member of on {{.HostTitle}}.{{else}}Missing one? Add it on <a href="/integrations?next=/scan#github">Connect</a>.{{end}} A scan takes a few seconds to a few minutes; Accept on a finding from a branch opens a {{if eq .Host "gitlab"}}merge{{else}}pull{{end}} request into that branch.</div></div>
+<div class="muted" style="margin-top:8px">Signed in{{with .HostTitle}} with {{.}}{{end}} as <strong>{{.User}}</strong> · {{len .Repos}} repositor{{if eq (len .Repos) 1}}y{{else}}ies{{end}}. {{if .HostTitle}}You see the repositories you are a member of on {{.HostTitle}}.{{else}}Missing one? Add it on <a href="/integrations?next=/scan#github">Connect</a>.{{end}}</div></div>
 {{else}}<div class="card" style="display:flex;gap:16px;align-items:center;justify-content:space-between;flex-wrap:wrap">{{if .User}}<div><strong>No repositories yet.</strong> Choose which of your repositories {{.Product}} may read, private ones too.</div>
 <a class="btn" href="/connect/github/install?back=/scan" data-busy="Opening GitHub…">Add repositories</a>
 {{else if .GitHubOn}}<div>GitHub is connected ({{.Owner}}). One click shows your repositories here.</div>
@@ -447,6 +447,6 @@ var scanTmpl = template.Must(template.Must(pageTmpl.Clone()).Funcs(template.Func
 {{with .PublicBranches}}<form method="post" action="/scan" class="grid2" style="align-items:end;margin-top:12px" data-scan-form><input type="hidden" name="format" value="html"><input type="hidden" name="public" value="1"><input type="hidden" name="repo" value="{{$.Public}}">
 <label>Branch of {{$.Public}}<select name="branch">{{range .}}<option value="{{.Name}}"{{if eq .Name $.PublicDefault}} selected{{end}}>{{.Name}}{{if eq .Name $.PublicDefault}} (default){{end}}</option>{{end}}</select></label>
 <button type="submit">Scan this branch</button></form>{{end}}
-<div class="muted" style="margin-top:8px">No GitHub connection needed: public repositories are read anonymously (GitHub allows about 60 requests an hour this way). The checks are the rules alone.</div></div>
+<div class="muted" style="margin-top:8px">No GitHub connection needed for public repositories.</div></div>
 <p class="muted">From a terminal: <span class="code">{{.Binary}} scan --github owner/name --branch feature/x</span> (add <span class="code">--public</span> for a public repository, without the app)</p>
 </main></body></html>{{end}}`))

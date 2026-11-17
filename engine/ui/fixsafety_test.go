@@ -88,7 +88,7 @@ func TestNoTrackerNoTimeline(t *testing.T) {
 		t.Errorf("no timelines API without a tracker: %d", r.StatusCode)
 	}
 	page := get(t, srv.URL+"/fix-safety?back=/findings")
-	for _, want := range []string{"Fix safety", "Unlock to get this feature", "Continue with Google", "Continue with GitHub", "not open yet", "Automatic revert", "Never code", `href="/findings"`} {
+	for _, want := range []string{"Fix safety", "Unlock to get this feature", "Continue with Google", "Continue with GitHub", "not open yet", "Automatic revert", "No code", `href="/findings"`} {
 		if !strings.Contains(page, want) {
 			t.Errorf("unlock page lacks %q", want)
 		}

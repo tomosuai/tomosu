@@ -266,7 +266,7 @@ func (s *server) forgeCallback(w http.ResponseWriter, r *http.Request) {
 	}
 	q := r.URL.Query()
 	if a == nil || state == "" || q.Get("state") != state {
-		http.Redirect(w, r, "/integrations?problem="+url.QueryEscape("The sign-in could not be verified (it may have taken too long). Press Sign in with "+title+" again.")+"#"+host, http.StatusSeeOther)
+		http.Redirect(w, r, "/integrations?problem="+url.QueryEscape("Sign-in timed out. Try again.")+"#"+host, http.StatusSeeOther)
 		return
 	}
 	http.SetCookie(w, &http.Cookie{Name: stateCookie, Path: "/auth/" + host, MaxAge: -1})
@@ -350,7 +350,7 @@ const forgeHTML = `{{define "forgeicon"}}{{if eq . "gitlab"}}<svg viewBox="0 0 2
 <span class="muted">The secret is kept in this engine's data folder, readable only by the engine, and never shown again.</span></form>
 {{if .App}}<form method="post" action="/connect/{{.Host}}/disconnect" class="inline" style="margin-top:14px"><input type="hidden" name="format" value="html"><input type="hidden" name="back" value="/integrations"><button type="submit" class="secondary compact" data-busy="Disconnecting…">Disconnect {{.Title}}</button> <span class="muted">Everyone signed in with {{.Title}} is signed out.</span></form>{{end}}
 </div>{{else if not .App}}<div class="banner">An admin connects {{.Title}}. Sign in with GitHub as an admin, or unlock this browser with the start-up key, then come back here.</div>{{end}}
-<p class="muted">{{if eq .Host "gitlab"}}Accept opens a merge request as you and asks GitLab to merge it when the pipeline succeeds; it never pushes to a protected branch.{{else}}Accept opens a pull request as you; Bitbucket has no automatic merge for this, so it stays open for review. It never pushes to a protected branch.{{end}}</p>
+<p class="muted">{{if eq .Host "gitlab"}}Accept opens a merge request that merges when the pipeline passes.{{else}}Accept opens a pull request for review.{{end}}</p>
 </main></body></html>{{end}}`
 
 // forgeFor is the GitLab or Bitbucket session that can open a fix request

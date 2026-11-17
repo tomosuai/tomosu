@@ -38,7 +38,8 @@ Wait two minutes, then open <http://127.0.0.1:7600/findings>. If the top says **
 
 **What "working" looks like:**
 
-- Each open finding has a small coloured score next to **Open**: green from 75%, amber in between, red at 40% and under. Point at it: it lists why, for example *+10 a deterministic rule matched · +15 drop-in fix from the rule's template · +8 seen in production*. Once your team accepts or rejects findings of a rule, the score of that rule's other findings moves with it.
+- Each open finding has a small coloured score next to **Open**: how sure the engine is that the **problem is real**. Green from 70%, amber from 50%, red under 50% (only when there is a reason to doubt it). A finding starts at 70% when a rule matched, 60% when Tomosu Agent found it and the engine checked it against the code; production evidence, the agent confirming it, your build verifying the fix and your team accepting the rule raise it; the agent doubting it or your team rejecting the rule lower it. Point at it to see why.
+- Beside the score, a tag says how ready the **fix** is: **Ready to apply** (a checked change that only adds protective code), **Needs your review** (it changes existing lines or behaviour) or **Guidance only** (no code change).
 - Choose a **Severity** (for example *Critical*). A **Reset filters** link appears at the end of the filter bar. Click it: every filter clears and you stay on the same tab.
 
 ## 4. Auto Fix
@@ -48,14 +49,14 @@ Wait two minutes, then open <http://127.0.0.1:7600/findings>. If the top says **
 
 **What "working" looks like:**
 
-- The **Auto Fix plan** page opens with three numbers: **to accept**, **to reject** and **left for you**, and one row per finding with the decision, a one-line reason and the confidence score.
+- The **Auto Fix plan** page opens with three numbers: **to accept**, **to reject** and **for you to read**, and one row per finding with the decision, a one-line reason and the confidence score.
 - Without a model, a note says the plan comes from the confidence scores alone. With Tomosu Agent on (Settings → Tomosu Agent, using your own model), it reviews each finding, and rows decided by it say **by Tomosu Agent**. A row where a guardrail stopped it says which one.
 - **Nothing has changed yet.** Untick any row you disagree with, then click **Apply plan**.
 - You're back on Findings with a green banner: *Auto Fix applied in demo/shop: N accepted, M rejected.* With GitHub connected and signed in, the accepted fixes go into **one pull request**, opened as you, which merges only once the repository's checks pass. The ✓ and ✗ on each finding work as before.
 
 **Auto Fix on a service.** Open **Runtime**, click the service **shop**, and scroll to **What to fix** (the production signals on that service, traced to the code causing them). **Auto Fix** sits beside the heading. It makes the same kind of plan for that service's findings only, across every repository behind it; signals with no code index are left out and the plan says how many. **Apply plan** brings you back to the service with the same green banner, and opens one pull request per repository. The score of a finding whose signal is still firing gets a small boost (*+4 still firing in production*).
 
-The guardrails, also shown under the plan: the agent accepts only a checked code change that adds protective code (never a draft that rewrites existing lines), at 50% confidence or more; it rejects only with one of the fixed reasons, at 60% or less. Without the agent, the scores accept at 75% and reject at 25% only with a concrete reason (the agent doubted the finding, or your team keeps rejecting that rule). Decisions applied from a plan are recorded as the agent's.
+The rules, also shown under the plan: every finding with a code change at **50% or more** is ticked to accept, whatever its severity and whether it came from pre-merge or runtime, fixes that **need your review** included (read their pull request; it still has to pass your repository's checks). If Tomosu Agent is unsure about one, its note goes with it rather than unticking it. A finding is rejected only under 50% and with a concrete reason (the agent doubted it, or your team keeps rejecting that rule). Guidance-only findings are left for you to read. Nothing changes until you press **Apply plan**; when you are signed in to Tomosu cloud, the plan says how many more fixes the PRI will count once applied.
 
 ## 5. The "Why" cards
 

@@ -242,9 +242,23 @@ type Cloud struct {
 	// Timeout is the time one request may take (default 15s).
 	Timeout time.Duration `yaml:"timeout"`
 	// SyncInterval is how often measurements are sent and scores fetched
-	// once signed in (default 1h).
+	// once signed in, on top of the syncs any change sets off (an Accept, a
+	// Reject, a finished scan, a fix pull request closing). Default 1m.
 	SyncInterval time.Duration `yaml:"sync_interval"`
 	Channels     CloudChannels `yaml:"channels"`
+	// ProRules are the Pro rules a Pro account receives (CLAUDE.md §23).
+	ProRules CloudProRules `yaml:"pro_rules"`
+}
+
+// CloudProRules sets how Pro rules are kept current.
+type CloudProRules struct {
+	// UpdateInterval is how often newer Pro rules are fetched: 24h (daily,
+	// the default) or 168h (weekly). A sign-in and Update now fetch at once.
+	UpdateInterval time.Duration `yaml:"update_interval"`
+	// AllowReadable accepts Pro rules sent signed but not encrypted. For
+	// development and testing with the owner's own account only; off by
+	// default, and the console says when it is on.
+	AllowReadable bool `yaml:"allow_readable"`
 }
 
 // CloudChannels switches on what may be sent to the cloud, one by one.
@@ -257,7 +271,7 @@ type CloudChannels struct {
 // Defaults for the cloud link when the file leaves them out.
 const (
 	DefaultCloudTimeout      = 15 * time.Second
-	DefaultCloudSyncInterval = time.Hour
+	DefaultCloudSyncInterval = time.Minute
 	// MinCloudSyncInterval keeps a typo from turning into a request storm.
 	MinCloudSyncInterval = time.Minute
 )

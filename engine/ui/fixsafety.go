@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/tomosuai/tomosu/engine/cloudclient"
+	"github.com/tomosuai/tomosu/engine/finding"
 	"github.com/tomosuai/tomosu/engine/internal/brand"
 	"github.com/tomosuai/tomosu/engine/outcome"
 )
@@ -169,6 +170,8 @@ func (s *server) safety(findingID string) *safetyView {
 type flightData struct {
 	Counts outcome.Counts
 	Recent []outcome.Timeline
+	// Names are the rules' names by check id, for the rows.
+	Names map[string]string
 }
 
 func (s *server) flight() *flightData {
@@ -179,14 +182,31 @@ func (s *server) flight() *flightData {
 	if len(ts) == 0 {
 		return nil
 	}
-	f := &flightData{Counts: outcome.Count(ts)}
+	f := &flightData{Counts: outcome.Count(ts), Names: map[string]string{}}
+	if s.cfg.Names != nil {
+		_, f.Names = s.cfg.Names()
+	}
 	for _, t := range ts {
-		if len(f.Recent) == 6 {
+		if len(f.Recent) == 50 {
 			break
 		}
 		f.Recent = append(f.Recent, t)
 	}
 	return f
+}
+
+// flightRow is one Latest fixes row with the fix named by its rule.
+type flightRow struct {
+	outcome.Timeline
+	Name string
+}
+
+func newFlightRow(t outcome.Timeline, names map[string]string) flightRow {
+	n := names[t.CheckID]
+	if n == "" {
+		n = finding.FallbackName(finding.Finding{CheckID: t.CheckID})
+	}
+	return flightRow{Timeline: t, Name: n}
 }
 
 // stageLabel is a stage in words.
@@ -223,9 +243,10 @@ const fixSafetyHTML = `{{define "lockicon"}}<svg class="minilock" viewBox="0 0 2
 </div>
 <div class="dash">
 <div class="card table"><h3 style="font-size:14px;margin:0 0 8px">Latest fixes</h3><table><tr><th>Fix</th><th>Repository</th><th>Stage</th></tr>
-{{range .Recent}}<tr><td><a href="/findings/{{.FindingID}}">{{.CheckID}}</a></td><td><span class="code">{{.Repo}}</span>{{if .Number}} #{{.Number}}{{end}}</td><td><span class="stage s-{{.Stage}}">{{stagelabel .Stage}}</span></td></tr>{{end}}</table></div>
+{{range $i, $t := .Recent}}{{if lt $i 5}}{{template "flightrow" (flightrow $t $.Names)}}{{end}}{{end}}</table>{{if gt (len .Recent) 5}}<details class="seeall"><summary>See all {{len .Recent}}</summary><table>{{range $i, $t := .Recent}}{{if ge $i 5}}{{template "flightrow" (flightrow $t $.Names)}}{{end}}{{end}}</table></details>{{end}}</div>
 {{template "lockcard" (fixlock "/dashboard" "Production checked after every deploy")}}
 </div>{{end}}
+{{define "flightrow"}}<tr><td><a href="/findings/{{.FindingID}}">{{.Name}}</a></td><td><span class="code">{{.Repo}}</span>{{if .Number}} #{{.Number}}{{end}}</td><td><span class="stage s-{{.Stage}}">{{stagelabel .Stage}}</span></td></tr>{{end}}
 {{define "fixsafety"}}<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Fix safety · {{.Product}}</title>{{template "style"}}</head><body><main>
@@ -246,10 +267,12 @@ const fixSafetyHTML = `{{define "lockicon"}}<svg class="minilock" viewBox="0 0 2
 <div class="prisign">{{if and .Live .Open}}<form method="post" action="/pri/start"><input type="hidden" name="format" value="html"><input type="hidden" name="back" value="{{if .Back}}{{.Back}}{{else}}/fix-safety{{end}}">
 <button class="btn prigo google" type="submit" name="provider" value="google">Continue with Google</button><button class="btn prigo github" type="submit" name="provider" value="github">Continue with GitHub</button></form>{{else}}<span class="btn prigo google" aria-disabled="true">Continue with Google</span><span class="btn prigo github" aria-disabled="true">Continue with GitHub</span>{{end}}</div>
 {{if not (and .Live .Open)}}<p class="muted">{{product}} cloud sign-up is not open yet in this build. When it opens, these buttons take you there.</p>{{end}}{{end}}
-<h3>What is sent</h3><p class="muted">Codes instead of names, the stage of each fix and per-minute production numbers. Never code, file, service or repository names, logs or pull request text. {{product}} cloud never reads your repositories: this engine does, with your own access.</p></div></div>
+<p class="muted">No code or names are shared.</p></div></div>
 </main></body></html>{{end}}`
 
-const fixSafetyCSS = `
+const fixSafetyCSS = `.autocontrib{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;margin:12px 0 20px}.autocontrib>div{flex:1;min-width:280px}.autoform{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.autoform label{display:flex;flex-direction:column;font-size:12.5px;gap:4px}.autoform input[name=signoff]{min-width:320px}.autoform input[name=credit]{width:150px}
+.seemore{display:inline-block;margin:8px 0 0;padding:0;border:0;background:none;color:var(--accent,#2563eb);font:inherit;font-size:13px;font-weight:600;cursor:pointer}.seemore:hover{text-decoration:underline}details.seeall{margin-top:6px}.card.table>details.seeall{padding:4px 18px 12px}details.seeall>summary{cursor:pointer;color:var(--accent,#2563eb);font-size:13px;font-weight:600;list-style:none}details.seeall>summary::-webkit-details-marker{display:none}details.seeall[open]>summary{margin-bottom:6px}
+
 .lockrow{margin:12px 0 4px}
 .prigrid ul.wticks{list-style:none;padding-left:0}
 a.lockcard{display:flex;align-items:center;gap:14px;padding:14px 16px;border:1px dashed color-mix(in srgb,var(--accent) 45%,var(--line));border-radius:12px;background:color-mix(in srgb,var(--accent) 4%,var(--card));color:inherit;text-decoration:none}

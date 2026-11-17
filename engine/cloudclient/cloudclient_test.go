@@ -442,3 +442,141 @@ func TestAnOlderCloudFolderIsImportedOnce(t *testing.T) {
 		t.Fatal("sign-out must forget the session")
 	}
 }
+
+// signIn signs a link in against the fake cloud.
+func signIn(t *testing.T, cloud *fakeCloud, l *Link) {
+	t.Helper()
+	start, err := l.Start("github", "http://127.0.0.1:7600/pri/callback")
+	if err != nil {
+		t.Fatal(err)
+	}
+	state, code := cloud.browser(t, start)
+	if err := l.Complete(context.Background(), state, code); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// countingCollector measures something different every time, so every sync
+// it is asked for has something new to send.
+type countingCollector struct{ n atomic.Int32 }
+
+func (c *countingCollector) Collect(context.Context) (Collection, error) {
+	n := c.n.Add(1)
+	ms := sampleMeasurements()
+	ms[0].Facts.Dev.FilesTotal = int(n)
+	return Collection{Measurements: ms, RulesVersion: "v1"}, nil
+}
+
+// A sync every minute must stay cheap: an upload identical to the last one
+// the cloud took is skipped, and the scores are still marked current.
+func TestAnUnchangedUploadIsSkipped(t *testing.T) {
+	cloud := newFakeCloud()
+	srv := httptest.NewServer(cloud.handler())
+	defer srv.Close()
+	l, _ := newLink(t, srv, Options{})
+	signIn(t, cloud, l)
+	ctx := context.Background()
+
+	if err := l.Sync(ctx); err != nil {
+		t.Fatal(err)
+	}
+	first := l.Status().LastSync
+	time.Sleep(5 * time.Millisecond)
+	if err := l.Sync(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if n := cloud.postCalls.Load(); n != 1 {
+		t.Fatalf("uploads: %d, want 1 (the second had nothing new)", n)
+	}
+	if !l.Status().LastSync.After(first) {
+		t.Error("a skipped sync still marks the scores current")
+	}
+	// A new sign-in sends again even when nothing changed.
+	signIn(t, cloud, l)
+	if err := l.Sync(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if n := cloud.postCalls.Load(); n != 2 {
+		t.Fatalf("uploads after a new sign-in: %d, want 2", n)
+	}
+}
+
+// A failed upload is sent again by the next sync, not skipped as unchanged.
+func TestAFailedUploadIsRetriedNextSync(t *testing.T) {
+	cloud := newFakeCloud()
+	srv := httptest.NewServer(cloud.handler())
+	defer srv.Close()
+	l, _ := newLink(t, srv, Options{})
+	signIn(t, cloud, l)
+	ctx := context.Background()
+	if err := l.Sync(ctx); err != nil {
+		t.Fatal(err)
+	}
+	cloud.failFirstN = 4 // every attempt of the next upload fails (3 tries)
+	l.forget()
+	if err := l.Sync(ctx); err == nil {
+		t.Fatal("expected the upload to fail")
+	}
+	if err := l.Sync(ctx); err != nil {
+		t.Fatalf("the next sync must send again: %v", err)
+	}
+	if l.Status().LastError != "" {
+		t.Errorf("error still shown after a good sync: %q", l.Status().LastError)
+	}
+}
+
+// A bulk Accept or Auto Fix triggers many times in a moment; they go up as
+// one upload a moment later, not one each and not at the next tick.
+func TestABurstOfChangesIsOneUpload(t *testing.T) {
+	cloud := newFakeCloud()
+	srv := httptest.NewServer(cloud.handler())
+	defer srv.Close()
+	col := &countingCollector{}
+	st := OpenStore(t.TempDir())
+	l := New(Config{Options: Options{URL: srv.URL, Timeout: 2 * time.Second}, SendPRI: true, SyncInterval: time.Hour, Settle: 100 * time.Millisecond}, st, col)
+	signIn(t, cloud, l)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go l.Run(ctx, time.Hour, nil)
+	time.Sleep(400 * time.Millisecond) // the sign-in's own trigger
+	before := cloud.postCalls.Load()
+
+	for i := 0; i < 10; i++ {
+		l.Trigger()
+		time.Sleep(5 * time.Millisecond)
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for cloud.postCalls.Load() == before && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	time.Sleep(300 * time.Millisecond)
+	if got := cloud.postCalls.Load() - before; got != 1 {
+		t.Fatalf("uploads for a burst of 10 changes: %d, want 1", got)
+	}
+}
+
+// How many accepted fixes a score already counts is the engine's own fact:
+// it reaches the score shown here and is never sent.
+func TestAcceptedNotMergedIsShownButNotSent(t *testing.T) {
+	cloud := newFakeCloud()
+	srv := httptest.NewServer(cloud.handler())
+	defer srv.Close()
+	ms := sampleMeasurements()
+	ms[0].Accepted = 3
+	st := OpenStore(t.TempDir())
+	l := New(Config{Options: Options{URL: srv.URL, Timeout: 2 * time.Second}, SendPRI: true}, st, collector{ms})
+	signIn(t, cloud, l)
+	if err := l.Sync(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	sc, ok := l.ScoreFor(pri.KindRepo, "acme/payments-private")
+	if !ok || sc.AcceptedPending != 3 {
+		t.Fatalf("score %+v ok=%v", sc, ok)
+	}
+	cloud.mu.Lock()
+	posted := string(cloud.posted)
+	cloud.mu.Unlock()
+	if strings.Contains(posted, "accepted") {
+		t.Errorf("the accepted count was sent: %s", posted)
+	}
+}

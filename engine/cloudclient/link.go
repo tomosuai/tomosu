@@ -5,6 +5,8 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/url"
@@ -34,8 +36,14 @@ type Collector interface {
 // Config is the link's settings (from the config file's `cloud:` block).
 type Config struct {
 	Options
-	SyncInterval time.Duration // default 1h
+	SyncInterval time.Duration // default 1m
 	SendPRI      bool          // cloud.channels.pri
+	// Settle is how long a sync waits after Trigger, so a burst of changes
+	// (a bulk Accept, Auto Fix) goes up as one upload. Default 3s.
+	Settle time.Duration
+	// Refresh is how long an unchanged upload is skipped before it is sent
+	// again anyway. Default 15m.
+	Refresh time.Duration
 }
 
 // Status is what the console shows.
@@ -53,6 +61,12 @@ type Status struct {
 	Scores    int       `json:"scores"`
 	// Enabled is cloud.channels.pri.
 	Enabled bool `json:"enabled"`
+	// Provider is how the person signed up (google, github); SignedInAt when.
+	Provider   string    `json:"provider,omitempty"`
+	SignedInAt time.Time `json:"signed_in_at,omitempty"`
+	// Plan is the account's plan: what the cloud said, or "pro" for any
+	// Tomosu cloud account when it said nothing (owner, 2026-11-17).
+	Plan string `json:"plan,omitempty"`
 }
 
 type pending struct {
@@ -60,6 +74,12 @@ type pending struct {
 	provider string
 	exp      time.Time
 }
+
+// Plans.
+const (
+	PlanPro       = "pro"
+	PlanCommunity = "community"
+)
 
 // Link ties sign-in, upload and score display together.
 type Link struct {
@@ -71,6 +91,14 @@ type Link struct {
 	pending map[string]pending
 	trigger chan struct{}
 	syncing sync.Mutex
+	// lastSent fingerprints the last upload the cloud accepted, and when; an
+	// identical one is skipped until Refresh has passed. Guarded by mu;
+	// cleared by a failure, a sign-in and a sign-out.
+	lastSent   string
+	lastSentAt time.Time
+	// names maps handles to the kind and name they stand for, from the last
+	// measurement. Kept in memory only: the console draws charts with it.
+	names map[string][2]string
 	// newClient is replaceable in tests.
 	newClient func(Options) (*Client, error)
 }
@@ -78,7 +106,13 @@ type Link struct {
 // New returns a link. col may be nil (sign-in works, nothing is measured).
 func New(cfg Config, store *Store, col Collector) *Link {
 	if cfg.SyncInterval <= 0 {
-		cfg.SyncInterval = time.Hour
+		cfg.SyncInterval = time.Minute
+	}
+	if cfg.Settle <= 0 {
+		cfg.Settle = 3 * time.Second
+	}
+	if cfg.Refresh <= 0 {
+		cfg.Refresh = 15 * time.Minute
 	}
 	return &Link{cfg: cfg, store: store, col: col, pending: map[string]pending{}, trigger: make(chan struct{}, 1), newClient: NewClient}
 }
@@ -169,19 +203,36 @@ func (l *Link) Complete(ctx context.Context, state, code string) error {
 	}
 	ctx, cancel := context.WithTimeout(ctx, 2*l.cfg.Timeout+5*time.Second)
 	defer cancel()
-	token, email, exp, err := c.Exchange(ctx, code, p.verifier, id.InstallID)
+	a, err := c.ExchangeAccount(ctx, code, p.verifier, id.InstallID)
 	if err != nil {
 		return err
 	}
-	if err := l.store.SaveSession(Session{CloudURL: l.CloudURL(), Token: token, Email: email, InstallID: id.InstallID, SignedIn: time.Now().UTC(), ExpiresAt: exp}); err != nil {
+	provider := a.Provider
+	if provider == "" {
+		provider = p.provider
+	}
+	if err := l.store.SaveSession(Session{CloudURL: l.CloudURL(), Token: a.Token, Email: a.Email, InstallID: id.InstallID, SignedIn: time.Now().UTC(), ExpiresAt: a.ExpiresAt,
+		Provider: provider, Plan: a.Plan}); err != nil {
 		return err
 	}
+	l.store.LogTransfer(Transfer{What: "Sign-in", By: a.Email, Detail: "The sign-in code from " + firstNonEmptyStr(provider, "the provider") + " and this engine's random install id, to open the account. No code or names."})
+	l.forget()
 	l.Trigger()
 	return nil
 }
 
 // SignOut forgets the sign-in and the cached scores. Nothing more is sent.
-func (l *Link) SignOut() error { return l.store.ClearSession() }
+func (l *Link) SignOut() error {
+	l.forget()
+	return l.store.ClearSession()
+}
+
+// forget makes the next sync upload whatever it measures.
+func (l *Link) forget() {
+	l.mu.Lock()
+	l.lastSent = ""
+	l.mu.Unlock()
+}
 
 // Trigger asks the run loop to sync soon (never blocks).
 func (l *Link) Trigger() {
@@ -197,9 +248,13 @@ func (l *Link) Status() Status {
 	cache := l.store.Scores()
 	st.LastSync, st.LastError, st.Scores = cache.LastSync, cache.LastError, len(cache.Scores)
 	if raw := l.store.Session(); raw != nil {
-		st.Email, st.ExpiresAt = raw.Email, raw.ExpiresAt
+		st.Email, st.ExpiresAt, st.Provider, st.SignedInAt = raw.Email, raw.ExpiresAt, raw.Provider, raw.SignedIn
 		if l.session() != nil {
 			st.SignedIn = true
+			st.Plan = raw.Plan
+			if st.Plan == "" {
+				st.Plan = PlanPro
+			}
 		} else {
 			st.Expired = true
 		}
@@ -239,9 +294,35 @@ func (l *Link) Preview(ctx context.Context) (pri.Payload, error) {
 	return p, err
 }
 
-// measure collects what a sync would send, and how many rules apply to each
-// target by handle (kept here, never sent).
-func (l *Link) measure(ctx context.Context) (pri.Payload, map[string]pri.Coverage, error) {
+// local is what the engine knows about a target that is shown next to its
+// score but never sent.
+type local struct {
+	rules    pri.Coverage
+	accepted int
+}
+
+// apply copies the local facts onto the cloud's scores.
+func apply(scores []Score, loc map[string]local) {
+	for i := range scores {
+		c := loc[scores[i].Handle]
+		scores[i].RulesApplied, scores[i].RulesTotal, scores[i].RulesUncovered = c.rules.Applied, c.rules.Total, c.rules.Uncovered
+		scores[i].AcceptedPending = c.accepted
+	}
+}
+
+// fingerprint identifies an upload's content, leaving out when it was measured.
+func fingerprint(p pri.Payload) string {
+	b, _ := json.Marshal(struct {
+		R string
+		T []pri.TargetPayload
+	}{p.RulesVersion, p.Targets})
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:])
+}
+
+// measure collects what a sync would send, and per handle what stays here
+// (how many rules apply, how many accepted fixes are not merged yet).
+func (l *Link) measure(ctx context.Context) (pri.Payload, map[string]local, error) {
 	if l.col == nil {
 		return pri.Payload{}, nil, errors.New("nothing to measure here")
 	}
@@ -253,12 +334,17 @@ func (l *Link) measure(ctx context.Context) (pri.Payload, map[string]pri.Coverag
 	if err != nil {
 		return pri.Payload{}, nil, err
 	}
-	cov := map[string]pri.Coverage{}
+	cov := map[string]local{}
+	names := map[string][2]string{}
 	for _, m := range col.Measurements {
-		if m.Rules.Total > 0 {
-			cov[pri.Handle(id.Salt, m.Kind, m.Name)] = m.Rules
+		names[pri.Handle(id.Salt, m.Kind, m.Name)] = [2]string{m.Kind, m.Name}
+		if m.Rules.Total > 0 || m.Accepted > 0 {
+			cov[pri.Handle(id.Salt, m.Kind, m.Name)] = local{rules: m.Rules, accepted: m.Accepted}
 		}
 	}
+	l.mu.Lock()
+	l.names = names
+	l.mu.Unlock()
 	return pri.Payload{PayloadVersion: pri.PayloadVersion, EngineVersion: l.cfg.Version, RulesVersion: col.RulesVersion, MeasuredAt: time.Now().UTC().Format(time.RFC3339),
 		Targets: pri.BuildPayload(id.Salt, col.Measurements)}, cov, nil
 }
@@ -297,26 +383,37 @@ func (l *Link) Sync(ctx context.Context) error {
 		l.record(func(c *ScoreCache) { c.LastError = "could not measure: " + err.Error() })
 		return err
 	}
-	if len(p.Targets) > 0 {
+	now := time.Now().UTC()
+	// Nothing changed since the last upload the cloud took: skip sending it
+	// again, which keeps a sync every minute cheap. The scores are still
+	// fetched, so a revoked sign-in or a rescoring in the cloud shows.
+	fp := fingerprint(p)
+	l.mu.Lock()
+	same := fp == l.lastSent && now.Sub(l.lastSentAt) < l.cfg.Refresh
+	l.mu.Unlock()
+	if len(p.Targets) > 0 && !same {
 		if _, err := c.PostMeasurements(ctx, se.Token, p); err != nil {
 			return l.failed(err)
 		}
+		l.store.LogTransfer(Transfer{At: now, What: "PRI measurements", Detail: payloadDetail(p.Targets)})
 	}
 	scores, err := c.Scores(ctx, se.Token)
 	if err != nil {
 		return l.failed(err)
 	}
-	for i := range scores {
-		if c, ok := cov[scores[i].Handle]; ok {
-			scores[i].RulesApplied, scores[i].RulesTotal, scores[i].RulesUncovered = c.Applied, c.Total, c.Uncovered
-		}
+	apply(scores, cov)
+	if !same {
+		l.mu.Lock()
+		l.lastSent, l.lastSentAt = fp, now
+		l.mu.Unlock()
 	}
-	now := time.Now().UTC()
 	l.record(func(c *ScoreCache) { *c = ScoreCache{Scores: scores, FetchedAt: now, LastSync: now} })
+	_ = l.store.AppendHistory(scores, now)
 	return nil
 }
 
 func (l *Link) failed(err error) error {
+	l.forget()
 	msg := err.Error()
 	if errors.Is(err, ErrAuth) {
 		// The sign-in is no longer valid: forget it so the card offers sign-up again.
@@ -327,9 +424,9 @@ func (l *Link) failed(err error) error {
 	return err
 }
 
-// Run syncs in the background until ctx ends: once shortly after start, right
-// after a sign-in, and every SyncInterval. It is cheap and silent when nobody
-// has signed in.
+// Run syncs in the background until ctx ends: once shortly after start, a
+// moment after every Trigger (a sign-in, an Accept or Reject, a finished scan),
+// and every SyncInterval. It is cheap and silent when nobody has signed in.
 func (l *Link) Run(ctx context.Context, first time.Duration, logf func(format string, a ...any)) {
 	timer := time.NewTimer(first)
 	defer timer.Stop()
@@ -338,6 +435,18 @@ func (l *Link) Run(ctx context.Context, first time.Duration, logf func(format st
 		case <-ctx.Done():
 			return
 		case <-l.trigger:
+			// Let a burst of changes settle into one upload.
+			wait := time.NewTimer(l.cfg.Settle)
+			select {
+			case <-ctx.Done():
+				wait.Stop()
+				return
+			case <-wait.C:
+			}
+			select {
+			case <-l.trigger:
+			default:
+			}
 		case <-timer.C:
 		}
 		if l.session() != nil {
@@ -353,4 +462,13 @@ func (l *Link) Run(ctx context.Context, first time.Duration, logf func(format st
 		}
 		timer.Reset(l.cfg.SyncInterval)
 	}
+}
+
+func firstNonEmptyStr(v ...string) string {
+	for _, s := range v {
+		if s != "" {
+			return s
+		}
+	}
+	return ""
 }

@@ -25,6 +25,7 @@ Commands that read a running engine take `--engine http://host:7600` (or `TOMOSU
 | Delete agent memory | `memory reset` | `/memory` | Model assist starts again from nothing. |
 | Rejected findings → your rules | `contrib queue` | `/contributions` | Rejected findings that can make a rule more precise (**Correct the rule**). |
 | Contribute a rejected finding | `rules contribute finding:<id>` | `/contributions` | You see and edit exactly what is sent; DCO sign-off. |
+| Auto Contribute | `rules contribute --all --engine URL` | `/contributions` | A plan of everything not yet sent (send, merge duplicates, leave out with a reason); Apply plan opens one pull request to `contributions/` as you, or GitHub links without a GitHub sign-in. |
 | Contribute your own rule | `rules contribute <rule-id>` | `/rules/catalog` | Custom and proposed rules. |
 | Rules catalogue | `rules stats` | `/rules/catalog` | Every check, its status and scorecard. |
 | Write and test a rule | `rules new|test|try` | `/rules/catalog` | Scaffold, run on its examples and on your code. |

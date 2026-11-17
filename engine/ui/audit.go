@@ -4,6 +4,8 @@ package ui
 // the code it touches, which agents ran and who decided what.
 
 import (
+	"fmt"
+	"github.com/tomosuai/tomosu/engine/cloudclient"
 	"html/template"
 	"net/http"
 	"time"
@@ -15,6 +17,11 @@ import (
 // AuditSource builds audit reports.
 type AuditSource interface {
 	Report(since, until time.Time) audit.Report
+}
+
+// cloudTransfers is what the engine sent to Tomosu cloud (*cloudclient.Link).
+type cloudTransfers interface {
+	Transfers(since time.Time) []cloudclient.Transfer
 }
 
 func (s *server) auditRoutes(mux *http.ServeMux) {
@@ -45,11 +52,32 @@ func (s *server) auditPage(w http.ResponseWriter, r *http.Request) {
 	picker := newRepoPicker("/audit", q.Get("repo"), "findings", rep.RepoCounts(), q)
 	rep = rep.Only(q.Get("repo"))
 	fp, ap := paginate(q, "fpage", len(rep.Files), 25), paginate(q, "apage", len(rep.Activity), 25)
+	var cloud []cloudclient.Transfer
+	if ct, ok := s.cfg.PRI.(cloudTransfers); ok && s.cfg.PRI != nil {
+		cloud = ct.Transfers(rep.Since)
+	}
+	cp := paginate(q, "cpage", len(cloud), 10)
 	sp, gp := paginate(q, "spage", len(rep.Scans), 10), paginate(q, "gpage", len(rep.AgentRuns), 10)
 	_ = auditTmpl.ExecuteTemplate(w, "audit", map[string]any{"Product": brand.DisplayName, "Binary": brand.BinaryName, "R": rep, "Since": since,
 		"RepoPicker": picker, "Repo": q.Get("repo"), "OriginRoute": originRouteTable(rep.Summary),
 		"Files": pageOf(rep.Files, fp), "FP": fp, "Activity": pageOf(rep.Activity, ap), "AP": ap, "Scans": pageOf(rep.Scans, sp), "SP": sp, "Agents": pageOf(rep.AgentRuns, gp), "GP": gp,
-		"Error": errString(err), "Tables": audit.Tables, "On": s.cfg.Audit != nil})
+		"Error": errString(err), "Tables": audit.Tables, "On": s.cfg.Audit != nil, "CloudCtx": s.cloudContext(), "PRIOf": s.priByRepo(rep),
+		"Cloud": pageOf(cloud, cp), "CP": cp, "CloudLinked": s.cfg.PRI != nil && s.cfg.PRI.Status().SignedIn})
+}
+
+// priByRepo is each repository's PRI score and band, when there is one.
+func (s *server) priByRepo(rep audit.Report) map[string]string {
+	out := map[string]string{}
+	v := s.priView()
+	if v == nil || !v.signed {
+		return out
+	}
+	for _, r := range rep.Repos {
+		if c := newPriCard(v, r.Repo, "repository", ""); c.Score != nil {
+			out[r.Repo] = fmt.Sprintf("%d %s", c.Score.PRI, c.Score.Band)
+		}
+	}
+	return out
 }
 
 func (s *server) apiAudit(w http.ResponseWriter, r *http.Request) {
@@ -94,13 +122,14 @@ var auditTmpl = template.Must(template.Must(pageTmpl.Clone()).Funcs(template.Fun
 <title>{{.Product}} audit report</title>{{template "style"}}` + chartCSS + `</head><body><main class="wide">
 {{template "nav" "audit"}}
 <h1>Audit report</h1>
-<div class="muted">What was checked and when, what was found and how much of the code it touches, which agents ran, and who decided or changed what. The <strong>reliability weakness rate</strong> is the share of checked files (and functions) with at least one open finding.</div>
+<div class="muted">What was checked, what was found, and who decided what. The <strong>reliability weakness rate</strong> is the share of checked files with an open finding.</div>
 {{with .Error}}<div class="banner bad">{{.}}</div>{{end}}
 <form class="filters" method="get"><label>Period<select name="since" data-autosubmit>{{range $p := list "7d" "30d" "90d" "365d"}}<option{{if eq $p $.Since}} selected{{end}}>{{$p}}</option>{{end}}</select></label></form>
 {{with .R}}
 <p class="muted">{{day .Since}} to {{day .Until}} · generated {{stamp .GeneratedAt}} ·
 Download: <a href="/api/audit?since={{$.Since}}{{with $.Repo}}&repo={{.}}{{end}}&format=json&download=1">JSON</a> · <a href="/api/audit?since={{$.Since}}{{with $.Repo}}&repo={{.}}{{end}}&format=text">text</a> · CSV {{range $.Tables}}<a href="/api/audit?since={{$.Since}}{{with $.Repo}}&repo={{.}}{{end}}&format=csv&table={{.}}">{{.}}</a> {{end}}· same as <span class="code">{{$.Binary}} audit --since {{$.Since}}</span></p>
 {{template "repopicker" $.RepoPicker}}
+{{template "cloudstrip" $.CloudCtx}}
 {{with .Summary}}<div class="tiles">
 <div class="tile"><b>{{rate .FileWeaknessRate}}</b><span>files with open findings ({{.FilesWithFindings}} of {{.Files}})</span></div>
 <div class="tile"><b>{{rate .FunctionWeaknessRate}}</b><span>functions with open findings ({{.FunctionsWithFindings}} of {{.Functions}})</span></div>
@@ -122,8 +151,8 @@ Download: <a href="/api/audit?since={{$.Since}}{{with $.Repo}}&repo={{.}}{{end}}
 <tr><th>Case 3 — no rule matched</th><td>{{.NewPatterns}} pattern(s) found, {{.Shadow}} kept in shadow, {{.Ungrounded}} dropped as ungrounded</td></tr>
 </table></div>{{end}}
 <h2>Repositories</h2>
-<div class="card table"><table><tr><th>Repository</th><th>Commit</th><th>Indexed</th><th>Last scan</th><th class="num">Files</th><th class="num">Weak files</th><th class="num">Functions</th><th class="num">Weak functions</th><th class="num">Open</th></tr>
-{{range .Repos}}<tr><td>{{.Repo}}{{with .Services}}<div class="muted">{{range $i, $s := .}}{{if $i}}, {{end}}{{$s}}{{end}}</div>{{end}}</td><td class="code">{{printf "%.12s" .Commit}}</td><td>{{stampp .IndexedAt}}</td><td>{{stampp .LastScan}}</td><td class="num">{{.Files}}</td><td class="num">{{.FilesWithFindings}} ({{rate .FileWeaknessRate}})</td><td class="num">{{.Functions}}</td><td class="num">{{.FunctionsWithFindings}} ({{rate .FunctionWeaknessRate}})</td><td class="num">{{.OpenFindings}}</td></tr>
+<div class="card table"><table><tr><th>Repository</th><th>Commit</th><th>Indexed</th><th>Last scan</th><th class="num">Files</th><th class="num">Weak files</th><th class="num">Functions</th><th class="num">Weak functions</th><th class="num">Open</th>{{if $.CloudCtx.Signed}}<th>PRI</th>{{end}}</tr>
+{{range .Repos}}<tr><td>{{.Repo}}{{with .Services}}<div class="muted">{{range $i, $s := .}}{{if $i}}, {{end}}{{$s}}{{end}}</div>{{end}}</td><td class="code">{{printf "%.12s" .Commit}}</td><td>{{stampp .IndexedAt}}</td><td>{{stampp .LastScan}}</td><td class="num">{{.Files}}</td><td class="num">{{.FilesWithFindings}} ({{rate .FileWeaknessRate}})</td><td class="num">{{.Functions}}</td><td class="num">{{.FunctionsWithFindings}} ({{rate .FunctionWeaknessRate}})</td><td class="num">{{.OpenFindings}}</td>{{if $.CloudCtx.Signed}}<td>{{with index $.PRIOf .Repo}}{{.}}{{else}}<span class="muted">unavailable</span>{{end}}</td>{{end}}</tr>
 {{else}}<tr><td colspan="9" class="muted">No repositories yet: load a code index or run a scan.</td></tr>{{end}}</table></div>
 <h2>Files with open findings</h2>
 <div class="card table"><table><tr><th>Repository</th><th>File</th><th class="num">Findings</th><th>Functions</th><th>Checks</th></tr>
@@ -138,6 +167,10 @@ Download: <a href="/api/audit?since={{$.Since}}{{with $.Repo}}&repo={{.}}{{end}}
 <h2>Decisions and changes</h2>
 <div class="card table"><table><tr><th>When</th><th>What</th><th>Who</th><th>Detail</th></tr>
 {{range $.Activity}}<tr><td style="white-space:nowrap">{{stamp .At}}</td><td>{{.Kind}}</td><td>{{.Actor}}</td><td>{{.Repo}}{{if .Repo}} · {{end}}{{.What}}</td></tr>{{else}}<tr><td colspan="4" class="muted">None in this period.</td></tr>{{end}}</table></div>{{template "pager" $.AP}}
+<h2 id="cloud">Sent to {{product}} cloud</h2>
+<div class="muted">What this engine sent to {{product}} cloud, at a high level. Never code, names, paths or secrets. <a href="/api/pri/preview">See exactly what the next upload holds</a>.</div>
+<div class="card table"><table><tr><th>When</th><th>What</th><th>By</th><th>Detail</th></tr>
+{{range $.Cloud}}<tr><td style="white-space:nowrap">{{stamp .At}}</td><td>{{.What}}</td><td>{{or .By "the engine"}}</td><td>{{.Detail}}</td></tr>{{else}}<tr><td colspan="4" class="muted">Nothing sent in this period.{{if not $.CloudLinked}} This engine is not signed in to {{product}} cloud.{{end}}</td></tr>{{end}}</table></div>{{template "pager" $.CP}}
 {{end}}
 </main></body></html>{{end}}`))
 

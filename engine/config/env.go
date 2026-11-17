@@ -315,16 +315,21 @@ var envKeys = []envKey{
 	{"run.otlp_grpc_port", func(c *Config, v string) error { c.Run.OTLPGRPCPort = strPtr(v); return nil }, "OTLP gRPC port"},
 	{"run.otlp_http_port", func(c *Config, v string) error { c.Run.OTLPHTTPPort = strPtr(v); return nil }, "OTLP HTTP port"},
 	{"run.index_dir", func(c *Config, v string) error { c.Run.IndexDir = v; return nil }, "folder of code indexes"},
-	{"run.admins", func(c *Config, v string) error { c.Run.Admins = listVal(v); return nil }, "GitHub logins allowed to change settings in the console, comma-separated (empty: admins of connected repositories, or anyone with write access)"},
+	{"run.admins", func(c *Config, v string) error { c.Run.Admins = listVal(v); return nil }, "GitHub logins who can change settings, comma-separated (empty: repository admins)"},
 	{"run.sources", func(c *Config, v string) error { c.Run.Sources = listVal(v); return nil }, "repo=folder pairs, comma-separated"},
-	{"run.otlp_address", func(c *Config, v string) error { c.Run.OTLPAddress = v; return nil }, "host name apps and collectors use to reach the OTLP ports (container or Kubernetes service name); shown in the console's instructions"},
-	{"run.docker_network", func(c *Config, v string) error { c.Run.DockerNetwork = v; return nil }, "Docker network an app or collector container joins to reach the engine; shown in the console's instructions"},
+	{"run.otlp_address", func(c *Config, v string) error { c.Run.OTLPAddress = v; return nil }, "host name apps use to reach the OTLP ports"},
+	{"run.docker_network", func(c *Config, v string) error { c.Run.DockerNetwork = v; return nil }, "Docker network apps join to reach the engine"},
 	{"cloud.url", func(c *Config, v string) error { c.Cloud.URL = v; return nil }, "Tomosu cloud address (empty: the address built into this binary; http only for localhost)"},
 	{"cloud.proxy", func(c *Config, v string) error { c.Cloud.Proxy = v; return nil }, "HTTP(S) proxy for the cloud link (empty: HTTPS_PROXY / HTTP_PROXY from the environment)"},
 	{"cloud.ca_file", func(c *Config, v string) error { c.Cloud.CAFile = v; return nil }, "PEM file of extra certificate authorities to trust for the cloud link (private gateway or inspecting proxy)"},
 	{"cloud.timeout", func(c *Config, v string) (err error) { c.Cloud.Timeout, err = time.ParseDuration(v); return }, "time one cloud request may take, e.g. 15s"},
-	{"cloud.sync_interval", func(c *Config, v string) (err error) { c.Cloud.SyncInterval, err = time.ParseDuration(v); return }, "how often PRI measurements are sent and scores fetched once signed in, e.g. 1h (at least 1m)"},
-	{"cloud.channels.pri", func(c *Config, v string) error { b, err := boolVal(v); c.Cloud.Channels.PRI = &b; return err }, "send PRI measurements (numbers per index, opaque handles, never names or code) once signed in (default: on)"},
+	{"cloud.sync_interval", func(c *Config, v string) (err error) { c.Cloud.SyncInterval, err = time.ParseDuration(v); return }, "how often the PRI score refreshes, e.g. 5m (at least 1m)"},
+	{"cloud.channels.pri", func(c *Config, v string) error { b, err := boolVal(v); c.Cloud.Channels.PRI = &b; return err }, "send PRI data to the cloud (default: on)"},
+	{"cloud.pro_rules.update_interval", func(c *Config, v string) (err error) {
+		c.Cloud.ProRules.UpdateInterval, err = time.ParseDuration(v)
+		return
+	}, "how often Pro rules are fetched: 24h (daily, default) or 168h (weekly)"},
+	{"cloud.pro_rules.allow_readable", func(c *Config, v string) (err error) { c.Cloud.ProRules.AllowReadable, err = boolVal(v); return }, "accept Pro rules signed but not encrypted (development only; default off)"},
 }
 
 // pathKeys are folders or files. A relative path in a variable is taken
@@ -585,6 +590,13 @@ func (c *Config) valueOf(key string) string {
 		return c.Cloud.SyncInterval.String()
 	case "cloud.channels.pri":
 		return b(c.Cloud.Channels.PRI, true)
+	case "cloud.pro_rules.update_interval":
+		if c.Cloud.ProRules.UpdateInterval == 0 {
+			return "24h0m0s"
+		}
+		return c.Cloud.ProRules.UpdateInterval.String()
+	case "cloud.pro_rules.allow_readable":
+		return strconv.FormatBool(c.Cloud.ProRules.AllowReadable)
 	}
 	return ""
 }
@@ -625,11 +637,9 @@ var envSections = []envSection{
 		"\"Open a pull request on GitHub\" proposes to github_repo from the contributor's",
 		"own account (no token). repo/token are for a private rules repository.",
 	}, []string{"contrib.github_repo", "contrib.repo", "contrib.token", "contrib.api"}},
-	{"Tomosu cloud (unlock the PRI score)", []string{
-		"Signing up from the console's PRI card (Google or GitHub) links this engine to",
-		"Tomosu cloud, which scores your PRI. Nothing is sent before that. These settings",
-		"say where the cloud is and how to reach it through a proxy or a gateway.",
-	}, []string{"cloud.url", "cloud.proxy", "cloud.ca_file", "cloud.timeout", "cloud.sync_interval", "cloud.channels.pri"}},
+	{"Tomosu cloud", []string{
+		"Where Tomosu cloud is, how to reach it, and whether to send PRI data.",
+	}, []string{"cloud.url", "cloud.proxy", "cloud.ca_file", "cloud.timeout", "cloud.sync_interval", "cloud.channels.pri", "cloud.pro_rules.update_interval", "cloud.pro_rules.allow_readable"}},
 	{"Agent: limits and behaviour", []string{
 		"Sensible defaults; change them to spend more or less per run.",
 	}, []string{"llm.max_calls", "llm.max_functions", "llm.max_batch_tokens", "llm.max_run_tokens", "llm.max_run_time", "llm.concurrency", "llm.timeout",
@@ -645,7 +655,7 @@ var envExampleValue = map[string]string{
 	"run.listen": "0.0.0.0", "run.ui": "127.0.0.1:7600", "run.admins": "alice,bob",
 	"contrib.github_repo": "tomosuai/tomosu", "llm.max_calls": "30", "llm.timeout": "60s",
 	"cloud.url": "https://cloud.example.com", "cloud.proxy": "http://proxy.example.com:3128", "cloud.ca_file": "/etc/ssl/corp-ca.pem",
-	"cloud.timeout": "15s", "cloud.sync_interval": "1h", "cloud.channels.pri": "true",
+	"cloud.timeout": "15s", "cloud.sync_interval": "1m", "cloud.channels.pri": "true", "cloud.pro_rules.update_interval": "24h", "cloud.pro_rules.allow_readable": "false",
 }
 
 // EnvExample is a commented .env with every variable, for `config init --env`.

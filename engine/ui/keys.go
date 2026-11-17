@@ -78,7 +78,7 @@ func (s *server) setupStart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !s.setupOpen(r) {
-		http.Redirect(w, r, "/unlock?problem="+url.QueryEscape("First-time setup without a key is only possible on the computer that runs the engine, before GitHub is connected or an access key exists. Use a key, or sign in with GitHub."), http.StatusSeeOther)
+		http.Redirect(w, r, "/unlock?problem="+url.QueryEscape("Use a key, or sign in with GitHub."), http.StatusSeeOther)
 		return
 	}
 	s.startKeySession(w, r, "first-time setup", "", "for first-time setup on the engine's computer")
@@ -207,7 +207,7 @@ var keysTmpl = template.Must(template.Must(pageTmpl.Clone()).Funcs(template.Func
 <div style="display:flex;gap:8px;align-items:center;margin-top:8px"><input id="newkey" class="code" readonly value="{{.}}" style="flex:1"><button type="button" data-copy="newkey" data-then="newkeybox">Copy</button><button type="button" class="secondary" data-dismiss="newkeybox">Done</button></div>
 <div class="muted" style="margin-top:6px">Use it as <span class="code">Authorization: Bearer &lt;key&gt;</span>, or type it once on the unlock page.</div></div>{{end}}
 {{if not .Available}}<div class="card">Access keys are managed by the running engine (<span class="code">{{.Binary}} run</span>).</div>
-{{else if .SignedInAs}}<div class="card">You are signed in as <strong>{{.SignedInAs}}</strong>, but only admins can see and create access keys. You are an admin here if you are an admin of a repository the GitHub App is installed on, own the app, or are listed as an admin in <a href="/settings?all=1">Settings</a> (<span class="code">run.admins</span>).
+{{else if .SignedInAs}}<div class="card">You are signed in as <strong>{{.SignedInAs}}</strong>, but only admins can manage access keys.
 <div style="display:flex;gap:8px;margin-top:12px;flex-wrap:wrap"><a class="btn" href="/auth/github/login?next=/settings/keys">Sign in again to refresh my access</a><a class="btn secondary" href="/unlock?next=/settings/keys&amp;key=1">Use a key instead</a></div>
 <div class="muted" style="margin-top:8px">Signing in again picks up repositories added to the app since you last signed in. A key is the start-up key or an access key someone made for you.</div></div>
 {{else if not .Admin}}<div class="card">Only admins can see and create access keys. <a href="/unlock?next=/settings/keys">Sign in or unlock</a> first.</div>

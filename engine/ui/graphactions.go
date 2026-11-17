@@ -58,10 +58,13 @@ type Action struct {
 	Area   string `json:"area,omitempty"`
 	Target string `json:"target,omitempty"`
 	// Function is the code node it sits on, for the area view.
-	Function string  `json:"-"`
-	Score    float64 `json:"score"`
-	Why      string  `json:"why"`
-	Color    string  `json:"-"`
+	Function string `json:"-"`
+	// Repo is the repository it is about, "" when it is about the whole
+	// engine (rules, contributions, setup).
+	Repo  string  `json:"repo,omitempty"`
+	Score float64 `json:"score"`
+	Why   string  `json:"why"`
+	Color string  `json:"-"`
 }
 
 // actionSet is every action, ranked, with counts per lane.
@@ -167,7 +170,7 @@ func (s *server) actions(ctx context.Context, g *ctxgraph.Graph) actionSet {
 			if it.Reaction != nil { // accepted or otherwise decided: followed under In flight
 				continue
 			}
-			a := Action{Title: name, Severity: it.Severity, Button: routeButton(it.Finding), Href: "/findings/" + url.PathEscape(it.ID), Function: node}
+			a := Action{Title: name, Severity: it.Severity, Button: routeButton(it.Finding), Href: "/findings/" + url.PathEscape(it.ID), Function: node, Repo: it.Location.Repo}
 			if it.Origin == finding.OriginPreMerge {
 				lane(&a, LanePrevent)
 			} else {
@@ -216,7 +219,7 @@ func (s *server) actions(ctx context.Context, g *ctxgraph.Graph) actionSet {
 				continue
 			}
 			seenPR[p.URL] = true
-			a := Action{Title: fmt.Sprintf("Fix PR #%d waiting", p.Number), Button: "Open PR ↗", Href: p.URL, External: true}
+			a := Action{Title: fmt.Sprintf("Fix PR #%d waiting", p.Number), Button: "Open PR ↗", Href: p.URL, External: true, Repo: p.Repo}
 			lane(&a, LaneInFlight)
 			first := ""
 			if len(p.Findings) > 0 {
@@ -242,7 +245,7 @@ func (s *server) actions(ctx context.Context, g *ctxgraph.Graph) actionSet {
 			areaName, _ := areaFor(where[t.FindingID])
 			switch t.Stage {
 			case outcome.StageReverted:
-				a := Action{Title: "Fix removed after merge: " + name, Button: "Review →", Href: "/findings/" + url.PathEscape(t.FindingID), Area: areaName, Function: where[t.FindingID]}
+				a := Action{Title: "Fix removed after merge: " + name, Button: "Review →", Href: "/findings/" + url.PathEscape(t.FindingID), Area: areaName, Function: where[t.FindingID], Repo: t.Repo}
 				lane(&a, LaneFixNow)
 				a.Detail = strings.Join(nonEmpty(areaName, prText(t.Number)), " · ")
 				a.Score = 930
@@ -253,7 +256,7 @@ func (s *server) actions(ctx context.Context, g *ctxgraph.Graph) actionSet {
 					continue
 				}
 				seenPR[t.URL] = true
-				a := Action{Title: firstNonEmptyStr(prText(t.Number), "Fix") + " merged · being watched", Button: "View →", Href: "/findings/" + url.PathEscape(t.FindingID), Area: areaName, Function: where[t.FindingID]}
+				a := Action{Title: firstNonEmptyStr(prText(t.Number), "Fix") + " merged · being watched", Button: "View →", Href: "/findings/" + url.PathEscape(t.FindingID), Area: areaName, Function: where[t.FindingID], Repo: t.Repo}
 				lane(&a, LaneInFlight)
 				a.Detail = strings.Join(nonEmpty(areaName, name, stageText(t.Stage)), " · ")
 				a.Score = 240
@@ -317,7 +320,7 @@ func (s *server) actions(ctx context.Context, g *ctxgraph.Graph) actionSet {
 		if q := s.queue(r); len(q) > 0 {
 			a := Action{Title: nOf(len(q), "rejected finding", "rejected findings") + " ready to send", Button: "Send →", Href: "/contributions"}
 			lane(&a, LaneContribute)
-			a.Detail = "you review exactly what is sent first"
+			a.Detail = "you review it first"
 			a.Score = 330
 			a.Why = "your rejections make the rules more precise for everyone"
 			out = append(out, a)
@@ -443,6 +446,22 @@ func fileBase(p string) string {
 		return p[i+1:]
 	}
 	return p
+}
+
+// forRepo keeps the actions about one repository (a graph node id such as
+// "repo:acme/shop") and those about the whole engine.
+func (set actionSet) forRepo(rp string) actionSet {
+	if rp == "" {
+		return set
+	}
+	out := actionSet{Counts: map[string]int{}}
+	for _, a := range set.All {
+		if a.Repo == "" || ctxgraph.RepoID(a.Repo) == rp {
+			out.All = append(out.All, a)
+			out.Counts[a.Lane]++
+		}
+	}
+	return out
 }
 
 // forView keeps the actions that belong to a view: everything on the system

@@ -139,6 +139,60 @@ type Contribution struct {
 	// PR is the pull request number once the person created it on GitHub
 	// (found by RefreshProposals).
 	PR int `json:"pr,omitempty"`
+	// Sources are the items an Auto Contribute batch carried (finding:<id>,
+	// rule:<id>), so they are not sent again.
+	Sources []string `json:"sources,omitempty"`
+}
+
+// AutoPart is one part of an Auto Contribute batch: a pull request opened
+// directly (Pull), or one GitHub proposal link.
+type AutoPart struct {
+	ID, Title, URL string
+	Items, Passing int
+	Pull           bool
+	// Skipped names items too big for any GitHub link.
+	Skipped []string
+}
+
+// ContribPlan is an Auto Contribute plan: what will be sent, merged or
+// left out, for a person to check before Apply plan.
+type ContribPlan struct {
+	ID, Repo, Actor string
+	At              time.Time
+	Items           []ContribPlanItem
+	Send, Merge     int
+	Leave           int
+	Summary         string
+	// Agent names the agent that helped, "" when none did; AgentNote says
+	// why it could not.
+	Agent, AgentNote string
+	Applied          bool
+}
+
+// ContribPlanItem is one item of a plan. Decision is send, merge (into
+// the item titled Into) or leave, with Reason.
+type ContribPlanItem struct {
+	Key, Title, Kind, Source string
+	Decision, Into, Reason   string
+	// Status says whether its rule passes its examples: passes, needs
+	// work, or example (no rule to test).
+	Status string
+	Files  int
+}
+
+// ContributorMemory keeps the contributor's credit and sign-off, so every
+// contribution form after the first one comes filled in.
+type ContributorMemory interface {
+	SavedContributor() (credit, signoff string)
+	RememberContributor(credit, signoff string)
+}
+
+// AutoContributor plans and sends everything not yet sent. The running
+// engine's console implements it.
+type AutoContributor interface {
+	PlanBatch(ctx context.Context, ds []ContributionDraft, actor string, progress func(step string, pct int)) (*ContribPlan, error)
+	ContribPlan(id string) *ContribPlan
+	ApplyBatch(ctx context.Context, id string, keep map[string]bool, signoff, credit, actor, token string, progress func(step string, pct int)) ([]AutoPart, string, error)
 }
 
 // ContributionDraft is what will be sent, for the user to review and edit.

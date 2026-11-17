@@ -33,6 +33,10 @@ func (s *server) consoleRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/integrations/{host}/test", s.testIntegration)
 	mux.HandleFunc("GET /contributions", s.contributionsPage)
 	mux.HandleFunc("POST /api/contributions/propose", s.proposeRule)
+	mux.HandleFunc("POST /api/contributions/auto", s.autoContribute)
+	mux.HandleFunc("POST /contribute/plan", s.autoContribute)
+	mux.HandleFunc("GET /contribute/plan/{id}", s.autoPlanPage)
+	mux.HandleFunc("POST /api/contributions/auto/{id}/apply", s.autoApply)
 	mux.HandleFunc("POST /api/contributions/correct", s.correctRule)
 	mux.HandleFunc("GET /contributions/{id}/download", s.downloadContribution)
 	mux.HandleFunc("GET /contributions/new", s.newContributionPage)
@@ -97,7 +101,7 @@ func (s *server) dashboardData(r *http.Request) (map[string]any, error) {
 		st := fixpr.Summarise(keep, since)
 		prs = st
 	}
-	return map[string]any{"Flight": s.flight(), "PRs": prs, "GitHubOn": s.app() != nil, "Start": s.recommended(r), "Contrib": s.contribStats(r), "Dashboard": d, "Digest": s.cfg.Console.Digest(until.AddDate(0, 0, -7)), "Range": rng, "Repo": f.Repo, "Service": f.Service, "Env": f.Env,
+	return map[string]any{"PRICharts": s.dashPRICharts(since, until, f.Repo, f.Service), "PRI": s.priView(), "Flight": s.flight(), "PRs": prs, "GitHubOn": s.app() != nil, "Start": s.recommended(r), "Contrib": s.contribStats(r), "Dashboard": d, "Digest": s.cfg.Console.Digest(until.AddDate(0, 0, -7)), "Range": rng, "Repo": f.Repo, "Service": f.Service, "Env": f.Env,
 		"Repos": repos, "Services": services, "Envs": envs}, nil
 }
 
@@ -210,8 +214,10 @@ func (s *server) indexesPage(w http.ResponseWriter, r *http.Request) {
 }
 
 const chartCSS = `<style>
-.viz{--series-1:#2a78d6;--series-2:#eb6834;--series-3:#1baf7a}
-@media (prefers-color-scheme:dark){:root:not([data-theme=light]) .viz{--series-1:#3987e5;--series-2:#d95926;--series-3:#199e70}}:root[data-theme=dark] .viz{--series-1:#3987e5;--series-2:#d95926;--series-3:#199e70}
+.viz,.pritrend{--series-1:#2a78d6;--series-2:#eb6834;--series-3:#1baf7a}
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]) .viz,:root:not([data-theme=light]) .pritrend{--series-1:#3987e5;--series-2:#d95926;--series-3:#199e70}}:root[data-theme=dark] .viz,:root[data-theme=dark] .pritrend{--series-1:#3987e5;--series-2:#d95926;--series-3:#199e70}
+.pridash{margin-bottom:18px}.pritrend{margin-bottom:8px}.chart.wide{grid-column:1/-1}
+.prilocked{display:flex;align-items:center;justify-content:space-between;gap:16px;margin-bottom:18px;text-decoration:none;color:inherit}.prilocked div{display:flex;flex-direction:column;gap:4px}.prilocked:hover{border-color:var(--accent,#2563eb)}
 .dash{display:grid;grid-template-columns:repeat(auto-fit,minmax(360px,1fr));gap:12px}
 .chart{position:relative}.chart h3{font-size:14px;margin:0 0 8px}.chart svg{display:block;overflow:visible}
 .chart .grid{stroke:var(--line);stroke-width:1}.chart .axis{fill:var(--muted);font-size:11px}.chart .dlabel{fill:var(--fg);font-size:11px}
@@ -245,6 +251,7 @@ var dashTmpl = template.Must(template.Must(pageTmpl.Clone()).Funcs(template.Func
 <label>Service<select name="service" data-autosubmit><option value="">All</option>{{range .Services}}<option{{if eq . $.Service}} selected{{end}}>{{.}}</option>{{end}}</select></label>
 <label>Environment<select name="env" data-autosubmit><option value="">All</option>{{range .Envs}}<option{{if eq . $.Env}} selected{{end}}>{{.}}</option>{{end}}</select></label>
 </form>
+{{if .Repo}}{{template "pribanner" (pricard .PRI .Repo "repository" (printf "/dashboard?repo=%s" (urlquery .Repo)))}}{{end}}
 {{with .Dashboard}}<div class="tiles">
 <div class="tile"><b>{{.Headline.Open}}</b><span>open findings</span>{{with sevbar .BySeverity}}<div class="sevbar" aria-label="Open findings by severity">{{range .}}<a class="sev-{{.Key}}" href="/findings?sev={{.Key}}" style="flex-grow:{{.N}}" title="{{.N}} {{.Key}}" aria-label="{{.N}} {{.Key}}"></a>{{end}}</div>{{end}}</div>
 <div class="tile" title="Open findings also seen in production"><b>{{.Headline.SeenInProd}}</b><span>in production</span></div>
@@ -253,6 +260,15 @@ var dashTmpl = template.Must(template.Must(pageTmpl.Clone()).Funcs(template.Func
 <div class="tile"><b>{{.Headline.Scans}}</b><span>scans</span></div>
 <div class="tile"><b>{{.Headline.ModelRequests}}</b><span>model requests</span></div>
 </div>{{end}}
+{{with .PRICharts}}<h2>Production Reliability Index</h2>
+{{if .Signed}}<div class="dash pridash">
+<div class="card chart" id="c-pri-time"><h3>PRI over time</h3></div>
+<div class="card chart" id="c-pri-services"><h3>Service PRI trends</h3></div>
+<div class="card chart" id="c-pri-now"><h3>PRI now, lowest first</h3></div>
+<div class="card chart" id="c-pri-indices"><h3>What the score is made of</h3></div>
+</div>
+<script id="pri-data" type="application/json">{{.}}</script>
+{{else}}<a class="card prilocked" href="/pri?back=%2Fdashboard"><div><strong>See your PRI over time</strong><span class="muted">PRI over time, service trends, the score per repository and service, and what it is made of. Free with a {{product}} cloud account.</span></div><span class="btn">Unlock PRI</span></a>{{end}}{{end}}
 {{with .Contrib}}<h2>Contributions</h2>
 <div class="tiles">
 <a class="tile" href="/contributions#updated" title="{{routename "model-fix"}}: accepted, ready to send"><b>{{.Updated}}</b><span>rules updated</span></a>
@@ -305,22 +321,22 @@ var dashTmpl = template.Must(template.Must(pageTmpl.Clone()).Funcs(template.Func
 {{with .Otel}}{{$v := .}}{{with .RT}}{{$o := .OTLP}}<div class="card ghstatus panel" id="otel" style="margin-top:16px">
 <div class="panel-head"><span class="picon"><svg viewBox="0 0 24 24"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg></span><div><h2>Production: OpenTelemetry <span class="muted" style="font-weight:400">· runtime</span></h2><div class="muted">Runtime findings from your traces, metrics and logs, linked to the code that runs.</div></div>
 {{if .LastReceived}}<span class="pill ok">Receiving</span>{{else}}<span class="pill wait">Waiting for data</span>{{end}}</div>
-<div class="ghrow"><span class="ghstep {{if .LastReceived}}ok{{end}}">1</span><div>{{if .LastReceived}}<strong>Receiving data</strong>, last {{.LastReceived}}{{with $o}}: {{.Spans}} spans, {{.Points}} metric points, {{.Logs}} log records from {{.Services}} service{{if ne .Services 1}}s{{end}}{{end}}.{{else}}<strong>Waiting for data.</strong> Follow <a href="#otel-how">How to receive your data</a> below; this page updates by itself when data arrives.{{end}}</div><a class="btn secondary" href="/runtime">Services</a></div>
-<div class="ghrow"><span class="ghstep {{if .Indexes}}ok{{end}}">2</span><div>{{if .Indexes}}<strong>{{.Indexes}} code index{{if ne .Indexes 1}}es{{end}}</strong> link production data to the code that runs.{{else}}<strong>No code index yet.</strong> Build one per commit so production data is linked to the exact code that runs (step 2 below).{{end}}</div><a class="btn secondary" href="/indexes">Code indexes</a></div>
+<div class="ghrow"><span class="ghstep {{if .LastReceived}}ok{{end}}">1</span><div>{{if .LastReceived}}<strong>Receiving data</strong>, last {{.LastReceived}}{{with $o}}: {{.Spans}} spans, {{.Points}} metric points, {{.Logs}} log records from {{.Services}} service{{if ne .Services 1}}s{{end}}{{end}}.{{else}}<strong>Waiting for data.</strong> See <a href="#otel-how">How to receive your data</a> below.{{end}}</div><a class="btn secondary" href="/runtime">Services</a></div>
+<div class="ghrow"><span class="ghstep {{if .Indexes}}ok{{end}}">2</span><div>{{if .Indexes}}<strong>{{.Indexes}} code index{{if ne .Indexes 1}}es{{end}}</strong> loaded.{{else}}<strong>No code index yet.</strong> See step 2 below.{{end}}</div><a class="btn secondary" href="/indexes">Code indexes</a></div>
 <div class="ghrow"><span class="ghstep">3</span><div>Listen address, ports and the index folder are in Settings (changes apply after <strong>Restart now</strong>).</div><a class="btn secondary" href="/settings">Settings</a></div>
 </div>
-{{with $o}}<div class="card panel" id="otel-how"><div class="panel-head"><span class="picon"><svg viewBox="0 0 24 24"><path d="M4 12h12M12 6l6 6-6 6M20 4v16"/></svg></span><div><h2>How to receive your data</h2><div class="muted">{{if eq $v.Where "docker"}}This engine runs in a Docker container (<span class="code">{{$v.Machine}}</span>).{{else if eq $v.Where "kubernetes"}}This engine runs in Kubernetes (pod <span class="code">{{$v.Machine}}</span>).{{else}}This engine runs straight on this computer.{{end}} It receives a copy of your telemetry; your current tools keep working as they are.</div></div></div>
+{{with $o}}<div class="card panel" id="otel-how"><div class="panel-head"><span class="picon"><svg viewBox="0 0 24 24"><path d="M4 12h12M12 6l6 6-6 6M20 4v16"/></svg></span><div><h2>How to receive your data</h2><div class="muted">{{if eq $v.Where "docker"}}This engine runs in a Docker container (<span class="code">{{$v.Machine}}</span>).{{else if eq $v.Where "kubernetes"}}This engine runs in Kubernetes (pod <span class="code">{{$v.Machine}}</span>).{{else}}This engine runs on this computer.{{end}} Your current tools keep working as they are.</div></div></div>
 <h3>1. Send OTLP to the engine</h3>
 <div class="card table"><table><tr><th>Sending from</th><th>OTLP/gRPC</th><th>OTLP/HTTP</th></tr>
 {{if $v.Where}}<tr><td>{{if eq $v.Where "kubernetes"}}Pods in the cluster{{else}}Containers on the engine's Docker network{{with $v.Network}} <span class="code">{{.}}</span>{{end}}{{end}}</td><td class="code">{{if .GRPCPort}}{{$v.OTLPHost}}:{{.GRPCPort}}{{else}}off{{end}}</td><td class="code">{{if .HTTPPort}}http://{{$v.OTLPHost}}:{{.HTTPPort}}{{else}}off{{end}}</td></tr>
-<tr><td>Your computer, outside {{if eq $v.Where "kubernetes"}}the cluster{{else}}Docker{{end}}</td><td colspan="2">Not reachable unless the engine's ports are published ({{if eq $v.Where "kubernetes"}}a Service or <span class="code">kubectl port-forward</span>{{else}}<span class="code">-p {{.GRPCPort}}:{{.GRPCPort}} -p {{.HTTPPort}}:{{.HTTPPort}}</span>{{end}}). <span class="code">127.0.0.1:{{.GRPCPort}}</span> on your computer is whatever else holds that port, often another collector: send to that collector and add the exporter below to it.</td></tr>
+<tr><td>Your computer, outside {{if eq $v.Where "kubernetes"}}the cluster{{else}}Docker{{end}}</td><td colspan="2">Not reachable unless the engine's ports are published ({{if eq $v.Where "kubernetes"}}a Service or <span class="code">kubectl port-forward</span>{{else}}<span class="code">-p {{.GRPCPort}}:{{.GRPCPort}} -p {{.HTTPPort}}:{{.HTTPPort}}</span>{{end}}).</td></tr>
 {{else}}<tr><td>This computer</td><td class="code">{{if .GRPCPort}}127.0.0.1:{{.GRPCPort}}{{else}}off{{end}}</td><td class="code">{{if .HTTPPort}}http://127.0.0.1:{{.HTTPPort}}{{else}}off{{end}}</td></tr>
 <tr><td>Other machines and containers</td>{{if $v.LocalOnly}}<td colspan="2">Not reachable: the engine listens on <span class="code">{{.Listen}}</span> only. Set <span class="code">run.listen</span> to <span class="code">0.0.0.0</span> in <a href="/settings">Settings</a> and restart.</td>{{else}}<td class="code">{{if .GRPCPort}}{{$v.OTLPHost}}:{{.GRPCPort}}{{else}}off{{end}}</td><td class="code">{{if .HTTPPort}}http://{{$v.OTLPHost}}:{{.HTTPPort}}{{else}}off{{end}}</td>{{end}}</tr>{{end}}
 </table></div>
-{{if and $v.Where (not $v.AddressSet)}}<div class="banner">Set <span class="code">run.otlp_address</span>{{if eq $v.Where "docker"}} and <span class="code">run.docker_network</span>{{end}} in <a href="/settings">Settings</a> to the engine's {{if eq $v.Where "kubernetes"}}Service name{{else}}container or Compose service name{{end}}, so the addresses on this page are exact.</div>{{end}}
+{{if and $v.Where (not $v.AddressSet)}}<div class="banner">Set <span class="code">run.otlp_address</span>{{if eq $v.Where "docker"}} and <span class="code">run.docker_network</span>{{end}} in <a href="/settings">Settings</a> so these addresses are exact.</div>{{end}}
 {{if and (eq $v.Where "docker") $v.Network}}<p class="muted" style="margin-bottom:4px">A container on another network joins this one first:</p><pre class="diff"><span>docker network connect {{$v.Network}} &lt;your collector or app container&gt;</span></pre>{{end}}
 {{if .TokenRequired}}<p class="muted">A token is required: send <span class="code">Authorization: Bearer &lt;ingest token&gt;</span> (the engine's <span class="code">--ingest-token-file</span>).</p>{{else}}<p class="muted">No token is required, so keep these ports private.</p>{{end}}
-<p class="muted" style="margin-bottom:4px"><strong>Through your OpenTelemetry Collector</strong> (recommended): add this next to the exporters you already have. The safe settings mean a stopped or slow engine never backs up your pipeline.</p>
+<p class="muted" style="margin-bottom:4px"><strong>Through your OpenTelemetry Collector</strong> (recommended): add this next to your existing exporters.</p>
 <pre class="diff"><span>{{$v.Snippet}}</span></pre>
 <p class="muted" style="margin-bottom:4px"><strong>Or straight from the app's OpenTelemetry SDK</strong> (no collector):</p>
 <pre class="diff"><span>{{$v.SDKEnv}}</span></pre>
@@ -329,20 +345,20 @@ var dashTmpl = template.Must(template.Must(pageTmpl.Clone()).Funcs(template.Func
 <pre class="diff"><span>OTEL_SERVICE_NAME=&lt;your service name&gt;
 OTEL_RESOURCE_ATTRIBUTES=service.version=$(git rev-parse HEAD),deployment.environment.name=&lt;dev|staging|prod&gt;</span></pre>
 <h3>3. Link each service to its code</h3>
-<p class="muted">A <strong>code index</strong> is a file of facts about a repository at one commit: its functions, routes, outbound calls and log statements (never whole files). You build it with the <span class="code">{{$v.Product}}</span> command line in the service's git checkout and put it in the engine's index folder{{with $v.IndexDir}} (<span class="code">{{.}}</span>){{end}}. The engine links a service to an index when both match:</p>
+<p class="muted">A <strong>code index</strong> links a service to its code. Build it with the <span class="code">{{$v.Product}}</span> command line and put it in the index folder{{with $v.IndexDir}} (<span class="code">{{.}}</span>){{end}}. A service is linked when both match:</p>
 <div class="card table"><table><tr><th>The app reports</th><th>The index records</th></tr>
 <tr><td><span class="code">service.name</span></td><td><span class="code">--service</span> (repeat it for each service built from the same repository)</td></tr>
 <tr><td><span class="code">service.version</span></td><td>the commit it was built from (full or short hash), or the <span class="code">--version</span> label, if you deploy as <span class="code">v1.4.2</span> and so on</td></tr></table></div>
 <p class="muted" style="margin-bottom:4px">Example: the service <span class="code">payments</span> (it charges cards through Stripe) from the repository <span class="code">acme/payments-service</span>, deployed at commit <span class="code">3f9c2e1</span>:</p>
 <pre class="diff"><span>{{$v.IndexExample}}</span></pre>
-<p class="muted">Do this for every deploy, ideally in CI on each merge (see <a href="/indexes">Code indexes</a>). Once linked, the service's endpoints show their code on <a href="/runtime">Runtime</a>, and runtime findings appear on <a href="/findings">Findings</a> once traffic shows a problem.</p></div>{{end}}
+<p class="muted">Do this on every deploy, ideally in CI (see <a href="/indexes">Code indexes</a>).</p></div>{{end}}
 {{end}}{{else}}<div class="card panel" id="otel" style="margin-top:16px"><div class="panel-head"><span class="picon"><svg viewBox="0 0 24 24"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg></span><div><h2>Production: OpenTelemetry <span class="muted" style="font-weight:400">· runtime</span></h2><div class="muted">Runtime data needs the running engine (<span class="code">run</span>).</div></div><span class="pill">Not running</span></div></div>{{end}}
 </main></body></html>{{end}}
 {{define "indexes"}}<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Indexes & storage</title>{{template "style"}}</head><body>
 {{template "nav" "indexes"}}<main class="wide"><h1>Indexes & storage</h1><div class="muted">Code indexes describe your code at each commit; the engine never needs repository credentials. See docs/code-indexes.md.</div>
 {{with .V}}<div class="card" style="margin-top:12px"><dl><dt>Index folder</dt><dd class="code">{{.Dir}}</dd><dt>Pulled from</dt><dd class="code">{{or .Store "— (not configured: set --index-source or TOMOSU_INDEX_STORE)"}}</dd><dt>Last pull</dt><dd>{{or .LastPull "—"}}</dd></dl></div>
-<h2>Loaded indexes</h2><div class="muted">Built in CI and pulled from your bucket, or indexed from a source folder the engine was given. These stay. An index holds <strong>facts</strong> about your code — the calls, functions, loops, SQL strings and error handling the checks run against — and short fragments of it, never whole files. Open one to see exactly what is in it.</div>
+<h2>Loaded indexes</h2><div class="muted">Open one to see what it contains.</div>
 <div class="card table"><table><tr><th>Repository</th><th>Commit</th><th>Version</th><th>Services</th><th>Languages</th><th class="num">Files</th><th class="num">Lines</th><th class="num">Sites</th><th class="num">Size</th><th>Age</th></tr>
 {{range .Indexes}}<tr><td>{{.Repo}}</td><td class="code">{{short .Commit}}</td><td>{{.Version}}</td><td>{{.Services}}</td><td>{{.Languages}}</td><td class="num">{{.Files}}</td><td class="num">{{.Lines}}</td><td class="num">{{.Sites}}</td><td class="num">{{.Size}}</td><td>{{.Age}}</td></tr>
 <tr><td colspan="10" style="padding-top:0">
@@ -354,7 +370,7 @@ OTEL_RESOURCE_ATTRIBUTES=service.version=$(git rev-parse HEAD),deployment.enviro
 {{else}}<tr><td colspan="10" class="muted">No index loaded yet.</td></tr>{{end}}</table></div>
 {{with .Errors}}<h2>Unreadable</h2><div class="card">{{range .}}<div class="bad">{{.}}</div>{{end}}</div>{{end}}{{end}}
 <h2>Indexed for a branch scan</h2>
-<div class="muted">A branch scan indexes the code in a temporary folder and <strong>deletes it when the scan ends</strong>, so nothing is kept here. The findings are, with the commit each was found at.</div>
+<div class="muted">Only the findings are kept; the code is deleted after each scan.</div>
 {{with .Running}}<div class="card table"><table><tr><th>Scanning now</th><th>Branch</th><th>Started</th></tr>
 {{range .}}<tr><td>{{.Repo}}</td><td class="code">{{.Branch}}</td><td>{{stamp .At}}</td></tr>{{end}}</table></div>{{end}}
 <div class="card table"><table><tr><th>Repository</th><th>Branch</th><th>Commit</th><th>Scanned</th><th>Languages</th><th class="num">Files</th><th class="num">Lines</th><th class="num">Findings</th></tr>

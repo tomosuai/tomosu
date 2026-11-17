@@ -591,7 +591,7 @@ func (s *server) connectStart(w http.ResponseWriter, r *http.Request) {
 		fail("Only an admin can change the GitHub connection.")
 		return
 	default:
-		http.Redirect(w, r, "/unlock?next="+url.QueryEscape(back)+"&problem="+url.QueryEscape("Unlock this browser first (or sign in with GitHub as an admin), then connect GitHub."), http.StatusSeeOther)
+		http.Redirect(w, r, "/unlock?next="+url.QueryEscape(back)+"&problem="+url.QueryEscape("Unlock this browser first, then connect GitHub."), http.StatusSeeOther)
 		return
 	}
 	base := strings.TrimRight(firstOr(r.FormValue("base"), baseURL(r)), "/")
@@ -958,7 +958,7 @@ func (s *server) callback(w http.ResponseWriter, r *http.Request) {
 		http.SetCookie(w, &http.Cookie{Name: installCookie, Path: "/auth/github", MaxAge: -1})
 	}
 	if a == nil || (!fromInstall && (state == "" || q.Get("state") != state)) {
-		http.Redirect(w, r, "/integrations?problem="+url.QueryEscape("The sign-in could not be verified (it may have taken too long). Press Sign in with GitHub again.")+"#github", http.StatusSeeOther)
+		http.Redirect(w, r, "/integrations?problem="+url.QueryEscape("Sign-in timed out. Try again.")+"#github", http.StatusSeeOther)
 		return
 	}
 	http.SetCookie(w, &http.Cookie{Name: stateCookie, Path: "/auth/github", MaxAge: -1})
@@ -1076,14 +1076,14 @@ var authTmpl = template.Must(template.Must(pageTmpl.Clone()).Parse(`
 {{with .App}}<details class="card"><summary>About this app</summary><dl>
 <dt>App</dt><dd><a href="{{.SettingsURL}}" target="_blank" rel="noopener">{{.Name}}</a> ({{.Slug}}), owned by <strong>{{.Owner}}</strong>{{if .PersonalOwner}} (personal account){{end}}</dd>
 <dt>Connected</dt><dd>{{when .CreatedAt}}</dd><dt>Sign-in address</dt><dd class="code">{{.Base}}/auth/github/callback</dd></dl>
-<p>A private GitHub App that belongs to you. Its keys are kept in this engine's data folder only, and it is reused whenever you connect {{.Owner}} again. In <a href="{{.SettingsURL}}" target="_blank" rel="noopener">its settings on GitHub</a> you can rename it, or tick "Enable Device Flow" to sign in from a terminal without a browser.</p></details>
-{{else}}<details class="card"><summary>What connecting does</summary><p>The first time you connect an account, this creates a <strong>private GitHub App</strong> that belongs to that account; connecting it again later reuses it. GitHub returns its keys to this engine only; they are never sent to us. The app asks for:</p>
-<ul>{{range $k, $v := .Perms}}<li>{{$k}}: {{$v}}</li>{{end}}</ul><p>Its webhook is off, so GitHub sends nothing anywhere. Each person only ever sees the repositories they can open on GitHub themselves, and no code is copied until someone scans a branch.</p></details>{{end}}
+<p>A private GitHub App that belongs to you. You can rename it in <a href="{{.SettingsURL}}" target="_blank" rel="noopener">its settings on GitHub</a>.</p></details>
+{{else}}<details class="card"><summary>What connecting does</summary><p>This creates a <strong>private GitHub App</strong> that belongs to your account. It asks for:</p>
+<ul>{{range $k, $v := .Perms}}<li>{{$k}}: {{$v}}</li>{{end}}</ul><p>Each person sees only the repositories they can open on GitHub.</p></details>{{end}}
 </main></body></html>{{end}}
 {{define "continue"}}<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Connecting GitHub</title>{{template "style"}}</head><body><main>
 {{template "nav" "integrations"}}<h1>Connecting {{if .Org}}{{.Org}}{{else}}your personal account{{end}}</h1>
 <div class="card"><p>Taking you to GitHub. It takes two clicks there, once:</p>
-<ol><li><strong>Create GitHub App</strong>: a private app for {{if .Org}}<strong>{{.Org}}</strong>{{else}}your account{{end}}, reused whenever you connect it again.</li><li>Choose <strong>All repositories</strong> (recommended; private ones too) or <em>Only select repositories</em>, then <strong>Install &amp; Authorize</strong>.</li></ol>
+<ol><li><strong>Create GitHub App</strong> for {{if .Org}}<strong>{{.Org}}</strong>{{else}}your account{{end}}.</li><li>Choose your repositories, then <strong>Install &amp; Authorize</strong>.</li></ol>
 <p>You come back here signed in, with your repositories listed.</p>
 <form method="post" action="{{.Action}}" data-submit-now><input type="hidden" name="manifest" value="{{json .Manifest}}"><button type="submit" data-busy="Opening GitHub…">Continue on GitHub</button></form>
 <details style="margin-top:12px"><summary class="muted">Permissions the app asks for</summary><ul>{{range $k, $v := .Perms}}<li>{{$k}}: {{$v}}</li>{{end}}</ul></details></div>

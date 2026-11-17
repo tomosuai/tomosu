@@ -141,7 +141,7 @@ func TestPRIUnlocksAfterSignUpAndRelocksOnSignOut(t *testing.T) {
 	cardURL := srv.URL + "/findings?repo=" + url.QueryEscape(repo)
 
 	// Before: a locked card, and sign-up buttons that post to the engine.
-	if page := get(t, cardURL); !strings.Contains(page, `class="pricard"`) || strings.Contains(page, `class="pricard unlocked`) {
+	if page := get(t, cardURL); !strings.Contains(page, `class="pribanner locked"`) || strings.Contains(page, `class="pribanner band-`) {
 		t.Fatal("the card is not locked before sign-up")
 	}
 	pg := get(t, srv.URL+"/pri?for="+url.QueryEscape(repo))
@@ -207,7 +207,7 @@ func TestPRIUnlocksAfterSignUpAndRelocksOnSignOut(t *testing.T) {
 	}
 
 	// Signed in, before the first sync: a waiting card, not a score and not the lock.
-	if page := get(t, cardURL); !strings.Contains(page, "pricard pending") || strings.Contains(page, `class="pricard"`) {
+	if page := get(t, cardURL); !strings.Contains(page, "pribanner pending") || strings.Contains(page, `class="pribanner locked"`) {
 		t.Fatal("signed in but the card is not waiting for the first score")
 	}
 
@@ -218,14 +218,38 @@ func TestPRIUnlocksAfterSignUpAndRelocksOnSignOut(t *testing.T) {
 	if !strings.Contains(page, "1 of 1 rules") {
 		t.Errorf("the unlocked card must say how many rules the score is based on")
 	}
-	if !strings.Contains(page, `class="pricard unlocked band-good"`) || !strings.Contains(page, "<b>71</b>") {
+	if !strings.Contains(page, `class="pribanner band-good"`) || !strings.Contains(page, "<b>71</b>") {
 		t.Fatalf("the card did not unlock with the score:\n%s", page)
 	}
 	if strings.Contains(page, `class="priblur"`) {
 		t.Error("the unlocked card still shows the blurred sample")
 	}
-	if pg := get(t, srv.URL+"/pri?for="+url.QueryEscape(repo)+"&kind=repository"); !strings.Contains(pg, "dev@example.com") || !strings.Contains(pg, "Sign out") {
-		t.Errorf("the PRI page does not show who is signed in:\n%s", pg)
+	// The account lives on Profile; the PRI page shows the score and its trend.
+	if pg := get(t, srv.URL+"/pri?for="+url.QueryEscape(repo)+"&kind=repository"); strings.Contains(pg, "Your account") || !strings.Contains(pg, `id="c-pri-score"`) || !strings.Contains(pg, `id="pri-data"`) {
+		t.Errorf("the PRI page shows the trend, not the account:\n%s", pg)
+	}
+	// The Dashboard's PRI charts come from the engine's own score history.
+	pc := (&server{cfg: Config{PRI: link}}).dashPRICharts(time.Now().AddDate(0, 0, -6), time.Now(), "", "")
+	if !pc.Signed || len(pc.Days) != 7 || len(pc.Time) == 0 || len(pc.Now) == 0 || pc.Now[0].PRI != 71 {
+		t.Errorf("dashboard PRI charts: %+v", pc)
+	}
+	if v := pc.Time[len(pc.Time)-1].Values; v[len(v)-1] == nil || *v[len(v)-1] != 71 {
+		t.Errorf("PRI over time ends at today's score: %+v", pc.Time)
+	}
+	// The audit report lists what went to the cloud.
+	if pg := get(t, srv.URL+"/audit"); !strings.Contains(pg, "Sent to Tomosu cloud") || !strings.Contains(pg, "PRI measurements") || !strings.Contains(pg, "Sign-in") {
+		t.Errorf("audit: what went to the cloud:\n%s", pg)
+	}
+	if !strings.Contains(page, "updated just now") {
+		t.Error("the card must say how fresh the score is")
+	}
+	// The profile shows the Tomosu account and its plan: Pro for any cloud account.
+	if pf := get(t, srv.URL+"/profile"); !strings.Contains(pf, `class="planbadge plan-pro"`) || !strings.Contains(pf, "dev@example.com") || !strings.Contains(pf, "Signed up with") {
+		t.Errorf("profile after sign-up:\n%s", pf)
+	}
+	// Changes are sent as they happen: there is nothing to press.
+	if pg := get(t, srv.URL+"/pri?for="+url.QueryEscape(repo)+"&kind=repository"); strings.Contains(pg, "Sync now") || strings.Contains(pg, `action="/pri/sync"`) {
+		t.Error("the PRI page must not ask people to sync by hand")
 	}
 
 	// Sign out locks it again.
@@ -233,7 +257,7 @@ func TestPRIUnlocksAfterSignUpAndRelocksOnSignOut(t *testing.T) {
 		t.Error("signing out needs an admin")
 	}
 	postForm(t, srv.URL+"/pri/signout", url.Values{}, testToken)
-	if page := get(t, cardURL); !strings.Contains(page, `class="pricard"`) || strings.Contains(page, `class="pricard unlocked`) {
+	if page := get(t, cardURL); !strings.Contains(page, `class="pribanner locked"`) || strings.Contains(page, `class="pribanner band-`) {
 		t.Error("the card did not lock again after sign-out")
 	}
 }
@@ -308,7 +332,7 @@ func TestFindingsIdenticalWhenTheCloudIsDown(t *testing.T) {
 	if got := get(t, srv.URL+"/api/findings"); got != want {
 		t.Error("findings changed because the cloud is down")
 	}
-	if page := get(t, srv.URL+"/findings"); !strings.Contains(page, "pricard") {
+	if page := get(t, srv.URL+"/findings"); !strings.Contains(page, "pribanner") {
 		t.Error("the page failed to render with the cloud down")
 	}
 }

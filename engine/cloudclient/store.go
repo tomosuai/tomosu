@@ -47,6 +47,10 @@ type Session struct {
 	InstallID string    `json:"install_id"`
 	SignedIn  time.Time `json:"signed_in"`
 	ExpiresAt time.Time `json:"expires_at"`
+	// Provider is how the person signed up (google, github); Plan the plan
+	// the cloud gave the account, "" when the cloud did not say.
+	Provider string `json:"provider,omitempty"`
+	Plan     string `json:"plan,omitempty"`
 }
 
 // Identity is this install: a random id the cloud files scores under, and the
@@ -128,14 +132,15 @@ func (s *Store) SaveSession(se Session) error {
 	return s.write("session", se)
 }
 
-// ClearSession signs out and forgets the cached scores (they belong to that person).
+// ClearSession signs out and forgets the cached scores and their history
+// (they belong to that person).
 func (s *Store) ClearSession() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.err != nil {
 		return s.err
 	}
-	for _, n := range []string{"session", "scores"} {
+	for _, n := range []string{"session", "scores", "history"} {
 		if err := s.db.DeleteDoc("cloud/" + n); err != nil {
 			return err
 		}

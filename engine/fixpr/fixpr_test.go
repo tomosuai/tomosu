@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/tomosuai/tomosu/engine/book"
+	"github.com/tomosuai/tomosu/engine/finding"
+	"github.com/tomosuai/tomosu/engine/fixes"
 	"github.com/tomosuai/tomosu/engine/fixpr"
 	"github.com/tomosuai/tomosu/engine/ghapp"
 	"github.com/tomosuai/tomosu/engine/ghapp/ghtest"
@@ -167,5 +169,36 @@ func TestNoWriteAccess(t *testing.T) {
 	r.gh.Repos[0].Push = false
 	if _, err := fixpr.Open(context.Background(), r.req); err == nil || !strings.Contains(err.Error(), "no write access") {
 		t.Fatalf("read-only: %v", err)
+	}
+}
+
+// A finding Tomosu Agent raised has no rule loaded, only its drafted fix.
+// Accepting it as the first fix on a repository used to crash the engine
+// (the console then said it could not reach the engine).
+func TestAcceptAgentFindingWithNoRuleLoaded(t *testing.T) {
+	r := setup(t, true)
+	lines := strings.SplitN(r.src, "\n", 2)
+	drafted := lines[0] + "  # checked by the agent\n" + lines[1]
+	file := r.req.Finding.Location.File
+	r.req.Finding = finding.Finding{ID: "f-agent-1", CheckID: finding.AICheckPrefix + "01", Title: "Agent finding", Category: "01",
+		Origin: finding.OriginPreMerge, Risk: "a risk the agent named",
+		Location: finding.Location{Repo: "demo/shop", File: file, StartLine: 1, Symbol: "checkout"},
+		Fix:      &finding.Fix{Kind: finding.FixAIDraft, Patch: fixes.LineDiff(file, []byte(r.src), []byte(drafted)), Safety: []string{"parses"}}}
+	r.req.Check = nil
+	r.req.FixSource = "ai-drafted"
+
+	rec, err := fixpr.Open(context.Background(), r.req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ps := r.gh.Pulls("demo/shop")
+	if rec.Number != 1 || len(ps) != 1 || !strings.Contains(ps[0].Title, "Agent finding") || !strings.Contains(ps[0].Body, "**Agent finding**") {
+		t.Fatalf("record %+v, pulls %+v", rec, ps)
+	}
+	if fixed, _ := r.gh.File("demo/shop", rec.Branch, file); fixed != drafted {
+		t.Fatalf("the branch must carry the drafted fix:\n%s", fixed)
+	}
+	if body := fixpr.Body(r.req, &r.req.Finding, false); strings.Contains(body, "Prevents") {
+		t.Fatalf("no rule, so nothing to say it prevents:\n%s", body)
 	}
 }

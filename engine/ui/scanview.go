@@ -67,7 +67,7 @@ func (s *server) scanView(w http.ResponseWriter, r *http.Request) {
 		if !ok {
 			rk = 2
 		}
-		rows = append(rows, row{Severity: sev, Name: firstOr(name, f.CheckID), File: f.Location.File, Line: f.Location.StartLine,
+		rows = append(rows, row{Severity: sev, Name: firstOr(name, finding.FallbackName(f)), File: f.Location.File, Line: f.Location.StartLine,
 			Symbol: f.Location.Symbol, Risk: trim(f.Risk, 220), rank: rk})
 	}
 	sort.SliceStable(rows, func(i, j int) bool {

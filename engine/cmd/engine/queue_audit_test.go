@@ -2,6 +2,8 @@ package main
 
 import (
 	"encoding/json"
+	"io"
+	"net/http"
 	"net/url"
 	"strings"
 	"testing"
@@ -46,6 +48,27 @@ func TestQueueMemoryAuditInTerminalAndConsole(t *testing.T) {
 	}
 	if page := e.get(t, "/contributions"); strings.Contains(page, "Rejected findings → your rules (1)") {
 		t.Fatal("a contributed finding leaves the queue")
+	}
+	// Auto Contribute sends what was only saved as a file, once.
+	if page := e.get(t, "/contributions"); !strings.Contains(page, "Auto Contribute (1)") || !strings.Contains(page, `action="/contribute/plan"`) {
+		t.Fatalf("auto contribute card:\n%.800s", page)
+	}
+	// The console makes a plan first; nothing is sent until Apply plan.
+	if resp, err := http.PostForm(e.ui+"/contribute/plan", url.Values{"token": {consoleToken}, "format": {"html"}}); err != nil {
+		t.Fatal(err)
+	} else {
+		b, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if page := string(b); !strings.Contains(page, "Auto Contribute plan") || !strings.Contains(page, "Apply plan") || !strings.Contains(page, `action="/api/contributions/auto/`) {
+			t.Fatalf("plan page:\n%.1500s", page)
+		}
+	}
+	out, err = cli(t, "rules", "contribute", "--all", "--engine", e.ui, "--token", consoleToken, "--signoff", "Ana B <ana@example.com>")
+	if err != nil || !strings.Contains(out, "Auto Contribute: 1 item") || !strings.Contains(out, "https://github.com/") || !strings.Contains(out, "/new/main?") {
+		t.Fatalf("contribute --all: %v\n%s", err, out)
+	}
+	if page := e.get(t, "/contributions"); !strings.Contains(page, "Auto Contribute (0)") {
+		t.Fatal("after Auto Contribute nothing is left to send, and the sign-off is remembered")
 	}
 
 	// Agent memory: explained, with statistics, in both.

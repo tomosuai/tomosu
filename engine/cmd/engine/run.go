@@ -30,6 +30,7 @@ import (
 
 	"github.com/tomosuai/tomosu/engine/agentmem"
 	"github.com/tomosuai/tomosu/engine/book"
+	"github.com/tomosuai/tomosu/engine/cloudclient"
 	"github.com/tomosuai/tomosu/engine/codestore"
 	"github.com/tomosuai/tomosu/engine/config"
 	"github.com/tomosuai/tomosu/engine/events"
@@ -63,9 +64,34 @@ type liveRules struct {
 	// custom are the user's own rules (custom and proposed folders), added
 	// to the shipped ones. Only active ones produce findings.
 	custom atomic.Pointer[[]*rules.Check]
+	// pro are the Pro rules of a Pro account, opened in memory from the
+	// encrypted envelope (package prorules); nil without them.
+	pro atomic.Pointer[proSet]
+}
+
+type proSet struct {
+	checks  []*rules.Check
+	version string
 }
 
 func (l *liveRules) set(s *ruleSource) { l.p.Store(s) }
+
+// setPro puts the Pro rules in use, or takes them out (nil).
+func (l *liveRules) setPro(cs []*rules.Check, version string) {
+	if len(cs) == 0 {
+		l.pro.Store(nil)
+		return
+	}
+	l.pro.Store(&proSet{checks: cs, version: version})
+}
+
+// proChecks are the Pro rules in use.
+func (l *liveRules) proChecks() []*rules.Check {
+	if p := l.pro.Load(); p != nil {
+		return p.checks
+	}
+	return nil
+}
 
 func (l *liveRules) setCustom(cs []*rules.Check) { l.custom.Store(&cs) }
 
@@ -75,14 +101,28 @@ func (l *liveRules) Current() ([]*rules.Check, string) {
 		return nil, ""
 	}
 	cp := l.custom.Load()
-	if cp == nil || len(*cp) == 0 {
+	pro := l.pro.Load()
+	if (cp == nil || len(*cp) == 0) && pro == nil {
 		return s.checks, s.version
 	}
 	seen := map[string]bool{}
-	out := make([]*rules.Check, 0, len(s.checks)+len(*cp))
+	out := make([]*rules.Check, 0, len(s.checks))
 	for _, c := range s.checks {
 		seen[c.ID] = true
 		out = append(out, c)
+	}
+	version := s.version
+	if pro != nil {
+		for _, c := range pro.checks {
+			if !seen[c.ID] {
+				seen[c.ID] = true
+				out = append(out, c)
+			}
+		}
+		version += "+pro:" + pro.version
+	}
+	if cp == nil || len(*cp) == 0 {
+		return out, version
 	}
 	n := 0
 	for _, c := range *cp {
@@ -94,9 +134,9 @@ func (l *liveRules) Current() ([]*rules.Check, string) {
 		}
 	}
 	if n == 0 {
-		return out, s.version
+		return out, version
 	}
-	return out, fmt.Sprintf("%s+custom%d", s.version, n)
+	return out, fmt.Sprintf("%s+custom%d", version, n)
 }
 
 // Categories returns the loaded categories (the runtime investigation reads
@@ -512,7 +552,16 @@ func runEngineCtx(ctx context.Context, args []string, out, errw io.Writer) error
 			fmt.Fprintf(out, "model      %s (runtime assist for repositories with --source)\n", cfg.ModelsConfig().Name())
 		}
 	}
-	bookCfg.OnReaction = func(it *book.Item, r graph.Reaction) { addEvents(reactionEvent(r, &it.Finding, "ui")) }
+	// Set below, before the console starts taking Accepts.
+	var cloud *cloudclient.Link
+	bookCfg.OnReaction = func(it *book.Item, r graph.Reaction) {
+		addEvents(reactionEvent(r, &it.Finding, "ui"))
+		// An Accept counts as fixed in the PRI at once (and a Reject changes
+		// nothing to fix): send it now rather than at the next tick.
+		if cloud != nil {
+			cloud.Trigger()
+		}
+	}
 	if evlog != nil {
 		var rs []agentmem.Reaction
 		if m, err := store.LatestReactions(); err == nil {
@@ -566,11 +615,18 @@ func runEngineCtx(ctx context.Context, args []string, out, errw io.Writer) error
 	// The link to Tomosu cloud: idle until someone signs up from the PRI card,
 	// and never in the way of findings (every call is time-boxed and any
 	// failure is only recorded for the console).
-	cloud := newCloudLink(cfg, dataDir, &priCollector{recs: recs, view: view, code: code, ev: ev, branches: branchScans})
+	cloud = newCloudLink(cfg, dataDir, &priCollector{recs: recs, view: view, code: code, ev: ev, branches: branchScans, prs: fixpr.OpenStore(dataDir)})
 	go cloud.Run(ctx, 45*time.Second, func(f string, a ...any) { fmt.Fprintf(errw, "warning: "+f+"\n", a...) })
+	// Pro rules: for a Pro account, fetched encrypted to this install, opened
+	// in memory only, and kept working offline until they expire.
+	pro := newProRules(cfg, ef, dataDir, cloud, live)
+	if err := pro.Load(); err != nil {
+		fmt.Fprintf(errw, "warning: pro rules: %v\n", err)
+	}
+	go pro.Run(ctx, 30*time.Second, proInterval(cfg), func(f string, a ...any) { fmt.Fprintf(errw, "warning: "+f+"\n", a...) })
 	if *uiAddr != "" {
 		econf := cfg // the engine's configuration; cfg below is the console's
-		cfg := ui.Config{Runtime: view, Installer: inst, Recs: recs, Console: con, PRI: cloud}
+		cfg := ui.Config{Runtime: view, Installer: inst, Recs: recs, Console: con, PRI: cloud, ProRules: proView{m: pro, readable: econfAllowsReadable(econf)}}
 		if mem != nil {
 			cfg.Agent = agentView{mem: mem, store: store}
 		}
@@ -589,7 +645,7 @@ func runEngineCtx(ctx context.Context, args []string, out, errw io.Writer) error
 		cfg.GitHub = con.github()
 		// GitLab and Bitbucket on Connect: the customer's own OAuth application.
 		cfg.Forges = forge.OpenStore(con.dataDir)
-		prs := &fixPRService{store: fixpr.OpenStore(dataDir), gh: ghapp.OpenStore(dataDir), recs: recs, eval: ev, rules: live.Current, evlog: evlog}
+		prs := &fixPRService{store: fixpr.OpenStore(dataDir), gh: ghapp.OpenStore(dataDir), recs: recs, eval: ev, rules: live.Current, evlog: evlog, changed: cloud.Trigger}
 		cfg.FixPRs = prs
 		memDays := agentmem.DefaultDays
 		if c := con.current(); c != nil && c.LLM.MemoryDays > 0 {

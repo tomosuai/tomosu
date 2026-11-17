@@ -2,7 +2,7 @@
 
 **What you'll see:**
 
-- A locked **PRI** card on the Findings page, on each service page, and as a column on Runtime.
+- A locked **PRI** banner on the Findings page and on each service page, and a column on Runtime.
 - **GitLab** and **Bitbucket** on Connect: sign in, scan branches, and Accept opening a merge or pull request.
 - **This week** on the Agent page as cards, and a shorter Memory page.
 
@@ -26,9 +26,9 @@ Wait two minutes and open <http://127.0.0.1:7600/findings>. If the top says **Vi
 
 **What "working" looks like:**
 
-- Top right, a **PRI** card: a ring partly filled, a blurred number, **Locked**, the bands **Fragile · Good · Reliable**, and **Unlock with Tomosu cloud →**. It shows no real score: there is none until you sign up.
+- Under the title, a **PRI** banner: a blurred number with a lock, the indices (Fragility, Guardrails, Volatility, Runtime…) blurred, and **See your score with Tomosu cloud →**. It shows no real score: there is none until you sign up.
 - Click it: the PRI page explains the index, with **Continue with Google** and **Continue with GitHub**. In this build Tomosu cloud is not open yet, so the buttons are greyed out and the page says so.
-- Open **Runtime**: a **PRI** column beside **Code index**, with a small locked ring per service. Click a service: the same card sits top right.
+- Open **Runtime**: a **PRI** column beside **Code index**, with a small locked ring per service. Click a service: the same banner sits under its title.
 
 ## 3. GitLab or Bitbucket (needs an account there)
 

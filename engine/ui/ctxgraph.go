@@ -62,6 +62,16 @@ func graphDepth(r *http.Request) int {
 func (s *server) apiGraph(w http.ResponseWriter, r *http.Request) {
 	g := s.cfg.Graph.Graph()
 	q := r.URL.Query()
+	if rp := q.Get("repo"); rp != "" { // optional: one repository
+		if !strings.HasPrefix(rp, "repo:") {
+			rp = ctxgraph.RepoID(rp)
+		}
+		if g.Node(rp) == nil {
+			writeJSON(w, http.StatusNotFound, map[string]any{"error": "no repository " + q.Get("repo")})
+			return
+		}
+		g = g.RepoScope(rp)
+	}
 	out := g
 	switch q.Get("view") {
 	case "system":
@@ -272,22 +282,73 @@ type crumb struct{ Label, Href string }
 
 func graphHref(v url.Values) string { return "/graph?" + v.Encode() }
 
+// repoQ adds the repository a view is scoped to.
+func repoQ(rp string, v url.Values) url.Values {
+	if rp != "" {
+		v.Set("repo", strings.TrimPrefix(rp, "repo:"))
+	}
+	return v
+}
+
 func (s *server) graphPage(w http.ResponseWriter, r *http.Request) {
-	full := s.cfg.Graph.Graph()
+	whole := s.cfg.Graph.Graph()
 	q := r.URL.Query()
 	depth := graphDepth(r)
 	focus, area := q.Get("focus"), q.Get("area")
-	if strings.HasPrefix(focus, "area:") { // picked from the Jump to list
+	if strings.HasPrefix(focus, "area:") { // an older Jump to link
 		area, focus = strings.TrimPrefix(focus, "area:"), ""
 	}
-	if focus != "" && full.Node(focus) == nil {
+	if focus != "" && whole.Node(focus) == nil {
 		focus = ""
 	}
+	// The graph is drawn one repository at a time. A repository picked from
+	// the list (or an older link that focused one) scopes it; a link to a
+	// node scopes it to that node's repository; otherwise the first.
+	var repos []focusOpt
+	for _, n := range whole.Nodes {
+		if n.Type == ctxgraph.Repo {
+			repos = append(repos, focusOpt{n.ID, n.Label})
+		}
+	}
+	rp := q.Get("repo")
+	if rp != "" && !strings.HasPrefix(rp, "repo:") {
+		rp = ctxgraph.RepoID(rp)
+	}
+	if strings.HasPrefix(focus, "repo:") {
+		rp, focus = focus, ""
+	}
+	if whole.Node(rp) == nil {
+		rp = ""
+	}
+	if rp == "" && focus != "" {
+		rp = whole.RepoOf(focus)
+	}
+	if rp == "" && len(repos) > 0 {
+		rp = repos[0].ID
+	}
+	full := whole.RepoScope(rp)
+	if focus != "" && full.Node(focus) == nil {
+		if q.Get("repo") != "" && whole.RepoOf(focus) != "" {
+			focus = "" // another repository was picked: open its system map
+		} else {
+			full = whole // a node no repository holds (a service without code)
+		}
+	}
+	href := func(v url.Values) string {
+		if rp != "" {
+			v.Set("repo", strings.TrimPrefix(rp, "repo:"))
+		}
+		return graphHref(v)
+	}
+	data0 := map[string]any{"Repo": rp, "RepoQ": strings.TrimPrefix(rp, "repo:")}
 	areas, areaOf := full.Areas()
 	sorted := ctxgraph.SortedAreas(areas)
 	data := map[string]any{"Updated": time.Now().Local().Format("15:04:05"), "Product": brand.DisplayName, "Depth": depth, "Focus": focus, "Stats": full.Stats(), "Full": full,
-		"Locked": ctxgraph.LockedLayers, "Free": ctxgraph.FreeRepos, "Depths": []int{1, 2, 3, 4}, "AreaCount": len(areas)}
-	var areaOpts, svcs, repos []focusOpt
+		"Locked": ctxgraph.LockedLayers, "Free": ctxgraph.FreeRepos, "Depths": []int{1, 2, 3, 4}, "AreaCount": len(areas), "WholeStats": whole.Stats(), "Whole": whole}
+	for k, v := range data0 {
+		data[k] = v
+	}
+	var areaOpts, svcs []focusOpt
 	for _, a := range sorted {
 		if a.Kind != ctxgraph.Platform {
 			areaOpts = append(areaOpts, focusOpt{"area:" + a.Name, a.Name})
@@ -301,12 +362,14 @@ func (s *server) graphPage(w http.ResponseWriter, r *http.Request) {
 				l += " (" + n.Sub + ")"
 			}
 			svcs = append(svcs, focusOpt{n.ID, l})
-		case ctxgraph.Repo:
-			repos = append(repos, focusOpt{n.ID, n.Label})
 		}
 	}
-	data["AreaOpts"], data["Services"], data["Repos"] = areaOpts, svcs, repos
-	trail := []crumb{{"System", "/graph"}}
+	var repoOpts []focusOpt
+	for _, o := range repos {
+		repoOpts = append(repoOpts, focusOpt{strings.TrimPrefix(o.ID, "repo:"), o.Label})
+	}
+	data["AreaOpts"], data["Services"], data["Repos"] = areaOpts, svcs, repoOpts
+	trail := []crumb{{"System", href(url.Values{})}}
 	var g *ctxgraph.Graph
 	var dr drawing
 	switch {
@@ -314,11 +377,11 @@ func (s *server) graphPage(w http.ResponseWriter, r *http.Request) {
 		data["Level"] = "code"
 		g = full.Focus(focus, depth, 12)
 		dr = layout(g, codeCols, focus, false, false, func(n ctxgraph.Node) string {
-			return graphHref(url.Values{"focus": {n.ID}, "depth": {strconv.Itoa(depth)}})
+			return href(url.Values{"focus": {n.ID}, "depth": {strconv.Itoa(depth)}})
 		})
 		sel := *full.Node(focus)
 		if a := areaOf[focus]; a != "" {
-			trail = append(trail, crumb{a, graphHref(url.Values{"area": {a}})})
+			trail = append(trail, crumb{a, href(url.Values{"area": {a}})})
 		}
 		trail = append(trail, crumb{sel.Label, ""})
 		data["Sel"], data["SelLink"] = sel, nodeLink(sel)
@@ -336,7 +399,7 @@ func (s *server) graphPage(w http.ResponseWriter, r *http.Request) {
 	case area != "": // one business area
 		g = full.AreaView(area)
 		if g == nil {
-			http.Redirect(w, r, "/graph", http.StatusSeeOther)
+			http.Redirect(w, r, href(url.Values{}), http.StatusSeeOther)
 			return
 		}
 		data["Level"] = "area"
@@ -355,26 +418,26 @@ func (s *server) graphPage(w http.ResponseWriter, r *http.Request) {
 			if n.Type == ctxgraph.DepKind {
 				return ""
 			}
-			return graphHref(url.Values{"focus": {n.ID}})
+			return href(url.Values{"focus": {n.ID}})
 		})
-		data["Export"] = url.Values{"view": {"area"}, "area": {ar.Name}}.Encode()
+		data["Export"] = repoQ(rp, url.Values{"view": {"area"}, "area": {ar.Name}}).Encode()
 		data["Cards"] = graphCards(g)
-		data["AreaFns"] = areaFunctions(g)
+		data["AreaFns"] = areaFunctions(g, href)
 	default: // the system map
 		data["Level"] = "system"
 		g = full.SystemMap()
 		dr = layout(g, systemCols, "", true, true, func(n ctxgraph.Node) string {
 			switch n.Type {
 			case ctxgraph.AreaNode:
-				return graphHref(url.Values{"area": {n.Label}})
+				return href(url.Values{"area": {n.Label}})
 			case ctxgraph.Service:
-				return graphHref(url.Values{"focus": {n.ID}})
+				return href(url.Values{"focus": {n.ID}})
 			}
 			return ""
 		})
-		data["Export"] = url.Values{"view": {"system"}}.Encode()
+		data["Export"] = repoQ(rp, url.Values{"view": {"system"}}).Encode()
 		data["Cards"] = graphCards(g)
-		data["AreaRows"] = areaRows(sorted)
+		data["AreaRows"] = areaRows(sorted, href)
 	}
 	data["Trail"] = trail
 	if lvl := data["Level"]; lvl != "code" && len(dr.Nodes) > 0 && q.Get("actions") != "off" {
@@ -383,8 +446,8 @@ func (s *server) graphPage(w http.ResponseWriter, r *http.Request) {
 		if area != "" {
 			v.Set("area", area)
 		}
-		set := s.actions(r.Context(), full).forView(map[bool]string{true: area}[lvl == "area"])
-		dr = withActions(dr, set, all, graphHref(v))
+		set := s.actions(r.Context(), full).forRepo(rp).forView(map[bool]string{true: area}[lvl == "area"])
+		dr = withActions(dr, set, all, href(v))
 		data["ActCounts"] = set.Counts
 		for _, a := range set.All {
 			if a.Area != "" && lvl == "system" {
@@ -412,7 +475,7 @@ type areaRow struct {
 	Uses                               string
 }
 
-func areaRows(areas []*ctxgraph.Area) []areaRow {
+func areaRows(areas []*ctxgraph.Area, href func(url.Values) string) []areaRow {
 	var out []areaRow
 	for _, a := range areas {
 		er, bad := rate(a.ErrorRate())
@@ -423,20 +486,20 @@ func areaRows(areas []*ctxgraph.Area) []areaRow {
 				break
 			}
 		}
-		out = append(out, areaRow{Name: a.Name, Kind: a.Kind, Href: graphHref(url.Values{"area": {a.Name}}), Requests: count(a.Requests), Errors: er, Bad: bad,
+		out = append(out, areaRow{Name: a.Name, Kind: a.Kind, Href: href(url.Values{"area": {a.Name}}), Requests: count(a.Requests), Errors: er, Bad: bad,
 			Endpoints: len(a.Endpoints), Functions: len(a.Functions), Findings: a.FindingCount(), Sev: sev, Uses: strings.Join(a.Uses, ", ")})
 	}
 	return out
 }
 
 // areaFunctions are the functions of an area view with open findings.
-func areaFunctions(g *ctxgraph.Graph) []gRow {
+func areaFunctions(g *ctxgraph.Graph, href func(url.Values) string) []gRow {
 	var out []gRow
 	for _, n := range g.Nodes {
 		if n.Type != ctxgraph.Function || num(n.Props["findings"]) == 0 {
 			continue
 		}
-		out = append(out, gRow{Name: n.Label, Sub: n.Sub, Href: graphHref(url.Values{"focus": {n.ID}}), Sev: n.Severity, Requests: count(n.Props["findings"])})
+		out = append(out, gRow{Name: n.Label, Sub: n.Sub, Href: href(url.Values{"focus": {n.ID}}), Sev: n.Severity, Requests: count(n.Props["findings"])})
 	}
 	return out
 }
@@ -518,12 +581,12 @@ const ctxGraphHTML = `{{define "graphlock"}}<a class="glayer locked" href="/grap
 {{define "ctxgraph"}}<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Context graph · {{.Product}}</title>{{template "style"}}</head><body data-autorefresh="15"><main class="wide">
 {{template "nav" "graph"}}
-<div class="pagehead"><div><h1>Context graph</h1><div class="sub">What your system does and what it runs on: business areas, the services that serve them and what they depend on. Click an area for its endpoints and code.</div></div><div class="gupd" title="The graph updates by itself every 15 seconds, like Runtime">Live · updated {{.Updated}}</div></div>
+<div class="pagehead"><div><h1>Context graph</h1><div class="sub">Your business areas, the services behind them and what they depend on.</div></div><div class="gupd" title="The graph updates by itself every 15 seconds, like Runtime">Live · updated {{.Updated}}</div></div>
 <form class="gbar" method="get" action="/graph">
 <nav class="gtrail" aria-label="Where you are">{{range $i, $c := .Trail}}{{if $i}}<span class="gsep">›</span>{{end}}{{if $c.Href}}<a href="{{$c.Href}}">{{$c.Label}}</a>{{else}}<strong>{{$c.Label}}</strong>{{end}}{{end}}</nav>
-<label>Jump to <select name="focus" data-autosubmit><option value="">System map</option>{{with .AreaOpts}}<optgroup label="Business areas">{{range .}}<option value="{{.ID}}">{{.Label}}</option>{{end}}</optgroup>{{end}}{{with .Services}}<optgroup label="Services">{{range .}}<option value="{{.ID}}"{{if eq .ID $.Focus}} selected{{end}}>{{.Label}}</option>{{end}}</optgroup>{{end}}{{with .Repos}}<optgroup label="Repositories">{{range .}}<option value="{{.ID}}"{{if eq .ID $.Focus}} selected{{end}}>{{.Label}}</option>{{end}}</optgroup>{{end}}</select></label>
-{{if eq .Level "code"}}<label>Depth <select name="depth" data-autosubmit>{{range $d := .Depths}}<option value="{{$d}}"{{if eq $d $.Depth}} selected{{end}}>{{$d}} step{{if gt $d 1}}s{{end}}</option>{{end}}</select></label>{{end}}
-<button class="secondary compact" type="submit">Show</button>
+{{with .Repos}}<label>Repository <select name="repo" data-autosubmit>{{range .}}<option value="{{.ID}}"{{if eq .ID $.RepoQ}} selected{{end}}>{{.Label}}</option>{{end}}</select></label>{{end}}
+{{if eq .Level "code"}}<input type="hidden" name="focus" value="{{.Focus}}"><label>Depth <select name="depth" data-autosubmit>{{range $d := .Depths}}<option value="{{$d}}"{{if eq $d $.Depth}} selected{{end}}>{{$d}} step{{if gt $d 1}}s{{end}}</option>{{end}}</select></label>{{end}}
+<noscript><button class="secondary compact" type="submit">Show</button></noscript>
 <div class="glayers"><span class="glayer on">Code</span><span class="glayer on">Production</span>{{range .Locked}}<a class="glayer locked" href="/graph/unlock?back=/graph" title="Part of the paid graph: unlock it with {{product}} cloud">{{template "lockicon"}} {{.}}</a>{{end}}</div>
 </form>
 {{with .Full.MoreRepos}}<div class="banner">Showing {{$.Free}} of {{add (len .) $.Free}} repositories: the ones production runs first. The other {{len .}} are in the paid graph. <a href="/graph/unlock?back=/graph">Unlock to get this feature</a></div>{{end}}
@@ -547,8 +610,7 @@ const ctxGraphHTML = `{{define "graphlock"}}<a class="glayer locked" href="/grap
 </g></svg></div></div></div>
 {{end}}
 <div class="card gside">{{if eq .Level "system"}}<div class="lab" style="color:{{gcolor "area"}}">System map</div><h3 style="margin:4px 0 6px">{{.AreaCount}} business area{{if ne .AreaCount 1}}s{{end}}</h3>
-{{with .TopAct}}<p style="margin:0 0 8px"><strong style="color:{{.Color}}">{{.Area}}</strong> needs you most: {{.Title}}.</p>{{end}}{{if .HasActs}}<p class="muted" style="margin:0 0 8px">The first column lists what needs you, highest impact first; each line leads to what it affects. Hover a card to see why it ranks there.</p>{{end}}
-<p class="muted" style="margin:0 0 8px">Areas come from your endpoint paths (<span class="code">/orders</span> → Orders), folder and module names, and which code calls what. Health checks, metrics and shared code fold into <strong>Platform</strong>.</p>
+{{with .TopAct}}<p style="margin:0 0 8px"><strong style="color:{{.Color}}">{{.Area}}</strong> needs you most: {{.Title}}.</p>{{end}}{{if .HasActs}}<p class="muted" style="margin:0 0 8px">Highest impact first. Hover a card to see why.</p>{{end}}
 <p class="muted" style="margin:0">Rename, merge or split them with <span class="code">areas.yaml</span> in the engine's data folder.</p>
 {{else if eq .Level "area"}}{{with .Area}}<div class="lab" style="color:{{gcolor "area"}}">Business area · {{.Kind}}</div><h3 style="margin:4px 0 6px">{{.Name}}</h3>
 <table class="gprops"><tr><td>endpoints</td><td>{{len .Endpoints}}</td></tr><tr><td>functions</td><td>{{len .Functions}}</td></tr><tr><td>requests</td><td>{{.Requests}}</td></tr><tr><td>open findings</td><td>{{.FindingCount}}</td></tr>{{with .Uses}}<tr><td>reaches</td><td>{{range $i, $u := .}}{{if $i}}, {{end}}{{$u}}{{end}}</td></tr>{{end}}</table>{{end}}
@@ -594,7 +656,7 @@ const ctxGraphHTML = `{{define "graphlock"}}<a class="glayer locked" href="/grap
 <div class="prisign">{{if and .Live .Open}}<form method="post" action="/pri/start"><input type="hidden" name="format" value="html"><input type="hidden" name="back" value="/graph/unlock">
 <button class="btn prigo google" type="submit" name="provider" value="google">Continue with Google</button><button class="btn prigo github" type="submit" name="provider" value="github">Continue with GitHub</button></form>{{else}}<span class="btn prigo google" aria-disabled="true">Continue with Google</span><span class="btn prigo github" aria-disabled="true">Continue with GitHub</span>{{end}}</div>
 {{if not (and .Live .Open)}}<p class="muted">{{product}} cloud sign-up is not open yet in this build. When it opens, these buttons take you there.</p>{{end}}{{end}}
-<h3>What is sent</h3><p class="muted">Names and metadata of repositories, services, functions and resources, and redacted evidence. <strong>Never source code.</strong> {{product}} cloud never reaches into your systems: this engine reads them with your access and sends the result.</p></div></div>
+<p class="muted">No source code is shared.</p></div></div>
 </main></body></html>{{end}}`
 
 const ctxGraphCSS = `.gae{fill:none;stroke-width:1.6;opacity:.55}.gact:hover .gbox{stroke:var(--fg)}.glane{font-size:9.5px;font-weight:700;letter-spacing:.06em}.gbtn{fill:var(--fg)}.gbtnt{fill:var(--card);font-size:10px;font-weight:600}

@@ -459,6 +459,9 @@ func (s *server) autofixPage(w http.ResponseWriter, r *http.Request) {
 	}
 	data := map[string]any{"Product": brand.DisplayName, "Plan": pl, "GitHubOn": s.app() != nil, "SignedIn": s.githubSession(r) != nil,
 		"Problem": r.URL.Query().Get("problem"), "Policy": autofix.DefaultPolicy}
+	if v := s.priView(); v != nil && v.signed {
+		data["PRIOn"] = true
+	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	_ = pageTmpl.ExecuteTemplate(w, "autofix", data)
 }
@@ -708,12 +711,12 @@ func withConfidence(cards []ruleCard, hist map[string]autofix.History) {
 	}
 }
 
-const autofixHTML = `{{define "confpill"}}{{with .}}<span class="confpill {{.Band}}" title="{{.Explain}}">{{.Percent}}%</span>{{end}}{{end}}
+const autofixHTML = `{{define "confpill"}}{{with .}}<span class="confpill {{.Band}}" title="{{.Explain}}">{{.Percent}}%</span>{{with .FixLabel}}<span class="fixready fr-{{$.Fix}}" title="{{$.FixNote}}">{{.}}</span>{{end}}{{end}}{{end}}
 {{define "autofixbtn"}}<form method="post" action="/findings/autofix" class="inline autofix" data-task-form><input type="hidden" name="format" value="html">{{with .Repo}}<input name="repo" value="{{.}}" type="hidden">{{end}}
 <button type="submit" class="afbtn"{{if not .Repo}} disabled title="Choose a repository first: Auto Fix works on one repository at a time"{{else}} title="{{product}} Agent decides every open finding in {{.Repo}}; you apply the plan with one click" data-busy="{{product}} Agent is reviewing…"{{end}}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8zM18 15l.9 2.1L21 18l-2.1.9L18 21l-.9-2.1L15 18l2.1-.9z"/></svg>Auto Fix</button></form>{{end}}
 {{define "autofixsvc"}}<form method="post" action="/findings/autofix" class="inline autofix" data-task-form><input type="hidden" name="format" value="html"><input name="service" value="{{.ID}}" type="hidden">
 <button type="submit" class="afbtn"{{if not .On}} disabled title="Nothing open with a code index to decide"{{else}} title="{{product}} Agent decides every open finding on this service; you apply the plan with one click" data-busy="{{product}} Agent is reviewing…"{{end}}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8zM18 15l.9 2.1L21 18l-2.1.9L18 21l-.9-2.1L15 18l2.1-.9z"/></svg>Auto Fix</button></form>{{end}}
-{{define "autofixdone"}}{{if eq .Done "autofix"}}<div class="banner good"><strong>Auto Fix applied{{with .Repo}} in {{.}}{{end}}: {{.NA}} accepted, {{.NR}} rejected.</strong> {{with .PR}}<a href="{{.}}">Pull request opened →</a> It merges once the repository's checks pass.{{end}} {{with .PRNote}}{{.}}{{end}}{{if .SkippedN}} {{.SkippedN}} had been decided meanwhile and were left as they were.{{end}}</div>{{end}}{{end}}
+{{define "autofixdone"}}{{if eq .Done "autofix"}}<div class="banner good"><strong>Auto Fix applied{{with .Repo}} in {{.}}{{end}}: {{.NA}} accepted, {{.NR}} rejected.</strong> {{with .PR}}<a href="{{.}}">Pull request opened →</a>{{end}} {{with .PRNote}}{{.}}{{end}}{{if .SkippedN}} {{.SkippedN}} were already decided.{{end}}</div>{{end}}{{end}}
 {{define "autofix"}}<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Auto Fix · {{.Product}}</title>{{template "style"}}</head><body><main class="wide">
@@ -721,22 +724,23 @@ const autofixHTML = `{{define "confpill"}}{{with .}}<span class="confpill {{.Ban
 <p><a href="{{.Plan.Back}}">← {{if .Plan.Service}}What to fix on {{.Plan.Service}}{{else}}Findings in {{.Plan.Repo}}{{end}}</a></p>
 {{with .Problem}}<div class="banner bad">{{.}}</div>{{end}}
 {{with .Plan}}
-<div class="pagehead"><div><h1>Auto Fix plan</h1><div class="sub">{{product}} Agent decided every open finding {{if .Service}}on the service <strong>{{.Service}}</strong> (what production shows, traced to {{range $i, $r := .Repos}}{{if $i}}, {{end}}<span class="code">{{$r}}</span>{{end}}){{else}}in <strong>{{.Repo}}</strong>{{end}}{{with .Agent}}, using {{.}}{{end}}. Nothing has changed yet: untick anything you disagree with, then apply.</div></div></div>
-<div class="afsum"><div class="afk accept"><b>{{.Sum.Accept}}</b><span>to accept</span></div><div class="afk reject"><b>{{.Sum.Reject}}</b><span>to reject</span></div><div class="afk leave"><b>{{.Sum.Leave}}</b><span>left for you</span></div></div>
+<div class="pagehead"><div><h1>Auto Fix plan</h1><div class="sub">{{product}} Agent decided every open finding {{if .Service}}on the service <strong>{{.Service}}</strong>{{else}}in <strong>{{.Repo}}</strong>{{end}}. Untick anything you disagree with, then apply.</div></div></div>
+<div class="afsum"><div class="afk accept"><b>{{.Sum.Accept}}</b><span>to accept</span></div><div class="afk reject"><b>{{.Sum.Reject}}</b><span>to reject</span></div><div class="afk leave"><b>{{.Sum.Leave}}</b><span>for you to read</span></div></div>
 {{with .AgentNote}}<div class="banner">{{.}}</div>{{end}}
-{{with .NoIndex}}<div class="banner">{{.}} signal{{if ne . 1}}s{{end}} on this service {{if eq . 1}}has{{else}}have{{end}} no code index tying {{if eq . 1}}it{{else}}them{{end}} to a repository, so there is no code to fix and {{if eq . 1}}it is{{else}}they are{{end}} left out. Setup health says which index is missing.</div>{{end}}
+{{if and $.PRIOn .Sum.Accept (not .Applied)}}<div class="banner good">Applying this plan counts <strong>{{.Sum.Accept}}</strong> more fix{{if ne .Sum.Accept 1}}es{{end}} in the PRI at once; the score updates within seconds.</div>{{end}}
+{{with .NoIndex}}<div class="banner">{{.}} signal{{if ne . 1}}s{{end}} on this service {{if eq . 1}}has{{else}}have{{end}} no code index tying {{if eq . 1}}it{{else}}them{{end}} to a repository and {{if eq . 1}}is{{else}}are{{end}} left out. See Setup health.</div>{{end}}
 {{if .Applied}}<div class="banner good">This plan was applied. <a href="{{.Back}}">Back</a>.</div>{{end}}
 {{if .Rows}}<form method="post" action="/api/findings/autofix/{{.ID}}/apply" data-task-form><input type="hidden" name="format" value="html">
 <div class="card table"><table class="mt afplan"><tr><th style="width:36px"></th><th>Decision</th><th>Finding</th><th>Why</th><th class="num">Confidence</th></tr>
 {{range .Rows}}<tr class="af-{{.Action}}"><td>{{if ne .Action "leave"}}<input type="checkbox" name="pick" value="{{.FindingID}}" checked aria-label="Apply this decision">{{end}}</td>
-<td><span class="afact {{.Action}}">{{if eq .Action "accept"}}Accept{{else if eq .Action "reject"}}Reject{{else}}Leave for you{{end}}</span>{{with .RejectAs}}<div class="muted">{{reasonlabel .}}</div>{{end}}</td>
+<td><span class="afact {{.Action}}">{{if eq .Action "accept"}}Accept{{else if eq .Action "reject"}}Reject{{else}}For you to read{{end}}</span>{{with .RejectAs}}<div class="muted">{{reasonlabel .}}</div>{{end}}</td>
 <td><a href="/findings/{{.FindingID}}">{{.Item.Name}}</a><div class="muted"><span class="code">{{.Item.Location.File}}{{if .Item.Location.StartLine}}:{{.Item.Location.StartLine}}{{end}}</span>{{with .Item.Location.Symbol}} in {{.}}{{end}} · <span class="sev {{lower .Item.Severity}}">{{.Item.Severity}}</span></div></td>
 <td>{{.Reason}}<div class="muted">{{if eq .By "agent"}}by {{product}} Agent{{else}}from the confidence score{{end}}{{with .Overruled}} · guardrail: {{.}}{{end}}</div></td>
 <td class="num">{{template "confpill" .Confidence}}</td></tr>{{end}}</table></div>
 {{if not .Applied}}<div class="afapply"><button type="submit" data-busy="Applying…"{{if and (eq .Sum.Accept 0) (eq .Sum.Reject 0)}} disabled{{end}}>Apply plan</button>
-<span class="muted">{{if $.GitHubOn}}{{if $.SignedIn}}Accepted fixes go into one pull request {{if .Service}}per repository{{else}}for {{.Repo}}{{end}}, opened as you; it merges once the repository's checks pass.{{else}}Accepted fixes are recorded; sign in with GitHub to have them opened as one pull request.{{end}}{{else}}Accepted fixes are recorded with their changes to apply; connect GitHub to get one pull request instead.{{end}} Rejected findings are hidden and listed under Rejected.</span></div>{{end}}
+<span class="muted">{{if $.GitHubOn}}{{if $.SignedIn}}Accepted fixes go into one pull request{{if .Service}} per repository{{end}}.{{else}}Sign in with GitHub to open them as one pull request.{{end}}{{else}}Connect GitHub to open them as one pull request.{{end}}</span></div>{{end}}
 </form>{{else}}<div class="card empty">Nothing is open {{if .Service}}on {{.Service}}{{else}}in {{.Repo}}{{end}}.</div>{{end}}
-<p class="muted" style="margin-top:14px">Guardrails: {{product}} Agent accepts only a checked code change that adds protective code and does not rewrite existing lines, at {{pct $.Policy.AgentAcceptFloor}} confidence or more; it rejects only with one of the fixed reasons, at {{pct $.Policy.AgentRejectCeil}} or less. Without the agent, the score accepts at {{pct $.Policy.AcceptAt}} and rejects at {{pct $.Policy.RejectAt}} only with a concrete reason. Decisions are recorded as the agent's.</p>
+<p class="muted" style="margin-top:14px">Every finding with a code change at {{pct $.Policy.AcceptAt}} confidence or more is ticked to accept; fixes marked <strong>Needs your review</strong> change existing lines, so read their pull request. Nothing is applied until you press Apply plan, and each pull request still has to pass your repository's checks.</p>
 {{end}}
 </main></body></html>{{end}}`
 

@@ -5,6 +5,9 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/tomosuai/tomosu/engine/cloudclient"
 )
 
 // PRI is a locked preview: a partly filled ring with a blurred sample,
@@ -12,11 +15,11 @@ import (
 func TestPRIPreviewIsLocked(t *testing.T) {
 	srv, _ := recsServer(t)
 	repo := firstRepo(t, srv)
-	if all := get(t, srv.URL+"/findings"); !strings.Contains(all, `class="pricard"`) || strings.Contains(all, `class="prifor"`) {
+	if all := get(t, srv.URL+"/findings"); !strings.Contains(all, `class="pribanner locked"`) || strings.Contains(all, `class="pbfor"`) {
 		t.Error("with no repository chosen the card is still there, locked, naming none")
 	}
 	page := get(t, srv.URL+"/findings?repo="+repo)
-	for _, want := range []string{`class="pricard"`, "Fragile", "Good", "Reliable", "Locked", `class="priblur" aria-hidden="true"`, `href="/pri?`} {
+	for _, want := range []string{`class="pribanner locked"`, "Fragility", "Guardrails", "Runtime", `class="priblur" aria-hidden="true"`, `href="/pri?`, "See your score"} {
 		if !strings.Contains(page, want) {
 			t.Errorf("findings page lacks %q", want)
 		}
@@ -42,8 +45,8 @@ func TestPRIColumnOnRuntime(t *testing.T) {
 		t.Fatal("Runtime has a locked PRI column next to Code index")
 	}
 	svc := getPage(t, h, "/services/7")
-	if !strings.Contains(svc, `class="pricard"`) {
-		t.Fatal("the service page shows the PRI card")
+	if !strings.Contains(svc, `class="pribanner locked"`) {
+		t.Fatal("the service page shows the PRI banner")
 	}
 }
 
@@ -64,7 +67,7 @@ func TestPRICardSurvivesTheRoundTrip(t *testing.T) {
 			t.Fatalf("%s: the PRI page has no Back link", from)
 		}
 		back := html.UnescapeString(b[1])
-		if strings.Contains(back, "done=") || !strings.Contains(get(t, srv.URL+back), `class="pricard"`) {
+		if strings.Contains(back, "done=") || !strings.Contains(get(t, srv.URL+back), `class="pribanner`) {
 			t.Errorf("%s: Back goes to %s, which must show the card and no one-time banner", from, back)
 		}
 		if strings.Contains(from, "branch=main") && !strings.Contains(back, "branch=main") {
@@ -74,5 +77,26 @@ func TestPRICardSurvivesTheRoundTrip(t *testing.T) {
 	// No back address: Findings, not the dashboard.
 	if pri := get(t, srv.URL+"/pri"); !strings.Contains(pri, `href="/findings"`) {
 		t.Error("with no back address Back goes to Findings")
+	}
+}
+
+// The card says when a score already counts accepted fixes that have not
+// merged, so nobody mistakes it for merged code.
+func TestPRICardSaysWhenItCountsAcceptedFixes(t *testing.T) {
+	c := priCard{For: "o/a", Kind: "repository", Score: &cloudclient.Score{PRI: 68, Band: "Good", ActiveIndices: 3}}
+	if c.Pending() != "" {
+		t.Errorf("nothing accepted, yet: %q", c.Pending())
+	}
+	c.Score.AcceptedPending = 1
+	if c.Pending() != "Includes 1 accepted fix not merged yet" {
+		t.Errorf("one: %q", c.Pending())
+	}
+	c.Score.AcceptedPending = 9
+	if c.Pending() != "Includes 9 accepted fixes not merged yet" {
+		t.Errorf("nine: %q", c.Pending())
+	}
+	c.Updated = time.Now().Add(-3 * time.Minute)
+	if c.Age() != "updated 3m ago" {
+		t.Errorf("age: %q", c.Age())
 	}
 }

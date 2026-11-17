@@ -81,7 +81,7 @@ func (s *server) unlockWithKey(w http.ResponseWriter, r *http.Request) {
 	next := safeNext(r.FormValue("next"))
 	name, keyID, ok := s.keyWho(r.FormValue("key"))
 	if !ok {
-		http.Redirect(w, r, "/unlock?next="+url.QueryEscape(next)+"&problem="+url.QueryEscape("That key is not right. Use the start-up key (printed when the engine starts, or set with "+brand.Env("UI_TOKEN")+") or an access key made in Settings → Access keys or with `"+brand.BinaryName+" keys create`."), http.StatusSeeOther)
+		http.Redirect(w, r, "/unlock?next="+url.QueryEscape(next)+"&problem="+url.QueryEscape("That key is not right. Use the start-up key or an access key."), http.StatusSeeOther)
 		return
 	}
 	if name == "machine key" {
@@ -97,7 +97,7 @@ func (s *server) unlockWithKey(w http.ResponseWriter, r *http.Request) {
 
 func (s *server) unlockWithCode(w http.ResponseWriter, r *http.Request) {
 	if !s.unlock.take(r.PathValue("code")) {
-		http.Redirect(w, r, "/unlock?problem="+url.QueryEscape("That unlock link was already used or has expired. Enter the key, or make a new link with `"+brand.BinaryName+" unlock-link`."), http.StatusSeeOther)
+		http.Redirect(w, r, "/unlock?problem="+url.QueryEscape("That unlock link has expired. Enter the key instead."), http.StatusSeeOther)
 		return
 	}
 	s.startKeySession(w, r, "start-up key", "", "with a one-time link")
@@ -119,14 +119,14 @@ var unlockTmpl = template.Must(template.Must(pageTmpl.Clone()).Parse(`{{define "
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Unlock · {{.Product}}</title>{{template "style"}}</head><body><main style="max-width:520px">
 {{template "nav" ""}}
 <h1>Make changes</h1>
-<div class="muted">Anyone who can open the console can look around. To accept, reject or change anything, unlock this browser once; it stays unlocked for 12 hours or until you sign out.</div>
+<div class="muted">Unlock this browser to accept, reject or change anything.</div>
 {{with .Problem}}<div class="banner bad">{{.}}</div>{{end}}
 {{if and .Unlocked (not .KeyOnly)}}<div class="banner good">This browser can already make changes. <a href="{{.Next}}">Continue</a></div>{{end}}
-{{if .Setup}}<div class="card" style="margin:16px 0;border-color:var(--accent)"><h2 style="margin-top:0">Set up {{.Product}}</h2><div class="muted">Nobody can sign in yet. You are on the computer that runs the engine, so you can start without a key: the next step connects GitHub so your team can sign in with it.</div>
+{{if .Setup}}<div class="card" style="margin:16px 0;border-color:var(--accent)"><h2 style="margin-top:0">Set up {{.Product}}</h2><div class="muted">Start here, then connect GitHub so your team can sign in.</div>
 <form method="post" action="/setup" style="margin-top:12px"><input type="hidden" name="next" value="{{.Next}}"><button type="submit">Start setup</button></form></div>{{end}}
 {{if and .GitHub (not .KeyOnly)}}<div class="card" style="margin:16px 0"><a class="btn" href="/auth/github/login?next={{.Next}}">Sign in with GitHub</a><div class="muted" style="margin-top:8px">Recommended: your changes are recorded under your name, and fix pull requests open as you.</div></div>{{end}}
 <div class="card" style="margin:16px 0"><form method="post" action="/unlock"><input type="hidden" name="next" value="{{.Next}}">
 <label>{{if or .GitHub .Setup}}Or use {{end}}a key<input type="password" name="key" autocomplete="current-password" required autofocus></label>
 <button type="submit">Unlock this browser</button></form>
-<div class="muted" style="margin-top:8px">The start-up key or an access key (Settings → Access keys, or <span class="code">{{.Binary}} keys create</span>). The engine also prints a one-click link at start that unlocks without typing; <span class="code">{{.Binary}} unlock-link</span> prints a new one.</div></div>
+<div class="muted" style="margin-top:8px">The start-up key or an access key from Settings → Access keys.</div></div>
 </main></body></html>{{end}}`))

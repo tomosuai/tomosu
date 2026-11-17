@@ -448,7 +448,7 @@ func TestRulesPageTrackRecordAndReportCard(t *testing.T) {
 func TestDashboardRecommendsWhatIsLeftAndConnectShowsStatus(t *testing.T) {
 	e := startConsole(t, "")
 	page := e.get(t, "/dashboard")
-	for _, want := range []string{"Get started · recommended actions", `data-step="github"`, `href="/integrations#github">Connect</a>`, `href="/health#otel"`, "of 4 done"} {
+	for _, want := range []string{"Get started · recommended actions", `data-step="github"`, `href="/integrations#github">Connect</a>`, `href="/health#otel"`, "of 4 done", "Production Reliability Index", "See your PRI over time"} {
 		if !strings.Contains(page, want) {
 			t.Errorf("dashboard lacks %q", want)
 		}
@@ -645,5 +645,18 @@ func TestSettingsShowsOpenTelemetryFirst(t *testing.T) {
 	}
 	if people := strings.Index(page, "<h2>People</h2>"); people >= 0 && people < otel {
 		t.Error("the OpenTelemetry section must come first")
+	}
+}
+
+// The switch for sending PRI data is on the Settings page people see first,
+// as On/Off, not only under All settings.
+func TestPRISwitchIsInTheEssentialSettings(t *testing.T) {
+	e := startConsole(t, "")
+	page := e.get(t, "/settings")
+	if !strings.Contains(page, "Tomosu cloud") || !strings.Contains(page, `name="set.cloud.channels.pri"`) || !strings.Contains(page, `name="set.cloud.sync_interval"`) {
+		t.Fatal("the PRI switch and interval are not on the default Settings page")
+	}
+	if !strings.Contains(page, `<option value="true" selected>On</option>`) {
+		t.Error("PRI sending is on by default and shown as On/Off")
 	}
 }

@@ -138,6 +138,10 @@ type Measurement struct {
 	// Rules says how many of the scored rules had something to check in this
 	// target's code. It is shown next to the score and stays on this machine.
 	Rules Coverage
+	// Accepted is how many accepted fixes were counted as fixed although
+	// their pull requests are not merged yet. Set by the engine's collector;
+	// shown next to the score and stays on this machine.
+	Accepted int
 }
 
 // Coverage is how many scored pre-merge rules apply to a target's code.
@@ -442,11 +446,15 @@ type TargetPayload struct {
 
 // Payload is the whole upload. It is what `cloud sync --dry-run` prints.
 type Payload struct {
-	PayloadVersion int             `json:"payload_version"`
-	EngineVersion  string          `json:"engine_version,omitempty"`
-	RulesVersion   string          `json:"rules_version,omitempty"`
-	MeasuredAt     string          `json:"measured_at"`
-	Targets        []TargetPayload `json:"targets"`
+	PayloadVersion int    `json:"payload_version"`
+	EngineVersion  string `json:"engine_version,omitempty"`
+	RulesVersion   string `json:"rules_version,omitempty"`
+	MeasuredAt     string `json:"measured_at"`
+	// Backfill marks measurements of saved scans sent after the fact, with
+	// the scan's own date: the cloud files them in the history, marked as
+	// calculated later, and never lets them replace a newer score.
+	Backfill bool            `json:"backfill,omitempty"`
+	Targets  []TargetPayload `json:"targets"`
 }
 
 // BuildPayload turns measurements into targets keyed by handle, in a stable

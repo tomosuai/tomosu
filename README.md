@@ -91,15 +91,17 @@ opens on hover and **Keep open** pins it) leads to every page:
 | Dashboard | Recommended actions until setup is done, then charts, fix pull requests, **Fixes in flight** and contributions |
 | Pre-Merge | Scan any branch of your own repositories after connecting GitHub, GitLab or Bitbucket, or any public repository (optionally with **Tomosu Intelligence: patterns and anti-patterns in your code**) |
 | Runtime | Services and endpoints linked to code, what to fix per service, a PDF report, **Auto Fix** per service and a PRI column |
-| Context graph | A system map of business areas, services and dependencies; click into an area, then into its code; live, with zoom, full screen and exports (JSON, GraphML, Cypher) |
+| Context graph | One repository at a time: a system map of its business areas, services and dependencies; click into an area, then into its code; live, with zoom, full screen and exports (JSON, GraphML, Cypher) |
 | Findings | One card per rule with every place it matched, each with a **confidence score**; Accept / Reject in place, **Auto Fix** for a repository, the reasoning as **Why** cards, **How this connects** to production and the **Fix safety** timeline. Accepted fixes go into **one pull or merge request per repository and branch** |
-| Rules | The catalogue with each rule's track record and a report card; customize, edit, test, roll back |
-| Contributions | Make rules from accepted Tomosu Agent findings, correct a rule from a rejected finding, and propose them on GitHub (**Create PR**; the status then shows the PR number) |
+| Community Rules | The catalogue with each rule's track record and a report card; customize, edit, test, roll back |
+| Pro Rules | For a Pro account: the Pro rules in use (names and what they protect against; how they detect stays encrypted), their version and expiry, **Update now** |
+| Contributions | Make rules from accepted Tomosu Agent findings, correct a rule from a rejected finding, and propose them on GitHub (**Create PR**; the status then shows the PR number). **Auto Contribute** plans everything not yet sent (send, merge duplicates, leave out with a reason), then **Apply plan** opens one pull request as you |
 | Agent, Memory | What Tomosu Agent did this week (as cards) and what it remembers |
 | Audit reports | Repositories, files, decisions and the reliability weakness rate |
 | Connect | GitHub (organisation or personal account), GitLab and Bitbucket; OpenTelemetry lives on Setup health |
 | Indexes & storage | Code indexes, and what each branch scan indexed |
 | Settings | Every setting with its source; **Restart now** applies changes from the console |
+| Profile | Your plan (Pro or Community), your Tomosu cloud account and who you are on this engine |
 | Setup health | What is set up and what is missing, with the fix |
 | Docs | tomosu.ai/docs |
 
@@ -115,11 +117,22 @@ Walkthrough: [`docs/try-it/06-console.md`](docs/try-it/06-console.md).
 
 **Auto Fix and confidence.** Every open finding shows a confidence score (point at it for the reasons: rule match, fix kind, production evidence, Tomosu Agent's verdict, your team's past decisions). **Auto Fix** on the Findings page (one repository) or on a service's *What to fix* has Tomosu Agent decide each finding — accept, reject with a reason, or leave for you — within guardrails. Nothing changes until you click **Apply plan**; accepted fixes then go into one pull or merge request per repository, merging only after its checks pass. Walkthrough: [`docs/try-it/14-auto-fix.md`](docs/try-it/14-auto-fix.md).
 
-**PRI (preview).** The Production Reliability Index (Fragile, Good, Reliable) shows as a locked card on Findings (naming the repository when one is chosen, and its Back button returns to the view you came from), on each service page and as a Runtime column. It unlocks by signing up for Tomosu cloud with Google or GitHub (paid plans; `cloud_url` in `branding.yaml`, or `TOMOSU_CLOUD_URL`).
+**PRI.** The Production Reliability Index (0–100; Fragile, Good, Reliable) is a banner of the score and its eight indices on Findings, each service page and the Dashboard (per repository), and a Runtime column. Sign up for Tomosu cloud with Google or GitHub to see it (`cloud_url` in `branding.yaml`, or `TOMOSU_CLOUD_URL`); until then it is locked.
+- **Live:** it updates a few seconds after every Accept, Reject, scan or fix PR change; an accepted fix counts at once (the banner says how many are not merged yet).
+- **Details:** the PRI page shows the score, a score-over-time chart, what it is based on and each index as a card with its own trend line.
+- **Dashboard:** its second row draws PRI over time, service PRI trends, the PRI now per repository and service (lowest first) and what the score is made of. The engine keeps this history itself, from the scores the cloud returns.
+- **Older repositories:** "PRI unavailable" offers **Rescan**, or **Score past scans** (saved scans scored with their dates, marked as calculated later).
+- **Private:** only opaque handles and numbers leave the engine; see them at `/api/pri/preview`. Audit reports list everything sent to Tomosu cloud (**Sent to Tomosu cloud**: measurements, past scans, sign-ins, Pro rules requests), page by page. Auto Fix plans say how many fixes the PRI will count once applied.
 
 **Fix safety.** Every accepted fix is followed after its pull request: merged, in the code at a later commit (its fix marker is recorded in each code index), deployed (a running service reports that commit), kept 14 days, or reverted. The timeline is on the finding, in **Fixes in flight** on the Dashboard and from `tomosu fix timeline`. Following the pull request's checks and checking production after the deploy are part of Tomosu cloud and show as locked. Walkthrough: [`docs/try-it/17-fix-safety.md`](docs/try-it/17-fix-safety.md).
 
 **Context graph.** Starts from what your system does: business areas (worked out from endpoint paths, folders and call relationships; rename them with `areas.yaml`), the services that serve them and what they depend on, with a **Needs you** column of ranked actions (fix now, prevent, in flight, unblock, rules, contribute) drawn to what each affects. Click an area for its endpoints and code, then any function for the detailed view of how code and production connect, for up to five repositories (scanning and linking stay unlimited), with cards for services, endpoints, dependencies, findings and code below it. Drag, zoom or go full screen; export it for Gephi or your own Neo4j; or `tomosu graph`. Infrastructure, history, community knowledge and learning signals are layers of Tomosu cloud and show as locked. Walkthrough: [`docs/try-it/18-context-graph.md`](docs/try-it/18-context-graph.md).
+
+**Plan and Pro Rules.** **Profile** shows your plan: a Tomosu cloud account is **Pro**; the engine's own GitHub, GitLab or Bitbucket sign-in alone is Community. **Pro Rules** (under Rules, next to **Community Rules**) lists a Pro account's rules by name and what they protect against; they arrive encrypted for this engine, update daily and work offline until they expire, and how they detect is never shown.
+
+**Long pages.** Long text folds to a few lines with **See more**, and long lists show their first rows with **Show more**, on every page.
+
+**Confidence and Auto Fix.** The confidence score is how sure the engine is that a problem is real (from 70% for a rule match, 60% for a checked Tomosu Agent finding), with the fix's readiness beside it: Ready to apply, Needs your review or Guidance only. Auto Fix ticks every finding with a code change at 50% or more; nothing applies until you press **Apply plan**.
 
 **Contributions.** Accepted Tomosu Agent findings become rules of your own with **Make a rule**; a rejected finding corrects its rule with **Correct the rule** (with Tomosu Agent on, it rewrites and tests the condition). New and corrected rules start in shadow. **Open a pull request on GitHub** (then **Create PR** under *Sent and saved*) proposes a rule from your own GitHub account, in the rules folder layout (`<category>.<rule-name>`), to `contrib.github_repo`. Every feature also works from the terminal: [`docs/parity.md`](docs/parity.md).
 
@@ -246,6 +259,7 @@ tomosu memory show|stats|reset   what Tomosu Agent remembers locally
 tomosu digest [--since 7d]       summary of the agent's work
 tomosu audit [--since 30d]       audit report (text, JSON or CSV)
 tomosu contrib queue             rejected findings ready to contribute
+tomosu rules contribute --all --engine URL   Auto Contribute: plan and send everything not yet sent
 tomosu rules ...                 validate, test, new, try, propose, contribute, bundle, pull, import, watch, status, rollback
 tomosu ui                        the local UI on its own
 ```
@@ -586,6 +600,13 @@ The rules matrix is the point of the project, and rules are the easiest place to
   choose **Contribute**. You review and edit exactly what is sent, and sign off. It goes as a pull
   request to the rules repository or into a bundle. Terminal equivalent:
   `tomosu rules contribute <id> --signoff "Name <email>" --yes`.
+- **Everything at once** — **Auto Contribute** on the Contributions page gathers every item not yet sent
+  (rejected findings, rules Tomosu Agent updated or discovered, rules from patterns, contributions
+  saved as files), cleans the examples (names, values, paths and secrets removed) and tests each
+  rule. A plan appears in the progress window: what to send, what to merge into a duplicate (Tomosu
+  Agent spots them when it is on) and what to leave out, with the reason. **Apply plan** opens one
+  pull request to `contributions/` as you, with your GitHub sign-in; without one you get GitHub
+  links short enough for GitHub. Maintainers review and merge. Terminal: `tomosu rules contribute --all --engine URL`.
 - **Engine work** — `make ci` is what CI runs. Layout and conventions:
   [`docs/development.md`](docs/development.md).
 

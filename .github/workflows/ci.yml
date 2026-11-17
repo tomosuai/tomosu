@@ -591,7 +591,7 @@ jobs:
           loc=$(curl -s -o /dev/null -w '%{redirect_url}' -b $JAR -d repo=demo/shop -d format=html -d csrf=$csrf $UI/findings/autofix)
           echo "$loc" | grep -q '/findings/autofix/'
           curl -fsS -b $JAR "$loc" > /tmp/plan.html
-          grep -q 'Auto Fix plan' /tmp/plan.html && grep -q 'Apply plan' /tmp/plan.html && grep -q 'Guardrails' /tmp/plan.html
+          grep -q 'Auto Fix plan' /tmp/plan.html && grep -q 'Apply plan' /tmp/plan.html && grep -q 'ticked to accept' /tmp/plan.html
           curl -fsS $UI/api/findings?view=accepted > /tmp/before.json
           ! grep -q 'Auto Fix plan' /tmp/before.json
           id=${loc##*/}
@@ -613,7 +613,10 @@ jobs:
       - name: PRI preview and GitLab/Bitbucket on Connect (guide 15)
         run: |
           page=$(curl -fsS -b $JAR "$UI/findings?repo=demo/shop")
-          for w in 'class="pricard"' 'Fragile' 'Reliable' 'Unlock with'; do echo "$page" | grep -q "$w" || { echo "findings lacks $w"; exit 1; }; done
+          for w in 'class="pribanner locked"' 'Fragility' 'Guardrails' 'See your score'; do echo "$page" | grep -q "$w" || { echo "findings lacks $w"; exit 1; }; done
+          curl -fsS -b $JAR $UI/profile | grep -q 'planbadge'
+          curl -fsS -b $JAR $UI/prorules | grep -q 'What Pro adds\|Pro rules in use\|Getting your Pro rules'
+          curl -fsS $UI/api/prorules > /dev/null
           curl -fsS -b $JAR "$UI/pri?for=demo/shop" | grep -q 'Continue with Google'
           curl -fsS -b $JAR $UI/runtime | grep -q '<th>Code index</th><th>PRI</th>'
           conn=$(curl -fsS -b $JAR $UI/integrations)

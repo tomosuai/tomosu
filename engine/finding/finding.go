@@ -119,6 +119,19 @@ const (
 	FixAIDraft = "ai-draft"
 )
 
+// FallbackName names a finding when its rule's name is not at hand: its
+// title, or for a finding Tomosu Agent found, "Found by Tomosu Agent";
+// never a bare "ai.21".
+func FallbackName(f Finding) string {
+	if f.Title != "" {
+		return f.Title
+	}
+	if f.AISuggested() {
+		return "Found by " + Agent()
+	}
+	return f.CheckID
+}
+
 // AICheckPrefix starts the CheckID of every finding that a model suggested
 // instead of a rule: "ai.<category id>". No rule uses this prefix.
 const AICheckPrefix = "ai."
