@@ -100,6 +100,15 @@ const priBannerCSS = `.pribanner{display:flex;align-items:stretch;gap:0;margin:0
 .pbmsg{flex:1;align-self:center;padding:12px 16px;font-size:13.5px;color:var(--muted);min-width:220px}.pbmsg strong{color:var(--fg);margin-right:4px}
 .pbact{display:flex;align-items:center;gap:8px;padding:10px 16px}
 .pribanner.locked .pbi .pbv{filter:blur(4px)}
+.pricards{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:14px;margin-bottom:18px}.pricards.idx{grid-template-columns:repeat(auto-fill,minmax(200px,1fr))}
+.pcard{margin:0;display:flex;flex-direction:column;gap:6px}.pcard.wide{grid-column:span 2}.pcard h3{margin:0;font-size:14px}.pcnote{font-size:12.5px;margin:0}
+.pcbig{display:flex;align-items:baseline;gap:10px}.pcbig b{font-size:40px;line-height:1}
+.pcspark{width:100%;height:48px}.pcspark polyline{fill:none;stroke:var(--accent);stroke-width:2;vector-effect:non-scaling-stroke}
+.pclist{margin:0;padding:0;list-style:none;font-size:13.5px}.pclist li{padding:3px 0}
+.pcval{font-size:26px;font-weight:700}.pcard.none .pcval{color:var(--muted);font-weight:500}
+.pcbar{display:block;height:5px;border-radius:3px;background:var(--line);overflow:hidden}.pcbar s{display:block;height:100%;background:var(--accent);opacity:.75}
+.pch{font-size:16px;margin:8px 0 10px}.pcard h3.b-fragile{color:var(--bad)}.pcard h3.b-good{color:var(--warn)}.pcard h3.b-reliable{color:var(--ok)}
+@media (max-width:700px){.pcard.wide{grid-column:auto}}
 @media (max-width:1100px){.pbidx{grid-template-columns:repeat(4,minmax(0,1fr))}.pbi{border-bottom:1px solid var(--line)}}
 @media (max-width:760px){.pribanner .pbmain{border-right:0;border-bottom:1px solid var(--line);width:100%}.pbidx{flex-basis:100%}.pbmeta{width:100%}}
 `

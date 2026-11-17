@@ -34,7 +34,7 @@ func (s *server) memoryData(r *http.Request) map[string]any {
 		n = 5000
 	}
 	data := map[string]any{"Product": brand.DisplayName, "Binary": brand.BinaryName, "On": s.cfg.Agent != nil, "Explained": agentmem.Explained,
-		"Kind": kind, "Done": r.URL.Query().Get("done"), "Problem": r.URL.Query().Get("problem")}
+		"Kind": kind, "Done": r.URL.Query().Get("done"), "Problem": r.URL.Query().Get("problem"), "CloudCtx": s.cloudContext()}
 	if s.cfg.Memory != nil {
 		data["Stats"] = s.cfg.Memory.Stats()
 		es := s.cfg.Memory.Entries(kind, n)
@@ -109,7 +109,8 @@ var memoryTmpl = template.Must(template.Must(pageTmpl.Clone()).Funcs(template.Fu
 <title>{{.Product}} agent memory</title>{{template "style"}}<style>.bars td.b{width:60%}.bars i{display:block;height:10px;border-radius:4px;background:var(--accent);min-width:2px}</style></head><body><main class="wide">
 {{template "nav" "memory"}}
 <h1>Memory</h1>
-<div class="muted">What {{product}} Agent has learned on this engine, and why.</div>
+<div class="muted">What {{product}} Agent has learned on this engine, and why. Memory never leaves this engine{{if .CloudCtx.Signed}}: {{product}} cloud receives only PRI measurements (opaque handles and numbers){{end}}.</div>
+{{template "cloudstrip" .CloudCtx}}
 {{with .Problem}}<div class="banner bad">{{.}}</div>{{end}}{{with .Done}}<div class="banner good">{{.}}</div>{{end}}
 {{if not .On}}<div class="banner">{{product}} Agent is off, so nothing new is being remembered. What was kept before is shown below until it expires.</div>{{end}}
 {{with .Stats}}

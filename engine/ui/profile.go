@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/tomosuai/tomosu/engine/cloudclient"
 	"github.com/tomosuai/tomosu/engine/internal/brand"
@@ -131,4 +132,47 @@ const profileCSS = `.planbadge{display:inline-block;padding:3px 10px;border-radi
 .profgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:16px}.profgrid h2{margin-top:0;font-size:17px}
 table.kv{width:100%;border-collapse:collapse;margin-bottom:10px}table.kv th{width:38%;text-align:left;font-weight:500;color:var(--muted);padding:6px 0;border-bottom:1px solid var(--line)}table.kv td{padding:6px 0;border-bottom:1px solid var(--line)}
 .profgrid ul.wticks{list-style:none;padding-left:0}.proflist{margin:6px 0 0;padding-left:18px;font-size:13.5px}.proflist li{margin:3px 0}
+`
+
+// cloudCtx is the short "plan, PRI, Pro rules" strip on the Agent, Memory
+// and Audit pages, so each says what Tomosu cloud is doing for this engine.
+type cloudCtx struct {
+	Plan                 string
+	Linked, Signed, Open bool
+	Email                string
+	LastSync             time.Time
+	Scores               int
+	ProActive            bool
+	ProChecks            int
+	ProVersion           string
+	ProExpires           time.Time
+	Readable             bool
+}
+
+func (s *server) cloudContext() cloudCtx {
+	c := cloudCtx{Plan: cloudclient.PlanCommunity}
+	if s.cfg.PRI != nil {
+		st := s.cfg.PRI.Status()
+		c.Linked, c.Open, c.Signed, c.Email, c.LastSync, c.Scores = true, st.Open, st.SignedIn, st.Email, st.LastSync, st.Scores
+		if st.SignedIn {
+			c.Plan = st.Plan
+		}
+	}
+	if s.cfg.ProRules != nil {
+		ps := s.cfg.ProRules.Status()
+		c.ProActive, c.ProChecks, c.ProVersion, c.ProExpires, c.Readable = ps.Active, ps.Checks, ps.Version, ps.ExpiresAt, s.cfg.ProRules.Readable()
+	}
+	return c
+}
+
+const cloudStripHTML = `{{define "cloudstrip"}}<div class="cloudstrip">
+<a class="cs" href="/profile"><span class="csk">Plan</span><span class="planbadge plan-{{.Plan}}">{{if eq .Plan "pro"}}Pro{{else}}Community{{end}}</span>{{if .Signed}}<span class="csv">{{.Email}}</span>{{end}}</a>
+<a class="cs" href="/pri"><span class="csk">PRI</span>{{if .Signed}}<span class="csv">{{if .Scores}}{{.Scores}} scored{{else}}waiting for the first score{{end}}{{if not .LastSync.IsZero}} · updated {{stamp .LastSync}}{{end}}</span>{{else}}<span class="csv">locked: sign up to see it</span>{{end}}</a>
+<a class="cs" href="/prorules"><span class="csk">Pro Rules</span><span class="csv">{{if .ProActive}}{{.ProChecks}} in use · until {{stamp .ProExpires}}{{else if eq .Plan "pro"}}on their way{{else}}not in use (Community){{end}}{{if .Readable}} · development mode{{end}}</span></a>
+</div>{{end}}`
+
+const cloudStripCSS = `.cloudstrip{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px;margin:12px 0 18px}
+.cloudstrip .cs{display:flex;flex-direction:column;gap:4px;padding:10px 14px;border:1px solid var(--line);border-radius:10px;background:var(--card);color:inherit;text-decoration:none}
+.cloudstrip .cs:hover{border-color:var(--accent);text-decoration:none}.cloudstrip .csk{font-size:11px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
+.cloudstrip .csv{font-size:13px;color:var(--muted)}.cloudstrip .planbadge{align-self:flex-start}
 `

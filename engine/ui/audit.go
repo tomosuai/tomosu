@@ -4,6 +4,7 @@ package ui
 // the code it touches, which agents ran and who decided what.
 
 import (
+	"fmt"
 	"html/template"
 	"net/http"
 	"time"
@@ -49,7 +50,22 @@ func (s *server) auditPage(w http.ResponseWriter, r *http.Request) {
 	_ = auditTmpl.ExecuteTemplate(w, "audit", map[string]any{"Product": brand.DisplayName, "Binary": brand.BinaryName, "R": rep, "Since": since,
 		"RepoPicker": picker, "Repo": q.Get("repo"), "OriginRoute": originRouteTable(rep.Summary),
 		"Files": pageOf(rep.Files, fp), "FP": fp, "Activity": pageOf(rep.Activity, ap), "AP": ap, "Scans": pageOf(rep.Scans, sp), "SP": sp, "Agents": pageOf(rep.AgentRuns, gp), "GP": gp,
-		"Error": errString(err), "Tables": audit.Tables, "On": s.cfg.Audit != nil})
+		"Error": errString(err), "Tables": audit.Tables, "On": s.cfg.Audit != nil, "CloudCtx": s.cloudContext(), "PRIOf": s.priByRepo(rep)})
+}
+
+// priByRepo is each repository's PRI score and band, when there is one.
+func (s *server) priByRepo(rep audit.Report) map[string]string {
+	out := map[string]string{}
+	v := s.priView()
+	if v == nil || !v.signed {
+		return out
+	}
+	for _, r := range rep.Repos {
+		if c := newPriCard(v, r.Repo, "repository", ""); c.Score != nil {
+			out[r.Repo] = fmt.Sprintf("%d %s", c.Score.PRI, c.Score.Band)
+		}
+	}
+	return out
 }
 
 func (s *server) apiAudit(w http.ResponseWriter, r *http.Request) {
@@ -101,6 +117,7 @@ var auditTmpl = template.Must(template.Must(pageTmpl.Clone()).Funcs(template.Fun
 <p class="muted">{{day .Since}} to {{day .Until}} · generated {{stamp .GeneratedAt}} ·
 Download: <a href="/api/audit?since={{$.Since}}{{with $.Repo}}&repo={{.}}{{end}}&format=json&download=1">JSON</a> · <a href="/api/audit?since={{$.Since}}{{with $.Repo}}&repo={{.}}{{end}}&format=text">text</a> · CSV {{range $.Tables}}<a href="/api/audit?since={{$.Since}}{{with $.Repo}}&repo={{.}}{{end}}&format=csv&table={{.}}">{{.}}</a> {{end}}· same as <span class="code">{{$.Binary}} audit --since {{$.Since}}</span></p>
 {{template "repopicker" $.RepoPicker}}
+{{template "cloudstrip" $.CloudCtx}}
 {{with .Summary}}<div class="tiles">
 <div class="tile"><b>{{rate .FileWeaknessRate}}</b><span>files with open findings ({{.FilesWithFindings}} of {{.Files}})</span></div>
 <div class="tile"><b>{{rate .FunctionWeaknessRate}}</b><span>functions with open findings ({{.FunctionsWithFindings}} of {{.Functions}})</span></div>
@@ -122,8 +139,8 @@ Download: <a href="/api/audit?since={{$.Since}}{{with $.Repo}}&repo={{.}}{{end}}
 <tr><th>Case 3 — no rule matched</th><td>{{.NewPatterns}} pattern(s) found, {{.Shadow}} kept in shadow, {{.Ungrounded}} dropped as ungrounded</td></tr>
 </table></div>{{end}}
 <h2>Repositories</h2>
-<div class="card table"><table><tr><th>Repository</th><th>Commit</th><th>Indexed</th><th>Last scan</th><th class="num">Files</th><th class="num">Weak files</th><th class="num">Functions</th><th class="num">Weak functions</th><th class="num">Open</th></tr>
-{{range .Repos}}<tr><td>{{.Repo}}{{with .Services}}<div class="muted">{{range $i, $s := .}}{{if $i}}, {{end}}{{$s}}{{end}}</div>{{end}}</td><td class="code">{{printf "%.12s" .Commit}}</td><td>{{stampp .IndexedAt}}</td><td>{{stampp .LastScan}}</td><td class="num">{{.Files}}</td><td class="num">{{.FilesWithFindings}} ({{rate .FileWeaknessRate}})</td><td class="num">{{.Functions}}</td><td class="num">{{.FunctionsWithFindings}} ({{rate .FunctionWeaknessRate}})</td><td class="num">{{.OpenFindings}}</td></tr>
+<div class="card table"><table><tr><th>Repository</th><th>Commit</th><th>Indexed</th><th>Last scan</th><th class="num">Files</th><th class="num">Weak files</th><th class="num">Functions</th><th class="num">Weak functions</th><th class="num">Open</th>{{if $.CloudCtx.Signed}}<th>PRI</th>{{end}}</tr>
+{{range .Repos}}<tr><td>{{.Repo}}{{with .Services}}<div class="muted">{{range $i, $s := .}}{{if $i}}, {{end}}{{$s}}{{end}}</div>{{end}}</td><td class="code">{{printf "%.12s" .Commit}}</td><td>{{stampp .IndexedAt}}</td><td>{{stampp .LastScan}}</td><td class="num">{{.Files}}</td><td class="num">{{.FilesWithFindings}} ({{rate .FileWeaknessRate}})</td><td class="num">{{.Functions}}</td><td class="num">{{.FunctionsWithFindings}} ({{rate .FunctionWeaknessRate}})</td><td class="num">{{.OpenFindings}}</td>{{if $.CloudCtx.Signed}}<td>{{with index $.PRIOf .Repo}}{{.}}{{else}}<span class="muted">unavailable</span>{{end}}</td>{{end}}</tr>
 {{else}}<tr><td colspan="9" class="muted">No repositories yet: load a code index or run a scan.</td></tr>{{end}}</table></div>
 <h2>Files with open findings</h2>
 <div class="card table"><table><tr><th>Repository</th><th>File</th><th class="num">Findings</th><th>Functions</th><th>Checks</th></tr>

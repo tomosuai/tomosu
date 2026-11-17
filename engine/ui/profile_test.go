@@ -49,3 +49,19 @@ func TestProfilePage(t *testing.T) {
 		}
 	}
 }
+
+func TestCloudStripOnAgentMemoryAudit(t *testing.T) {
+	fp := &fakePro{st: prorules.Status{Entitled: true, Active: true, Version: "pro-7", Checks: 4, ExpiresAt: time.Now().Add(72 * time.Hour)}}
+	h, _ := Handler(Config{Runtime: reportRuntime{}, Token: testToken, ProRules: fp})
+	for _, p := range []string{"/agent", "/memory", "/audit"} {
+		page := getPage(t, h, p)
+		for _, want := range []string{`class="cloudstrip"`, ">Community<", "PRI", "4 in use", `href="/prorules"`} {
+			if !strings.Contains(page, want) {
+				t.Errorf("%s lacks %q", p, want)
+			}
+		}
+	}
+	if !strings.Contains(getPage(t, h, "/agent"), "not sent to your model") {
+		t.Error("the Agent page says Pro rule findings stay off the model")
+	}
+}

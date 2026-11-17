@@ -913,8 +913,8 @@ var pagesTmpl = template.Must(template.Must(pageTmpl.Clone()).Parse(`
 <button type="submit">Validate and save</button><div class="muted" style="font-size:12px">Nothing is saved unless every value is valid.</div></div>
 </form></main></body></html>{{end}}
 
-{{define "catalog"}}` + head + `<title>Rules</title>{{template "style"}}</head><body><main class="wide">
-{{template "nav" "rules"}}<div class="pagehead"><div><h1>Rules</h1><div class="sub">Shipped rules, your own rules and rules made from accepted {{product}} Agent findings.</div></div><div><a class="btn" href="/rules/new">+ New rule</a></div></div>
+{{define "catalog"}}` + head + `<title>Community Rules</title>{{template "style"}}</head><body><main class="wide">
+{{template "nav" "rules"}}<div class="pagehead"><div><h1>Community Rules</h1><div class="sub">Shipped rules, your own rules and rules made from accepted {{product}} Agent findings. Pro rules are under <a href="/prorules">Pro Rules</a>.</div></div><div><a class="btn" href="/rules/new">+ New rule</a></div></div>
 {{template "msgs" .}}
 <form class="chips" method="get"><select name="origin" data-autosubmit><option value="">All origins</option>{{range $o := list "shipped" "custom" "proposed"}}<option{{if eq $o $.Origin}} selected{{end}}>{{$o}}</option>{{end}}</select>
 <select name="category" data-autosubmit><option value="">All categories</option>{{range .Categories}}<option value="{{.ID}}"{{if eq .ID $.Category}} selected{{end}}>{{.ID}} · {{or .Name .ID}}</option>{{end}}</select>

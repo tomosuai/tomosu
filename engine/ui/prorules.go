@@ -122,9 +122,9 @@ func (s *server) proRulesRefresh(w http.ResponseWriter, r *http.Request) {
 
 const proRulesHTML = `{{define "prorules"}}<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Pro rules · {{.Product}}</title>{{template "style"}}</head><body><main>
+<title>Pro Rules · {{.Product}}</title>{{template "style"}}</head><body><main>
 {{template "nav" "prorules"}}
-<div class="pagehead"><div><h1>Pro rules</h1><div class="sub">More and sharper rules from {{product}} cloud, used in every scan, fix and PRI.</div></div><span class="planbadge plan-{{.Plan}}">{{if eq .Plan "pro"}}Pro{{else}}Community{{end}}</span></div>
+<div class="pagehead"><div><h1>Pro Rules</h1><div class="sub">More and sharper rules from {{product}} cloud, used in every scan, fix and PRI.</div></div><span class="planbadge plan-{{.Plan}}">{{if eq .Plan "pro"}}Pro{{else}}Community{{end}}</span></div>
 {{with .Problem}}<div class="banner bad">{{.}}</div>{{end}}{{with .Done}}<div class="banner good">{{.}}</div>{{end}}
 {{if .Readable}}<div class="banner warn"><strong>Development mode:</strong> Pro rules are accepted without encryption (<span class="code">cloud.pro_rules.allow_readable</span>). Turn it off before sharing this engine.</div>{{end}}
 {{$st := .St}}{{if and $st $st.Entitled}}

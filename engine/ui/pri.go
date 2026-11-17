@@ -235,7 +235,7 @@ func (s *server) priPage(w http.ResponseWriter, r *http.Request) {
 	data := map[string]any{"Product": brand.DisplayName, "Bands": priBands, "For": forWhat, "Kind": kind, "Back": priBack(r),
 		"Done": q.Get("done"), "Problem": q.Get("problem"), "Open": false, "Live": s.cfg.PRI != nil}
 	data["Cloud"], data["St"] = "", cloudclient.Status{}
-	data["PRI"] = s.priView()
+	data["PRI"], data["KindOr"] = s.priView(), firstOr(kind, "service")
 	if p := s.cfg.PRI; p != nil {
 		st := p.Status()
 		data["Open"], data["Cloud"], data["St"] = st.Open, st.CloudURL, st
@@ -250,11 +250,26 @@ func (s *server) priPage(w http.ResponseWriter, r *http.Request) {
 					rows = append(rows, row)
 				}
 				data["Rows"], data["Score"] = rows, c.Score
+				data["Card"], data["Spark"] = c, priSpark(c.Score.History)
 			}
 		}
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	_ = pageTmpl.ExecuteTemplate(w, "pri", data)
+}
+
+// priSpark is the score history as polyline points in a 220x48 box.
+func priSpark(h []int) string {
+	if len(h) < 2 {
+		return ""
+	}
+	var b strings.Builder
+	for i, v := range h {
+		x := float64(i) * 220 / float64(len(h)-1)
+		y := 44 - float64(clampPct(v))*40/100
+		fmt.Fprintf(&b, "%.1f,%.1f ", x, y)
+	}
+	return strings.TrimSpace(b.String())
 }
 
 // priReturnCookie remembers which card started a sign-up, so the person lands
@@ -474,27 +489,32 @@ const priHTML = `{{define "priring"}}<svg class="priring" viewBox="0 0 120 120" 
 <div class="pagehead"><div><h1>Production Reliability Index</h1><div class="sub">One score from 0 to 100 for how reliable a repository or service is, tracked over time.</div></div></div>
 {{with .Done}}<div class="banner good">{{.}}</div>{{end}}{{with .Problem}}<div class="banner bad">{{.}}</div>{{end}}
 {{if and .Live .St.SignedIn}}
-<div class="prigrid"><div class="card pricardbig">{{template "pricard" (pricard .PRI .For .Kind "")}}</div>
-<div class="card"><h2 style="margin-top:0">Signed in</h2>
-<p>Signed in to {{product}} cloud as <strong>{{.St.Email}}</strong>.{{if not .St.LastSync.IsZero}} Updated {{when .St.LastSync}}.{{else}} Your first score is on its way.{{end}}</p>
+{{template "pribanner" (pricard .PRI .For .KindOr .Back)}}
+<div class="pricards">
+{{with .Score}}<section class="card pcard"><h3>Score</h3><div class="pcbig"><b>{{.PRI}}</b><span class="pbband b-{{lower .Band}}">{{.Band}}</span></div>
+{{with $.Spark}}<svg class="pcspark" viewBox="0 0 220 48" preserveAspectRatio="none" aria-label="Score over time"><polyline points="{{.}}"/></svg><div class="muted pcnote">Last {{len $.Score.History}} scores</div>{{else}}<div class="muted pcnote">The trend appears after the next change.</div>{{end}}</section>
+<section class="card pcard"><h3>Based on</h3><ul class="pclist"><li><b>{{.ActiveIndices}}</b> of 8 indices with data</li>{{if .RulesTotal}}<li><b>{{.RulesApplied}}</b> of {{.RulesTotal}} rules that apply to this code</li>{{end}}{{if .AcceptedPending}}<li><b>{{.AcceptedPending}}</b> accepted fix{{if ne .AcceptedPending 1}}es{{end}} not merged yet</li>{{end}}</ul>
+<p class="muted pcnote">Add OpenTelemetry data to include production signals.</p></section>{{end}}
+<section class="card pcard"><h3>Your account</h3><p>Signed in to {{product}} cloud as <strong>{{.St.Email}}</strong>.</p>
+<p class="muted pcnote">{{if not .St.LastSync.IsZero}}Updated {{when .St.LastSync}}.{{else}}Your first score is on its way.{{end}} Only scores are shared, no code. <a href="/api/pri/preview">See what's shared</a></p>
 {{with .St.LastError}}<div class="banner bad">Could not update the score: {{.}}</div>{{end}}
-{{if .Score}}<h3>What the score is made of</h3>
-<table><tr><th>Index</th><th class="num">Value</th><th>What it measures</th></tr>{{range .Rows}}<tr><td>{{.Name}}</td><td class="num">{{if .Has}}{{printf "%.0f" .Value}}{{else}}<span class="muted">no data</span>{{end}}</td><td class="muted">{{.About}}</td></tr>{{end}}</table>
-<p class="muted">{{if .Score.RulesTotal}}Based on the {{.Score.RulesApplied}} of {{.Score.RulesTotal}} rules that apply to this code. {{end}}Add OpenTelemetry data to include production signals.</p>
-{{if .Score.AcceptedPending}}<p class="muted">Includes {{.Score.AcceptedPending}} accepted fix{{if ne .Score.AcceptedPending 1}}es{{end}} not merged yet.</p>{{end}}
-{{else}}<p class="muted">{{if .For}}No score for <strong>{{.For}}</strong> yet. It appears once this {{if eq .Kind "repository"}}repository is scanned{{else}}service has data{{end}}.{{else}}Open a repository or service card to see its score.{{end}}</p>{{end}}
-<div class="prisign"><form method="post" action="/pri/signout"><input type="hidden" name="format" value="html"><button class="btn" type="submit">Sign out</button></form></div>
-<p class="muted">Only scores are shared, no code. <a href="/api/pri/preview">See what's shared</a></p></div></div>
+<div class="prisign"><form method="post" action="/pri/signout"><input type="hidden" name="format" value="html"><button class="btn secondary compact" type="submit">Sign out</button></form><a class="btn secondary compact" href="/profile">Profile</a></div></section>
+</div>
+{{if .Score}}<h2 class="pch">The indices</h2><div class="pricards idx">{{range .Card.Cells}}<section class="card pcard{{if not .Has}} none{{end}}"><h3>{{.Name}}</h3><div class="pcval">{{.Value}}</div><i class="pcbar"><s style="width:{{.Pct}}%"></s></i><p class="muted pcnote">{{.About}}</p></section>{{end}}</div>
+{{else}}<div class="card"><p class="muted" style="margin:0">{{if .For}}No score for <strong>{{.For}}</strong> yet. It appears once this {{if eq .Kind "repository"}}repository is scanned{{else}}service has data{{end}}.{{else}}Open a repository or service card to see its score.{{end}}</p></div>{{end}}
+<h2 class="pch">The three bands</h2><div class="pricards bands">{{range .Bands}}<section class="card pcard"><h3 class="b-{{lower .Name}}">{{.Name}}</h3><p class="muted pcnote">from {{.From}}</p></section>{{end}}</div>
 {{else}}
-<div class="prigrid"><div class="card pricardbig">{{template "pricard" (pricard .PRI .For .Kind "")}}</div>
-<div class="card"><h2 style="margin-top:0">Unlock PRI</h2>
+{{template "pribanner" (pricard .PRI .For .KindOr .Back)}}
+<div class="pricards">
+<section class="card pcard wide"><h3>Unlock PRI</h3>
 {{if and .Live .St.Expired}}<div class="banner bad">Your sign-in to {{product}} cloud expired. Sign in again to see your score.</div>{{end}}
 <p>PRI is free with a {{product}} cloud account. Sign up with Google or GitHub to see the score{{with .For}} for <strong>{{.}}</strong>{{end}} and its trend.</p>
 <div class="prisign">{{if and .Live .Open}}<form method="post" action="/pri/start"><input type="hidden" name="format" value="html"><input type="hidden" name="for" value="{{.For}}"><input type="hidden" name="kind" value="{{.Kind}}"><input type="hidden" name="back" value="{{.Back}}">
 <button class="btn prigo google" type="submit" name="provider" value="google">Continue with Google</button><button class="btn prigo github" type="submit" name="provider" value="github">Continue with GitHub</button></form>{{else}}<span class="btn prigo google" aria-disabled="true">Continue with Google</span><span class="btn prigo github" aria-disabled="true">Continue with GitHub</span>{{end}}</div>
 {{if not (and .Live .Open)}}<p class="muted">Sign-up is not open yet.</p>{{end}}
-<h3>The three bands</h3><ul class="pribandlist">{{range .Bands}}<li class="b-{{lower .Name}}"><b>{{.Name}}</b> from {{.From}}</li>{{end}}</ul>
-<p class="muted">Only scores are shared, no code.</p></div></div>
+<p class="muted pcnote">Only scores are shared, no code.</p></section>
+{{range .Bands}}<section class="card pcard"><h3 class="b-{{lower .Name}}">{{.Name}}</h3><p class="muted pcnote">from {{.From}}</p></section>{{end}}
+</div>
 {{end}}
 </main></body></html>{{end}}`
 

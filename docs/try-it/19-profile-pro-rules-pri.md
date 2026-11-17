@@ -23,9 +23,17 @@ What this shows: the **Profile** page (your plan), the **Pro rules** page, the n
    - **Rescan**: scan it again; the score appears a few seconds after the scan finishes.
    - **Score past scans**: sends its saved scans with their own dates, so the history fills in. Those points show as calculated later.
 
+## The PRI page
+
+Click **Details →** on a banner. The page is a set of cards: the **Score** with its trend line, what it is **Based on** (indices with data, rules that apply, accepted fixes not merged), **Your account**, then one card per index with its value, a bar and what it measures, and the three bands.
+
+## Agent, Memory and Audit reports
+
+Each starts with a strip of three small cards: your **Plan**, the **PRI** (how many scores, when last updated) and **Pro Rules** (how many in use, until when). Audit reports also show each repository's PRI in the Repositories table, and sign-ins, Pro rules updates and scored past scans in Decisions and changes.
+
 ## Pro rules
 
-1. Click **Pro rules** in the left menu (under Rules).
+1. Click **Pro Rules** in the left menu (under Rules, next to **Community Rules**, the rules that ship with the engine).
 2. **Community:** you see what Pro adds and **Sign up for Pro**.
 3. **Pro:** within a minute of signing in you see "N Pro rules in use", their version and until when they work offline, and each rule by name with what it protects against and how many open findings it has in your code. **Update now** checks for newer ones; they also update daily by themselves.
 4. How a Pro rule detects is never shown anywhere. The rules arrive encrypted for this engine only; a copy on another computer does not open.

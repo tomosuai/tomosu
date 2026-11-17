@@ -93,8 +93,8 @@ opens on hover and **Keep open** pins it) leads to every page:
 | Runtime | Services and endpoints linked to code, what to fix per service, a PDF report, **Auto Fix** per service and a PRI column |
 | Context graph | One repository at a time: a system map of its business areas, services and dependencies; click into an area, then into its code; live, with zoom, full screen and exports (JSON, GraphML, Cypher) |
 | Findings | One card per rule with every place it matched, each with a **confidence score**; Accept / Reject in place, **Auto Fix** for a repository, the reasoning as **Why** cards, **How this connects** to production and the **Fix safety** timeline. Accepted fixes go into **one pull or merge request per repository and branch** |
-| Rules | The catalogue with each rule's track record and a report card; customize, edit, test, roll back |
-| Pro rules | For a Pro account: the Pro rules in use (names and what they protect against; how they detect stays encrypted), their version and expiry, **Update now** |
+| Community Rules | The catalogue with each rule's track record and a report card; customize, edit, test, roll back |
+| Pro Rules | For a Pro account: the Pro rules in use (names and what they protect against; how they detect stays encrypted), their version and expiry, **Update now** |
 | Contributions | Make rules from accepted Tomosu Agent findings, correct a rule from a rejected finding, and propose them on GitHub (**Create PR**; the status then shows the PR number) |
 | Agent, Memory | What Tomosu Agent did this week (as cards) and what it remembers |
 | Audit reports | Repositories, files, decisions and the reliability weakness rate |
