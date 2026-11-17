@@ -297,7 +297,7 @@ func gColor(t string) template.CSS { return template.CSS(graphTypeColor[t]) }
 
 const ctxGraphHTML = `{{define "graphlock"}}<a class="glayer locked" href="/graph/unlock?back={{.}}" title="Part of the paid graph: unlock it with {{product}} cloud">{{template "lockicon"}}</a>{{end}}
 {{define "connects"}}<div class="card gconn"><div class="sthead"><h3>How this connects</h3><a class="muted" href="{{.Href}}">Open in Context graph →</a></div><div class="gchain">{{range $i, $n := .Chain}}{{if $i}}<span class="garrow">→</span>{{end}}<span class="gpill" style="--gc:{{gcolor $n.Type}}"><b>{{$n.Label}}</b><small>{{$n.Type}}{{with $n.Sub}} · {{.}}{{end}}</small></span>{{end}}</div>
-<a class="glocked" href="/graph/unlock?back=/findings">{{template "lockicon"}} Seen at other customers, and the infrastructure behind it · Unlock to get this feature</a></div>{{end}}
+<a class="glocked" href="/graph/unlock?back=/findings">{{template "lockicon"}} Learning signals and the infrastructure behind it · Unlock to get this feature</a></div>{{end}}
 {{define "ctxgraph"}}<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Context graph · {{.Product}}</title>{{template "style"}}</head><body data-autorefresh="15"><main class="wide">
 {{template "nav" "graph"}}

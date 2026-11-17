@@ -139,7 +139,7 @@ func TestFindingConnects(t *testing.T) {
 	srv := httptest.NewServer(h)
 	defer srv.Close()
 	page := get(t, srv.URL+"/findings/"+id)
-	for _, want := range []string{"How this connects", "charge", "POST /checkout", "shop", "Open in Context graph", "Seen at other customers"} {
+	for _, want := range []string{"How this connects", "charge", "POST /checkout", "shop", "Open in Context graph", "Learning signals and the infrastructure"} {
 		if !strings.Contains(page, want) {
 			t.Errorf("finding page lacks %q", want)
 		}

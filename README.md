@@ -1,37 +1,43 @@
 # Tomosu
 
-**One OpenTelemetry-native reliability engine, in a single binary.** It checks your code before
-merge, watches your live production signals, links what happens in production back to the function
-that caused it, and proposes a drop-in fix with the evidence behind it.
+**Continuous reliability intelligence for software factories and agents.**
 
-Source code never leaves your machine. No account, no SaaS dependency, works offline.
-
-> **Status: private, pre-release.** Milestone 5 of 11 is done and the engine does real work today
-> (see [Project status](#project-status)). The name is a placeholder. This repository will be
-> open-sourced; nothing here is published yet.
+Tomosu is an open-source, OpenTelemetry-native engine in a single binary. It checks every change
+before merge, watches your production signals, links what production feels back to the function
+that causes it, and proposes a fix with the evidence behind it — whether a person or a coding agent
+wrote the code. It runs in your environment: source code never leaves it, no account is needed, and
+it works offline.
 
 ## Why
 
-Reliability problems get found twice: once by a reviewer who notices a risky pattern in a pull
-request but can't tell whether it matters, and once by an on-call engineer at 3am when it does.
-Nothing connects the two. Observability tools know your service is slow; they don't know which
-line causes it. Linters know a retry has no backoff; they don't know that retry melts your payment
-provider every Monday.
+Software is now written faster than anyone can judge it, and much of it by AI agents. Review is the
+bottleneck and on-call pays the difference. Every stage of delivery has a gate except the one that
+matters most: **will this change stay reliable in production?** Code review asks whether code is
+correct; observability tells you what broke, after it broke. Nothing in between decides, and
+nothing learns.
 
-Tomosu closes that loop with **one engine** that:
+Generic best practice is already inside every model. What no model has is **your production linked
+to your code**, and evidence of **which fixes actually held**. Tomosu builds both:
 
-1. **indexes your code** into facts — which function calls `requests.post` with which arguments,
-   which query runs in a loop, where each log line is written;
-2. **receives a copy of your OpenTelemetry data** through the Collector you already run, alongside
-   your existing backends;
-3. **links the two** at the exact version that is running;
-4. **applies one rules matrix to both sides** — the same category IDs pre-merge and at runtime;
-5. **tells you which risks are real**, because it can see the production evidence, with a fix for
-   each.
+1. **Prevent.** One rules matrix checks code before merge, ranked by whether production has already
+   felt that kind of failure.
+2. **Investigate.** Every runtime signal is followed through spans, stack frames, recent changes and
+   the call graph to the code causing it, then fixed through the same rules.
+3. **Prove.** Each accepted fix becomes a pull request through your own CI, and is followed to
+   production until it is kept or reverted.
 
-Detection is deterministic and auditable — no model is required. If you want one, you can bring
-your own (OpenAI, Anthropic, Gemini or any OpenAI-compatible endpoint) to draft fixes for findings
-the rules cannot fix with a template; it is off by default. Full design:
+**Rules detect, models explain and fix, evidence decides.** Detection is deterministic and
+auditable: the same code gives the same answer, and every finding shows the facts that matched.
+A model is optional, runs on your own key (OpenAI, Anthropic, Gemini or any OpenAI-compatible
+endpoint) and every claim it makes is grounded against your code.
+
+**The rules matrix is the heart of the project:** a growing, evidence-backed catalogue of
+reliability patterns and anti-patterns, with the same category IDs before merge and at runtime.
+Community rules are open and stay open (DCO sign-off, no contributor agreement), and every
+deployment will be able to share anonymous outcome signals — which recommendations were applied,
+kept and made production better — so the checks get sharper for everyone. Never code, names or
+telemetry; you will see exactly what would be sent (`tomosu signals show`, milestone 7) and can turn
+it off with one line. Full design:
 [`docs/architecture.md`](docs/architecture.md).
 
 ## Supported languages
@@ -82,12 +88,13 @@ opens on hover and **Keep open** pins it) leads to every page:
 
 | Page | What you do there |
 |---|---|
-| Dashboard | Recommended actions until setup is done, then charts, fix pull requests and contributions |
-| Pre-Merge | Scan any branch of a public repository, or of your own after connecting GitHub, GitLab or Bitbucket (optionally with Tomosu Agent) |
+| Dashboard | Recommended actions until setup is done, then charts, fix pull requests, **Fixes in flight** and contributions |
+| Pre-Merge | Scan any branch of your own repositories after connecting GitHub, GitLab or Bitbucket, or any public repository (optionally with **Tomosu Intelligence: patterns and anti-patterns in your code**) |
 | Runtime | Services and endpoints linked to code, what to fix per service, a PDF report, **Auto Fix** per service and a PRI column |
-| Findings | One card per rule with every place it matched, each with a **confidence score**; Accept / Reject in place, **Auto Fix** for a repository, **Reset filters**, and the reasoning as **Why** cards. Accepted fixes go into **one pull or merge request per repository and branch** |
+| Context graph | How code and production connect: functions, endpoints, services, dependencies, findings and fixes, live, with zoom, full screen and exports (JSON, GraphML, Cypher) |
+| Findings | One card per rule with every place it matched, each with a **confidence score**; Accept / Reject in place, **Auto Fix** for a repository, the reasoning as **Why** cards, **How this connects** to production and the **Fix safety** timeline. Accepted fixes go into **one pull or merge request per repository and branch** |
 | Rules | The catalogue with each rule's track record and a report card; customize, edit, test, roll back |
-| Contributions | Make rules from accepted Tomosu Agent findings, correct a rule from a rejected finding, and propose them on GitHub |
+| Contributions | Make rules from accepted Tomosu Agent findings, correct a rule from a rejected finding, and propose them on GitHub (**Create PR**; the status then shows the PR number) |
 | Agent, Memory | What Tomosu Agent did this week (as cards) and what it remembers |
 | Audit reports | Repositories, files, decisions and the reliability weakness rate |
 | Connect | GitHub (organisation or personal account), GitLab and Bitbucket; OpenTelemetry lives on Setup health |
@@ -110,7 +117,11 @@ Walkthrough: [`docs/try-it/06-console.md`](docs/try-it/06-console.md).
 
 **PRI (preview).** The Production Reliability Index (Fragile, Good, Reliable) shows as a locked card on Findings (naming the repository when one is chosen, and its Back button returns to the view you came from), on each service page and as a Runtime column. It unlocks by signing up for Tomosu cloud with Google or GitHub (paid plans; `cloud_url` in `branding.yaml`, or `TOMOSU_CLOUD_URL`).
 
-**Contributions.** Accepted Tomosu Agent findings become rules of your own with **Make a rule**; a rejected finding corrects its rule with **Correct the rule** (with Tomosu Agent on, it rewrites and tests the condition). New and corrected rules start in shadow. **Open a pull request on GitHub** proposes a rule from your own GitHub account, in the rules folder layout (`<category>.<rule-name>`), to `contrib.github_repo`. Every feature also works from the terminal: [`docs/parity.md`](docs/parity.md).
+**Fix safety.** Every accepted fix is followed after its pull request: merged, in the code at a later commit (its fix marker is recorded in each code index), deployed (a running service reports that commit), kept 14 days, or reverted. The timeline is on the finding, in **Fixes in flight** on the Dashboard and from `tomosu fix timeline`. Following the pull request's checks and checking production after the deploy are part of Tomosu cloud and show as locked. Walkthrough: [`docs/try-it/17-fix-safety.md`](docs/try-it/17-fix-safety.md).
+
+**Context graph.** One live graph of how your code and production connect, for up to five repositories (scanning and linking stay unlimited), with cards for services, endpoints, dependencies, findings and code below it. Drag, zoom or go full screen; export it for Gephi or your own Neo4j; or `tomosu graph`. Infrastructure, history, community knowledge and learning signals are layers of Tomosu cloud and show as locked. Walkthrough: [`docs/try-it/18-context-graph.md`](docs/try-it/18-context-graph.md).
+
+**Contributions.** Accepted Tomosu Agent findings become rules of your own with **Make a rule**; a rejected finding corrects its rule with **Correct the rule** (with Tomosu Agent on, it rewrites and tests the condition). New and corrected rules start in shadow. **Open a pull request on GitHub** (then **Create PR** under *Sent and saved*) proposes a rule from your own GitHub account, in the rules folder layout (`<category>.<rule-name>`), to `contrib.github_repo`. Every feature also works from the terminal: [`docs/parity.md`](docs/parity.md).
 
 ### Build from source
 
@@ -212,31 +223,31 @@ your own model). Details: [`docs/model-assist.md`](docs/model-assist.md). Try it
 
 ```
 tomosu config init|check         write an example config.yaml (or .env.example with --env), or check one
-tomosu scan .                    pre-merge analysis (text, JSON, SARIF, GitLab Code Quality); bare `scan` uses config.yaml
-tomosu publish --to github|gitlab|bitbucket --report results.json
-                                 post or update the PR/MR comment (and Bitbucket Code Insights) from CI
-tomosu index . --out index.json  build a code index (CI publishes these)
-tomosu index push|pull           send index packages to your storage, or fetch them
+tomosu scan .                    pre-merge analysis (text, JSON, SARIF, GitLab Code Quality, --pdf report); bare `scan` uses config.yaml
+tomosu scan . --diff origin/main only what your branch changes
+tomosu scan --github owner/name [--branch b] [--public]   scan a branch through your app, or any public repository
+tomosu index . --out index.json  build a code index (CI publishes these); index push|pull to your storage
 tomosu explain <finding-id>      the full reasoning trail behind a finding
-tomosu fix accept|reject <id>    write a fix into your checkout (a drop-in, or with a model configured a
-                                 confirmed one drafted by Tomosu Agent), or dismiss the finding
+tomosu fix accept|reject <id>    write a fix into your checkout, or dismiss the finding
+tomosu fix accept --pr <id>      open the fix as a pull request as you, with auto-merge
 tomosu fix draft <id>            ask your own model for a fix as a patch file (never applied for you)
-tomosu fix accept --pr <id>      open the fix as a pull request on GitHub as you, with auto-merge
-tomosu fix prs                   fix pull requests opened from Accept, and their status
-tomosu fix timeline [<id>]       each accepted fix on its way to production: merged, in the code, deployed, kept
-tomosu graph                     the Production Context Graph: code and production connected (JSON, GraphML, Cypher)
+tomosu fix prs | fix timeline    fix pull requests from Accept, and each fix on its way to production
+tomosu run                       OTLP receiver, context graph, runtime signals, console on :7600
+tomosu runtime [--pdf f --service s]   the services a running engine sees, or one service's PDF report
+tomosu graph                     the Production Context Graph (summary, or --format json|graphml|cypher)
+tomosu health                    a running engine's setup health, with fixes
+tomosu publish --to github|gitlab|bitbucket --report results.json   post or update the PR/MR comment from CI
+tomosu connect github | disconnect github   create your own GitHub App in one click, or forget its keys
+tomosu login github | logout | auth status  sign in with GitHub on this machine, and who is signed in
+tomosu keys create --name NAME   an access key for scripts, CI and agents (keys list, keys revoke ID)
+tomosu unlock-link               a one-time link that opens the console ready to make changes
+tomosu cloud status | logout     the Tomosu cloud sign-in (PRI) on this engine
+tomosu memory show|stats|reset   what Tomosu Agent remembers locally
+tomosu digest [--since 7d]       summary of the agent's work
+tomosu audit [--since 30d]       audit report (text, JSON or CSV)
 tomosu contrib queue             rejected findings ready to contribute
-tomosu memory stats              what the agent memory stores, why, and how much
-tomosu audit [--since 30d]       audit report (text, JSON or CSV): repos, files, agents, weakness rate
-tomosu health | runtime          a running engine's setup health, and the services it sees
-tomosu run                       OTLP receiver, context graph, runtime signals, local UI
-tomosu memory show|reset         what Tomosu Agent remembers locally
-tomosu digest [--since 7d]       summary of the model's work: verdicts, drafts, patterns, reactions
+tomosu rules ...                 validate, test, new, try, propose, contribute, bundle, pull, import, watch, status, rollback
 tomosu ui                        the local UI on its own
-tomosu connect github            create your own GitHub App in one click (sign-in, fix pull requests)
-tomosu login github | logout     sign in with GitHub on this machine (--device for a code)
-tomosu auth status               the GitHub connection and who is signed in
-tomosu rules ...                 validate, test, new, propose, contribute, bundle, pull, import, watch, status, rollback
 ```
 
 Details: [`docs/scan.md`](docs/scan.md), [`docs/runtime.md`](docs/runtime.md),
@@ -253,17 +264,85 @@ each host. In the console, GitLab and Bitbucket also connect like GitHub (sign-i
 
 ## Work with Claude
 
-Claude (Claude Code in your terminal, or the Claude app with access to your machine) can run Tomosu for you through the same CLI and console API you use. Give it an access key so it acts under its own name in the audit log: `tomosu keys create --name claude` (send it as `Authorization: Bearer <key>`). The rules still hold: a person's Accept or **Apply plan** is what changes code, and nothing merges without your checks.
+Claude (Claude Code in your terminal, or the Claude app with access to your machine) can set up,
+run and extend Tomosu for you, through the same CLI and console API you use. Give it an access key
+so its actions carry its own name in the audit log: `tomosu keys create --name claude` (sent as
+`Authorization: Bearer <key>`). The rules still hold: a person's **Accept** or **Apply plan** is what
+changes code, and nothing merges without your own checks. Copy any prompt below.
+
+### Instrument your service with OpenTelemetry, the way Tomosu reads it
+
+Tomosu links production to code through standard OpenTelemetry. These prompts get your traces,
+metrics and logs into a shape the engine consumes fully.
+
+> **"Add OpenTelemetry to this codebase so the Tomosu engine can consume it: traces, metrics and
+> logs exported over OTLP. Set `service.name`, `service.version` to the git commit at build time,
+> `deployment.environment.name` and, on Kubernetes, `k8s.cluster.name`. Make server spans carry
+> `http.route` and the handler's `code.function.name`, `code.file.path` and `code.line.number`;
+> record exceptions on spans with stack traces; instrument outbound HTTP, database (`db.system.name`,
+> `db.query.text`), cache, queue (`messaging.*`) and AI-provider (`gen_ai.*`) calls; put trace and
+> span ids on every log line. Use the official SDK and auto-instrumentation where it exists, add the
+> configuration and environment variables, and don't change behaviour."**
+
+> **"Add Tomosu as a second exporter to our OpenTelemetry Collector config, next to our current
+> backend: OTLP to `<engine>:4317` with a small bounded sending queue, short retries and drop when
+> full, so it can never slow the pipeline. Add tail sampling that keeps every error and slow trace."**
+
+> **"Make our CI build a Tomosu code index on every merge to main with `--service` matching our
+> `OTEL_SERVICE_NAME`, push it to `s3://<bucket>/<service>`, and pass the same commit to the app as
+> `service.version`."**
+
+> **"Our services show up in Tomosu but nothing links to code. Read `tomosu health --engine
+> http://localhost:7600` and `tomosu runtime --json`, find what's missing (version, environment,
+> code attributes, index) and fix it in this repository."**
+
+> **"Set up the Collector to send Kubernetes events, container restarts and OOM kills to Tomosu
+> (k8s events and cluster receivers), and give it `k8s.cluster.name`."**
+
+> **"Instrument our agent's model and tool calls with the OpenTelemetry GenAI conventions, without
+> recording prompt or response text, so Tomosu's agent checks (tracing, retries, cost budgets) see
+> them."**
+
+### Findings and fixes
 
 | Ask Claude | What it runs |
 |---|---|
 | "Scan this repo with Tomosu and fix the critical findings." | `tomosu scan . --format json`, `tomosu explain <id>`, `tomosu fix accept <id> --dry-run`, then `fix accept` and your tests |
-| "Why is R11.retry-amplification firing on shop?" | `tomosu runtime --json`, `tomosu explain <id> --json`; summarises the signal → code → rule chain |
-| "Make Tomosu link my service to its code." | Reads Setup health, sets `OTEL_SERVICE_NAME` and `service.version`, adds the Collector exporter, runs `tomosu index` |
-| "Write a rule for retries without backoff and test it on our code." | `tomosu rules new`, edits the YAML and examples, `tomosu rules test`, `tomosu rules try <dir> .` |
-| "Plan Auto Fix for acme/shop and show me what it would do." | `POST /api/findings/autofix` with `repo=acme/shop`; you apply the plan in the console |
-| "Give me the runtime report for shop." | `tomosu runtime --pdf shop.pdf --service shop` |
+| "Scan only what my branch changes and explain each finding in plain words." | `tomosu scan . --diff origin/main --format json`, `tomosu explain <id>` |
 | "Open the fix for f-3cc5af783824 as a pull request." | `tomosu fix accept --pr f-3cc5af783824` (as the signed-in person) |
+| "Plan Auto Fix for acme/shop and show me what it would do." | `POST /api/findings/autofix` with `repo=acme/shop`; you apply the plan in the console |
+| "Draft a fix for the N+1 finding with my model, then run our tests on it." | `tomosu fix draft <id>`, applies the patch to a branch, runs your test command |
+| "Scan the public repo owner/name and give me a PDF report." | `tomosu scan --github owner/name --public --pdf report.pdf` |
+| "Which of our accepted fixes reached production, and were any reverted?" | `tomosu fix timeline --engine http://localhost:7600 --json` |
+
+### Production and the context graph
+
+| Ask Claude | What it runs |
+|---|---|
+| "Why is R11.retry-amplification firing on shop, and which code causes it?" | `tomosu runtime --json`, `tomosu explain <id> --json`; summarises the signal → evidence → code → rule chain |
+| "Give me the runtime report for shop." | `tomosu runtime --pdf shop.pdf --service shop` |
+| "Show me everything that calls the payments service and which findings sit on that path." | `tomosu graph --engine http://localhost:7600 --focus svc:<id> --format json` |
+| "Export our context graph and load it into my local Neo4j." | `tomosu graph --engine … --format cypher --out g.cypher`, then `cypher-shell -f g.cypher` |
+| "Which services are not linked to code yet, and why?" | `/api/graph`, `tomosu health`; proposes the missing attributes or indexes |
+
+### Rules and contributing
+
+| Ask Claude | What it runs |
+|---|---|
+| "Write a rule for retries without backoff and test it on our code." | `tomosu rules new`, edits the YAML and examples, `tomosu rules test`, `tomosu rules try <dir> .` |
+| "This finding is a false positive; turn it into a correction for the rule." | `tomosu fix reject <id> --reason false-positive`, `tomosu rules contribute finding:<id>` (shows what is sent first) |
+| "Which of our custom rules have the best track record? Propose the best one upstream." | `tomosu rules stats`, `tomosu rules contribute <id> --signoff "Name <email>"` |
+| "Add a negative example to this rule for the case that fooled it." | edits the rule's `tests/negative/`, `tomosu rules test <dir>` |
+
+### Setup and automation
+
+| Ask Claude | What it runs |
+|---|---|
+| "Run Tomosu on this machine with our indexes and open the console." | `tomosu run --index-dir … --data-dir …`, `tomosu unlock-link --open` |
+| "Add the Tomosu GitHub Action: scan pull requests with comments and SARIF, index main." | writes the workflow from [`action/README.md`](action/README.md) |
+| "Set up Tomosu Agent with my Anthropic key, without committing the key." | `tomosu config init --env`, edits `.env`, `tomosu config check` |
+| "Prepare air-gapped rule updates with a nightly job." | `tomosu rules pull --out <outbox>` on a timer, `rules.pro.source` inbox on the engine ([`docs/air-gapped.md`](docs/air-gapped.md)) |
+| "Contribute to the engine: add a check for X and make `make ci` pass." | reads [`docs/development.md`](docs/development.md), writes the check with positive and negative tests, `make ci` |
 
 An MCP server, so agents can call Tomosu directly, is milestone 10.
 
@@ -313,7 +392,7 @@ Check it took:
 curl -s localhost:7600/api/runtime/services | python3 -m json.tool   # look for "match": "commit"
 ```
 
-There is no configuration file. Every flag has a `TOMOSU_*` environment variable, so Kubernetes and
+Every flag also has a `TOMOSU_*` environment variable and a key in `config.yaml`, so Kubernetes and
 CI secrets work without a file on disk. Sampling, retention, evaluation windows and the full flag
 list are in [`docs/runtime.md`](docs/runtime.md).
 
@@ -376,9 +455,9 @@ already misbehaving in production then shows as **Pre-merge + Runtime**.
 | Works today | Still to come |
 |---|---|
 | GitHub Action: scan on PRs, index on main | Helm chart (milestone 9); use Docker or the binary for now |
-| Index push / pull through your own bucket | `tomosu doctor` to check the whole setup (milestone 9) |
-| `tomosu run` with telemetry and indexes together | GitHub App so Accept opens a fix PR; today Accept gives a patch |
-| Service + commit matching, correlation, labels, local UI, `explain`, Accept / Reject | A guided first-run setup |
+| Index push / pull through your own bucket | `tomosu doctor` for the whole setup (milestone 9); `tomosu health` and Setup health cover most of it today |
+| `tomosu run` with telemetry and indexes together; runtime investigation | MCP server for agents (milestone 10) |
+| Service + commit matching, origin labels, `explain`, Accept opening a fix PR on GitHub, GitLab or Bitbucket, fix safety timeline, context graph | Tomosu cloud: PRI, fix safety in production, the enterprise graph (milestone 8) |
 
 To see it working end to end, follow [`docs/try-it/`](docs/try-it/README.md) (guide 3 for labels
 and fixes, guide 4 for index delivery).
@@ -475,16 +554,14 @@ appears in a payload. Details: [`docs/architecture.md#your-data`](docs/architect
 
 ## Project status
 
-**Milestone 5 of 11.** Working today: `scan` and `index` across all five languages (text, JSON,
-SARIF), `run` (OTLP ingest, context graph, linking, runtime signals), pre-merge ↔ runtime
-correlation with origin labels, verified drop-in fixes with `explain` and accept/reject, the local
-UI, and the whole rule-delivery path including air-gapped transfers. Also working: a `config.yaml`
-for `scan`, `index`, `run`, `explain` and `fix` (also as `.env` and environment variables), and
-optional Tomosu Agent with your own model: verdicts on rule findings, checked fixes it drafts, with
-repair, grounded findings from Tomosu Agent, local memory, a digest, rule proposals and a benchmark. The
-web console has a dashboard, settings, a rules editor, GitHub/GitLab/Bitbucket sign-in with branch
-scans and fix requests, runtime investigation, Auto Fix with confidence scores, and contributions
-from the product.
+**Milestone 5 of 11, and the engine does real work today:** `scan` and `index` across five
+languages (text, JSON, SARIF, PDF), `run` (OTLP ingest, context graph, linking, runtime signals and
+runtime investigation), pre-merge ↔ runtime correlation with origin labels, verified drop-in fixes
+with `explain` and Accept / Reject, fix pull requests on GitHub, GitLab and Bitbucket, the fix safety
+timeline, the Production Context Graph, optional Tomosu Agent with your own model (verdicts, checked
+drafts, grounded discoveries, memory, digest, rule proposals, a benchmark), Auto Fix with confidence
+scores, contributions from the product, and the whole rule-delivery path including air-gapped
+transfers. The name is a placeholder (see *Contributing*).
 
 | Still to come | Milestone |
 |---|---|

@@ -125,7 +125,7 @@ var memoryTmpl = template.Must(template.Must(pageTmpl.Clone()).Funcs(template.Fu
 <div class="grid2">
 <div class="card table"><h3 style="font-size:14px;margin:0 0 8px">By kind</h3><table>{{range $k, $v := .ByKind}}<tr><td class="code">{{$k}}</td><td class="num">{{$v}}</td></tr>{{else}}<tr><td class="muted">Empty.</td></tr>{{end}}</table></div>
 <div class="card table"><h3 style="font-size:14px;margin:0 0 8px">Verdicts on rule findings</h3><table>{{range $k, $v := .Verdicts}}<tr><td>{{$k}}</td><td class="num">{{$v}}</td></tr>{{else}}<tr><td class="muted">None yet.</td></tr>{{end}}</table></div>
-<div class="card table"><h3 style="font-size:14px;margin:0 0 8px">Fixes drafted, by source</h3><table>{{range $k, $v := .FixSources}}<tr><td>{{$k}}</td><td class="num">{{$v}}</td></tr>{{else}}<tr><td class="muted">None yet.</td></tr>{{end}}<tr><td>passed verification</td><td class="num">{{.DraftsOK}}</td></tr></table></div>
+<div class="card table"><h3 style="font-size:14px;margin:0 0 8px">Fixes drafted, by source</h3><table>{{range $k, $v := .FixSources}}<tr><td>{{$k}}</td><td class="num">{{$v}}</td></tr>{{else}}<tr><td class="muted" colspan="2">None yet.</td></tr>{{end}}<tr><td>passed verification</td><td class="num">{{.DraftsOK}}</td></tr></table></div>
 <div class="card table"><h3 style="font-size:14px;margin:0 0 8px">Checks remembered most</h3><table class="bars">{{$t := .TopChecks}}{{range .TopChecks}}<tr><td class="code">{{.Name}}</td><td class="num">{{.Count}}</td><td class="b"><i style="width:{{bar .Count $t}}%"></i></td></tr>{{else}}<tr><td class="muted">None yet.</td></tr>{{end}}</table></div>
 <div class="card table"><h3 style="font-size:14px;margin:0 0 8px">Entries per day, last 30 days</h3><table class="bars">{{$d := .PerDay}}{{range .PerDay}}{{if .Count}}<tr><td style="white-space:nowrap">{{.Name}}</td><td class="num">{{.Count}}</td><td class="b"><i style="width:{{bar .Count $d}}%"></i></td></tr>{{end}}{{end}}</table></div>
 <div class="card table"><h3 style="font-size:14px;margin:0 0 8px">Repositories</h3><table>{{range .Repos}}<tr><td>{{.Name}}</td><td class="num">{{.Count}}</td></tr>{{else}}<tr><td class="muted">None yet.</td></tr>{{end}}</table></div>
@@ -141,7 +141,7 @@ var memoryTmpl = template.Must(template.Must(pageTmpl.Clone()).Funcs(template.Fu
 <h2>Delete it</h2>
 <div class="card"><form method="post" action="/api/memory/reset"><input type="hidden" name="format" value="html">
 <div>Deletes everything above. {{product}} Agent then starts from nothing; your Accept and Reject decisions are not affected. Same as <span class="code">{{.Binary}} memory reset</span>.</div>
-<label>Type <strong>reset</strong> to confirm<input type="text" name="confirm" autocomplete="off" required></label>
+<label><span>Type <strong>reset</strong> to confirm</span><input type="text" name="confirm" autocomplete="off" required></label>
 
 <button class="secondary" type="submit">Delete agent memory</button></form></div>
 </main></body></html>{{end}}`))
