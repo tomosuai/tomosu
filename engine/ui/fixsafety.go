@@ -246,7 +246,7 @@ const fixSafetyHTML = `{{define "lockicon"}}<svg class="minilock" viewBox="0 0 2
 <div class="prisign">{{if and .Live .Open}}<form method="post" action="/pri/start"><input type="hidden" name="format" value="html"><input type="hidden" name="back" value="{{if .Back}}{{.Back}}{{else}}/fix-safety{{end}}">
 <button class="btn prigo google" type="submit" name="provider" value="google">Continue with Google</button><button class="btn prigo github" type="submit" name="provider" value="github">Continue with GitHub</button></form>{{else}}<span class="btn prigo google" aria-disabled="true">Continue with Google</span><span class="btn prigo github" aria-disabled="true">Continue with GitHub</span>{{end}}</div>
 {{if not (and .Live .Open)}}<p class="muted">{{product}} cloud sign-up is not open yet in this build. When it opens, these buttons take you there.</p>{{end}}{{end}}
-<h3>What is sent</h3><p class="muted">Codes instead of names, the stage of each fix and per-minute production numbers. Never code, file, service or repository names, logs or pull request text. {{product}} cloud never reads your repositories: this engine does, with your own access.</p></div></div>
+<p class="muted">No code or names are shared.</p></div></div>
 </main></body></html>{{end}}`
 
 const fixSafetyCSS = `

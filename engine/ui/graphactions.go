@@ -317,7 +317,7 @@ func (s *server) actions(ctx context.Context, g *ctxgraph.Graph) actionSet {
 		if q := s.queue(r); len(q) > 0 {
 			a := Action{Title: nOf(len(q), "rejected finding", "rejected findings") + " ready to send", Button: "Send →", Href: "/contributions"}
 			lane(&a, LaneContribute)
-			a.Detail = "you review exactly what is sent first"
+			a.Detail = "you review it first"
 			a.Score = 330
 			a.Why = "your rejections make the rules more precise for everyone"
 			out = append(out, a)

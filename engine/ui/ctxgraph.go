@@ -518,7 +518,7 @@ const ctxGraphHTML = `{{define "graphlock"}}<a class="glayer locked" href="/grap
 {{define "ctxgraph"}}<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Context graph · {{.Product}}</title>{{template "style"}}</head><body data-autorefresh="15"><main class="wide">
 {{template "nav" "graph"}}
-<div class="pagehead"><div><h1>Context graph</h1><div class="sub">What your system does and what it runs on: business areas, the services that serve them and what they depend on. Click an area for its endpoints and code.</div></div><div class="gupd" title="The graph updates by itself every 15 seconds, like Runtime">Live · updated {{.Updated}}</div></div>
+<div class="pagehead"><div><h1>Context graph</h1><div class="sub">Your business areas, the services behind them and what they depend on.</div></div><div class="gupd" title="The graph updates by itself every 15 seconds, like Runtime">Live · updated {{.Updated}}</div></div>
 <form class="gbar" method="get" action="/graph">
 <nav class="gtrail" aria-label="Where you are">{{range $i, $c := .Trail}}{{if $i}}<span class="gsep">›</span>{{end}}{{if $c.Href}}<a href="{{$c.Href}}">{{$c.Label}}</a>{{else}}<strong>{{$c.Label}}</strong>{{end}}{{end}}</nav>
 <label>Jump to <select name="focus" data-autosubmit><option value="">System map</option>{{with .AreaOpts}}<optgroup label="Business areas">{{range .}}<option value="{{.ID}}">{{.Label}}</option>{{end}}</optgroup>{{end}}{{with .Services}}<optgroup label="Services">{{range .}}<option value="{{.ID}}"{{if eq .ID $.Focus}} selected{{end}}>{{.Label}}</option>{{end}}</optgroup>{{end}}{{with .Repos}}<optgroup label="Repositories">{{range .}}<option value="{{.ID}}"{{if eq .ID $.Focus}} selected{{end}}>{{.Label}}</option>{{end}}</optgroup>{{end}}</select></label>
@@ -547,8 +547,7 @@ const ctxGraphHTML = `{{define "graphlock"}}<a class="glayer locked" href="/grap
 </g></svg></div></div></div>
 {{end}}
 <div class="card gside">{{if eq .Level "system"}}<div class="lab" style="color:{{gcolor "area"}}">System map</div><h3 style="margin:4px 0 6px">{{.AreaCount}} business area{{if ne .AreaCount 1}}s{{end}}</h3>
-{{with .TopAct}}<p style="margin:0 0 8px"><strong style="color:{{.Color}}">{{.Area}}</strong> needs you most: {{.Title}}.</p>{{end}}{{if .HasActs}}<p class="muted" style="margin:0 0 8px">The first column lists what needs you, highest impact first; each line leads to what it affects. Hover a card to see why it ranks there.</p>{{end}}
-<p class="muted" style="margin:0 0 8px">Areas come from your endpoint paths (<span class="code">/orders</span> → Orders), folder and module names, and which code calls what. Health checks, metrics and shared code fold into <strong>Platform</strong>.</p>
+{{with .TopAct}}<p style="margin:0 0 8px"><strong style="color:{{.Color}}">{{.Area}}</strong> needs you most: {{.Title}}.</p>{{end}}{{if .HasActs}}<p class="muted" style="margin:0 0 8px">Highest impact first. Hover a card to see why.</p>{{end}}
 <p class="muted" style="margin:0">Rename, merge or split them with <span class="code">areas.yaml</span> in the engine's data folder.</p>
 {{else if eq .Level "area"}}{{with .Area}}<div class="lab" style="color:{{gcolor "area"}}">Business area · {{.Kind}}</div><h3 style="margin:4px 0 6px">{{.Name}}</h3>
 <table class="gprops"><tr><td>endpoints</td><td>{{len .Endpoints}}</td></tr><tr><td>functions</td><td>{{len .Functions}}</td></tr><tr><td>requests</td><td>{{.Requests}}</td></tr><tr><td>open findings</td><td>{{.FindingCount}}</td></tr>{{with .Uses}}<tr><td>reaches</td><td>{{range $i, $u := .}}{{if $i}}, {{end}}{{$u}}{{end}}</td></tr>{{end}}</table>{{end}}
@@ -594,7 +593,7 @@ const ctxGraphHTML = `{{define "graphlock"}}<a class="glayer locked" href="/grap
 <div class="prisign">{{if and .Live .Open}}<form method="post" action="/pri/start"><input type="hidden" name="format" value="html"><input type="hidden" name="back" value="/graph/unlock">
 <button class="btn prigo google" type="submit" name="provider" value="google">Continue with Google</button><button class="btn prigo github" type="submit" name="provider" value="github">Continue with GitHub</button></form>{{else}}<span class="btn prigo google" aria-disabled="true">Continue with Google</span><span class="btn prigo github" aria-disabled="true">Continue with GitHub</span>{{end}}</div>
 {{if not (and .Live .Open)}}<p class="muted">{{product}} cloud sign-up is not open yet in this build. When it opens, these buttons take you there.</p>{{end}}{{end}}
-<h3>What is sent</h3><p class="muted">Names and metadata of repositories, services, functions and resources, and redacted evidence. <strong>Never source code.</strong> {{product}} cloud never reaches into your systems: this engine reads them with your access and sends the result.</p></div></div>
+<p class="muted">No source code is shared.</p></div></div>
 </main></body></html>{{end}}`
 
 const ctxGraphCSS = `.gae{fill:none;stroke-width:1.6;opacity:.55}.gact:hover .gbox{stroke:var(--fg)}.glane{font-size:9.5px;font-weight:700;letter-spacing:.06em}.gbtn{fill:var(--fg)}.gbtnt{fill:var(--card);font-size:10px;font-weight:600}

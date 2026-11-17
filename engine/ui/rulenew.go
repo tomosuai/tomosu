@@ -75,7 +75,7 @@ func (s *server) ruleNewPost(w http.ResponseWriter, r *http.Request) {
 			s.renderRuleNew(w, spec, d, err.Error())
 			return
 		}
-		http.Redirect(w, r, "/rules/catalog/"+url.PathEscape(id)+"?done="+url.QueryEscape("Rule created. It runs in shadow (evaluated, never shown) until you set status: active below."), http.StatusSeeOther)
+		http.Redirect(w, r, "/rules/catalog/"+url.PathEscape(id)+"?done="+url.QueryEscape("Rule created. Set it to active below to start using it."), http.StatusSeeOther)
 		return
 	}
 	d, err := s.cfg.Console.PreviewRule(spec)

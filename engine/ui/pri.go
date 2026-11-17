@@ -322,7 +322,7 @@ func (s *server) priCallback(w http.ResponseWriter, r *http.Request) {
 	}
 	email := s.cfg.PRI.Status().Email
 	s.event("cloud", "ui", "signed in to Tomosu cloud as "+email+" (PRI unlocked)")
-	http.Redirect(w, r, to+sep+"done="+url.QueryEscape("Signed in as "+email+". Your score appears here after the first sync."), http.StatusSeeOther)
+	http.Redirect(w, r, to+sep+"done="+url.QueryEscape("Signed in as "+email+"."), http.StatusSeeOther)
 }
 
 // priSignUpProblem turns the cloud's short reason into a sentence.
@@ -349,7 +349,7 @@ func (s *server) priSignOut(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.event("cloud", actor, "signed out of Tomosu cloud (PRI locked again)")
-	http.Redirect(w, r, "/pri?done="+url.QueryEscape("Signed out. Nothing more is sent to Tomosu cloud."), http.StatusSeeOther)
+	http.Redirect(w, r, "/pri?done="+url.QueryEscape("Signed out."), http.StatusSeeOther)
 }
 
 // priPreview shows exactly what the next sync would send: opaque handles and
@@ -370,7 +370,7 @@ func (s *server) priSync(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.cfg.PRI.Trigger()
-	http.Redirect(w, r, "/pri?done="+url.QueryEscape("Sync started. Reload in a moment."), http.StatusSeeOther)
+	http.Redirect(w, r, "/pri?done="+url.QueryEscape("Updating the score."), http.StatusSeeOther)
 }
 
 func trim(s string, n int) string {
@@ -412,30 +412,30 @@ const priHTML = `{{define "priring"}}<svg class="priring" viewBox="0 0 120 120" 
 <title>PRI · {{.Product}}</title>{{template "style"}}</head><body><main>
 {{template "nav" "findings"}}
 {{with .Back}}<p><a href="{{.}}">← Back</a></p>{{end}}
-<div class="pagehead"><div><h1>Production Reliability Index</h1><div class="sub">One score from 0 to 100 for how reliable a repository or service is in production, tracked over time, with what to review first. It is served by {{product}} cloud.</div></div></div>
+<div class="pagehead"><div><h1>Production Reliability Index</h1><div class="sub">One score from 0 to 100 for how reliable a repository or service is, tracked over time.</div></div></div>
 {{with .Done}}<div class="banner good">{{.}}</div>{{end}}{{with .Problem}}<div class="banner bad">{{.}}</div>{{end}}
 {{if and .Live .St.SignedIn}}
 <div class="prigrid"><div class="card pricardbig">{{template "pricard" (pricard .PRI .For .Kind "")}}</div>
 <div class="card"><h2 style="margin-top:0">Signed in</h2>
-<p>Signed in to {{product}} cloud as <strong>{{.St.Email}}</strong>.{{if not .St.LastSync.IsZero}} Updated {{when .St.LastSync}}.{{else}} The first score is on its way.{{end}} Changes are sent as they happen: an Accept, a Reject or a finished scan updates the score within seconds.</p>
-{{with .St.LastError}}<div class="banner bad">The last update failed: {{.}} It is tried again within a minute.</div>{{end}}
+<p>Signed in to {{product}} cloud as <strong>{{.St.Email}}</strong>.{{if not .St.LastSync.IsZero}} Updated {{when .St.LastSync}}.{{else}} Your first score is on its way.{{end}}</p>
+{{with .St.LastError}}<div class="banner bad">Could not update the score: {{.}}</div>{{end}}
 {{if .Score}}<h3>What the score is made of</h3>
 <table><tr><th>Index</th><th class="num">Value</th><th>What it measures</th></tr>{{range .Rows}}<tr><td>{{.Name}}</td><td class="num">{{if .Has}}{{printf "%.0f" .Value}}{{else}}<span class="muted">no data</span>{{end}}</td><td class="muted">{{.About}}</td></tr>{{end}}</table>
-<p class="muted">{{if .Score.RulesTotal}}Only the rules that have something to check in the code count: {{.Score.RulesApplied}} of {{.Score.RulesTotal}} apply here, the others are left out, not counted as passed.{{if .Score.RulesUncovered}} {{.Score.RulesUncovered}} more rule{{if ne .Score.RulesUncovered 1}}s do{{else}} does{{end}} not say yet what it applies to, so {{if ne .Score.RulesUncovered 1}}they are{{else}}it is{{end}} not part of the score.{{end}} {{end}}Indices with no data are left out and the rest are weighted up, so a score from code scans alone is still fair. Add OpenTelemetry data to include runtime signals.</p>
-{{if .Score.AcceptedPending}}<p class="muted">Accepted fixes count as fixed as soon as they are accepted, before their pull requests merge: this score includes {{.Score.AcceptedPending}} not merged yet. A fix whose pull request is closed without merging counts again.</p>{{end}}
-{{else}}<p class="muted">{{if .For}}There is no score for <strong>{{.For}}</strong> yet. It appears within a minute, once this {{if eq .Kind "repository"}}repository has been checked{{else}}target has data{{end}}.{{else}}Open a repository or service card to see its score.{{end}}</p>{{end}}
+<p class="muted">{{if .Score.RulesTotal}}Based on the {{.Score.RulesApplied}} of {{.Score.RulesTotal}} rules that apply to this code. {{end}}Add OpenTelemetry data to include production signals.</p>
+{{if .Score.AcceptedPending}}<p class="muted">Includes {{.Score.AcceptedPending}} accepted fix{{if ne .Score.AcceptedPending 1}}es{{end}} not merged yet.</p>{{end}}
+{{else}}<p class="muted">{{if .For}}No score for <strong>{{.For}}</strong> yet. It appears once this {{if eq .Kind "repository"}}repository is scanned{{else}}service has data{{end}}.{{else}}Open a repository or service card to see its score.{{end}}</p>{{end}}
 <div class="prisign"><form method="post" action="/pri/signout"><input type="hidden" name="format" value="html"><button class="btn" type="submit">Sign out</button></form></div>
-<h3>What is sent</h3><p class="muted">Only numbers per index, keyed by an opaque code. Names of repositories, services and files never leave this engine, and neither does code. To see exactly what would be sent, open <a href="/api/pri/preview">/api/pri/preview</a>.</p></div></div>
+<p class="muted">Only scores are shared, no code. <a href="/api/pri/preview">See what's shared</a></p></div></div>
 {{else}}
 <div class="prigrid"><div class="card pricardbig">{{template "pricard" (pricard .PRI .For .Kind "")}}</div>
 <div class="card"><h2 style="margin-top:0">Unlock PRI</h2>
 {{if and .Live .St.Expired}}<div class="banner bad">Your sign-in to {{product}} cloud expired. Sign in again to see your score.</div>{{end}}
-<p>PRI is free with a {{product}} cloud account. Sign up with your Google account or your GitHub account; this engine then sends numbers (never code or names) and shows the score{{with .For}} for <strong>{{.}}</strong>{{end}} and its trend.</p>
+<p>PRI is free with a {{product}} cloud account. Sign up with Google or GitHub to see the score{{with .For}} for <strong>{{.}}</strong>{{end}} and its trend.</p>
 <div class="prisign">{{if and .Live .Open}}<form method="post" action="/pri/start"><input type="hidden" name="format" value="html"><input type="hidden" name="for" value="{{.For}}"><input type="hidden" name="kind" value="{{.Kind}}"><input type="hidden" name="back" value="{{.Back}}">
 <button class="btn prigo google" type="submit" name="provider" value="google">Continue with Google</button><button class="btn prigo github" type="submit" name="provider" value="github">Continue with GitHub</button></form>{{else}}<span class="btn prigo google" aria-disabled="true">Continue with Google</span><span class="btn prigo github" aria-disabled="true">Continue with GitHub</span>{{end}}</div>
-{{if not (and .Live .Open)}}<p class="muted">{{product}} cloud sign-up is not open yet in this build. When it opens, these buttons take you there.</p>{{end}}
+{{if not (and .Live .Open)}}<p class="muted">Sign-up is not open yet.</p>{{end}}
 <h3>The three bands</h3><ul class="pribandlist">{{range .Bands}}<li class="b-{{lower .Name}}"><b>{{.Name}}</b> from {{.From}}</li>{{end}}</ul>
-<h3>What is sent</h3><p class="muted">Only numbers per index, keyed by an opaque code; names of repositories, services and files stay in this engine. Never code. Without signing up, nothing is sent.</p></div></div>
+<p class="muted">Only scores are shared, no code.</p></div></div>
 {{end}}
 </main></body></html>{{end}}`
 

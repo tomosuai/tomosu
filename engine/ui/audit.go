@@ -94,7 +94,7 @@ var auditTmpl = template.Must(template.Must(pageTmpl.Clone()).Funcs(template.Fun
 <title>{{.Product}} audit report</title>{{template "style"}}` + chartCSS + `</head><body><main class="wide">
 {{template "nav" "audit"}}
 <h1>Audit report</h1>
-<div class="muted">What was checked and when, what was found and how much of the code it touches, which agents ran, and who decided or changed what. The <strong>reliability weakness rate</strong> is the share of checked files (and functions) with at least one open finding.</div>
+<div class="muted">What was checked, what was found, and who decided what. The <strong>reliability weakness rate</strong> is the share of checked files with an open finding.</div>
 {{with .Error}}<div class="banner bad">{{.}}</div>{{end}}
 <form class="filters" method="get"><label>Period<select name="since" data-autosubmit>{{range $p := list "7d" "30d" "90d" "365d"}}<option{{if eq $p $.Since}} selected{{end}}>{{$p}}</option>{{end}}</select></label></form>
 {{with .R}}

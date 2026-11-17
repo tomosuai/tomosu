@@ -109,30 +109,30 @@ var essentialSettings = map[string]struct {
 	group, about string
 	order        int
 }{
-	"llm.enabled":           {agentGroup, "Turn " + finding.Agent() + " on. Off by default; nothing is sent to any model while it is off.", 1},
+	"llm.enabled":           {agentGroup, "Turn " + finding.Agent() + " on with your own model.", 1},
 	"llm.provider":          {agentGroup, "anthropic or openai.", 2},
-	"llm.model":             {agentGroup, "The provider's model. Choosing a provider selects its recommended model.", 3},
-	"llm.anthropic_api_key": {agentGroup, "Used when the provider is anthropic. Saved to .env and never shown again.", 4},
-	"llm.openai_api_key":    {agentGroup, "Used when the provider is openai. Saved to .env and never shown again.", 5},
-	"run.listen":            {otelGroup, "Address the OpenTelemetry ports listen on. 127.0.0.1 accepts data only from this computer; 0.0.0.0 accepts it from collectors and apps elsewhere (protect the ports). A --listen flag on the run command wins over this.", 1},
-	"run.otlp_grpc_port":    {otelGroup, "Port for OTLP over gRPC (default 4317). Empty turns it off.", 2},
-	"run.otlp_http_port":    {otelGroup, "Port for OTLP over HTTP (default 4318). Empty turns it off.", 3},
-	"run.otlp_address":      {otelGroup, "The host name your apps and collectors use to reach this engine, for the instructions on Setup health: a container or Kubernetes service name (engine, tomosu.observability.svc) or a host name. Leave empty on a single computer.", 4},
-	"run.docker_network":    {otelGroup, "If the engine runs in Docker: the network an app or collector container must join to reach it (shown by docker network ls, often <project>_default).", 5},
-	"run.index_dir":         {otelGroup, "Folder of code indexes that link production data to code (default: indexes in the data folder). New files are picked up without a restart.", 6},
-	"run.sources":           {otelGroup, "Optional: repo=folder pairs, comma-separated, with each repository's code at the indexed commit, so findings get drop-in fixes.", 7},
-	"run.admins":            {"People", "GitHub logins allowed to change settings (comma-separated). Empty: repository admins.", 1},
-	"cloud.channels.pri":    {cloudGroup, "Send PRI data to " + brand.DisplayName + " cloud once someone has signed up from the PRI card: numbers per index under opaque codes, never code or names. On by default. Off stops every upload; signing out on the PRI page stops it at once without a restart.", 1},
-	"cloud.sync_interval":   {cloudGroup, "How often the score is refreshed in the background (default 1m, at least 1m). An Accept, a Reject or a finished scan updates it within seconds either way.", 2},
-	"contrib.repo":          {"Contributions", "Where contributions go: the rules repository (owner/name), or empty to save them as files.", 1},
-	"events_days":           {"History", "How many days the activity log and audit reports keep.", 1},
+	"llm.model":             {agentGroup, "The model to use.", 3},
+	"llm.anthropic_api_key": {agentGroup, "Your Anthropic API key.", 4},
+	"llm.openai_api_key":    {agentGroup, "Your OpenAI API key.", 5},
+	"run.listen":            {otelGroup, "127.0.0.1 for this computer only, 0.0.0.0 to receive from other machines.", 1},
+	"run.otlp_grpc_port":    {otelGroup, "OTLP gRPC port. Empty turns it off.", 2},
+	"run.otlp_http_port":    {otelGroup, "OTLP HTTP port. Empty turns it off.", 3},
+	"run.otlp_address":      {otelGroup, "Host name your apps use to reach this engine. Leave empty on a single computer.", 4},
+	"run.docker_network":    {otelGroup, "In Docker: the network apps join to reach the engine.", 5},
+	"run.index_dir":         {otelGroup, "Folder of code indexes.", 6},
+	"run.sources":           {otelGroup, "Optional repo=folder pairs, so findings get ready-to-apply fixes.", 7},
+	"run.admins":            {"People", "GitHub logins who can change settings. Empty means repository admins.", 1},
+	"cloud.channels.pri":    {cloudGroup, "Send PRI data to " + brand.DisplayName + " cloud.", 1},
+	"cloud.sync_interval":   {cloudGroup, "How often the PRI score refreshes.", 2},
+	"contrib.repo":          {"Contributions", "Rules repository for contributions (owner/name).", 1},
+	"events_days":           {"History", "Days of activity history to keep.", 1},
 }
 
 // agentGroup is the Settings section for the agent's own model.
 var agentGroup = finding.Agent() + " · your own model (optional)"
 
 // cloudGroup is the Settings section for what is sent to the cloud for PRI.
-var cloudGroup = brand.DisplayName + " cloud · PRI"
+var cloudGroup = brand.DisplayName + " cloud"
 
 // otelGroup is the Settings section for receiving OpenTelemetry data.
 const otelGroup = "OpenTelemetry · production data"
@@ -891,7 +891,7 @@ const head = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta n
 var pagesTmpl = template.Must(template.Must(pageTmpl.Clone()).Parse(`
 {{define "msgs"}}{{with .Done}}<div class="banner good">{{.}}</div>{{end}}{{with .Problem}}<div class="banner bad">{{.}}</div>{{end}}{{end}}
 {{define "settings"}}` + head + `<title>Settings</title>{{template "style"}}</head><body><main class="wide">
-{{template "nav" "settings"}}<div class="pagehead"><div><h1>Settings</h1><div class="sub">{{if .All}}Every setting, its value and where it came from. Precedence: command-line flag &gt; environment variable &gt; .env &gt; config file &gt; default.{{else}}The few things worth setting here. Everything else has a sensible default.{{end}} Secrets go to <span class="code">.env</span> and are never shown again; changes apply when the engine restarts and are recorded in the activity log.</div></div>
+{{template "nav" "settings"}}<div class="pagehead"><div><h1>Settings</h1><div class="sub">{{if .All}}Every setting and where its value comes from.{{else}}Everything else has a sensible default.{{end}} Changes apply after a restart.</div></div>
 <div style="display:flex;gap:14px"><a href="/settings/keys">Access keys</a>{{if .All}}<a href="/settings">← Essentials only</a>{{else}}<a href="/settings?all=1">All settings</a>{{end}}</div></div>
 {{template "msgs" .}}
 <div class="card appearance" style="display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;margin-bottom:16px"><div><strong>Appearance</strong><div class="muted" style="font-size:13px">For this browser only. System default follows your computer's light or dark setting.</div></div>
@@ -965,7 +965,7 @@ var pagesTmpl = template.Must(template.Must(pageTmpl.Clone()).Parse(`
 
 {{define "integrations"}}` + head + `<title>Connect</title>{{template "style"}}</head><body><main class="wide">
 {{template "nav" "integrations"}}<div class="pagehead"><div><h1>Connect</h1>
-<div class="sub">Your code (GitHub, GitLab or Bitbucket). Production data (OpenTelemetry) is set up on <a href="/health#otel">Setup health</a>; together they show which problems happen in production.</div></div></div>
+<div class="sub">Connect your code. Production data is set up on <a href="/health#otel">Setup health</a>.</div></div></div>
 {{template "msgs" .}}
 {{template "ghstatus" .GH}}
 {{range .Forges}}{{template "forgestatus" .}}{{end}}
@@ -974,10 +974,10 @@ var pagesTmpl = template.Must(template.Must(pageTmpl.Clone()).Parse(`
 
 {{define "contributions"}}` + head + `<title>Contributions</title>{{template "style"}}</head><body{{if .Waiting}} data-autorefresh="45"{{end}}><main class="wide">
 {{template "nav" "contributions"}}<div class="pagehead"><div><h1>Contributions</h1>
-<div class="sub">Turn reviewed findings into better rules. Two groups need you once someone accepts them: <strong>{{routename "model-fix"}}</strong> and <strong>{{routename "model-found"}}</strong>. <strong>{{routename "rule-fix"}}</strong> and <strong>{{routename "guidance"}}</strong> need nothing unless rejected, and then they appear under Rejected findings. You review exactly what is sent; nothing is sent automatically.</div></div></div>
+<div class="sub">Turn reviewed findings into better rules. Two groups need you once someone accepts them: <strong>{{routename "model-fix"}}</strong> and <strong>{{routename "model-found"}}</strong>. <strong>{{routename "rule-fix"}}</strong> and <strong>{{routename "guidance"}}</strong> need nothing unless rejected. You review everything before it goes anywhere.</div></div></div>
 {{template "msgs" .}}
 <h2>Rejected findings → your rules{{with .QueueTotal}} ({{.}}){{end}}</h2>
-<div class="muted">Each one can make its rule more precise. <strong>Correct the rule</strong> copies it into your rules with this code as an example it must not flag{{if .AgentOn}}, and {{product}} Agent rewrites and tests its condition{{end}}. Contribute it from the rule's page; whether it becomes active is up to you.</div>
+<div class="muted">Each one can make its rule more precise. Use <strong>Correct the rule</strong>, then contribute it from the rule's page.</div>
 <div class="card table"><table><tr><th>Rejected</th><th>Finding</th><th>Group</th><th>Why</th><th>Becomes</th><th></th></tr>
 {{range .Queue}}<tr><td style="white-space:nowrap">{{when .At}}{{with .By}}<div class="muted">{{.}}</div>{{end}}</td><td><a href="/findings/{{.FindingID}}">{{or .Name .CheckID}}</a><div class="muted code">{{.CheckID}}{{with .File}} · {{.}}{{end}}{{if .Line}}:{{.Line}}{{end}}</div></td><td>{{with .Route}}<span class="tag route {{.}}">{{routename .}}</span>{{end}}</td><td>{{reasonlabel .Reason}}{{with .Note}}<div class="muted">{{.}}</div>{{end}}</td><td>{{if eq .Kind "precision-report"}}a wrong-fix report{{else}}a negative example{{end}}</td><td><div class="icons" style="gap:8px;justify-content:flex-end">{{if not (hasprefix .CheckID "ai.")}}<form method="post" action="/api/contributions/correct" class="inline"><input type="hidden" name="format" value="html"><input type="hidden" name="finding" value="{{.FindingID}}"><button type="submit" class="compact" data-busy="{{if $.AgentOn}}Correcting and testing…{{else}}Copying the rule…{{end}}">{{if $.AgentOn}}Correct with {{product}} Agent{{else}}Correct the rule{{end}}</button></form>{{end}}</div></td></tr>
 {{else}}<tr><td colspan="6" class="muted">Nothing waiting. Reject a finding as a false positive or with a wrong fix and it appears here.</td></tr>{{end}}</table></div>
@@ -991,13 +991,13 @@ var pagesTmpl = template.Must(template.Must(pageTmpl.Clone()).Parse(`
 {{template "pager" .UpdatedPager}}
 
 <h2 id="discovered">{{routename "model-found"}}{{with .DiscoveredTotal}} ({{.}}){{end}}</h2>
-<div class="muted">No rule matched; {{product}} Agent named the pattern, the engine confirmed it against the indexed code, and someone accepted it. Send one finding as a candidate rule, or turn a pattern into a rule of your own below.</div>
+<div class="muted">Found by {{product}} Agent and accepted. Send one as a candidate rule, or turn a pattern into your own rule below.</div>
 <div class="card table"><table><tr><th>Accepted</th><th>Finding</th><th>Becomes</th><th></th></tr>
 {{range .Discovered}}<tr><td style="white-space:nowrap">{{when .At}}{{with .By}}<div class="muted">{{.}}</div>{{end}}</td><td><a href="/findings/{{.FindingID}}">{{or .Name .CheckID}}</a><div class="muted code">{{.CheckID}}{{with .File}} · {{.}}{{end}}{{if .Line}}:{{.Line}}{{end}}</div></td><td>a candidate rule</td><td style="text-align:right"><a href="/contributions/new?from=finding:{{.FindingID}}">Review and send →</a></td></tr>
 {{else}}<tr><td colspan="4" class="muted">{{if .DiscoveredPending}}None accepted yet: {{.DiscoveredPending}} wait for a decision on the <a href="/findings?how=model-found">Findings</a> page.{{else}}Nothing yet. Accept a finding {{product}} Agent discovered and it appears here.{{end}}</td></tr>{{end}}</table></div>
 {{template "pager" .DiscoveredPager}}
 {{with .Patterns}}<h3>By pattern → your rules</h3>
-<div class="muted">Accepted discoveries of the same pattern become one rule of your own: the accepted code is what the rule flags, the checked fix what passes. New rules start in shadow (checked, not shown).</div>
+<div class="muted">Turn a repeated pattern into a rule of your own. New rules start hidden until you activate them.</div>
 <div class="card table"><table><tr><th>Pattern</th><th class="num">Accepted</th><th>Rule</th><th></th></tr>
 {{range .}}<tr><td>{{.Title}}<div class="muted">{{.Category}}{{with .CategoryName}} · {{.}}{{end}}</div></td><td class="num">{{.Accepted}}{{if .Rejected}} <span class="muted">({{.Rejected}} rejected)</span>{{end}}</td>
 <td>{{if .RuleID}}<a href="/rules/catalog/{{.RuleID}}" class="code">{{.RuleID}}</a> <span class="chip">{{.RuleStatus}}</span>{{else}}<span class="muted">none yet</span>{{end}}</td>
@@ -1017,7 +1017,7 @@ var pagesTmpl = template.Must(template.Must(pageTmpl.Clone()).Parse(`
 {{template "nav" "contributions"}}<p><a href="/contributions">← Contributions</a></p><h1>Review what will be sent</h1>
 {{with .Error}}<div class="banner bad">{{.}}</div>{{end}}{{with .Problem}}<div class="banner bad">{{.}}</div>{{end}}
 {{with .Draft}}<form method="post" action="/api/contributions"><input type="hidden" name="format" value="html"><input type="hidden" name="source" value="{{.Source}}"><input type="hidden" name="kind" value="{{.Kind}}">
-<div class="banner">Check every file below: replace names, URLs, secrets and anything else from your own code with neutral examples. Only what is in these boxes is sent.</div>
+<div class="banner">Replace anything from your own code with neutral examples before sending.</div>
 <label>Title<input type="text" name="title" value="{{.Title}}"></label>
 <label>Description<textarea name="body" rows="6" style="width:100%">{{.Body}}</textarea></label>
 {{range $.Files}}<label>{{.Path}}<textarea name="file.{{.Path}}" rows="10" style="width:100%;font:12px/1.5 ui-monospace,Menlo,monospace">{{.Content}}</textarea></label>{{end}}
@@ -1027,7 +1027,7 @@ var pagesTmpl = template.Must(template.Must(pageTmpl.Clone()).Parse(`
 <label style="display:flex;gap:8px;align-items:center;color:var(--fg)"><input type="checkbox" name="dco" value="1" required> I certify the Developer Certificate of Origin (developercertificate.org) for this contribution.</label>
 
 <div class="chips">{{with $.GitHubRepo}}<button type="submit" name="how" value="github" data-propose>Open a pull request on GitHub ↗</button>{{end}}<button type="submit" class="secondary" name="how" value="send">Save or send as above</button></div>
-{{with $.GitHubRepo}}<div class="muted" style="margin-top:6px">Opens GitHub in a new tab with a proposal for <strong>{{.}}</strong> filled in, and brings you back to Contributions. On GitHub, press <strong>Propose new file</strong>, then <strong>Create pull request</strong>: GitHub forks the repository and opens it from your own account. No token is needed. It is listed under Sent and saved, which shows when the pull request is open, merged or closed.</div>{{end}}</form>{{end}}
+{{with $.GitHubRepo}}<div class="muted" style="margin-top:6px">Opens a proposal for <strong>{{.}}</strong> on GitHub. Press <strong>Propose new file</strong>, then <strong>Create pull request</strong>.</div>{{end}}</form>{{end}}
 </main></body></html>{{end}}`))
 
 // collectorSnippet is the exporter to add to an OpenTelemetry Collector,

@@ -653,7 +653,7 @@ func TestSettingsShowsOpenTelemetryFirst(t *testing.T) {
 func TestPRISwitchIsInTheEssentialSettings(t *testing.T) {
 	e := startConsole(t, "")
 	page := e.get(t, "/settings")
-	if !strings.Contains(page, "cloud · PRI") || !strings.Contains(page, `name="set.cloud.channels.pri"`) || !strings.Contains(page, `name="set.cloud.sync_interval"`) {
+	if !strings.Contains(page, "Tomosu cloud") || !strings.Contains(page, `name="set.cloud.channels.pri"`) || !strings.Contains(page, `name="set.cloud.sync_interval"`) {
 		t.Fatal("the PRI switch and interval are not on the default Settings page")
 	}
 	if !strings.Contains(page, `<option value="true" selected>On</option>`) {

@@ -107,7 +107,7 @@ func (c *console) Digest(since time.Time) *agentmem.Digest {
 
 // --- settings ---
 
-var settingGroups = map[string]string{"llm": finding.Agent(), "index": "Index", "run": "Runtime (run)", "integrations": "Code hosts", "contrib": "Contributions"}
+var settingGroups = map[string]string{"llm": finding.Agent(), "index": "Index", "run": "Runtime (run)", "integrations": "Code hosts", "contrib": "Contributions", "cloud": brand.DisplayName + " cloud"}
 
 func (c *console) Settings() []ui.Setting {
 	var out []ui.Setting

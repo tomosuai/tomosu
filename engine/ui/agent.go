@@ -50,7 +50,7 @@ var agentTmpl = template.Must(template.Must(pageTmpl.Clone()).Funcs(template.Fun
 <title>{{.Product}} agent</title>{{template "style"}}</head><body><main style="max-width:1100px">
 {{template "nav" "agent"}}
 <h1>Agent</h1>
-{{if not .On}}<div class="banner">{{product}} Agent is off. Turn it on with <span class="code">llm.enabled: true</span> and your own provider key (see <span class="code">{{.Binary}} config check</span>); nothing is sent anywhere while it is off.</div>
+{{if not .On}}<div class="banner">{{product}} Agent is off. Turn it on in <a href="/settings">Settings</a> with your own model.</div>
 {{else}}{{with .Digest}}<h2>This week</h2>
 <div class="weekgrid">
 <section class="wkcard"><h3>Runs</h3><b>{{.Runs}}</b><p>{{.Requests}} request{{if ne .Requests 1}}s{{end}}, about {{.Tokens}} tokens{{with .Provider}}<br><span class="muted">{{.}}</span>{{end}}</p></section>

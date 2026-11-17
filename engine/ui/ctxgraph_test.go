@@ -138,7 +138,7 @@ func TestContextGraphPage(t *testing.T) {
 		t.Errorf("bad format: %d", r.StatusCode)
 	}
 	unlock := getPage(t, h, "/graph/unlock?back=/graph")
-	for _, want := range []string{"enterprise context graph", "Kubernetes, AWS and Terraform", "Continue with Google", "Never source code"} {
+	for _, want := range []string{"enterprise context graph", "Kubernetes, AWS and Terraform", "Continue with Google", "No source code"} {
 		if !strings.Contains(unlock, want) {
 			t.Errorf("unlock page lacks %q", want)
 		}

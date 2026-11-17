@@ -109,7 +109,7 @@ var memoryTmpl = template.Must(template.Must(pageTmpl.Clone()).Funcs(template.Fu
 <title>{{.Product}} agent memory</title>{{template "style"}}<style>.bars td.b{width:60%}.bars i{display:block;height:10px;border-radius:4px;background:var(--accent);min-width:2px}</style></head><body><main class="wide">
 {{template "nav" "memory"}}
 <h1>Memory</h1>
-<div class="muted">What {{product}} Agent remembers on this machine, and why. It stays in the engine's data folder and is never sent anywhere; only the anonymized learning signals you can see with <span class="code">{{.Binary}} signals show</span> leave it.</div>
+<div class="muted">What {{product}} Agent has learned on this engine, and why.</div>
 {{with .Problem}}<div class="banner bad">{{.}}</div>{{end}}{{with .Done}}<div class="banner good">{{.}}</div>{{end}}
 {{if not .On}}<div class="banner">{{product}} Agent is off, so nothing new is being remembered. What was kept before is shown below until it expires.</div>{{end}}
 {{with .Stats}}
