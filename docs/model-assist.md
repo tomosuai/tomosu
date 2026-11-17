@@ -47,7 +47,7 @@ With `llm.runtime` on (the default when model assist is on), `tomosu run` does t
 
 ## Memory and digest
 
-Verdicts, drafts and suggestions are kept locally in the data folder (`agent/memory.jsonl`, readable by you only) for `llm.memory_days` (default 180). Nothing in it leaves the machine.
+Verdicts, drafts and suggestions are kept locally in the engine's state database (`<data-dir>/state/state.db`, readable by you only) for `llm.memory_days` (default 180). Nothing in it leaves the machine.
 
 - A finding that already has a verdict is not asked about again (the summary counts it as *reused*).
 - Earlier verdicts on the same check are shown to the model as examples.

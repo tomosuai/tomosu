@@ -15,7 +15,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -29,6 +28,7 @@ import (
 	"github.com/tomosuai/tomosu/engine/investigate"
 	"github.com/tomosuai/tomosu/engine/premerge"
 	"github.com/tomosuai/tomosu/engine/rules"
+	"github.com/tomosuai/tomosu/engine/state"
 )
 
 // Rules supplies the current rules.
@@ -60,9 +60,11 @@ type Config struct {
 	// shown as the rules left it until it returns, and is replaced by what it
 	// returns (nothing replaces it when it returns none).
 	Investigate func(ctx context.Context, e *codestore.Entry, root string, r finding.Finding) []finding.Finding
-	// AgentCache, when set, is a file where Investigate's answers are kept,
-	// so a restart does not spend the model budget on the same signals again.
-	AgentCache string
+	// DataDir, when set, is the engine's data folder: Investigate's answers
+	// are kept in its state database, so a restart does not spend the model
+	// budget on the same signals again. An agent/runtime-causes.json from an
+	// older version is imported once.
+	DataDir string
 	// Branches, when set, returns findings from on-demand branch scans.
 	// They are listed with the others but never joined with production
 	// signals, which come from the deployed code.
@@ -91,14 +93,33 @@ type agentAnswer struct {
 	Findings []finding.Finding `json:"findings,omitempty"`
 }
 
-// loadAgentCache reads saved answers; a missing or unreadable file starts
+// agentCacheDoc is the state database document the answers are kept in.
+const agentCacheDoc = "agent/runtime-causes"
+
+func (b *Book) agentDB() *state.DB {
+	if b.cfg.DataDir == "" {
+		return nil
+	}
+	db, err := state.Open(b.cfg.DataDir)
+	if err != nil {
+		return nil
+	}
+	return db
+}
+
+// loadAgentCache reads saved answers; a missing or unreadable store starts
 // empty.
-func loadAgentCache(path string) map[string]agentAnswer {
+func loadAgentCache(dataDir string) map[string]agentAnswer {
 	m := map[string]agentAnswer{}
-	if path == "" {
+	if dataDir == "" {
 		return m
 	}
-	if b, err := os.ReadFile(path); err == nil {
+	db, err := state.Open(dataDir)
+	if err != nil {
+		return m
+	}
+	_ = db.ImportDoc(agentCacheDoc, filepath.Join(dataDir, "agent", "runtime-causes.json"))
+	if b, ok, err := db.GetDoc(agentCacheDoc); err == nil && ok {
 		_ = json.Unmarshal(b, &m)
 	}
 	return m
@@ -107,16 +128,12 @@ func loadAgentCache(path string) map[string]agentAnswer {
 // saveAgentCache writes the answers (called with b.mu held). Failures only
 // mean the next restart asks again.
 func (b *Book) saveAgentCache() {
-	if b.cfg.AgentCache == "" {
+	db := b.agentDB()
+	if db == nil {
 		return
 	}
-	js, err := json.Marshal(b.agentRT)
-	if err != nil {
-		return
-	}
-	tmp := b.cfg.AgentCache + ".tmp"
-	if os.MkdirAll(filepath.Dir(tmp), 0o700) == nil && os.WriteFile(tmp, js, 0o600) == nil {
-		_ = os.Rename(tmp, b.cfg.AgentCache)
+	if js, err := json.Marshal(b.agentRT); err == nil {
+		_ = db.PutDoc(agentCacheDoc, js)
 	}
 }
 
@@ -136,7 +153,7 @@ func New(cfg Config) *Book {
 	if cfg.Now == nil {
 		cfg.Now = time.Now
 	}
-	return &Book{cfg: cfg, cache: map[string]cached{}, assisting: map[string]bool{}, agentRT: loadAgentCache(cfg.AgentCache)}
+	return &Book{cfg: cfg, cache: map[string]cached{}, assisting: map[string]bool{}, agentRT: loadAgentCache(cfg.DataDir)}
 }
 
 // Item is a recommendation with its latest reaction.

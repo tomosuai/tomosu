@@ -12,9 +12,11 @@ package main
 import (
 	"archive/tar"
 	"bufio"
+	"bytes"
 	"compress/gzip"
 	"context"
 	"crypto/rand"
+	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -41,6 +43,7 @@ import (
 	"github.com/tomosuai/tomosu/engine/graph"
 	"github.com/tomosuai/tomosu/engine/internal/brand"
 	"github.com/tomosuai/tomosu/engine/rules"
+	"github.com/tomosuai/tomosu/engine/state"
 	"github.com/tomosuai/tomosu/engine/ui"
 )
 
@@ -146,18 +149,47 @@ type contribRecord struct {
 
 func contribDir(dataDir string) string { return filepath.Join(dataDir, "contributions") }
 
-func loadContribs(dataDir string) []contribRecord {
-	f, err := os.Open(filepath.Join(contribDir(dataDir), "index.jsonl"))
+// The index of contributions lives in the engine's state database (table
+// contributions): rows are only added, the last row for an id is its current
+// state. A contributions/index.jsonl from an older version is imported once.
+func contribDB(dataDir string) *state.DB {
+	db, err := state.Open(dataDir)
 	if err != nil {
 		return nil
 	}
-	defer f.Close()
+	_ = db.Import("contributions", filepath.Join(contribDir(dataDir), "index.jsonl"), func(tx *sql.Tx, b []byte) error {
+		sc := bufio.NewScanner(bytes.NewReader(b))
+		sc.Buffer(make([]byte, 64*1024), 4<<20)
+		for sc.Scan() {
+			var r contribRecord
+			if json.Unmarshal(sc.Bytes(), &r) != nil || r.ID == "" {
+				continue
+			}
+			if _, err := tx.Exec(`INSERT INTO contributions(data) VALUES(?)`, sc.Text()); err != nil {
+				return err
+			}
+		}
+		return sc.Err()
+	})
+	return db
+}
+
+func loadContribs(dataDir string) []contribRecord {
+	db := contribDB(dataDir)
+	if db == nil {
+		return nil
+	}
+	rows, err := db.Query(`SELECT data FROM contributions ORDER BY id`)
+	if err != nil {
+		return nil
+	}
+	defer rows.Close()
 	byID := map[string]contribRecord{}
 	var order []string
-	sc := bufio.NewScanner(f)
-	for sc.Scan() {
+	for rows.Next() {
+		var d string
 		var r contribRecord
-		if json.Unmarshal(sc.Bytes(), &r) == nil && r.ID != "" {
+		if rows.Scan(&d) == nil && json.Unmarshal([]byte(d), &r) == nil && r.ID != "" {
 			if _, ok := byID[r.ID]; !ok {
 				order = append(order, r.ID)
 			}
@@ -172,15 +204,16 @@ func loadContribs(dataDir string) []contribRecord {
 }
 
 func saveContrib(dataDir string, r contribRecord) error {
-	if err := os.MkdirAll(contribDir(dataDir), 0o700); err != nil {
-		return err
+	db := contribDB(dataDir)
+	if db == nil {
+		return errors.New("the engine's state database could not be opened")
 	}
-	f, err := os.OpenFile(filepath.Join(contribDir(dataDir), "index.jsonl"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	b, err := json.Marshal(r)
 	if err != nil {
 		return err
 	}
-	defer f.Close()
-	return json.NewEncoder(f).Encode(r)
+	_, err = db.Exec(`INSERT INTO contributions(data) VALUES(?)`, string(b))
+	return err
 }
 
 func (c *console) Contributions() []ui.Contribution {

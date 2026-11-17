@@ -5,9 +5,7 @@ package main
 // by the config file, .env, the data folder and the operations log.
 
 import (
-	"bufio"
 	"context"
-	"encoding/json"
 	"fmt"
 	"github.com/tomosuai/tomosu/engine/accesskeys"
 	"github.com/tomosuai/tomosu/engine/finding"
@@ -826,18 +824,8 @@ func (c *console) agentPatterns() []agentmem.Pattern {
 	cfg := c.current()
 	es, _ := agentmem.Open(c.dataDir, cfg.LLM.MemoryDays).Load()
 	// Reactions from the console (the engine's store) and from the
-	// terminal (reactions.jsonl), as `rules propose` reads them.
-	var rs []agentmem.Reaction
-	if f, err := os.Open(filepath.Join(c.dataDir, "reactions.jsonl")); err == nil {
-		sc := bufio.NewScanner(f)
-		for sc.Scan() {
-			var r graph.Reaction
-			if json.Unmarshal(sc.Bytes(), &r) == nil && r.FindingID != "" {
-				rs = append(rs, agentmem.Reaction{FindingID: r.FindingID, CheckID: r.CheckID, Reaction: r.Reaction, Reason: r.Reason, At: r.At})
-			}
-		}
-		f.Close()
-	}
+	// terminal (table cli_reactions), as `rules propose` reads them.
+	rs := asAgentReactions(terminalReactions(c.dataDir))
 	if m, err := c.store.LatestReactions(); err == nil {
 		for _, r := range m {
 			rs = append(rs, agentmem.Reaction{FindingID: r.FindingID, CheckID: r.CheckID, Reaction: r.Reaction, Reason: r.Reason, At: r.At})

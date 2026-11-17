@@ -4,7 +4,6 @@ package main
 // of its work over a period (CLAUDE.md §6.4d). Neither command calls a model.
 
 import (
-	"bufio"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -121,17 +120,7 @@ func describeEntry(e agentmem.Entry) string {
 // allReactions reads every Accept and Reject recorded locally (by the CLI)
 // and, when a running engine's store is in the data folder, by the UI.
 func allReactions(ef engineFlags) []agentmem.Reaction {
-	var out []agentmem.Reaction
-	if f, err := os.Open(reactionsFile(ef)); err == nil {
-		sc := bufio.NewScanner(f)
-		for sc.Scan() {
-			var r graph.Reaction
-			if json.Unmarshal(sc.Bytes(), &r) == nil && r.FindingID != "" {
-				out = append(out, agentmem.Reaction{FindingID: r.FindingID, CheckID: r.CheckID, Reaction: r.Reaction, Reason: r.Reason, At: r.At})
-			}
-		}
-		f.Close()
-	}
+	out := asAgentReactions(terminalReactions(ef.dir()))
 	db := filepath.Join(ef.dir(), "graph", "graph.db")
 	if _, err := os.Stat(db); err == nil {
 		if st, err := graph.Open(db); err == nil {

@@ -3,10 +3,11 @@ package main
 import (
 	"bytes"
 	"encoding/json"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/tomosuai/tomosu/engine/state"
 )
 
 func TestAccessKeysFromTheCLI(t *testing.T) {
@@ -19,9 +20,14 @@ func TestAccessKeysFromTheCLI(t *testing.T) {
 	if err := json.Unmarshal(out.Bytes(), &made); err != nil || !strings.HasPrefix(made.Key, "ak_") || made.Name != "CI" {
 		t.Fatalf("create output: %s", out.String())
 	}
-	b, _ := os.ReadFile(filepath.Join(data, "access-keys.json"))
-	if strings.Contains(string(b), made.Key) {
-		t.Fatal("the key itself must not be stored")
+	db, err := state.Open(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var stored string
+	db.QueryRow(`SELECT group_concat(data) FROM access_keys`).Scan(&stored)
+	if stored == "" || strings.Contains(stored, made.Key) {
+		t.Fatal("the key must be stored as a hash only")
 	}
 	out.Reset()
 	if err := run([]string{"keys", "list", "--data-dir", data}, &out, &errw); err != nil || !strings.Contains(out.String(), made.ID) || strings.Contains(out.String(), made.Key) {

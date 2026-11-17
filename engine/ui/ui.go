@@ -123,8 +123,12 @@ func Handler(cfg Config) (http.Handler, error) {
 	}
 	s := &server{cfg: cfg, sess: &sessions{m: map[string]*session{}}, conn: &connecting{m: map[string]time.Time{}}, unlock: &unlockCodes{m: map[string]time.Time{}}}
 	if cfg.GitHub != nil && cfg.GitHub.Store != nil {
-		s.sess.file = filepath.Join(cfg.GitHub.Store.Dir(), "sessions.json")
-		s.sess.load(cfg.Token)
+		if db := cfg.GitHub.Store.DB(); db != nil {
+			// sessions.json is what older versions kept in <data dir>/github.
+			_ = db.ImportDoc(sessionsDoc, filepath.Join(filepath.Dir(cfg.GitHub.Store.Dir()), "github", "sessions.json"))
+			s.sess.db = db
+			s.sess.load(cfg.Token)
+		}
 	}
 	if cfg.UnlockCode != "" {
 		s.unlock.add(cfg.UnlockCode)

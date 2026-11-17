@@ -1,7 +1,7 @@
 package agentmem
 
 import (
-	"os"
+	"database/sql"
 	"sort"
 	"time"
 )
@@ -9,13 +9,16 @@ import (
 // Days is the retention in days.
 func (m *Memory) Days() int { return m.days }
 
-// Size is the memory file's size in bytes (0 when there is none).
+// Size is the size of the remembered entries in bytes (0 when there are none).
 func (m *Memory) Size() int64 {
-	fi, err := os.Stat(m.path)
-	if err != nil {
+	if m.err != nil {
 		return 0
 	}
-	return fi.Size()
+	var n sql.NullInt64
+	if m.db.QueryRow(`SELECT SUM(LENGTH(data)) FROM agent_memory`).Scan(&n) != nil {
+		return 0
+	}
+	return n.Int64
 }
 
 // What each kind of entry is and why it is kept, for the Agent memory page

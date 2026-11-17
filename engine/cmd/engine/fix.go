@@ -4,7 +4,6 @@ package main
 // client scan --engine uses.
 
 import (
-	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
@@ -78,43 +77,6 @@ func scanLocal(root, repo, rulesFlag string, ef engineFlags, errw io.Writer, inc
 		return nil, err
 	}
 	return &localScan{src: src, idx: idx, findings: res.Findings, root: root}, nil
-}
-
-// --- reactions recorded locally (the CLI's own data directory) ---
-
-func reactionsFile(ef engineFlags) string { return filepath.Join(ef.dir(), "reactions.jsonl") }
-
-func recordReaction(ef engineFlags, r graph.Reaction) error {
-	p := reactionsFile(ef)
-	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
-		return err
-	}
-	f, err := os.OpenFile(p, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
-	if err != nil {
-		return err
-	}
-	defer f.Close()
-	b, _ := json.Marshal(r)
-	_, err = f.Write(append(b, '\n'))
-	return err
-}
-
-// localReactions returns the latest reaction per finding id.
-func localReactions(ef engineFlags) map[string]graph.Reaction {
-	out := map[string]graph.Reaction{}
-	f, err := os.Open(reactionsFile(ef))
-	if err != nil {
-		return out
-	}
-	defer f.Close()
-	sc := bufio.NewScanner(f)
-	for sc.Scan() {
-		var r graph.Reaction
-		if json.Unmarshal(sc.Bytes(), &r) == nil && r.FindingID != "" {
-			out[r.FindingID] = r
-		}
-	}
-	return out
 }
 
 // --- engine client ---

@@ -34,6 +34,7 @@ import (
 	"github.com/tomosuai/tomosu/engine/forge"
 	"github.com/tomosuai/tomosu/engine/ghapp"
 	"github.com/tomosuai/tomosu/engine/internal/brand"
+	"github.com/tomosuai/tomosu/engine/state"
 )
 
 // GitHub wires sign-in with the customer's own GitHub App.
@@ -107,8 +108,8 @@ func (se *session) repoMap() map[string]ghapp.Repo {
 type sessions struct {
 	mu sync.Mutex
 	m  map[string]*session
-	// file keeps the sessions across restarts ("" keeps them in memory).
-	file string
+	// db keeps the sessions across restarts (nil keeps them in memory).
+	db *state.DB
 }
 
 // get returns a live session, extending it when it is used.

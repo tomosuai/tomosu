@@ -32,4 +32,4 @@ tomosu fix timeline --engine http://localhost:7600 --json    # for scripts
 
 ## Start over
 
-The timeline lives in `outcomes.json` in the engine's data folder. Deleting that file only forgets the first-seen times; the timelines are worked out again from the pull requests and indexes.
+The first-seen times live in the engine's state database (`<data-dir>/state/state.db`, table `fix_outcomes`). Deleting those rows only forgets the first-seen times; the timelines are worked out again from the pull requests and indexes.

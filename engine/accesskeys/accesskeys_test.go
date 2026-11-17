@@ -20,11 +20,12 @@ func TestCreateCheckRevoke(t *testing.T) {
 	if err != nil || !strings.HasPrefix(sec, "ak_") || k.Prefix != sec[:9] || k.CreatedBy != "octo" {
 		t.Fatalf("create: %q %+v %v", sec, k, err)
 	}
-	b, _ := os.ReadFile(filepath.Join(dir, FileName))
-	if strings.Contains(string(b), sec) {
+	var stored string
+	s.db.QueryRow(`SELECT group_concat(data) FROM access_keys`).Scan(&stored)
+	if stored == "" || strings.Contains(stored, sec) {
 		t.Fatal("the secret must never be stored")
 	}
-	if st, _ := os.Stat(filepath.Join(dir, FileName)); st.Mode().Perm() != 0o600 {
+	if st, _ := os.Stat(s.db.Path()); st.Mode().Perm() != 0o600 {
 		t.Fatalf("file mode %v", st.Mode())
 	}
 	if got, ok := s.Check(sec); !ok || got.Name != "CI" || got.LastUsed == nil {
@@ -63,5 +64,17 @@ func TestRevokeAmbiguousName(t *testing.T) {
 	}
 	if _, ok, _ := s.Revoke(a.ID); !ok {
 		t.Fatal("revoke by id")
+	}
+}
+
+func TestAnOlderKeysFileIsImportedOnce(t *testing.T) {
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, FileName), []byte(`[{"id":"abc","name":"CI","prefix":"ak_xxxxxx","hash":"h","created":"2026-11-01T00:00:00Z","created_by":"me"}]`), 0o600)
+	s := Open(dir)
+	if l := s.List(); len(l) != 1 || l[0].ID != "abc" || l[0].Name != "CI" {
+		t.Fatalf("%+v", l)
+	}
+	if _, err := os.Stat(filepath.Join(dir, FileName+".migrated")); err != nil {
+		t.Fatal("the old file must be kept as .migrated")
 	}
 }

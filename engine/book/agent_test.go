@@ -2,7 +2,6 @@ package book
 
 import (
 	"context"
-	"path/filepath"
 	"testing"
 	"time"
 
@@ -61,14 +60,14 @@ func TestUnansweredRuntimeFindingStays(t *testing.T) {
 
 // Answers survive a restart, so the model is not asked again.
 func TestAgentAnswersAreKept(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "agent", "runtime.json")
-	b := New(Config{AgentCache: path})
+	dir := t.TempDir()
+	b := New(Config{DataDir: dir})
 	r := unexplained("r1", "E02.http-500.runtime")
 	b.mu.Lock()
 	b.agentRT[agentKey(r)] = agentAnswer{At: time.Now(), Findings: []finding.Finding{agentFound("a1", "E02.http-500.runtime", "01")}}
 	b.saveAgentCache()
 	b.mu.Unlock()
-	again := New(Config{AgentCache: path, Investigate: func(context.Context, *codestore.Entry, string, finding.Finding) []finding.Finding {
+	again := New(Config{DataDir: dir, Investigate: func(context.Context, *codestore.Entry, string, finding.Finding) []finding.Finding {
 		t.Fatal("asked the model again")
 		return nil
 	}})

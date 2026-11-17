@@ -11,6 +11,7 @@ import (
 	"compress/gzip"
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -31,6 +32,7 @@ import (
 	"github.com/tomosuai/tomosu/engine/indexer"
 	"github.com/tomosuai/tomosu/engine/premerge"
 	"github.com/tomosuai/tomosu/engine/rules"
+	"github.com/tomosuai/tomosu/engine/state"
 )
 
 // Limits on what one scan downloads.
@@ -420,46 +422,80 @@ func Run(ctx context.Context, r Request) (*Scan, error) {
 // maxIndexedFiles caps how many files a scan's index summary keeps.
 const maxIndexedFiles = 2000
 
-// Store keeps the branch scans, newest first, in the data folder
-// (github/branch-scans.json).
+// Store keeps the branch scans, newest first, in the engine's state database
+// (table branch_scans). A github/branch-scans.json from an older version is
+// imported once.
 type Store struct {
+	db   *state.DB
+	err  error
 	path string
 	mu   sync.Mutex
 }
 
 // OpenStore returns the store for dataDir.
 func OpenStore(dataDir string) *Store {
-	return &Store{path: filepath.Join(dataDir, "github", "branch-scans.json")}
+	s := &Store{path: filepath.Join(dataDir, "github", "branch-scans.json")}
+	s.db, s.err = state.Open(dataDir)
+	if s.err == nil {
+		_ = s.db.Import("branch_scans", s.path, func(tx *sql.Tx, b []byte) error {
+			var all []Scan
+			if err := json.Unmarshal(b, &all); err != nil {
+				return err
+			}
+			// The file is newest first; rows are added oldest first so the
+			// order they were made in is kept.
+			for i := len(all) - 1; i >= 0; i-- {
+				if all[i].ID == "" {
+					all[i].ID = scanID(all[i])
+				}
+				if err := insertScan(tx, all[i]); err != nil {
+					return err
+				}
+			}
+			return nil
+		})
+	}
+	return s
 }
 
 // MaxScans is how many branch scans are kept.
 const MaxScans = 50
 
-func (s *Store) load() ([]Scan, error) {
-	b, err := os.ReadFile(s.path)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	var out []Scan
-	return out, json.Unmarshal(b, &out)
+type execer interface {
+	Exec(query string, args ...any) (sql.Result, error)
 }
 
-func (s *Store) save(sc []Scan) error {
-	if err := os.MkdirAll(filepath.Dir(s.path), 0o700); err != nil {
-		return err
-	}
+func insertScan(x execer, sc Scan) error {
 	b, err := json.Marshal(sc)
 	if err != nil {
 		return err
 	}
-	tmp := s.path + ".tmp"
-	if err := os.WriteFile(tmp, b, 0o600); err != nil {
-		return err
+	_, err = x.Exec(`INSERT INTO branch_scans(id,repo,branch,at,data) VALUES(?,?,?,?,?)`, sc.ID, sc.Repo, sc.Branch, sc.At.UnixMilli(), string(b))
+	return err
+}
+
+func (s *Store) load() ([]Scan, error) {
+	if s.err != nil {
+		return nil, s.err
 	}
-	return os.Rename(tmp, s.path)
+	rows, err := s.db.Query(`SELECT data FROM branch_scans ORDER BY at DESC, seq DESC`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Scan
+	for rows.Next() {
+		var d string
+		var sc Scan
+		if err := rows.Scan(&d); err != nil {
+			return nil, err
+		}
+		if err := json.Unmarshal([]byte(d), &sc); err != nil {
+			return nil, err
+		}
+		out = append(out, sc)
+	}
+	return out, rows.Err()
 }
 
 // Put keeps a scan as a row of its own: scanning a branch again adds a row
@@ -467,26 +503,30 @@ func (s *Store) save(sc []Scan) error {
 // the newest scan of each branch counts as its findings (see Latest). The
 // oldest rows go once more than MaxScans are kept.
 func (s *Store) Put(sc Scan) error {
+	if s.err != nil {
+		return s.err
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	all, err := s.load()
-	if err != nil {
-		return err
-	}
 	if sc.ID == "" {
 		sc.ID = scanID(sc)
 	}
-	out := []Scan{sc}
-	for _, o := range all {
-		if o.ID != sc.ID { // a retry of the same scan replaces itself
-			out = append(out, o)
-		}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
 	}
-	sortNewest(out)
-	if len(out) > MaxScans {
-		out = out[:MaxScans]
+	defer tx.Rollback()
+	// A retry of the same scan replaces itself.
+	if _, err := tx.Exec(`DELETE FROM branch_scans WHERE id=?`, sc.ID); err != nil {
+		return err
 	}
-	return s.save(out)
+	if err := insertScan(tx, sc); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`DELETE FROM branch_scans WHERE seq NOT IN (SELECT seq FROM branch_scans ORDER BY at DESC, seq DESC LIMIT ?)`, MaxScans); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // scanID names a scan: stable for the same repository, branch, host and
@@ -509,22 +549,13 @@ func sortNewest(sc []Scan) {
 // Remove forgets one scan by its id. When it was the newest of its branch,
 // the next older scan of that branch becomes the one whose findings count.
 func (s *Store) Remove(id string) error {
+	if s.err != nil {
+		return s.err
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	all, err := s.load()
-	if err != nil {
-		return err
-	}
-	var out []Scan
-	for _, o := range all {
-		if o.ID == "" {
-			o.ID = scanID(o)
-		}
-		if o.ID != id {
-			out = append(out, o)
-		}
-	}
-	return s.save(out)
+	_, err := s.db.Exec(`DELETE FROM branch_scans WHERE id=?`, id)
+	return err
 }
 
 // List returns every kept scan, newest first, each with an id.

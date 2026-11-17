@@ -21,7 +21,6 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/url"
-	"os"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -31,6 +30,7 @@ import (
 
 	"github.com/tomosuai/tomosu/engine/fixpr"
 	"github.com/tomosuai/tomosu/engine/ghscan"
+	"github.com/tomosuai/tomosu/engine/state"
 )
 
 // Hosts this package connects.
@@ -121,27 +121,36 @@ func NewAppURL(host, web, workspace string) string {
 
 // --- the store ---
 
-// Store keeps the connected applications in the data folder
-// (forges/<host>.json, mode 0600).
+// Store keeps the connected applications in the engine's state database
+// (private to the engine's user, see package state). Files an older version
+// kept in <data dir>/forges/<host>.json are imported once.
 type Store struct {
-	dir string
+	db  *state.DB
+	err error
 	mu  sync.Mutex
 }
 
 // OpenStore opens the store under dataDir.
 func OpenStore(dataDir string) *Store {
-	return &Store{dir: filepath.Join(dataDir, "forges")}
+	s := &Store{}
+	s.db, s.err = state.Open(dataDir)
+	if s.err == nil {
+		for _, h := range []string{GitLab, Bitbucket} {
+			_ = s.db.ImportDoc("forges/"+h, filepath.Join(dataDir, "forges", h+".json"))
+		}
+	}
+	return s
 }
 
 // App returns the connected application for a host, or nil.
 func (s *Store) App(host string) *App {
-	if s == nil {
+	if s == nil || s.err != nil {
 		return nil
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	b, err := os.ReadFile(filepath.Join(s.dir, host+".json"))
-	if err != nil {
+	b, ok, err := s.db.GetDoc("forges/" + host)
+	if err != nil || !ok {
 		return nil
 	}
 	var a App
@@ -172,27 +181,22 @@ func (s *Store) Save(a App) error {
 	if err != nil {
 		return err
 	}
+	if s.err != nil {
+		return s.err
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if err := os.MkdirAll(s.dir, 0o700); err != nil {
-		return err
-	}
-	tmp := filepath.Join(s.dir, a.Host+".json.tmp")
-	if err := os.WriteFile(tmp, b, 0o600); err != nil {
-		return err
-	}
-	return os.Rename(tmp, filepath.Join(s.dir, a.Host+".json"))
+	return s.db.PutDoc("forges/"+a.Host, b)
 }
 
 // Delete disconnects a host.
 func (s *Store) Delete(host string) error {
+	if s.err != nil {
+		return s.err
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	err := os.Remove(filepath.Join(s.dir, host+".json"))
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
-	return err
+	return s.db.DeleteDoc("forges/" + host)
 }
 
 // --- sign-in ---
