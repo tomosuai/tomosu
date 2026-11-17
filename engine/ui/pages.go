@@ -615,8 +615,8 @@ func (s *server) contributionsPage(w http.ResponseWriter, r *http.Request) {
 	// nothing unless it is rejected, and then it joins the rejected list.
 	queue, list, model, pending := s.queue(r), s.cfg.Console.Contributions(), s.modelQueue(r), s.modelPending(r)
 	updated, discovered := byKind(model, "fix-template"), byKind(model, "candidate-rule")
-	qp, lp := paginate(q, "qpage", len(queue), 15), paginate(q, "page", len(list), 20)
-	up, dp := paginate(q, "upage", len(updated), 15), paginate(q, "dpage", len(discovered), 15)
+	qp, lp := paginate(q, "qpage", len(queue), 5), paginate(q, "page", len(list), 10)
+	up, dp := paginate(q, "upage", len(updated), 5), paginate(q, "dpage", len(discovered), 5)
 	// While a proposal waits for its pull request, the page checks again by
 	// itself, so the PR number appears once the person creates it.
 	waiting := false
@@ -976,27 +976,26 @@ var pagesTmpl = template.Must(template.Must(pageTmpl.Clone()).Parse(`
 
 {{define "contributions"}}` + head + `<title>Contributions</title>{{template "style"}}</head><body{{if .Waiting}} data-autorefresh="45"{{end}}><main class="wide">
 {{template "nav" "contributions"}}<div class="pagehead"><div><h1>Contributions</h1>
-<div class="sub">Turn reviewed findings into better rules. Two groups need you once someone accepts them: <strong>{{routename "model-fix"}}</strong> and <strong>{{routename "model-found"}}</strong>. <strong>{{routename "rule-fix"}}</strong> and <strong>{{routename "guidance"}}</strong> need nothing unless rejected. You review everything before it goes anywhere.</div></div></div>
+<div class="sub">Turn reviewed findings into better rules. Nothing is sent until you choose.</div></div></div>
 {{template "msgs" .}}
-{{with .Auto}}<div class="card autocontrib"><div><h3 style="margin:0 0 4px">Auto Contribute</h3><div class="muted">Sends everything below that has not been sent yet as one pull request to <span class="code">{{.Repo}}</span>: examples cleaned (names, values, paths and secrets removed), each rule tested against its examples, tiers left for the maintainers.{{if $.AgentOn}} {{product}} Agent writes the summary.{{end}} GitHub opens in a new tab: press <strong>Propose changes</strong>, then <strong>Create pull request</strong>.</div></div>
-<form method="post" action="/api/contributions/auto" target="_blank" class="autoform"><input type="hidden" name="format" value="html"><label>Credit<input name="credit" value="{{.Credit}}" placeholder="Your name"></label><label>Sign-off<input name="signoff" value="{{.SignOff}}" placeholder="Your Name &lt;you@example.com&gt;" required></label>
-<button type="submit"{{if not .Ready}} disabled title="Nothing new to send"{{end}}>Auto Contribute ({{.Ready}})</button></form></div>{{end}}
+{{with .Auto}}<div class="card autocontrib"><div><h3 style="margin:0 0 4px">Auto Contribute</h3><div class="muted">Plans everything not yet sent, cleaned and tested, as one pull request to <span class="code">{{.Repo}}</span>. You check the plan first.</div></div>
+<form method="post" action="/contribute/plan" class="autoform" data-task-form><input type="hidden" name="format" value="html"><button type="submit"{{if not .Ready}} disabled title="Nothing new to send"{{end}}>Auto Contribute ({{.Ready}})</button></form></div>{{end}}
 <h2>Rejected findings → your rules{{with .QueueTotal}} ({{.}}){{end}}</h2>
-<div class="muted">Each one can make its rule more precise. Use <strong>Correct the rule</strong>, then contribute it from the rule's page.</div>
+<div class="muted">Each one can make its rule more precise.</div>
 <div class="card table"><table><tr><th>Rejected</th><th>Finding</th><th>Group</th><th>Why</th><th>Becomes</th><th></th></tr>
-{{range .Queue}}<tr><td style="white-space:nowrap">{{when .At}}{{with .By}}<div class="muted">{{.}}</div>{{end}}</td><td><a href="/findings/{{.FindingID}}">{{or .Name .CheckID}}</a><div class="muted code">{{.CheckID}}{{with .File}} · {{.}}{{end}}{{if .Line}}:{{.Line}}{{end}}</div></td><td>{{with .Route}}<span class="tag route {{.}}">{{routename .}}</span>{{end}}</td><td>{{reasonlabel .Reason}}{{with .Note}}<div class="muted">{{.}}</div>{{end}}</td><td>{{if eq .Kind "precision-report"}}a wrong-fix report{{else}}a negative example{{end}}</td><td><div class="icons" style="gap:8px;justify-content:flex-end">{{if not (hasprefix .CheckID "ai.")}}<form method="post" action="/api/contributions/correct" class="inline"><input type="hidden" name="format" value="html"><input type="hidden" name="finding" value="{{.FindingID}}"><button type="submit" class="compact" data-busy="{{if $.AgentOn}}Correcting and testing…{{else}}Copying the rule…{{end}}">{{if $.AgentOn}}Correct with {{product}} Agent{{else}}Correct the rule{{end}}</button></form>{{end}}</div></td></tr>
+{{range .Queue}}<tr><td style="white-space:nowrap">{{when .At}}{{with .By}}<div class="muted">{{.}}</div>{{end}}</td><td><a href="/findings/{{.FindingID}}">{{or .Name .CheckID}}</a><div class="muted code">{{.CheckID}}{{with .File}} · {{.}}{{end}}{{if .Line}}:{{.Line}}{{end}}</div></td><td>{{with .Route}}<span class="tag route {{.}}">{{routename .}}</span>{{end}}</td><td>{{reasonlabel .Reason}}{{with .Note}}<div class="muted clamp" data-lines="1">{{.}}</div>{{end}}</td><td>{{if eq .Kind "precision-report"}}a wrong-fix report{{else}}a negative example{{end}}</td><td><div class="icons" style="gap:8px;justify-content:flex-end">{{if not (hasprefix .CheckID "ai.")}}<form method="post" action="/api/contributions/correct" class="inline"><input type="hidden" name="format" value="html"><input type="hidden" name="finding" value="{{.FindingID}}"><button type="submit" class="compact" data-busy="{{if $.AgentOn}}Correcting and testing…{{else}}Copying the rule…{{end}}">{{if $.AgentOn}}Correct with {{product}} Agent{{else}}Correct the rule{{end}}</button></form>{{end}}</div></td></tr>
 {{else}}<tr><td colspan="6" class="muted">Nothing waiting. Reject a finding as a false positive or with a wrong fix and it appears here.</td></tr>{{end}}</table></div>
 {{template "pager" .QueuePager}}
 
 <h2 id="updated">{{routename "model-fix"}}{{with .UpdatedTotal}} ({{.}}){{end}}</h2>
-<div class="muted">A rule matched but had no ready-made fix, so {{product}} Agent drafted one, and someone accepted it. Sending it gives the rule that fix for everyone.</div>
+<div class="muted">Fixes {{product}} Agent drafted for a rule, accepted by your team.</div>
 <div class="card table"><table><tr><th>Accepted</th><th>Finding</th><th>Becomes</th><th></th></tr>
 {{range .Updated}}<tr><td style="white-space:nowrap">{{when .At}}{{with .By}}<div class="muted">{{.}}</div>{{end}}</td><td><a href="/findings/{{.FindingID}}">{{or .Name .CheckID}}</a><div class="muted code">{{.CheckID}}{{with .File}} · {{.}}{{end}}{{if .Line}}:{{.Line}}{{end}}</div></td><td>a fix for this rule</td><td style="text-align:right"><a href="/contributions/new?from=finding:{{.FindingID}}">Review and send →</a></td></tr>
 {{else}}<tr><td colspan="4" class="muted">{{if .UpdatedPending}}None accepted yet: {{.UpdatedPending}} wait for a decision on the <a href="/findings?how=model-fix">Findings</a> page.{{else}}Nothing yet. Accept a fix {{product}} Agent drafted for a rule and it appears here.{{end}}</td></tr>{{end}}</table></div>
 {{template "pager" .UpdatedPager}}
 
 <h2 id="discovered">{{routename "model-found"}}{{with .DiscoveredTotal}} ({{.}}){{end}}</h2>
-<div class="muted">Found by {{product}} Agent and accepted. Send one as a candidate rule, or turn a pattern into your own rule below.</div>
+<div class="muted">Problems {{product}} Agent found where no rule matched, accepted by your team.</div>
 <div class="card table"><table><tr><th>Accepted</th><th>Finding</th><th>Becomes</th><th></th></tr>
 {{range .Discovered}}<tr><td style="white-space:nowrap">{{when .At}}{{with .By}}<div class="muted">{{.}}</div>{{end}}</td><td><a href="/findings/{{.FindingID}}">{{or .Name .CheckID}}</a><div class="muted code">{{.CheckID}}{{with .File}} · {{.}}{{end}}{{if .Line}}:{{.Line}}{{end}}</div></td><td>a candidate rule</td><td style="text-align:right"><a href="/contributions/new?from=finding:{{.FindingID}}">Review and send →</a></td></tr>
 {{else}}<tr><td colspan="4" class="muted">{{if .DiscoveredPending}}None accepted yet: {{.DiscoveredPending}} wait for a decision on the <a href="/findings?how=model-found">Findings</a> page.{{else}}Nothing yet. Accept a finding {{product}} Agent discovered and it appears here.{{end}}</td></tr>{{end}}</table></div>

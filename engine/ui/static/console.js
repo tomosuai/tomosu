@@ -670,3 +670,104 @@
     mark();
   });
 })();
+
+// Long text and long lists (owner, 2026-11-17): text over a few lines shows
+// "See more"; tables and card lists over a page show "Show more". Nothing is
+// removed, only folded. Opt out with data-nofold on an element or a parent.
+(function () {
+  "use strict";
+  function ready(f) { if (document.readyState !== "loading") f(); else document.addEventListener("DOMContentLoaded", f); }
+  var SKIP = "pre, code, textarea, nav, header, .banner, .pagehead, form.autoform, [data-nofold]";
+  function skipped(el) { return el.closest(SKIP) !== null; }
+  function toggleBtn(el) {
+    var b = document.createElement("button");
+    b.type = "button"; b.className = "seemore"; b.textContent = "See more";
+    b.addEventListener("click", function () {
+      var open = el.classList.toggle("open");
+      b.textContent = open ? "See less" : "See more";
+    });
+    el.insertAdjacentElement("afterend", b);
+  }
+  function clamp(el) {
+    if (el.dataset.folded) return;
+    el.dataset.folded = "1";
+    el.classList.add("clamp");
+    if (el.scrollHeight <= el.clientHeight + 2) { el.classList.remove("clamp"); return; }
+    toggleBtn(el);
+  }
+  // Long text in table cells and cards that has no controls of its own.
+  function autoClamp(root) {
+    root.querySelectorAll("main td, main .card > p, main .card > div.muted, main section > p, main li").forEach(function (el) {
+      if (skipped(el) || el.closest(".clamp") || el.closest(".folded")) return;
+      if ((el.textContent || "").trim().length < 220) return;
+      if (el.querySelector("a, button, input, select, textarea, table, pre, form, .clamp")) return;
+      if (el.tagName === "TD" || el.tagName === "LI") {
+        var w = document.createElement("div");
+        while (el.firstChild) w.appendChild(el.firstChild);
+        el.appendChild(w);
+        clamp(w);
+      } else {
+        clamp(el);
+      }
+    });
+  }
+  function moreBar(after, hidden, step, show) {
+    var bar = document.createElement("div");
+    bar.className = "showmore";
+    var more = document.createElement("button");
+    more.type = "button";
+    var all = document.createElement("button");
+    all.type = "button"; all.textContent = "Show all";
+    function label() {
+      var left = hidden().length;
+      if (!left) { bar.remove(); return; }
+      more.textContent = "Show more (" + left + " more)";
+      all.style.display = left > step ? "" : "none";
+    }
+    more.addEventListener("click", function () { show(hidden().slice(0, step)); label(); });
+    all.addEventListener("click", function () { show(hidden()); label(); });
+    bar.appendChild(more); bar.appendChild(all);
+    after.insertAdjacentElement("afterend", bar);
+    label();
+  }
+  function fold(items, per, after) {
+    if (items.length <= per + 2) return;
+    items.slice(per).forEach(function (r) { r.classList.add("folded"); });
+    moreBar(after, function () { return items.filter(function (r) { return r.classList.contains("folded"); }); }, per,
+      function (rs) { rs.forEach(function (r) { r.classList.remove("folded"); }); autoClamp(document); });
+  }
+  // Tables over a page: the ones a pager already cuts are left alone.
+  function autoTables(root) {
+    root.querySelectorAll("main table").forEach(function (t) {
+      if (skipped(t) || t.dataset.foldedRows) return;
+      var box = t.closest(".card") || t;
+      var next = box.nextElementSibling;
+      if (next && next.classList.contains("pager")) return;
+      t.dataset.foldedRows = "1";
+      var rows = Array.prototype.filter.call(t.querySelectorAll("tr"), function (r) {
+        return r.closest("table") === t && !r.querySelector("th");
+      });
+      fold(rows, parseInt(t.getAttribute("data-page"), 10) || 10, box);
+    });
+  }
+  // Lists of cards: more than 8 cards side by side in one container.
+  function autoCards(root) {
+    root.querySelectorAll("main *").forEach(function (box) {
+      if (skipped(box) || box.dataset.foldedCards) return;
+      var cards = Array.prototype.filter.call(box.children, function (c) { return c.classList.contains("card") && !c.classList.contains("table"); });
+      if (cards.length <= 8) return;
+      box.dataset.foldedCards = "1";
+      fold(cards, parseInt(box.getAttribute("data-page"), 10) || 6, box);
+    });
+  }
+  ready(function () {
+    document.querySelectorAll(".clamp").forEach(function (el) {
+      if (el.dataset.folded) return;
+      el.dataset.folded = "1";
+      if (el.scrollHeight > el.clientHeight + 2) toggleBtn(el);
+    });
+    autoTables(document);
+    autoCards(document);
+    autoClamp(document);
+  });
+})();

@@ -651,9 +651,11 @@ func fixGuidance(f finding.Finding) string {
 	return "TODO: what to do about it."
 }
 
-// maxProposeURL is the longest prefilled GitHub link built; a bigger
-// contribution is saved as a bundle instead.
-const maxProposeURL = 60000
+// maxProposeURL is the longest prefilled GitHub link built: GitHub answers
+// longer ones with "Your request URL is too long" (about 8 KB). A bigger
+// contribution goes as a pull request opened directly (Auto Contribute) or
+// is saved as a bundle.
+const maxProposeURL = 7800
 
 // ProposeOnGitHub turns a reviewed draft into a link to GitHub's "propose a
 // new file" page on the rules repository (contrib.github_repo), prefilled
@@ -710,7 +712,7 @@ func proposeLink(repo string, d ui.ContributionDraft, ruleDir, id string) (strin
 	q := url.Values{"filename": {path}, "value": {md}, "message": {msg}}
 	link := "https://github.com/" + repo + "/new/main?" + q.Encode()
 	if len(link) > maxProposeURL {
-		return "", errors.New("this contribution is too big for a GitHub link; save it as a file (bundle) instead")
+		return "", errors.New("this contribution is too big for a GitHub link (GitHub refuses links over about 8,000 characters); use Auto Contribute, which opens the pull request directly when you are signed in with GitHub, or save it as a file (bundle)")
 	}
 	return link, nil
 }
@@ -867,17 +869,38 @@ func contributeAll(out io.Writer, engine, token, signoff string) error {
 		return usageError{"--all asks a running engine: add --engine URL (and --token)"}
 	}
 	var res struct {
-		Parts []ui.AutoPart `json:"parts"`
+		Plan  *ui.ContribPlan `json:"plan"`
+		Parts []ui.AutoPart   `json:"parts"`
+		Note  string          `json:"note"`
 	}
 	if err := newEngineClient(engine, token).post("/api/contributions/auto", url.Values{"signoff": {signoff}}, &res); err != nil {
 		return codeError{code: exitScanError, msg: err.Error()}
 	}
+	if pl := res.Plan; pl != nil {
+		fmt.Fprintf(out, "Plan: %d to send, %d merged into duplicates, %d left out\n", pl.Send, pl.Merge, pl.Leave)
+		for _, it := range pl.Items {
+			if it.Decision == "leave" {
+				fmt.Fprintf(out, "  left out: %s (%s)\n", it.Title, it.Reason)
+			}
+		}
+	}
+	links := false
 	for _, p := range res.Parts {
+		if p.Pull {
+			fmt.Fprintf(out, "%s: %d item(s), %d rule(s) passing\n  pull request: %s\n", p.Title, p.Items, p.Passing, p.URL)
+			continue
+		}
+		links = true
 		fmt.Fprintf(out, "%s: %d item(s), %d rule(s) passing\n  open: %s\n", p.Title, p.Items, p.Passing, p.URL)
 		for _, sk := range p.Skipped {
 			fmt.Fprintf(out, "  left out (too big for a GitHub link): %s\n", sk)
 		}
 	}
-	fmt.Fprintln(out, "On GitHub press Propose changes, then Create pull request.")
+	if res.Note != "" {
+		fmt.Fprintln(out, res.Note)
+	}
+	if links {
+		fmt.Fprintln(out, "On GitHub press Propose changes, then Create pull request.")
+	}
 	return nil
 }

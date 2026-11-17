@@ -484,3 +484,37 @@ func SummarizeContribution(ctx context.Context, cfg Config, index string) (strin
 	}
 	return strings.TrimSpace(reply), nil
 }
+
+// ContribItem is one item of an Auto Contribute plan, as the agent sees
+// it: a number, a title and a kind. No code is sent.
+type ContribItem struct {
+	ID    int    `json:"id"`
+	Title string `json:"title"`
+	Kind  string `json:"kind"`
+}
+
+// GroupDuplicates asks the model which items propose the same rule or
+// pattern under different names. It returns groups of item numbers; items
+// that duplicate nothing are left out.
+func GroupDuplicates(ctx context.Context, cfg Config, items []ContribItem) ([][]int, error) {
+	system := "You help a maintainer of an open-source repository of reliability rules. " +
+		"Given a numbered list of proposed rules, group the ones that describe the same failure pattern, so they can be merged into one rule. " +
+		"Group only clear duplicates: the same mistake in code, the same risk. Different mistakes in the same category are not duplicates. " +
+		`Answer with JSON only: {"groups": [[1, 4], [2, 5, 7]]}. Leave out items that duplicate nothing. An empty list is fine.`
+	in, _ := json.Marshal(items)
+	reply, err := complete(ctx, cfg, nil, system, string(in))
+	if err != nil {
+		return nil, err
+	}
+	start, end := strings.Index(reply, "{"), strings.LastIndex(reply, "}")
+	if start < 0 || end <= start {
+		return nil, errors.New("the model's answer was not JSON")
+	}
+	var out struct {
+		Groups [][]int `json:"groups"`
+	}
+	if err := json.Unmarshal([]byte(reply[start:end+1]), &out); err != nil {
+		return nil, err
+	}
+	return out.Groups, nil
+}

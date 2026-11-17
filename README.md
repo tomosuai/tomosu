@@ -95,7 +95,7 @@ opens on hover and **Keep open** pins it) leads to every page:
 | Findings | One card per rule with every place it matched, each with a **confidence score**; Accept / Reject in place, **Auto Fix** for a repository, the reasoning as **Why** cards, **How this connects** to production and the **Fix safety** timeline. Accepted fixes go into **one pull or merge request per repository and branch** |
 | Community Rules | The catalogue with each rule's track record and a report card; customize, edit, test, roll back |
 | Pro Rules | For a Pro account: the Pro rules in use (names and what they protect against; how they detect stays encrypted), their version and expiry, **Update now** |
-| Contributions | Make rules from accepted Tomosu Agent findings, correct a rule from a rejected finding, and propose them on GitHub (**Create PR**; the status then shows the PR number). **Auto Contribute** sends everything not yet sent as one pull request |
+| Contributions | Make rules from accepted Tomosu Agent findings, correct a rule from a rejected finding, and propose them on GitHub (**Create PR**; the status then shows the PR number). **Auto Contribute** plans everything not yet sent (send, merge duplicates, leave out with a reason), then **Apply plan** opens one pull request as you |
 | Agent, Memory | What Tomosu Agent did this week (as cards) and what it remembers |
 | Audit reports | Repositories, files, decisions and the reliability weakness rate |
 | Connect | GitHub (organisation or personal account), GitLab and Bitbucket; OpenTelemetry lives on Setup health |
@@ -128,6 +128,8 @@ Walkthrough: [`docs/try-it/06-console.md`](docs/try-it/06-console.md).
 **Context graph.** Starts from what your system does: business areas (worked out from endpoint paths, folders and call relationships; rename them with `areas.yaml`), the services that serve them and what they depend on, with a **Needs you** column of ranked actions (fix now, prevent, in flight, unblock, rules, contribute) drawn to what each affects. Click an area for its endpoints and code, then any function for the detailed view of how code and production connect, for up to five repositories (scanning and linking stay unlimited), with cards for services, endpoints, dependencies, findings and code below it. Drag, zoom or go full screen; export it for Gephi or your own Neo4j; or `tomosu graph`. Infrastructure, history, community knowledge and learning signals are layers of Tomosu cloud and show as locked. Walkthrough: [`docs/try-it/18-context-graph.md`](docs/try-it/18-context-graph.md).
 
 **Plan and Pro Rules.** **Profile** shows your plan: a Tomosu cloud account is **Pro**; the engine's own GitHub, GitLab or Bitbucket sign-in alone is Community. **Pro Rules** (under Rules, next to **Community Rules**) lists a Pro account's rules by name and what they protect against; they arrive encrypted for this engine, update daily and work offline until they expire, and how they detect is never shown.
+
+**Long pages.** Long text folds to a few lines with **See more**, and long lists show their first rows with **Show more**, on every page.
 
 **Confidence and Auto Fix.** The confidence score is how sure the engine is that a problem is real (from 70% for a rule match, 60% for a checked Tomosu Agent finding), with the fix's readiness beside it: Ready to apply, Needs your review or Guidance only. Auto Fix ticks every finding with a code change at 50% or more; nothing applies until you press **Apply plan**.
 
@@ -256,7 +258,7 @@ tomosu memory show|stats|reset   what Tomosu Agent remembers locally
 tomosu digest [--since 7d]       summary of the agent's work
 tomosu audit [--since 30d]       audit report (text, JSON or CSV)
 tomosu contrib queue             rejected findings ready to contribute
-tomosu rules contribute --all --engine URL   Auto Contribute: everything not yet sent, one pull request
+tomosu rules contribute --all --engine URL   Auto Contribute: plan and send everything not yet sent
 tomosu rules ...                 validate, test, new, try, propose, contribute, bundle, pull, import, watch, status, rollback
 tomosu ui                        the local UI on its own
 ```
@@ -599,9 +601,11 @@ The rules matrix is the point of the project, and rules are the easiest place to
   `tomosu rules contribute <id> --signoff "Name <email>" --yes`.
 - **Everything at once** — **Auto Contribute** on the Contributions page gathers every item not yet sent
   (rejected findings, rules Tomosu Agent updated or discovered, rules from patterns, contributions
-  saved as files), cleans the examples (names, values, paths and secrets removed), tests each rule
-  and opens one pull request to the `contributions/` folder from your GitHub account; maintainers
-  review and merge. Terminal: `tomosu rules contribute --all --engine URL`.
+  saved as files), cleans the examples (names, values, paths and secrets removed) and tests each
+  rule. A plan appears in the progress window: what to send, what to merge into a duplicate (Tomosu
+  Agent spots them when it is on) and what to leave out, with the reason. **Apply plan** opens one
+  pull request to `contributions/` as you, with your GitHub sign-in; without one you get GitHub
+  links short enough for GitHub. Maintainers review and merge. Terminal: `tomosu rules contribute --all --engine URL`.
 - **Engine work** — `make ci` is what CI runs. Layout and conventions:
   [`docs/development.md`](docs/development.md).
 

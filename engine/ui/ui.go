@@ -576,7 +576,7 @@ details.pop .menu .h{font-size:12px;color:var(--muted);padding:4px 10px}
 .lockbar a{font-weight:600}.btn{display:inline-block;border:1px solid var(--accent);padding:8px 14px;border-radius:6px;background:var(--accent);color:var(--on-accent);text-decoration:none}.btn.secondary{background:transparent;color:var(--accent)}
 form.rulenew{gap:12px}form.rulenew textarea,form.rulenew input[type=text]{width:100%}textarea{font:13px/1.5 ui-monospace,Menlo,monospace;padding:8px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--fg)}
 .empty{padding:28px;text-align:center;color:var(--muted)}
-` + layoutCSS + modernCSS + polishCSS + featureCSS + priCSS + weekCSS + fixSafetyCSS + ctxGraphCSS + priBannerCSS + profileCSS + cloudStripCSS + proRulesCSS + spacingCSS + `</style><link rel="icon" href="/favicon.svg" type="image/svg+xml">{{end}}
+` + layoutCSS + modernCSS + polishCSS + featureCSS + priCSS + weekCSS + fixSafetyCSS + ctxGraphCSS + priBannerCSS + profileCSS + cloudStripCSS + proRulesCSS + spacingCSS + seeMoreCSS + `</style><link rel="icon" href="/favicon.svg" type="image/svg+xml">{{end}}
 `
 
 // agentLine names a stored run summary ("model (anthropic x): ...") the way
