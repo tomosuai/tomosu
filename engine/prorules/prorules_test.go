@@ -49,7 +49,11 @@ func TestEnvelopeOpensOnlyOnItsInstall(t *testing.T) {
 		t.Error("a changed expiry opened")
 	}
 	bad = *e
-	bad.Ciphertext = "A" + e.Ciphertext[1:]
+	flip := "A"
+	if e.Ciphertext[0] == 'A' {
+		flip = "B"
+	}
+	bad.Ciphertext = flip + e.Ciphertext[1:]
 	if _, err := Open(kit.Keyring, &bad, mine, now, false); err == nil {
 		t.Error("changed ciphertext opened")
 	}
