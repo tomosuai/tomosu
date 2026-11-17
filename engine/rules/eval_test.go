@@ -92,3 +92,50 @@ func TestSameIDDifferentLogicIsNotCached(t *testing.T) {
 		t.Fatal("b must use its own logic, not a's cached program")
 	}
 }
+
+func TestAppliesToIsTheConstructWithoutTheMistake(t *testing.T) {
+	ev, _ := NewEvaluator(DefaultLimits)
+	c := check(`!("timeout" in site.kwargs)`)
+	c.Detect.Applies = `site.callee.startsWith(params.prefix)`
+	c.Detect.Params = map[string]any{"prefix": "requests."}
+	ctx := context.Background()
+
+	withTimeout := Facts{Site: map[string]any{"callee": "requests.get", "kwargs": []any{"timeout"}}}
+	without := Facts{Site: map[string]any{"callee": "requests.get", "kwargs": []any{}}}
+	other := Facts{Site: map[string]any{"callee": "json.loads", "kwargs": []any{}}}
+	for name, tc := range map[string]struct {
+		f       Facts
+		applies bool
+		matches bool
+	}{
+		"call done right applies and passes": {withTimeout, true, false},
+		"call done wrong applies and fails":  {without, true, true},
+		"something else does not apply":      {other, false, true},
+	} {
+		got, err := ev.AppliesTo(ctx, c, tc.f)
+		if err != nil || got != tc.applies {
+			t.Errorf("%s: applies=%v err=%v, want %v", name, got, err, tc.applies)
+		}
+		if m, _ := ev.Eval(ctx, c, tc.f); m.Matched != tc.matches {
+			t.Errorf("%s: matched=%v, want %v", name, m.Matched, tc.matches)
+		}
+	}
+	// A missing fact means it does not hold; no expression means "no opinion".
+	if ok, err := ev.AppliesTo(ctx, c, Facts{}); err != nil || ok {
+		t.Errorf("missing fact: %v %v", ok, err)
+	}
+	if ok, err := ev.AppliesTo(ctx, check(`true`), Facts{}); err != nil || !ok {
+		t.Errorf("no applies expression must report true: %v %v", ok, err)
+	}
+}
+
+func TestCompileRejectsBadApplies(t *testing.T) {
+	ev, _ := NewEvaluator(DefaultLimits)
+	for _, applies := range []string{`site.kind ==`, `"not a bool"`, `unknownvar.x == 1`} {
+		c := check(`true`)
+		c.Detect.Applies = applies
+		if err := ev.Compile(c); err == nil {
+			t.Errorf("expected compile error for applies %q", applies)
+		}
+	}
+}

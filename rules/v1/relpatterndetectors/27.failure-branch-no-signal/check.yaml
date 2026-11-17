@@ -20,6 +20,8 @@ checks:
       # unused. A print that includes the exception is left to
       # the logging checks. A handler that returns a default from a remote
       # call is 21.fallback-hides-failure's finding, not repeated here.
+      applies: |-
+        site.broad
       condition: |-
         site.broad && !site.raises &&
           !site.calls.exists(c, c.matches(params.signal)) &&

@@ -13,6 +13,8 @@ checks:
     detect:
       analyzer: cel
       target: except
+      applies: |-
+        site.comments.exists(c, c.matches(params.todo))
       condition: |-
         !site.raises && site.comments.exists(c, c.matches(params.todo)) &&
           !site.calls.exists(c, c.matches(params.signal))

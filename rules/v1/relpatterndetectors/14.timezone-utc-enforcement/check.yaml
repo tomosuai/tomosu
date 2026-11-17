@@ -12,6 +12,8 @@ checks:
     detect:
       analyzer: cel
       target: call
+      applies: |-
+        site.callee in ["datetime.datetime.utcnow", "datetime.datetime.now"]
       condition: |-
         !site.has_kwargs_splat && !site.is_decorator && (
           site.callee == "datetime.datetime.utcnow" ||

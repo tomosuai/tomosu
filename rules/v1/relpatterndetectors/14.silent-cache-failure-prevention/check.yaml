@@ -15,6 +15,8 @@ checks:
     detect:
       analyzer: cel
       target: except
+      applies: |-
+        site.try_calls.exists(c, c.matches(params.cache_call)) || site.try_effects.exists(e, e == "cache")
       condition: |-
         !site.broad && !site.raises && (site.only_pass || site.returns) &&
           (site.try_calls.exists(c, c.matches(params.cache_call)) || site.try_effects.exists(e, e == "cache")) &&

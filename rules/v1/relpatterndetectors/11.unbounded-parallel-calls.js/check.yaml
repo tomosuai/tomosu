@@ -15,6 +15,10 @@ checks:
     detect:
       analyzer: cel
       target: call
+      applies: |-
+        site.callee in ["Promise.all", "Promise.allSettled"] &&
+          site.arg_calls.exists(c, c.matches(params.fan_out)) &&
+          site.arg_calls.exists(c, c.matches(params.remote_call))
       condition: |-
         site.callee in ["Promise.all", "Promise.allSettled"] &&
           site.arg_calls.exists(c, c.matches(params.fan_out)) &&

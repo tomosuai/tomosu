@@ -26,6 +26,7 @@ import (
 	"fmt"
 	"math"
 	"sort"
+	"strings"
 
 	"github.com/tomosuai/tomosu/engine/finding"
 	"github.com/tomosuai/tomosu/engine/rules"
@@ -95,6 +96,12 @@ type Dev struct {
 	RecFiles []string `json:"recommendation_files"`
 	// FilesTotal is how many files were checked.
 	FilesTotal int `json:"files_total"`
+	// PreAnalysisScore is the weighted share of the counted rules that
+	// passed, 0 to 100, over every category including the model's own. The
+	// plugin computes the same number (its back end replaces the LLM's own
+	// figure with passed weights over total weights), minus a cap when one of
+	// five critical rules fails; tomosu's rules carry no cap yet.
+	PreAnalysisScore *float64 `json:"pre_analysis_score,omitempty"`
 }
 
 // Prod is what production shows, grouped like Dev.
@@ -128,6 +135,20 @@ type Measurement struct {
 	Facts Facts
 	// RecNames is "repo\x00file" for every entry of Facts.Dev.RecFiles.
 	RecNames []string
+	// Rules says how many of the scored rules had something to check in this
+	// target's code. It is shown next to the score and stays on this machine.
+	Rules Coverage
+}
+
+// Coverage is how many scored pre-merge rules apply to a target's code.
+// Total is the rules that say what they are about (the ones that can count);
+// Applied is how many of those have something to check in this code;
+// Uncovered are scored rules that do not say what they are about yet, which
+// the score leaves out.
+type Coverage struct {
+	Applied   int `json:"applied"`
+	Total     int `json:"total"`
+	Uncovered int `json:"uncovered,omitempty"`
 }
 
 // Runtime is what a service did in production.
@@ -158,6 +179,12 @@ type Input struct {
 	// Checks are the scored pre-merge checks this target was checked against;
 	// Signals are the scored runtime signals.
 	Checks, Signals []*rules.Check
+	// Applicable says whether a rule can apply to this target's code. A rule
+	// that cannot (its language or framework is not in the code) is left out
+	// of both totals, as the plugin leaves out rules the model marks not
+	// applicable. Nil means every rule applies. A rule with a finding is
+	// always kept.
+	Applicable func(*rules.Check) bool
 	// CategoryName returns the name of a category id ("" when unknown).
 	CategoryName func(id string) string
 	// Files is how many files were checked (0 when unknown).
@@ -194,11 +221,19 @@ func (in Input) catName(id string) string {
 func Collect(in Input) Measurement {
 	m := Measurement{Kind: in.Kind, Name: in.Name}
 
-	// Scored pre-merge checks, by id; the category id of each.
+	// Scored pre-merge checks, by id; the category id of each. A rule counts
+	// only if it says what it is about (detect.applies): without that nothing
+	// can say whether the code has anything for it to check, so it is left out
+	// of the score altogether, findings included, and reported as not covered.
 	catOf := map[string]string{}
 	var ordered []*rules.Check
+	uncovered := 0
 	for _, c := range in.Checks {
 		if c == nil || c.Kind != rules.KindPreMerge || !c.Scored() {
+			continue
+		}
+		if c.Detect == nil || strings.TrimSpace(c.Detect.Applies) == "" {
+			uncovered++
 			continue
 		}
 		catOf[c.ID] = c.Category
@@ -225,9 +260,21 @@ func Collect(in Input) Measurement {
 		recs = append(recs, f)
 	}
 
+	totalRules := len(ordered)
+	if in.Applicable != nil {
+		kept := ordered[:0:0]
+		for _, c := range ordered {
+			if failed[c.ID] || in.Applicable(c) {
+				kept = append(kept, c)
+			}
+		}
+		ordered = kept
+	}
+
 	haveCode := (in.Scanned || len(in.Findings) > 0) && (len(ordered) > 0 || len(llm) > 0)
 	idOfName := map[string]string{} // category name -> category id
 	if haveCode {
+		m.Rules = Coverage{Applied: len(ordered), Total: totalRules, Uncovered: uncovered}
 		cats := map[string]*Category{}
 		get := func(id string) *Category {
 			name := in.catName(id)
@@ -249,19 +296,46 @@ func Collect(in Input) Measurement {
 			}
 			cat.Rules = append(cat.Rules, Rule{ID: c.ID, Weight: w, Passed: ok, Source: SourceRule})
 		}
-		n := 0
+		// Findings a model suggested are not rules of the matrix. As in the
+		// plugin's scans, where the model's extra rules sit in categories of
+		// their own, each distinct pattern the model reported is one failed
+		// rule (the heaviest of its findings, as a rule that fails at many
+		// sites counts once) in a category named after the category it was
+		// filed under plus " (AI-suggested)". That keeps them out of the
+		// categories the fragility and agent indices read by name; they count
+		// in guardrail compliance like any other category. Each finding is
+		// still a recommendation.
+		type pattern struct {
+			category string
+			weight   float64
+		}
+		patterns := map[string]*pattern{}
+		var order []string
 		for _, f := range llm {
 			if f.Category == "" {
 				continue // counted as a recommendation only
 			}
-			n++
 			w := f.Weight
 			if w <= 0 {
 				w = 0.5
 			}
-			cat := get(f.Category)
-			cat.Total += w
-			cat.Rules = append(cat.Rules, Rule{ID: fmt.Sprintf("llm.%d", n), Weight: w, Passed: false, Source: SourceLLM})
+			if p := patterns[f.CheckID]; p == nil {
+				patterns[f.CheckID] = &pattern{category: f.Category, weight: w}
+				order = append(order, f.CheckID)
+			} else if w > p.weight {
+				p.weight = w
+			}
+		}
+		sort.Strings(order)
+		for n, id := range order {
+			name := in.catName(patterns[id].category) + " (AI-suggested)"
+			cat := cats[name]
+			if cat == nil {
+				cat = &Category{Name: name}
+				cats[name] = cat
+			}
+			cat.Total += patterns[id].weight
+			cat.Rules = append(cat.Rules, Rule{ID: fmt.Sprintf("llm.%d", n+1), Weight: patterns[id].weight, Passed: false, Source: SourceLLM})
 		}
 		d := &Dev{FilesTotal: in.Files}
 		names := make([]string, 0, len(cats))
@@ -269,8 +343,15 @@ func Collect(in Input) Measurement {
 			names = append(names, k)
 		}
 		sort.Strings(names)
+		var passedW, totalW float64
 		for _, k := range names {
 			d.Categories = append(d.Categories, *cats[k])
+			passedW += cats[k].Passed
+			totalW += cats[k].Total
+		}
+		if totalW > 0 {
+			q := math.Round(passedW/totalW*10000) / 100
+			d.PreAnalysisScore = &q
 		}
 		for i, f := range recs {
 			if i >= maxRecFiles {
@@ -326,6 +407,9 @@ func prodCategories(dev *Dev, idOfName map[string]string, checks, signals []*rul
 	var out []Category
 	for _, dc := range dev.Categories {
 		id := idOfName[dc.Name]
+		if id == "" {
+			continue // a category of the model's own: production has nothing to say about it
+		}
 		pc := Category{Name: dc.Name}
 		for _, s := range sigs {
 			if s == nil || signalCat[s.ID] != id || s.Weight <= 0 {

@@ -16,6 +16,8 @@ checks:
     detect:
       analyzer: cel
       target: call
+      applies: |-
+        site.callee.matches(params.request_call)
       condition: |-
         !site.is_new && site.callee.matches(params.request_call) &&
           !site.fn_defers.exists(d, d.matches(params.close_call))

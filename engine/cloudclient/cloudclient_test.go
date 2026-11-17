@@ -131,8 +131,8 @@ func (c collector) Collect(context.Context) (Collection, error) {
 }
 
 func sampleMeasurements() []pri.Measurement {
-	chk := []*rules.Check{{ID: "01.timeout", Category: "01", Kind: rules.KindPreMerge, Status: rules.StatusActive, Weight: 0.9, Detect: &rules.Detect{}},
-		{ID: "02.logs", Category: "02", Kind: rules.KindPreMerge, Status: rules.StatusActive, Weight: 0.5, Detect: &rules.Detect{}}}
+	chk := []*rules.Check{{ID: "01.timeout", Category: "01", Kind: rules.KindPreMerge, Status: rules.StatusActive, Weight: 0.9, Detect: &rules.Detect{Applies: "true"}},
+		{ID: "02.logs", Category: "02", Kind: rules.KindPreMerge, Status: rules.StatusActive, Weight: 0.5, Detect: &rules.Detect{Applies: "true"}}}
 	return []pri.Measurement{pri.Collect(pri.Input{Kind: pri.KindRepo, Name: "acme/payments-private", Scanned: true, Checks: chk, Files: 20,
 		Findings: []finding.Finding{{CheckID: "01.timeout", Weight: 0.9, Origin: finding.OriginPreMerge, Location: finding.Location{File: "secret/checkout.py"}}}})}
 }

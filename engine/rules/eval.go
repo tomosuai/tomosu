@@ -170,10 +170,36 @@ func (e *Evaluator) Compile(c *Check) error {
 		e.mu.Lock()
 		e.progs[progKey(c)] = prg
 		e.mu.Unlock()
+		if strings.TrimSpace(d.Applies) != "" {
+			if len(d.Applies) > e.limits.MaxConditionLen {
+				return fmt.Errorf("detect.applies is %d chars; limit is %d", len(d.Applies), e.limits.MaxConditionLen)
+			}
+			aast, iss := env.Compile(d.Applies)
+			if iss != nil && iss.Err() != nil {
+				return fmt.Errorf("detect.applies: %w", iss.Err())
+			}
+			if t := aast.OutputType(); t != cel.BoolType && t != cel.DynType {
+				return fmt.Errorf("detect.applies must return bool, got %s", t)
+			}
+			aprg, err := env.Program(aast,
+				cel.CostLimit(e.limits.CostLimit),
+				cel.InterruptCheckFrequency(100),
+				cel.OptimizeRegex(interpreter.MatchesRegexOptimization),
+			)
+			if err != nil {
+				return fmt.Errorf("detect.applies: %w", err)
+			}
+			e.mu.Lock()
+			e.progs[appliesKey(c)] = aprg
+			e.mu.Unlock()
+		}
 		return nil
 	case strings.HasPrefix(d.Analyzer, "go:"):
 		if d.Condition != "" {
 			return fmt.Errorf("detect.condition must be empty for Go analyzers")
+		}
+		if d.Applies != "" {
+			return fmt.Errorf("detect.applies is only for CEL checks")
 		}
 		if _, ok := LookupAnalyzer(strings.TrimPrefix(d.Analyzer, "go:")); !ok {
 			return fmt.Errorf("unknown analyzer %q (registered: %v)", d.Analyzer, AnalyzerNames())
@@ -248,6 +274,52 @@ func (e *Evaluator) Eval(ctx context.Context, c *Check, f Facts) (Match, error) 
 	return Match{Matched: b}, nil
 }
 
+// AppliesTo reports whether the code at these facts is something the check is
+// about, by its detect.applies expression. A check without one returns true:
+// callers decide what that means (the target kind being present). A missing
+// fact means the expression does not hold.
+func (e *Evaluator) AppliesTo(ctx context.Context, c *Check, f Facts) (bool, error) {
+	if c.Detect == nil {
+		return false, ErrNotImplemented
+	}
+	if strings.TrimSpace(c.Detect.Applies) == "" {
+		return true, nil
+	}
+	if _, has := ctx.Deadline(); !has {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, e.limits.Timeout)
+		defer cancel()
+	}
+	e.mu.RLock()
+	prg, ok := e.progs[appliesKey(c)]
+	e.mu.RUnlock()
+	if !ok {
+		if err := e.Compile(c); err != nil {
+			return false, err
+		}
+		e.mu.RLock()
+		prg = e.progs[appliesKey(c)]
+		e.mu.RUnlock()
+		if prg == nil {
+			return false, fmt.Errorf("detect.applies did not compile")
+		}
+	}
+	out, _, err := prg.ContextEval(ctx, map[string]any{"site": orEmpty(f.Site), "code": orEmpty(f.Code), "runtime": orEmpty(f.Runtime)})
+	if err != nil {
+		if ctx.Err() != nil || strings.Contains(err.Error(), "cost limit") || strings.Contains(err.Error(), "interrupted") {
+			return false, fmt.Errorf("%w: %v", ErrBudget, err)
+		}
+		if strings.Contains(err.Error(), "no such key") {
+			return false, nil
+		}
+		return false, err
+	}
+	if b, isBool := out.Value().(bool); isBool {
+		return b, nil
+	}
+	return out == types.True, nil
+}
+
 func checkEnv(params map[string]any) (*cel.Env, error) {
 	if params == nil {
 		params = map[string]any{}
@@ -264,6 +336,12 @@ func checkEnv(params map[string]any) (*cel.Env, error) {
 // progKey identifies a compiled program by the check and its exact logic, so
 // two definitions sharing an id (a fixture and the real check, or a check
 // edited in place) never reuse each other's program.
+// appliesKey names the program of a check's detect.applies expression.
+func appliesKey(c *Check) string {
+	h := sha256.Sum256([]byte(c.Detect.Applies))
+	return progKey(c) + "|applies#" + fmt.Sprintf("%x", h[:8])
+}
+
 func progKey(c *Check) string {
 	p, _ := json.Marshal(c.Detect.Params)
 	h := sha256.Sum256([]byte(c.Detect.Condition + "\x00" + string(p)))

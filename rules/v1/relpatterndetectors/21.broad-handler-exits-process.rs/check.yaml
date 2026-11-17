@@ -16,6 +16,9 @@ checks:
     detect:
       analyzer: cel
       target: call
+      applies: |-
+        (site.name in params.panicking && site.chain.exists(c, c.matches(params.remote_call))) ||
+          site.name in ["send", "send_json", "recv", "query", "query_one", "query_as", "fetch_all", "fetch_one", "execute", "connect", "publish", "commit"]
       condition: |-
         site.name in params.panicking && !code.is_test &&
           site.chain.exists(c, c.matches(params.remote_call))

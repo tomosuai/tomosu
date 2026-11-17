@@ -48,6 +48,15 @@ type Detect struct {
 	Target string `yaml:"target,omitempty" json:"target,omitempty"`
 	// Condition is a CEL expression returning bool.
 	Condition string `yaml:"condition,omitempty" json:"condition,omitempty"`
+	// Applies is an optional CEL expression returning bool: the half of the
+	// rule that says the code contains the thing the rule is about (for a
+	// timeout rule, an outbound call that can take one), without the half
+	// that says it is done wrongly. It sees the same site, code and params as
+	// Condition. A rule applies to code that has at least one site where it
+	// is true, whether that site passes or fails. Rules without it apply when
+	// the code has a site of the rule's target kind. It is how a score counts
+	// only the rules that had something to check.
+	Applies string `yaml:"applies,omitempty" json:"applies,omitempty"`
 	// Params are constants made available to the condition as `params`.
 	Params map[string]any `yaml:"params,omitempty" json:"params,omitempty"`
 }

@@ -250,6 +250,12 @@ type Scan struct {
 	Indexed   []codestore.FileInfo `json:"indexed,omitempty"`
 	Languages []string             `json:"languages,omitempty"`
 	Lines     int                  `json:"lines,omitempty"`
+	// Applied are the ids of the checks that had something to check in this
+	// scan's code (see premerge.Applicability), kept because the code is
+	// deleted when the scan ends. AppliedKnown is false for scans made before
+	// it was recorded, where every check is taken to apply.
+	Applied      []string `json:"applied_checks,omitempty"`
+	AppliedKnown bool     `json:"applied_known,omitempty"`
 }
 
 // ID makes a branch finding's id distinct from the same finding on another
@@ -389,6 +395,13 @@ func Run(ctx context.Context, r Request) (*Scan, error) {
 		contents = contents[:maxIndexedFiles]
 	}
 	out.Languages, out.Lines, out.Indexed = langs, lines, contents
+	out.AppliedKnown = true
+	for id, ok := range premerge.Applicability(ctx, r.Eval, r.Checks, idx, premerge.Options{}) {
+		if ok {
+			out.Applied = append(out.Applied, id)
+		}
+	}
+	sort.Strings(out.Applied)
 	for _, f := range fs {
 		if r.Host != "" {
 			// The same path and branch on another host is another finding.

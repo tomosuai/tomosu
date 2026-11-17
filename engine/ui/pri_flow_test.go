@@ -82,7 +82,7 @@ func (c *priCloud) handler() http.Handler {
 type repoCollector struct{ repo string }
 
 func (c repoCollector) Collect(context.Context) (cloudclient.Collection, error) {
-	chk := []*rules.Check{{ID: "01.t", Category: "01", Kind: rules.KindPreMerge, Status: rules.StatusActive, Weight: 0.9, Detect: &rules.Detect{}}}
+	chk := []*rules.Check{{ID: "01.t", Category: "01", Kind: rules.KindPreMerge, Status: rules.StatusActive, Weight: 0.9, Detect: &rules.Detect{Applies: "true"}}}
 	return cloudclient.Collection{RulesVersion: "v1", Measurements: []pri.Measurement{
 		pri.Collect(pri.Input{Kind: pri.KindRepo, Name: c.repo, Scanned: true, Checks: chk, Files: 5, Findings: []finding.Finding{}}),
 	}}, nil
@@ -215,6 +215,9 @@ func TestPRIUnlocksAfterSignUpAndRelocksOnSignOut(t *testing.T) {
 		t.Fatal(err)
 	}
 	page := get(t, cardURL)
+	if !strings.Contains(page, "1 of 1 rules") {
+		t.Errorf("the unlocked card must say how many rules the score is based on")
+	}
 	if !strings.Contains(page, `class="pricard unlocked band-good"`) || !strings.Contains(page, "<b>71</b>") {
 		t.Fatalf("the card did not unlock with the score:\n%s", page)
 	}

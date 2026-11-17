@@ -16,6 +16,8 @@ checks:
     detect:
       analyzer: cel
       target: call
+      applies: |-
+        site.name in params.lock_methods
       condition: |-
         site.name in params.lock_methods &&
           !site.fn_defers.exists(d, d.matches(params.unlock_defer))

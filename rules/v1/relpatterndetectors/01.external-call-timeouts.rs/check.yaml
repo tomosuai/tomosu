@@ -16,6 +16,8 @@ checks:
     detect:
       analyzer: cel
       target: call
+      applies: |-
+        site.callee.matches(params.convenience) || site.callee.matches(params.client_ctor)
       condition: |-
         site.callee.matches(params.convenience) ||
         (site.callee.matches(params.client_ctor) && !site.chain.exists(c, c == "timeout"))

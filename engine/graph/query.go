@@ -300,7 +300,11 @@ func (s *Store) summaries(where string, args []any, window time.Duration, now ti
 		if cnt.Int64 > 0 {
 			sv.LogsWithTrace = round(float64(withTrace.Int64) / float64(cnt.Int64))
 		}
-		if lr, err := s.db.Query(`SELECT severity, sum(count) FROM log_templates WHERE service_id=? GROUP BY severity`, sv.ID); err == nil {
+		// Log lines by level over the same window as the requests: the score
+		// describes what the service is doing now, not everything since the
+		// engine started counting.
+		if lr, err := s.db.Query(`SELECT t.severity, sum(m.count) FROM log_templates t JOIN log_minutes m ON m.template_id = t.id
+			WHERE t.service_id = ? AND m.minute >= ? GROUP BY t.severity`, sv.ID, since); err == nil {
 			for lr.Next() {
 				var sev, n int64
 				if lr.Scan(&sev, &n) != nil {

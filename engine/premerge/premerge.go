@@ -365,6 +365,62 @@ func Evaluate(ctx context.Context, ev *rules.Evaluator, checks []*rules.Check, i
 	return res, nil
 }
 
+// Applicability says, for each check that runs on this index and says what it
+// is about, whether the code contains something the check is about: a file in
+// the check's scope with at least one site of the check's target kind that
+// passes the check's detect.applies expression. It is true whether the code
+// does it right or wrong, which is what separates "a rule with nothing to
+// check" from "a rule that passed". Findings are not needed to answer it.
+//
+// A check without detect.applies is left false: nothing says what it is
+// about, so nothing can be said about whether the code has it.
+func Applicability(ctx context.Context, ev *rules.Evaluator, checks []*rules.Check, idx *indexer.Index, o Options) map[string]bool {
+	if idx == nil || ev == nil {
+		return nil
+	}
+	report, _ := Applicable(checks)
+	out := make(map[string]bool, len(report))
+	var declared []*rules.Check
+	for _, c := range report {
+		out[c.ID] = false
+		if strings.TrimSpace(c.Detect.Applies) != "" {
+			declared = append(declared, c)
+		}
+	}
+	for fi := range idx.Files {
+		if ctx.Err() != nil {
+			return out
+		}
+		f := idx.WithCodeFacts(&idx.Files[fi])
+		if is, _ := f.Facts["is_test"].(bool); is && !o.IncludeTests {
+			continue
+		}
+		if tp, _ := f.Facts["third_party"].(string); tp != "" && o.ExcludeThirdParty {
+			continue
+		}
+		for _, c := range declared {
+			if out[c.ID] || !applies(c, f) {
+				continue
+			}
+			cctx, cancel := context.WithTimeout(ctx, rules.DefaultLimits.Timeout*time.Duration(1+len(f.Sites)/50))
+			for si := range f.Sites {
+				s := &f.Sites[si]
+				if c.Detect.Target != "" && c.Detect.Target != s.Kind {
+					continue
+				}
+				if ok, err := ev.AppliesTo(cctx, c, rules.Facts{Site: s.Facts, Code: f.Facts}); err == nil && ok {
+					out[c.ID] = true
+					break
+				} else if cctx.Err() != nil {
+					break
+				}
+			}
+			cancel()
+		}
+	}
+	return out
+}
+
 // applies is the scope pre-filter: language and, if the check names
 // frameworks, at least one of them imported by the file.
 func applies(c *rules.Check, f *indexer.File) bool {

@@ -12,6 +12,9 @@ checks:
     detect:
       analyzer: cel
       target: if_none
+      applies: |-
+        site.source.name == "get" &&
+          (site.source.receiver.matches(params.cache_receiver) || site.source.receiver_type.matches(params.cache_type))
       condition: |-
         site.source.name == "get" &&
           (site.source.receiver.matches(params.cache_receiver) || site.source.receiver_type.matches(params.cache_type)) &&

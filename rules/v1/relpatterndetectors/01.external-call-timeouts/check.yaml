@@ -12,6 +12,8 @@ checks:
     detect:
       analyzer: cel
       target: call
+      applies: |-
+        site.callee.matches(params.no_default_timeout) || site.callee == "urllib.request.urlopen" || site.callee.matches(params.none_disables)
       condition: |-
         !site.has_kwargs_splat && !site.is_decorator && (
           (site.callee.matches(params.no_default_timeout) && !("timeout" in site.kwargs)) ||

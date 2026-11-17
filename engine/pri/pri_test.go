@@ -10,7 +10,7 @@ import (
 )
 
 func check(id, cat string, w float64) *rules.Check {
-	return &rules.Check{ID: id, Category: cat, Kind: rules.KindPreMerge, Status: rules.StatusActive, Weight: w, Detect: &rules.Detect{}}
+	return &rules.Check{ID: id, Category: cat, Kind: rules.KindPreMerge, Status: rules.StatusActive, Weight: w, Detect: &rules.Detect{Applies: "true"}}
 }
 
 var checks = []*rules.Check{
@@ -118,7 +118,7 @@ func TestModelFindingsAreSentTogetherWithRuleFindings(t *testing.T) {
 	if len(d.RecFiles) != 3 {
 		t.Errorf("recommendations %d", len(d.RecFiles))
 	}
-	c := catByName(d, "Caching Resilience")
+	c := catByName(d, "Caching Resilience (AI-suggested)")
 	if c == nil || len(c.Rules) != 1 || c.Rules[0].Source != SourceLLM || c.Rules[0].Passed || c.Total != 0.8 || c.Passed != 0 {
 		t.Errorf("model finding as a failed rule: %+v", c)
 	}
@@ -132,7 +132,7 @@ func TestModelFindingsAreSentTogetherWithRuleFindings(t *testing.T) {
 
 func TestRuntimeAddsProductionFactsOnlyWithData(t *testing.T) {
 	sig := func(id string, w float64) *rules.Check {
-		return &rules.Check{ID: id, Category: "R11", Kind: rules.KindRuntime, Status: rules.StatusActive, Weight: w, Detect: &rules.Detect{}}
+		return &rules.Check{ID: id, Category: "R11", Kind: rules.KindRuntime, Status: rules.StatusActive, Weight: w, Detect: &rules.Detect{Applies: "true"}}
 	}
 	cs := []*rules.Check{check("01.timeout", "01", 0.9), check("01.retry", "01", 0.7), check("02.logs", "02", 0.5)}
 	cs[0].PairsWith = []string{"R11.dep-errors"}
@@ -209,3 +209,151 @@ func TestPayloadCarriesNoNames(t *testing.T) {
 		t.Errorf("recommendation files must be handles: %v", rf)
 	}
 }
+
+func TestRulesThatCannotApplyAreLeftOutNotCountedAsPassed(t *testing.T) {
+	cs := []*rules.Check{check("01.timeout", "01", 0.9), check("01.fastapi-only", "01", 0.5), check("02.logs", "02", 0.5)}
+	onlyFastAPI := func(c *rules.Check) bool { return c.ID != "01.fastapi-only" }
+
+	all := Collect(Input{Kind: KindRepo, Name: "r", Scanned: true, Checks: cs, Files: 5})
+	got := Collect(Input{Kind: KindRepo, Name: "r", Scanned: true, Checks: cs, Files: 5, Applicable: onlyFastAPI})
+	if s := catByName(all.Facts.Dev, "Stability (Shield)"); s.Total != 1.4 || len(s.Rules) != 2 {
+		t.Fatalf("without a scope filter every rule counts: %+v", s)
+	}
+	if all.Rules != (Coverage{Applied: 3, Total: 3}) || got.Rules != (Coverage{Applied: 2, Total: 3}) {
+		t.Errorf("coverage must say how many rules apply: all %+v, filtered %+v", all.Rules, got.Rules)
+	}
+	if s := catByName(got.Facts.Dev, "Stability (Shield)"); s.Total != 0.9 || s.Passed != 0.9 || len(s.Rules) != 1 {
+		t.Errorf("a rule that cannot apply must be in neither total: %+v", s)
+	}
+
+	// A rule with a finding is kept even if the filter says it cannot apply.
+	f := Collect(Input{Kind: KindRepo, Name: "r", Scanned: true, Checks: cs, Files: 5, Applicable: onlyFastAPI,
+		Findings: []finding.Finding{fnd("01.fastapi-only", "a.py", 0.5)}})
+	if s := catByName(f.Facts.Dev, "Stability (Shield)"); s.Total != 1.4 || s.Passed != 0.9 {
+		t.Errorf("%+v", s)
+	}
+}
+
+func TestAgentFindingsCountOncePerPatternInCategoriesOfTheirOwn(t *testing.T) {
+	mk := func(file string, w float64) finding.Finding {
+		f := fnd("ai.21", file, w)
+		f.Category = "21"
+		return f
+	}
+	ruleFinding := fnd("01.timeout", "a.py", 0.9)
+	names := func(id string) string { return map[string]string{"21": "Error-Handling Semantics"}[id] }
+	in := Input{Kind: KindRepo, Name: "r", Scanned: true, Checks: checks, Files: 10, CategoryName: names}
+
+	rulesOnly := in
+	rulesOnly.Findings = []finding.Finding{ruleFinding}
+	with := in
+	with.Findings = []finding.Finding{ruleFinding, mk("b.py", 0.5), mk("c.py", 0.8), mk("d.py", 0.6)}
+	a, b := Collect(rulesOnly), Collect(with)
+
+	// Three findings of one pattern are one failed rule, at the heaviest weight.
+	c := catByName(b.Facts.Dev, "Error-Handling Semantics (AI-suggested)")
+	if c == nil || len(c.Rules) != 1 || c.Rules[0].Weight != 0.8 || c.Total != 0.8 || c.Passed != 0 {
+		t.Fatalf("one rule per pattern, at the heaviest weight: %+v", c)
+	}
+	// ... but each finding is a recommendation.
+	if len(b.Facts.Dev.RecFiles) != 4 {
+		t.Errorf("recommendations %d, want 4", len(b.Facts.Dev.RecFiles))
+	}
+	// The categories the fragility index reads by name are untouched.
+	for _, n := range []string{"Stability (Shield)", "Observability (Eyes)", "Traffic Management", "Database Performance"} {
+		x, y := catByName(a.Facts.Dev, n), catByName(b.Facts.Dev, n)
+		if x.Passed != y.Passed || x.Total != y.Total || len(x.Rules) != len(y.Rules) {
+			t.Errorf("%s changed by the agent: %+v vs %+v", n, x, y)
+		}
+	}
+	// And production has nothing to say about a category of the model's own.
+	live := with
+	live.Runtime = &Runtime{Requests: 10, P95Ms: 10}
+	if p := Collect(live).Facts.Prod; p == nil || catByName(&Dev{Categories: p.Categories}, "Error-Handling Semantics (AI-suggested)") != nil {
+		t.Errorf("a model-made category must not appear in production: %+v", p)
+	}
+}
+
+func TestRulesThatDoNotSayWhatTheyAreAboutAreLeftOutEntirely(t *testing.T) {
+	covered := check("01.timeout", "01", 0.9)
+	silent := check("01.silent", "01", 0.5)
+	silent.Detect.Applies = "" // does not say what it is about
+	cs := []*rules.Check{covered, silent}
+
+	// Neither as a pass, nor as a failure, nor as a recommendation.
+	m := Collect(Input{Kind: KindRepo, Name: "r", Scanned: true, Checks: cs, Files: 5,
+		Findings: []finding.Finding{fnd("01.silent", "a.py", 0.5)}})
+	s := catByName(m.Facts.Dev, "Stability (Shield)")
+	if s == nil || len(s.Rules) != 1 || s.Total != 0.9 || s.Passed != 0.9 {
+		t.Fatalf("only the rule that says what it is about counts: %+v", s)
+	}
+	if len(m.Facts.Dev.RecFiles) != 0 {
+		t.Errorf("a finding of a rule outside the score must not count as a recommendation: %v", m.Facts.Dev.RecFiles)
+	}
+	if m.Rules != (Coverage{Applied: 1, Total: 1, Uncovered: 1}) {
+		t.Errorf("coverage %+v", m.Rules)
+	}
+	// With nothing covered at all there is nothing to report.
+	if m := Collect(Input{Kind: KindRepo, Name: "r", Scanned: true, Checks: []*rules.Check{silent}, Files: 5}); m.Facts.Dev != nil {
+		t.Errorf("no covered rule, no facts: %+v", m.Facts.Dev)
+	}
+	// One covered rule is enough to report.
+	if m := Collect(Input{Kind: KindRepo, Name: "r", Scanned: true, Checks: []*rules.Check{covered}, Files: 5}); m.Facts.Dev == nil {
+		t.Error("a single covered rule must be enough to report")
+	}
+}
+
+func TestPreAnalysisScoreIsTheWeightedPassRate(t *testing.T) {
+	cs := []*rules.Check{check("01.a", "01", 0.5), check("01.b", "01", 0.5), check("02.c", "02", 1.0)}
+	// 0.5 of 2.0 total weight fails: 75.
+	m := Collect(Input{Kind: KindRepo, Name: "r", Scanned: true, Checks: cs, Files: 5, Findings: []finding.Finding{fnd("01.a", "a.py", 0.5)}})
+	if q := m.Facts.Dev.PreAnalysisScore; q == nil || *q != 75 {
+		t.Fatalf("pre-analysis score %v, want 75", q)
+	}
+	// The agent's failed rules are part of the total, as the model's own rules are in the plugin.
+	ai := fnd("ai.21", "b.py", 0.5)
+	ai.Category = "21"
+	m = Collect(Input{Kind: KindRepo, Name: "r", Scanned: true, Checks: cs, Files: 5, Findings: []finding.Finding{ai}})
+	if q := m.Facts.Dev.PreAnalysisScore; q == nil || *q != 80 { // 2.0 passed of 2.5
+		t.Fatalf("with the agent: %v, want 80", q)
+	}
+}
+
+// Whatever is collected, the numbers must agree with themselves: they are what a public score rests on.
+func TestFactsInvariants(t *testing.T) {
+	cs := []*rules.Check{check("01.a", "01", 0.9), check("01.b", "01", 0.4), check("02.c", "02", 0.7), check("11.d", "11", 0.6)}
+	for i, in := range []Input{
+		{Findings: nil},
+		{Findings: []finding.Finding{fnd("01.a", "a.py", 0.9), fnd("01.a", "b.py", 0.9)}},
+		{Findings: []finding.Finding{fnd("01.a", "a.py", 0.9), fnd("02.c", "a.py", 0.7), fnd("11.d", "z.py", 0.6), fnd("ai.x", "q.py", 0.3)}},
+	} {
+		in.Kind, in.Name, in.Scanned, in.Checks, in.Files = KindRepo, "r", true, cs, 10
+		m := Collect(in)
+		for _, c := range m.Facts.Dev.Categories {
+			var tw, pw float64
+			for _, r := range c.Rules {
+				tw += r.Weight
+				if r.Passed {
+					pw += r.Weight
+				}
+			}
+			if c.Passed > c.Total+1e-9 || diff(tw, c.Total) || diff(pw, c.Passed) {
+				t.Errorf("case %d, %s: passed %v total %v but its rules add up to %v of %v", i, c.Name, c.Passed, c.Total, pw, tw)
+			}
+		}
+		seen := map[string]bool{}
+		for _, c := range m.Facts.Dev.Categories {
+			for _, r := range c.Rules {
+				if seen[r.ID] {
+					t.Errorf("case %d: rule %s is counted twice", i, r.ID)
+				}
+				seen[r.ID] = true
+			}
+		}
+		if len(m.RecNames) != len(m.Facts.Dev.RecFiles) {
+			t.Errorf("case %d: every recommendation needs its file entry", i)
+		}
+	}
+}
+
+func diff(a, b float64) bool { return a-b > 1e-9 || b-a > 1e-9 }

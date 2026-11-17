@@ -16,6 +16,9 @@ checks:
     detect:
       analyzer: cel
       target: call
+      applies: |-
+        site.name in params.swallowing &&
+          site.chain.exists(c, c.matches(params.remote_call))
       condition: |-
         site.name in params.swallowing &&
           site.chain.exists(c, c.matches(params.remote_call)) &&

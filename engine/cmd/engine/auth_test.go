@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -188,5 +190,45 @@ func TestScanABranchFromTheCLI(t *testing.T) {
 	}
 	if strings.Contains(out.String(), "01.retry-backoff") {
 		t.Fatal("the default branch (main) has no such problem")
+	}
+}
+
+// The one-shot servers hand their result to the command, which then exits. The page being
+// sent must still reach the browser: closing the server at that moment used to cut it off,
+// now and then (a connection error in the tab instead of "Signed in").
+func TestAOneShotServerDeliversItsPageBeforeItStops(t *testing.T) {
+	for i := 0; i < 30; i++ {
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		done := make(chan struct{}, 1)
+		srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			fmt.Fprintln(w, "Signed in. You can close this tab.")
+			done <- struct{}{} // the command carries on, as it does after the handler's result is read
+		})}
+		go func() { _ = srv.Serve(ln) }()
+
+		type reply struct {
+			body string
+			err  error
+		}
+		got := make(chan reply, 1)
+		go func() {
+			resp, err := http.Get("http://" + ln.Addr().String() + "/")
+			if err != nil {
+				got <- reply{err: err}
+				return
+			}
+			defer resp.Body.Close()
+			b, _ := io.ReadAll(resp.Body)
+			got <- reply{body: string(b)}
+		}()
+		<-done
+		shutdownGracefully(srv) // exactly what the command does the moment it has the result
+		r := <-got
+		if r.err != nil || !strings.Contains(r.body, "Signed in") {
+			t.Fatalf("round %d: the page did not reach the browser: %v %q", i, r.err, r.body)
+		}
 	}
 }

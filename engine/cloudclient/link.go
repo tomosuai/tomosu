@@ -235,19 +235,32 @@ func (l *Link) Lookup() func(kind, name string) (Score, bool) {
 
 // Preview is exactly what a sync would send, without sending it.
 func (l *Link) Preview(ctx context.Context) (pri.Payload, error) {
+	p, _, err := l.measure(ctx)
+	return p, err
+}
+
+// measure collects what a sync would send, and how many rules apply to each
+// target by handle (kept here, never sent).
+func (l *Link) measure(ctx context.Context) (pri.Payload, map[string]pri.Coverage, error) {
 	if l.col == nil {
-		return pri.Payload{}, errors.New("nothing to measure here")
+		return pri.Payload{}, nil, errors.New("nothing to measure here")
 	}
 	id, err := l.store.Identity()
 	if err != nil {
-		return pri.Payload{}, err
+		return pri.Payload{}, nil, err
 	}
 	col, err := l.col.Collect(ctx)
 	if err != nil {
-		return pri.Payload{}, err
+		return pri.Payload{}, nil, err
+	}
+	cov := map[string]pri.Coverage{}
+	for _, m := range col.Measurements {
+		if m.Rules.Total > 0 {
+			cov[pri.Handle(id.Salt, m.Kind, m.Name)] = m.Rules
+		}
 	}
 	return pri.Payload{PayloadVersion: pri.PayloadVersion, EngineVersion: l.cfg.Version, RulesVersion: col.RulesVersion, MeasuredAt: time.Now().UTC().Format(time.RFC3339),
-		Targets: pri.BuildPayload(id.Salt, col.Measurements)}, nil
+		Targets: pri.BuildPayload(id.Salt, col.Measurements)}, cov, nil
 }
 
 func (l *Link) record(mut func(*ScoreCache)) {
@@ -279,7 +292,7 @@ func (l *Link) Sync(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, 4*l.cfg.Timeout+10*time.Second)
 	defer cancel()
 
-	p, err := l.Preview(ctx)
+	p, cov, err := l.measure(ctx)
 	if err != nil {
 		l.record(func(c *ScoreCache) { c.LastError = "could not measure: " + err.Error() })
 		return err
@@ -292,6 +305,11 @@ func (l *Link) Sync(ctx context.Context) error {
 	scores, err := c.Scores(ctx, se.Token)
 	if err != nil {
 		return l.failed(err)
+	}
+	for i := range scores {
+		if c, ok := cov[scores[i].Handle]; ok {
+			scores[i].RulesApplied, scores[i].RulesTotal, scores[i].RulesUncovered = c.Applied, c.Total, c.Uncovered
+		}
 	}
 	now := time.Now().UTC()
 	l.record(func(c *ScoreCache) { *c = ScoreCache{Scores: scores, FetchedAt: now, LastSync: now} })

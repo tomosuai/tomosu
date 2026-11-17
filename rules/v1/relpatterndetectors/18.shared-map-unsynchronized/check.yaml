@@ -18,6 +18,8 @@ checks:
     detect:
       analyzer: cel
       target: shared_write
+      applies: |-
+        site.in_route_path
       condition: |-
         site.in_route_path && !site.in_async && !site.under_lock && site.op in params.ops
       params:
