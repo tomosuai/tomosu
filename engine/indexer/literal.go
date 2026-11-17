@@ -1,6 +1,7 @@
 package indexer
 
 import (
+	"math"
 	"strconv"
 	"strings"
 )
@@ -21,6 +22,12 @@ func ParseNumber(text string) (any, bool) {
 	t := strings.ReplaceAll(strings.TrimSpace(text), "_", "")
 	neg := strings.HasPrefix(t, "-")
 	t = strings.TrimPrefix(t, "-")
+	// A number starts with a digit or a point. strconv.ParseFloat also reads
+	// the words "inf", "Infinity" and "NaN", which are names in code, not
+	// numbers (and cannot be stored in the index, which is JSON).
+	if t == "" || !(t[0] >= '0' && t[0] <= '9' || t[0] == '.') {
+		return nil, false
+	}
 	// Rust type suffixes and JS BigInt.
 	for _, suf := range []string{"i8", "i16", "i32", "i64", "i128", "isize", "u8", "u16", "u32", "u64", "u128", "usize", "f32", "f64", "n"} {
 		if strings.HasSuffix(t, suf) && len(t) > len(suf) && !strings.HasPrefix(t, "0x") {
@@ -34,7 +41,7 @@ func ParseNumber(text string) (any, bool) {
 		}
 		return i, true
 	}
-	if f, err := strconv.ParseFloat(t, 64); err == nil {
+	if f, err := strconv.ParseFloat(t, 64); err == nil && !math.IsInf(f, 0) && !math.IsNaN(f) {
 		if neg {
 			f = -f
 		}
