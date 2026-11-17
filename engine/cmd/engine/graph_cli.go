@@ -32,11 +32,28 @@ func runGraph(args []string, out, errw io.Writer) error {
 	areasFile := fs.String("areas", "", "an areas file renaming and grouping business areas (without --engine)")
 	format := fs.String("format", "", "json, graphml or cypher (default: a summary)")
 	outFile := fs.String("out", "", "write to this file instead of standard output")
+	actions := fs.Bool("actions", false, "list what needs you, highest impact first (needs --engine; with --area, one business area)")
 	rest, err := parseAnywhere(fs, args)
 	if err != nil {
 		return err
 	}
 	var body []byte
+	if *actions {
+		if *engine == "" {
+			return usageError{"--actions asks a running engine: add --engine URL"}
+		}
+		q := url.Values{}
+		if *areaName != "" {
+			q.Set("area", *areaName)
+		}
+		if body, err = newEngineClient(*engine, *token).raw("/api/graph/actions?" + q.Encode()); err != nil {
+			return err
+		}
+		if *format == "json" {
+			return writeOut(*outFile, out, body)
+		}
+		return actionSummary(out, body)
+	}
 	if *engine != "" {
 		q := url.Values{"format": {"json"}}
 		if *format != "" {
@@ -79,7 +96,7 @@ func runGraph(args []string, out, errw io.Writer) error {
 			ixs = append(ixs, ix)
 		}
 		if len(ixs) == 0 {
-			return usageError{"usage: graph --engine URL | --index-dir DIR | <index.json>... [--view system | --view area --area NAME] [--focus id] [--depth n] [--format json|graphml|cypher] [--out file]"}
+			return usageError{"usage: graph --engine URL | --index-dir DIR | <index.json>... [--view system | --view area --area NAME] [--focus id] [--depth n] [--format json|graphml|cypher] [--out file] | --engine URL --actions [--area NAME]"}
 		}
 		g := ctxgraph.Build(ctxgraph.Input{Indexes: ixs, Areas: loadAreas(*areasFile)})
 		switch *view {
@@ -138,4 +155,43 @@ func summary(out io.Writer, g *ctxgraph.Graph) error {
 	}
 	fmt.Fprintln(out, "export with --format json|graphml|cypher")
 	return nil
+}
+
+// actionSummary prints the "Needs you" list, one line per action.
+func actionSummary(out io.Writer, body []byte) error {
+	var v struct {
+		Total   int `json:"total"`
+		Actions []struct {
+			LaneLabel string `json:"lane_label"`
+			Title     string `json:"title"`
+			Detail    string `json:"detail"`
+			Button    string `json:"button"`
+			Href      string `json:"href"`
+		} `json:"actions"`
+	}
+	if err := json.Unmarshal(body, &v); err != nil {
+		return err
+	}
+	if v.Total == 0 {
+		_, err := fmt.Fprintln(out, "Nothing needs you right now.")
+		return err
+	}
+	fmt.Fprintf(out, "Needs you: %d (highest impact first)\n", v.Total)
+	for i, a := range v.Actions {
+		fmt.Fprintf(out, "%2d. [%s] %s\n    %s · %s %s\n", i+1, a.LaneLabel, a.Title, a.Detail, strings.TrimSpace(strings.TrimRight(a.Button, " →↗")), a.Href)
+	}
+	return nil
+}
+
+// writeOut writes body to file, or to out when file is empty.
+func writeOut(file string, out io.Writer, body []byte) error {
+	if file != "" {
+		if err := os.WriteFile(file, body, 0o644); err != nil {
+			return err
+		}
+		_, err := fmt.Fprintf(out, "wrote %s\n", file)
+		return err
+	}
+	_, err := out.Write(body)
+	return err
 }

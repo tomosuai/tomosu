@@ -33,6 +33,22 @@ func (s *server) graphRoutes(mux *http.ServeMux) {
 	}
 	mux.HandleFunc("GET /graph", s.graphPage)
 	mux.HandleFunc("GET /api/graph", s.apiGraph)
+	mux.HandleFunc("GET /api/graph/actions", s.apiGraphActions)
+}
+
+// apiGraphActions lists what needs a person, ranked, optionally for one
+// business area.
+func (s *server) apiGraphActions(w http.ResponseWriter, r *http.Request) {
+	set := s.actions(r.Context(), s.cfg.Graph.Graph()).forView(r.URL.Query().Get("area"))
+	counts := map[string]int{}
+	for _, l := range laneOrder {
+		counts[l] = set.Counts[l]
+	}
+	acts := set.All
+	if acts == nil {
+		acts = []Action{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"total": len(acts), "lanes": counts, "actions": acts})
 }
 
 func graphDepth(r *http.Request) int {
@@ -144,6 +160,12 @@ type drawing struct {
 	W, H   int
 	BoxW   int
 	BoxH   int
+	// The "Needs you" column: action cards and their lines; DX moves the
+	// rest of the drawing right to make room.
+	DX       int
+	Acts     []gAct
+	ActEdges []gActEdge
+	ActTitle string
 }
 
 // layout places a graph in columns. keepOrder keeps each column in the
@@ -355,6 +377,23 @@ func (s *server) graphPage(w http.ResponseWriter, r *http.Request) {
 		data["AreaRows"] = areaRows(sorted)
 	}
 	data["Trail"] = trail
+	if lvl := data["Level"]; lvl != "code" && len(dr.Nodes) > 0 && q.Get("actions") != "off" {
+		all := q.Get("actions") == "all"
+		v := url.Values{"actions": {"all"}}
+		if area != "" {
+			v.Set("area", area)
+		}
+		set := s.actions(r.Context(), full).forView(map[bool]string{true: area}[lvl == "area"])
+		dr = withActions(dr, set, all, graphHref(v))
+		data["ActCounts"] = set.Counts
+		for _, a := range set.All {
+			if a.Area != "" && lvl == "system" {
+				data["TopAct"] = a
+				break
+			}
+		}
+		data["HasActs"] = len(set.All) > 0
+	}
 	if len(dr.Nodes) > 0 {
 		data["Draw"] = dr
 	}
@@ -500,12 +539,15 @@ const ctxGraphHTML = `{{define "graphlock"}}<a class="glayer locked" href="/grap
 <div class="gview">
 <div class="gtools" role="toolbar" aria-label="Graph view"><button type="button" class="ib" data-graph-zoom="out" title="Zoom out" aria-label="Zoom out"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M8 11h6M16 16l4 4"/></svg></button><button type="button" class="ib" data-graph-zoom="fit" title="Fit to the window" aria-label="Fit to the window"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4H4v5M15 4h5v5M9 20H4v-5M15 20h5v-5"/><rect x="8.5" y="8.5" width="7" height="7" rx="1.5"/></svg></button><button type="button" class="ib" data-graph-zoom="in" title="Zoom in" aria-label="Zoom in"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M8 11h6M11 8v6M16 16l4 4"/></svg></button><button type="button" class="ib gfs" data-graph-full title="Full screen (Esc to close)" aria-label="Full screen"><svg class="gfs-open" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg><svg class="gfs-close" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"/></svg></button></div>
 <div class="gscroll"><svg viewBox="0 0 {{.W}} {{.H}}" width="{{.W}}" height="{{.H}}" data-w="{{.W}}" data-h="{{.H}}" role="img" aria-label="Context graph">
-{{range .Titles}}<text class="gct" x="{{.X}}" y="14">{{.T}}</text>{{end}}
+{{with .ActTitle}}<text class="gct" x="10" y="14">{{.}}</text>{{end}}{{range .ActEdges}}<path class="gae" d="{{.D}}" style="stroke:{{.Color}}"><title>{{.Tip}}</title></path>{{end}}
+{{range .Acts}}<a href="{{.Href}}"{{if .External}} target="_blank" rel="noopener"{{end}}><g class="gn gact{{if .MoreBox}} gmore{{end}}" transform="translate(10,{{.Y}})"><title>{{.Title}}{{with .Why}} — first because: {{.}}{{end}}</title>{{if .MoreBox}}<rect class="gbox" width="300" height="40" rx="9"/><text x="13" y="17" class="gl">{{.Short}}</text><text x="13" y="32" class="gs">{{.ShortD}}</text>{{else}}<rect class="gbox" width="300" height="56" rx="9"/><rect class="gtag" width="4" height="56" rx="2" style="fill:{{.Color}}"/><text x="13" y="16" class="glane" style="fill:{{.Color}}">{{.LaneUp}}</text><text x="13" y="35" class="gl">{{.Short}}</text><text x="13" y="50" class="gs">{{.ShortD}}</text><rect class="gbtn" x="{{.BtnX}}" y="5" width="{{.BtnW}}" height="16" rx="5"/><text class="gbtnt" x="{{.BtnTX}}" y="16.5" text-anchor="middle">{{.Button}}</text>{{end}}</g></a>{{end}}
+<g transform="translate({{.DX}},0)">{{range .Titles}}<text class="gct" x="{{.X}}" y="14">{{.T}}</text>{{end}}
 {{range .Edges}}<path class="ge{{if .Hot}} hot{{end}}" d="{{.D}}"><title>{{.Tip}}</title></path>{{end}}
 {{$bw := .BoxW}}{{$bh := .BoxH}}{{range .Nodes}}{{if .Href}}<a href="{{.Href}}">{{end}}<g class="gn{{if .Focus}} focus{{end}}{{if .Hot}} hot sev-{{lower .Severity}}{{end}}{{if .MoreBox}} gmore{{end}}{{if eq .Type "area"}} garea k-{{index .Props "kind"}}{{end}}" transform="translate({{.X}},{{.Y}})"><title>{{.Label}}{{with .Sub}} — {{.}}{{end}}</title><rect class="gbox" width="{{$bw}}" height="{{$bh}}" rx="9"/>{{if not .MoreBox}}<rect class="gtag" width="4" height="{{$bh}}" rx="2" style="fill:{{gcolor .Type}}"/>{{end}}<text x="13" y="{{if gt $bh 40}}20{{else}}16{{end}}" class="gl">{{.Short}}</text><text x="13" y="{{if gt $bh 40}}36{{else}}30{{end}}" class="gs">{{if or (eq .Type "area") .MoreBox}}{{.ShortS}}{{else}}{{.Type}}{{with .ShortS}} · {{.}}{{end}}{{end}}</text>{{if .Findings}}<g class="gbadge sev-{{lower .Severity}}" transform="translate({{add $bw -14}},{{if gt $bh 40}}14{{else}}12{{end}})"><circle r="9"/><text text-anchor="middle" y="3.5">{{.Findings}}</text></g>{{end}}{{if .More}}<text x="{{add $bw -4}}" y="{{add $bh -6}}" text-anchor="end" class="gm">+{{.More}}</text>{{end}}</g>{{if .Href}}</a>{{end}}{{end}}
-</svg></div></div></div>
+</g></svg></div></div></div>
 {{end}}
 <div class="card gside">{{if eq .Level "system"}}<div class="lab" style="color:{{gcolor "area"}}">System map</div><h3 style="margin:4px 0 6px">{{.AreaCount}} business area{{if ne .AreaCount 1}}s{{end}}</h3>
+{{with .TopAct}}<p style="margin:0 0 8px"><strong style="color:{{.Color}}">{{.Area}}</strong> needs you most: {{.Title}}.</p>{{end}}{{if .HasActs}}<p class="muted" style="margin:0 0 8px">The first column lists what needs you, highest impact first; each line leads to what it affects. Hover a card to see why it ranks there.</p>{{end}}
 <p class="muted" style="margin:0 0 8px">Areas come from your endpoint paths (<span class="code">/orders</span> → Orders), folder and module names, and which code calls what. Health checks, metrics and shared code fold into <strong>Platform</strong>.</p>
 <p class="muted" style="margin:0">Rename, merge or split them with <span class="code">areas.yaml</span> in the engine's data folder.</p>
 {{else if eq .Level "area"}}{{with .Area}}<div class="lab" style="color:{{gcolor "area"}}">Business area · {{.Kind}}</div><h3 style="margin:4px 0 6px">{{.Name}}</h3>
@@ -555,7 +597,8 @@ const ctxGraphHTML = `{{define "graphlock"}}<a class="glayer locked" href="/grap
 <h3>What is sent</h3><p class="muted">Names and metadata of repositories, services, functions and resources, and redacted evidence. <strong>Never source code.</strong> {{product}} cloud never reaches into your systems: this engine reads them with your access and sends the result.</p></div></div>
 </main></body></html>{{end}}`
 
-const ctxGraphCSS = `
+const ctxGraphCSS = `.gae{fill:none;stroke-width:1.6;opacity:.55}.gact:hover .gbox{stroke:var(--fg)}.glane{font-size:9.5px;font-weight:700;letter-spacing:.06em}.gbtn{fill:var(--fg)}.gbtnt{fill:var(--card);font-size:10px;font-weight:600}
+
 .gtrail{display:flex;align-items:center;gap:6px;font-size:13.5px;margin-right:6px}.gtrail .gsep{color:var(--muted)}
 .gbadge circle{fill:var(--sev-high,#d97706)}.gbadge.sev-critical circle{fill:var(--sev-critical,#dc2626)}.gbadge.sev-low circle{fill:var(--muted)}.gbadge text{fill:#fff;font-size:10.5px;font-weight:800}
 .gn.gmore .gbox{fill:transparent;stroke-dasharray:4 3}.gn.gmore .gl{fill:var(--muted)}
