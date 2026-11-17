@@ -77,9 +77,9 @@ func (s *server) autoContribute(w http.ResponseWriter, r *http.Request) {
 		back("problem", "Auto Contribute needs the running engine.")
 		return
 	}
-	signoff := strings.TrimSpace(r.FormValue("signoff"))
+	credit, signoff := strings.TrimSpace(r.FormValue("credit")), strings.TrimSpace(r.FormValue("signoff"))
 	if signoff == "" {
-		signoff = ac.SavedSignOff()
+		credit, signoff = s.contributor(r)
 	}
 	sources, patterns := s.autoSources(r)
 	// A pattern becomes a rule of your own first (it starts hidden), then
@@ -98,7 +98,9 @@ func (s *server) autoContribute(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		d.SignOff = signoff
-		if d.Credit == "" {
+		if credit != "" {
+			d.Credit = credit
+		} else if d.Credit == "" {
 			d.Credit = actor
 		}
 		drafts = append(drafts, *d)
@@ -108,6 +110,7 @@ func (s *server) autoContribute(w http.ResponseWriter, r *http.Request) {
 		back("problem", err.Error())
 		return
 	}
+	s.rememberContributor(credit, signoff)
 	if !wantsHTML(r) {
 		writeJSON(w, http.StatusOK, map[string]any{"parts": parts})
 		return
@@ -132,8 +135,32 @@ var autoTmpl = template.Must(template.Must(pageTmpl.Clone()).Parse(`{{define "au
 </main></body></html>{{end}}`))
 
 type autoView struct {
-	Repo, SignOff string
-	Ready         int
+	Repo, Credit, SignOff string
+	Ready                 int
+}
+
+// contributor is the credit and sign-off to fill in: what was used last
+// time, otherwise the person signed in with GitHub.
+func (s *server) contributor(r *http.Request) (credit, signoff string) {
+	if m, ok := s.cfg.Console.(ContributorMemory); ok {
+		credit, signoff = m.SavedContributor()
+	}
+	if signoff == "" || credit == "" {
+		c, so := s.signedInContributor(r)
+		if signoff == "" {
+			signoff = so
+		}
+		if credit == "" {
+			credit = c
+		}
+	}
+	return credit, signoff
+}
+
+func (s *server) rememberContributor(credit, signoff string) {
+	if m, ok := s.cfg.Console.(ContributorMemory); ok {
+		m.RememberContributor(credit, signoff)
+	}
 }
 
 // autoView is the Auto Contribute card, nil when the console cannot send.
@@ -144,5 +171,6 @@ func (s *server) autoView(r *http.Request) *autoView {
 		return nil
 	}
 	src, pats := s.autoSources(r)
-	return &autoView{Repo: gp.ContribGitHubRepo(), SignOff: ac.SavedSignOff(), Ready: len(src) + len(pats)}
+	credit, signoff := s.contributor(r)
+	return &autoView{Repo: gp.ContribGitHubRepo(), Credit: credit, SignOff: signoff, Ready: len(src) + len(pats)}
 }

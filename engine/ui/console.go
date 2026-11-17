@@ -154,9 +154,15 @@ type AutoPart struct {
 
 // AutoContributor sends everything not yet sent as one contribution. The
 // running engine's console implements it.
+// ContributorMemory keeps the contributor's credit and sign-off, so every
+// contribution form after the first one comes filled in.
+type ContributorMemory interface {
+	SavedContributor() (credit, signoff string)
+	RememberContributor(credit, signoff string)
+}
+
 type AutoContributor interface {
 	ProposeBatch(ds []ContributionDraft, signoff, actor string) ([]AutoPart, error)
-	SavedSignOff() string
 }
 
 // ContributionDraft is what will be sent, for the user to review and edit.

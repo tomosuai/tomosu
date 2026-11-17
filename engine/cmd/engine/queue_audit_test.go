@@ -55,7 +55,7 @@ func TestQueueMemoryAuditInTerminalAndConsole(t *testing.T) {
 	if err != nil || !strings.Contains(out, "Auto Contribute: 1 item") || !strings.Contains(out, "https://github.com/") || !strings.Contains(out, "/new/main?") {
 		t.Fatalf("contribute --all: %v\n%s", err, out)
 	}
-	if page := e.get(t, "/contributions"); !strings.Contains(page, "Auto Contribute (0)") || !strings.Contains(page, "Signed off as Ana B") {
+	if page := e.get(t, "/contributions"); !strings.Contains(page, "Auto Contribute (0)") || !strings.Contains(page, `name="signoff" value="Ana B &lt;ana@example.com&gt;"`) || !strings.Contains(page, `name="credit" value="Ana B"`) {
 		t.Fatal("after Auto Contribute nothing is left to send, and the sign-off is remembered")
 	}
 

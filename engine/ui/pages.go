@@ -808,7 +808,7 @@ func (s *server) newContributionPage(w http.ResponseWriter, r *http.Request) {
 	}
 	d, err := s.cfg.Console.PrepareContribution(r.URL.Query().Get("from"))
 	if d != nil && (d.Credit == "" || d.SignOff == "") {
-		credit, signoff := s.signedInContributor(r)
+		credit, signoff := s.contributor(r)
 		if d.Credit == "" {
 			d.Credit = credit
 		}
@@ -867,6 +867,7 @@ func (s *server) submitContribution(w http.ResponseWriter, r *http.Request) {
 			redirectOr(w, r, back, http.StatusBadRequest, err.Error(), nil)
 			return
 		}
+		s.rememberContributor(d.Credit, d.SignOff)
 		if wantsHTML(r) {
 			http.Redirect(w, r, link, http.StatusSeeOther)
 			return
@@ -879,6 +880,7 @@ func (s *server) submitContribution(w http.ResponseWriter, r *http.Request) {
 		redirectOr(w, r, back, http.StatusBadRequest, err.Error(), nil)
 		return
 	}
+	s.rememberContributor(d.Credit, d.SignOff)
 	msg := "Contribution " + c.ID + ": " + c.Status
 	if c.URL != "" {
 		msg += " — " + c.URL
@@ -977,7 +979,7 @@ var pagesTmpl = template.Must(template.Must(pageTmpl.Clone()).Parse(`
 <div class="sub">Turn reviewed findings into better rules. Two groups need you once someone accepts them: <strong>{{routename "model-fix"}}</strong> and <strong>{{routename "model-found"}}</strong>. <strong>{{routename "rule-fix"}}</strong> and <strong>{{routename "guidance"}}</strong> need nothing unless rejected. You review everything before it goes anywhere.</div></div></div>
 {{template "msgs" .}}
 {{with .Auto}}<div class="card autocontrib"><div><h3 style="margin:0 0 4px">Auto Contribute</h3><div class="muted">Sends everything below that has not been sent yet as one pull request to <span class="code">{{.Repo}}</span>: examples cleaned (names, values, paths and secrets removed), each rule tested against its examples, tiers left for the maintainers.{{if $.AgentOn}} {{product}} Agent writes the summary.{{end}} GitHub opens in a new tab: press <strong>Propose changes</strong>, then <strong>Create pull request</strong>.</div></div>
-<form method="post" action="/api/contributions/auto" target="_blank" class="autoform"><input type="hidden" name="format" value="html">{{if .SignOff}}<input type="hidden" name="signoff" value="{{.SignOff}}"><span class="muted">Signed off as {{.SignOff}}</span>{{else}}<label>Sign-off (once)<input name="signoff" placeholder="Your Name &lt;you@example.com&gt;" required></label>{{end}}
+<form method="post" action="/api/contributions/auto" target="_blank" class="autoform"><input type="hidden" name="format" value="html"><label>Credit<input name="credit" value="{{.Credit}}" placeholder="Your name"></label><label>Sign-off<input name="signoff" value="{{.SignOff}}" placeholder="Your Name &lt;you@example.com&gt;" required></label>
 <button type="submit"{{if not .Ready}} disabled title="Nothing new to send"{{end}}>Auto Contribute ({{.Ready}})</button></form></div>{{end}}
 <h2>Rejected findings → your rules{{with .QueueTotal}} ({{.}}){{end}}</h2>
 <div class="muted">Each one can make its rule more precise. Use <strong>Correct the rule</strong>, then contribute it from the rule's page.</div>

@@ -62,6 +62,14 @@ func TestProposeBatchBuildsOneProposalAndRemembersWhatWasSent(t *testing.T) {
 	if c.SavedSignOff() != "Dev One <dev@example.com>" {
 		t.Error("the sign-off is remembered")
 	}
+	c.RememberContributor("Dev", "Dev One <dev@example.com>")
+	if cr, so := c.SavedContributor(); cr != "Dev" || so != "Dev One <dev@example.com>" {
+		t.Fatalf("contributor not kept: %q %q", cr, so)
+	}
+	c.RememberContributor("x", "not a sign-off")
+	if _, so := c.SavedContributor(); so != "Dev One <dev@example.com>" {
+		t.Fatal("an invalid sign-off must not replace the kept one")
+	}
 	cs := c.Contributions()
 	if len(cs) != 1 || cs[0].Kind != "auto" || len(cs[0].Sources) != 2 || !strings.HasPrefix(cs[0].Status, "pull request started") {
 		t.Fatalf("recorded: %+v", cs)

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/url"
@@ -40,17 +41,44 @@ func signOffFile(dataDir string) string {
 	return filepath.Join(dataDir, "contributions", "signoff.txt")
 }
 
-// SavedSignOff is the sign-off of the last Auto Contribute, "" before the first.
+func contributorFile(dataDir string) string {
+	return filepath.Join(dataDir, "contributions", "contributor.json")
+}
+
+// SavedContributor is the credit and sign-off last used to contribute
+// (Auto Contribute or one by one), "" before the first.
+func (c *console) SavedContributor() (credit, signoff string) {
+	var v struct{ Credit, SignOff string }
+	if b, err := os.ReadFile(contributorFile(c.dataDir)); err == nil && json.Unmarshal(b, &v) == nil {
+		credit, signoff = strings.TrimSpace(v.Credit), strings.TrimSpace(v.SignOff)
+	} else if b, err := os.ReadFile(signOffFile(c.dataDir)); err == nil {
+		signoff = strings.TrimSpace(string(b))
+	}
+	if !signOffRe.MatchString(signoff) {
+		signoff = ""
+	}
+	if credit == "" && signoff != "" {
+		credit = strings.TrimSpace(signoff[:strings.Index(signoff, "<")])
+	}
+	return credit, signoff
+}
+
+// SavedSignOff is the remembered sign-off, "" before the first contribution.
 func (c *console) SavedSignOff() string {
-	b, err := os.ReadFile(signOffFile(c.dataDir))
-	if err != nil {
-		return ""
-	}
-	s := strings.TrimSpace(string(b))
-	if !signOffRe.MatchString(s) {
-		return ""
-	}
+	_, s := c.SavedContributor()
 	return s
+}
+
+// RememberContributor keeps the credit and sign-off for the next form. A
+// sign-off that is not "Name <email>" is not kept.
+func (c *console) RememberContributor(credit, signoff string) {
+	signoff = strings.TrimSpace(signoff)
+	if !signOffRe.MatchString(signoff) {
+		return
+	}
+	b, _ := json.Marshal(struct{ Credit, SignOff string }{strings.TrimSpace(credit), signoff})
+	_ = os.MkdirAll(filepath.Dir(contributorFile(c.dataDir)), 0o755)
+	_ = os.WriteFile(contributorFile(c.dataDir), b, 0o600)
 }
 
 // ProposeBatch prepares the drafts, tests them and builds the GitHub
@@ -134,8 +162,9 @@ func (c *console) ProposeBatch(drafts []ui.ContributionDraft, signoff, actor str
 		}
 		out = append(out, part)
 	}
-	_ = os.MkdirAll(filepath.Dir(signOffFile(c.dataDir)), 0o755)
-	_ = os.WriteFile(signOffFile(c.dataDir), []byte(signoff+"\n"), 0o600)
+	if _, saved := c.SavedContributor(); saved != signoff {
+		c.RememberContributor("", signoff) // the credit follows the new sign-off's name
+	}
 	logEvents(c.dataDir, cfg, events.Event{Kind: events.KindContribution, Source: "ui", Actor: actor, Label: "auto",
 		Detail: fmt.Sprintf("Auto Contribute: %d item(s) in %d part(s) to %s", len(items)-len(tooBig), len(parts), repo)})
 	return out, nil
