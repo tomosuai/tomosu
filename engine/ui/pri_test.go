@@ -19,7 +19,7 @@ func TestPRIPreviewIsLocked(t *testing.T) {
 		t.Error("with no repository chosen the card is still there, locked, naming none")
 	}
 	page := get(t, srv.URL+"/findings?repo="+repo)
-	for _, want := range []string{`class="pribanner locked"`, "Fragility", "Guardrails", "Runtime signals", `class="priblur" aria-hidden="true"`, `href="/pri?`, "See your score"} {
+	for _, want := range []string{`class="pribanner locked"`, "Fragility", "Guardrails", "Runtime", `class="priblur" aria-hidden="true"`, `href="/pri?`, "See your score"} {
 		if !strings.Contains(page, want) {
 			t.Errorf("findings page lacks %q", want)
 		}

@@ -130,5 +130,5 @@ const profileCSS = `.planbadge{display:inline-block;padding:3px 10px;border-radi
 .planbadge.plan-pro{color:#6d28d9;border-color:#c4b5fd;background:color-mix(in srgb,#8b5cf6 10%,var(--card))}
 .profgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:16px}.profgrid h2{margin-top:0;font-size:17px}
 table.kv{width:100%;border-collapse:collapse;margin-bottom:10px}table.kv th{width:38%;text-align:left;font-weight:500;color:var(--muted);padding:6px 0;border-bottom:1px solid var(--line)}table.kv td{padding:6px 0;border-bottom:1px solid var(--line)}
-.proflist{margin:6px 0 0;padding-left:18px;font-size:13.5px}.proflist li{margin:3px 0}
+.profgrid ul.wticks{list-style:none;padding-left:0}.proflist{margin:6px 0 0;padding-left:18px;font-size:13.5px}.proflist li{margin:3px 0}
 `

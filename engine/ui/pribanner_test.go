@@ -21,7 +21,7 @@ func TestPRIBanner(t *testing.T) {
 	sc := &cloudclient.Score{PRI: 32, Band: "Fragile", ActiveIndices: 3, AcceptedPending: 19, History: []int{28, 32},
 		Indices: map[string]cloudclient.IndexScore{pri.FI: {Value: 41.4, HasData: true}, pri.GC: {Value: 12, HasData: true}}}
 	page := renderBanner(t, priCard{For: "acme/shop", Kind: "repository", Signed: true, Synced: true, Score: sc})
-	for _, want := range []string{`class="pribanner band-fragile"`, "<b>32</b>", "Fragile", "pbtrend up", "Fragility", ">41<", "width:41%", "Guardrails", ">12<", "Runtime signals", ">—<",
+	for _, want := range []string{`class="pribanner band-fragile"`, "<b>32</b>", "Fragile", "pbtrend up", "Fragility", ">41<", "width:41%", "Guardrails", ">12<", "Runtime", ">—<", `title="Runtime signals:`,
 		"incl. 19 accepted, not merged", "Details →"} {
 		if !strings.Contains(page, want) {
 			t.Errorf("banner lacks %q", want)

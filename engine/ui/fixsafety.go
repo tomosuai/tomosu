@@ -250,7 +250,7 @@ const fixSafetyHTML = `{{define "lockicon"}}<svg class="minilock" viewBox="0 0 2
 <p class="muted">No code or names are shared.</p></div></div>
 </main></body></html>{{end}}`
 
-const fixSafetyCSS = `.seemore{display:inline-block;margin:8px 0 0;padding:0;border:0;background:none;color:var(--accent,#2563eb);font:inherit;font-size:13px;font-weight:600;cursor:pointer}.seemore:hover{text-decoration:underline}details.seeall{margin-top:6px}details.seeall>summary{cursor:pointer;color:var(--accent,#2563eb);font-size:13px;font-weight:600;list-style:none}details.seeall>summary::-webkit-details-marker{display:none}details.seeall[open]>summary{margin-bottom:6px}
+const fixSafetyCSS = `.seemore{display:inline-block;margin:8px 0 0;padding:0;border:0;background:none;color:var(--accent,#2563eb);font:inherit;font-size:13px;font-weight:600;cursor:pointer}.seemore:hover{text-decoration:underline}details.seeall{margin-top:6px}.card.table>details.seeall{padding:4px 18px 12px}details.seeall>summary{cursor:pointer;color:var(--accent,#2563eb);font-size:13px;font-weight:600;list-style:none}details.seeall>summary::-webkit-details-marker{display:none}details.seeall[open]>summary{margin-bottom:6px}
 
 .lockrow{margin:12px 0 4px}
 .prigrid ul.wticks{list-style:none;padding-left:0}
