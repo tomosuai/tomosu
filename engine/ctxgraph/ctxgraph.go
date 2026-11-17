@@ -90,7 +90,8 @@ type Graph struct {
 	// More counts neighbours not shown per node, in a focused view.
 	More map[string]int `json:"more,omitempty"`
 
-	byID map[string]int
+	byID      map[string]int
+	overrides Overrides
 }
 
 // Stats summarise a graph.
@@ -114,6 +115,8 @@ type Input struct {
 	PRs      []fixpr.Record
 	// Limit overrides FreeRepos (0 means FreeRepos; negative means none).
 	Limit int
+	// Areas renames and groups business areas (an areas file).
+	Areas Overrides
 }
 
 func norm(s string) string { return strings.ToLower(strings.Trim(s, "/ ")) }
@@ -179,7 +182,7 @@ func hot(n *Node, sev string) {
 
 // Build makes the free graph.
 func Build(in Input) *Graph {
-	g := &Graph{Locked: LockedLayers}
+	g := &Graph{Locked: LockedLayers, overrides: in.Areas}
 	limit := in.Limit
 	if limit == 0 {
 		limit = FreeRepos
@@ -255,8 +258,15 @@ func Build(in Input) *Graph {
 				if rt, ok := s.Facts["route"].(map[string]any); ok && rt != nil {
 					p["route"] = strings.TrimSpace(str(rt["method"]) + " " + str(rt["path"]))
 				}
-				if e, ok := s.Facts["effects"].([]any); ok && len(e) > 0 {
-					p["effects"] = e
+				switch e := s.Facts["effects"].(type) {
+				case []any:
+					if len(e) > 0 {
+						p["effects"] = e
+					}
+				case []string:
+					if len(e) > 0 {
+						p["effects"] = e
+					}
 				}
 				g.add(Node{ID: id, Type: Function, Label: q, Sub: fmt.Sprintf("%s:%d", f.Path, s.Line), Repo: r, Props: p})
 				g.link(FileID(r, f.Path), id, Contains, nil)
@@ -519,7 +529,7 @@ func (g *Graph) Focus(id string, depth, perNode int) *Graph {
 			keep[e.To] = true
 		}
 	}
-	out := &Graph{Repos: g.Repos, MoreRepos: g.MoreRepos, Locked: g.Locked, More: more}
+	out := &Graph{Repos: g.Repos, MoreRepos: g.MoreRepos, Locked: g.Locked, More: more, overrides: g.overrides}
 	for _, n := range g.Nodes {
 		if keep[n.ID] {
 			out.add(n)

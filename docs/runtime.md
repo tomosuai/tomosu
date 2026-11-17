@@ -149,13 +149,13 @@ The UI token is printed when the engine starts, or set with `--ui-token-file` or
 
 ## The Production Context Graph
 
-The **Context graph** page (`/graph`) draws how code and production connect, from what the engine already holds: repositories, files and functions from the code indexes; services, endpoints and dependencies from production, with each endpoint's link to its function (method and confidence); open findings on the functions and services they concern; and the fix pull requests opened from them. Findings from branch scans are never joined with production.
+The **Context graph** page (`/graph`) starts from what the system does: a **system map** of business areas (worked out from endpoint paths, folder and module names and who calls what; Platform folds health, metrics and shared code; `<data-dir>/areas.yaml` renames, merges or splits them), the services that serve them and what they depend on. Click an area for its endpoints, functions and what they reach; click a function for the code view. The code view draws how code and production connect, from what the engine already holds: repositories, files and functions from the code indexes; services, endpoints and dependencies from production, with each endpoint's link to its function (method and confidence); open findings on the functions and services they concern; and the fix pull requests opened from them. Findings from branch scans are never joined with production.
 
 - **Free:** code and production, for up to **5 repositories** (those production runs first). Scanning, findings and linking are not limited; only this view is.
 - **Paid** (Tomosu cloud, shown locked): every repository, history, infrastructure (Kubernetes, AWS, Terraform), community knowledge and learning signals (what fixes held at other organisations). See [`the design notes`](the design notes).
 - **Also on:** each finding ("How this connects") and each service page ("Map").
-- **API:** `GET /api/graph[?focus=<node>&depth=<1..4>][&format=json|graphml|cypher]`. Node ids look like `svc:7`, `repo:acme/shop`, `fn:acme/shop:app.py:charge`, `find:<finding-id>`.
-- **CLI:** `tomosu graph --engine URL [--focus id] [--depth n] [--format json|graphml|cypher] [--out file]`, or `--index-dir D` (or index files) for the code alone without an engine.
+- **API:** `GET /api/graph[?view=system | view=area&area=<name> | focus=<node>&depth=<1..4>][&format=json|graphml|cypher]`. Node ids look like `svc:7`, `repo:acme/shop`, `fn:acme/shop:app.py:charge`, `find:<finding-id>`.
+- **CLI:** `tomosu graph --engine URL [--view system | --view area --area NAME] [--focus id] [--depth n] [--format json|graphml|cypher] [--out file]`, or `--index-dir D` (or index files) for the code alone without an engine.
 
 ## Model assist in the running engine
 

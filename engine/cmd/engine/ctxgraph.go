@@ -2,16 +2,16 @@ package main
 
 import (
 	"context"
+	"os"
 	"sync"
 	"time"
 
 	"github.com/tomosuai/tomosu/engine/book"
 	"github.com/tomosuai/tomosu/engine/codestore"
 	"github.com/tomosuai/tomosu/engine/ctxgraph"
-	"github.com/tomosuai/tomosu/engine/finding"
 	"github.com/tomosuai/tomosu/engine/fixpr"
 	"github.com/tomosuai/tomosu/engine/graph"
-	"github.com/tomosuai/tomosu/engine/indexer"
+	"gopkg.in/yaml.v3"
 )
 
 // graphSource builds the free Production Context Graph from what the
@@ -23,6 +23,8 @@ type graphSource struct {
 	recs *book.Book
 	prs  *fixpr.Store
 	ttl  time.Duration
+	// areasFile renames and groups business areas (<data-dir>/areas.yaml).
+	areasFile string
 
 	mu    sync.Mutex
 	at    time.Time
@@ -35,7 +37,7 @@ func (s *graphSource) Graph() *ctxgraph.Graph {
 	if s.cache != nil && time.Since(s.at) < s.ttl {
 		return s.cache
 	}
-	in := ctxgraph.Input{}
+	in := ctxgraph.Input{Areas: loadAreas(s.areasFile)}
 	if s.code != nil {
 		for _, e := range s.code.Latest() {
 			if e != nil && e.Index != nil {
@@ -71,8 +73,27 @@ func (s *graphSource) Graph() *ctxgraph.Graph {
 	return s.cache
 }
 
-// codeOnlyGraph is the graph of code indexes alone, for `graph` without a
-// running engine.
-func codeOnlyGraph(ixs []*indexer.Index, fs []finding.Finding) *ctxgraph.Graph {
-	return ctxgraph.Build(ctxgraph.Input{Indexes: ixs, Findings: fs})
+// loadAreas reads an areas file:
+//
+//	areas:
+//	  Payments: ["/checkout", "payments/", "billing"]
+//
+// A pattern is an endpoint path prefix ("/checkout"), a folder ("payments/")
+// or the name of an automatic area ("billing"). A missing or broken file
+// means no overrides.
+func loadAreas(path string) ctxgraph.Overrides {
+	if path == "" {
+		return nil
+	}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return nil
+	}
+	var f struct {
+		Areas map[string][]string `yaml:"areas"`
+	}
+	if yaml.Unmarshal(b, &f) != nil {
+		return nil
+	}
+	return ctxgraph.Overrides(f.Areas)
 }

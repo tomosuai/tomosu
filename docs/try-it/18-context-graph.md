@@ -9,18 +9,28 @@ The **Context graph** page shows how your code and production connect: repositor
 ## Steps
 
 1. Open the console and click **Context graph** in the left menu (under Work, below Runtime).
-2. The graph starts from your busiest service. Columns go left to right: **Code**, **Functions**, **Endpoints**, **Services**, **Dependencies**, **Findings and fixes**. A red outline means open findings on that node; red dashed lines join a finding to where it was found.
-3. Click any box to start from it instead. The panel on the right shows its details and a link to its own page.
-4. Change **Depth** to see more or fewer steps around it. Large graphs stay in a window of fixed size: drag to move around, use **−**, **Fit** and **+** to zoom, and **Full screen** to explore the whole graph (Esc closes it; the page does not refresh while it is open).
-5. Across the top, **Code** and **Production** are on. **Infrastructure**, **History**, **Community** and **Learning Signals** have a lock: click one to see what the paid graph adds and how to unlock it.
-6. Below the graph, **In this view** cards list the services (requests, errors, p95, the commit they run), endpoints (and the function handling each), dependencies called, open findings with their fix, and the code. The page updates by itself every 15 seconds, like Runtime; the green **Live** badge shows the time of the last update.
-7. Open any finding: below the change there is a **How this connects** card (function → endpoint → service → what it calls). Open a service: the **Map** card links to the graph.
-8. Under **Export**, download the view as **JSON**, **GraphML** (opens in Gephi, yEd or Cytoscape) or **Cypher** (load it into your own Neo4j with `cypher-shell`).
+2. You start on the **System map**: three columns — **Business areas** (Checkout, Orders, Products…), the **Services** that serve them, and what they **Depend on** (databases, caches, outside APIs). Each area shows its traffic and error rate; a red number in a corner counts its open findings. Health checks, metrics and shared code are folded into one **Platform** box.
+3. Click an area, for example **Checkout**. You see its endpoints, the functions behind them (those with findings first) and what that code reaches. The trail at the top (**System › Checkout**) takes you back.
+4. Click a function or endpoint to see the detailed code view around it; change **Depth** there to see more or fewer steps. **Jump to** opens any area, service or repository directly.
+5. The window keeps a standard size. Use the icons in its top-right corner: zoom out, fit, zoom in and full screen (Esc closes it). Drag to move around.
+6. Across the top, **Code** and **Production** are on. **Infrastructure**, **History**, **Community** and **Learning Signals** have a lock: click one to see what the paid graph adds.
+7. Below the graph, **In this view** cards follow the level you are on: business areas, services and dependencies on the system map; endpoints and functions with findings in an area; the full detail at the code level. The page updates itself every 15 seconds; the green **Live** badge shows when.
+8. Open any finding: **How this connects** shows its path to production. Open a service: the **Map** card links to the graph.
+9. Under **Export**, download the current view as **JSON**, **GraphML** or **Cypher** (for your own Neo4j).
+
+**Areas are worked out for you** from endpoint paths (`/orders` → Orders), folder and module names, and which code calls what. To rename, merge or split them, put an `areas.yaml` in the engine's data folder:
+
+```yaml
+areas:
+  Payments: ["/checkout", "payments/", "billing"]   # an endpoint path, a folder, or an area name
+```
 
 From the terminal:
 
 ```bash
-tomosu graph --engine http://localhost:7600                          # a summary
+tomosu graph --engine http://localhost:7600                          # a summary, with the business areas
+tomosu graph --engine http://localhost:7600 --view system --format json   # the system map
+tomosu graph --engine http://localhost:7600 --view area --area Checkout  # one area
 tomosu graph --engine http://localhost:7600 --format cypher --out g.cypher
 tomosu graph --index-dir ./indexes                                     # code only, no engine
 ```

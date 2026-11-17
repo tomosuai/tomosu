@@ -47,6 +47,15 @@ func (s *server) apiGraph(w http.ResponseWriter, r *http.Request) {
 	g := s.cfg.Graph.Graph()
 	q := r.URL.Query()
 	out := g
+	switch q.Get("view") {
+	case "system":
+		out = g.SystemMap()
+	case "area":
+		if out = g.AreaView(q.Get("area")); out == nil {
+			writeJSON(w, http.StatusNotFound, map[string]any{"error": "no area " + q.Get("area")})
+			return
+		}
+	}
 	if f := q.Get("focus"); f != "" {
 		if out = g.Focus(f, graphDepth(r), 1<<20); out == nil {
 			writeJSON(w, http.StatusNotFound, map[string]any{"error": "no node " + f})
@@ -73,29 +82,45 @@ func (s *server) apiGraph(w http.ResponseWriter, r *http.Request) {
 // gNode is a node placed on the drawing.
 type gNode struct {
 	ctxgraph.Node
-	X, Y   int
-	Focus  bool
-	Href   string
-	Short  string
-	ShortS string
-	More   int
+	X, Y     int
+	Focus    bool
+	Href     string
+	Short    string
+	ShortS   string
+	More     int
+	Findings int
+	// MoreBox marks the "+N more" box at the end of a column.
+	MoreBox bool
 }
 
 // gEdge is an edge on the drawing.
 type gEdge struct {
-	D, Type string
-	Hot     bool
+	D, Type, Tip string
+	Hot          bool
 }
 
-// columns place node types left to right: code, endpoints, services,
-// dependencies, findings and fixes.
-var graphCols = map[string]int{ctxgraph.Repo: 0, ctxgraph.File: 0, ctxgraph.Function: 1, ctxgraph.Endpoint: 2, ctxgraph.Service: 3,
-	ctxgraph.Dependency: 4, ctxgraph.Finding: 5, ctxgraph.Fix: 5}
+// colSpec is one column of a drawing: its title and the node types in it.
+type colSpec struct {
+	Title string
+	Types []string
+	// More is the key in Graph.More counting what the column left out.
+	More string
+}
 
-var graphColNames = []string{"Code", "Functions", "Endpoints", "Services", "Dependencies", "Findings and fixes"}
+var (
+	codeCols = []colSpec{{"Code", []string{ctxgraph.Repo, ctxgraph.File}, ""}, {"Functions", []string{ctxgraph.Function}, ""},
+		{"Endpoints", []string{ctxgraph.Endpoint}, ""}, {"Services", []string{ctxgraph.Service}, ""},
+		{"Dependencies", []string{ctxgraph.Dependency}, ""}, {"Findings and fixes", []string{ctxgraph.Finding, ctxgraph.Fix}, ""}}
+	systemCols = []colSpec{{"Business areas", []string{ctxgraph.AreaNode}, "areas"}, {"Services", []string{ctxgraph.Service}, ""},
+		{"Depends on", []string{ctxgraph.Dependency, ctxgraph.DepKind}, ""}}
+	areaCols = []colSpec{{"Endpoints", []string{ctxgraph.Endpoint}, "endpoints"}, {"Functions", []string{ctxgraph.Function}, "functions"},
+		{"Depends on", []string{ctxgraph.DepKind, ctxgraph.Dependency}, ""}}
+)
 
 const (
 	gW, gH, gColW, gRowH, gTop = 150, 38, 172, 50, 30
+	// system and area views use larger boxes, further apart.
+	sW, sH, sColW, sRowH = 190, 46, 248, 62
 )
 
 func trunc(s string, n int) string {
@@ -106,87 +131,146 @@ func trunc(s string, n int) string {
 	return string(r[:n-1]) + "…"
 }
 
-// layout places a focused graph in columns, ordered so connected nodes
-// sit near each other.
 type colTitle struct {
 	X int
 	T string
 }
 
-func layout(g *ctxgraph.Graph, focus string, depth int) ([]gNode, []gEdge, []colTitle, int, int) {
-	cols := make([][]ctxgraph.Node, len(graphColNames))
+// drawing is a laid-out graph.
+type drawing struct {
+	Nodes  []gNode
+	Edges  []gEdge
+	Titles []colTitle
+	W, H   int
+	BoxW   int
+	BoxH   int
+}
+
+// layout places a graph in columns. keepOrder keeps each column in the
+// graph's own order (the system and area views are ranked already).
+func layout(g *ctxgraph.Graph, cols []colSpec, focus string, keepOrder, big bool, href func(ctxgraph.Node) string) drawing {
+	bw, bh, cw, rh := gW, gH, gColW, gRowH
+	if big {
+		bw, bh, cw, rh = sW, sH, sColW, sRowH
+	}
+	colOf := map[string]int{}
+	for i, c := range cols {
+		for _, t := range c.Types {
+			colOf[t] = i
+		}
+	}
+	per := make([][]ctxgraph.Node, len(cols))
 	for _, n := range g.Nodes {
-		c := graphCols[n.Type]
-		cols[c] = append(cols[c], n)
+		if c, ok := colOf[n.Type]; ok {
+			per[c] = append(per[c], n)
+		}
 	}
-	for _, c := range cols {
-		sort.SliceStable(c, func(i, j int) bool {
-			if c[i].Type != c[j].Type {
-				return c[i].Type == ctxgraph.Repo || c[i].Type == ctxgraph.Finding
-			}
-			if c[i].Hot != c[j].Hot {
-				return c[i].Hot
-			}
-			return c[i].Label < c[j].Label
-		})
+	if !keepOrder {
+		for _, c := range per {
+			sort.SliceStable(c, func(i, j int) bool {
+				if c[i].Type != c[j].Type {
+					return c[i].Type == ctxgraph.Repo || c[i].Type == ctxgraph.Finding
+				}
+				if c[i].Hot != c[j].Hot {
+					return c[i].Hot
+				}
+				return c[i].Label < c[j].Label
+			})
+		}
 	}
+	d := drawing{BoxW: bw, BoxH: bh}
 	pos := map[string][2]int{}
-	var nodes []gNode
-	var titles []colTitle
-	rows := 0
-	used := 0
-	for ci, c := range cols {
-		if len(c) == 0 {
+	rows, used := 0, 0
+	lab, sub := 24, 28
+	if big {
+		lab, sub = 30, 34
+	}
+	for ci, c := range per {
+		more := 0
+		if k := cols[ci].More; k != "" {
+			more = g.More[k]
+		}
+		if len(c) == 0 && more == 0 {
 			continue
 		}
-		x := 10 + used*gColW
+		x := 10 + used*cw
 		used++
-		titles = append(titles, colTitle{x, graphColNames[ci]})
-		if len(c) > rows {
-			rows = len(c)
+		d.Titles = append(d.Titles, colTitle{x, cols[ci].Title})
+		n := len(c)
+		for ri, nd := range c {
+			y := gTop + ri*rh
+			pos[nd.ID] = [2]int{x, y}
+			f := 0
+			if v, ok := nd.Props["findings"]; ok {
+				f = int(num(v))
+			}
+			d.Nodes = append(d.Nodes, gNode{Node: nd, X: x, Y: y, Focus: nd.ID == focus, More: g.More[nd.ID], Short: trunc(nd.Label, lab), ShortS: trunc(nd.Sub, sub), Href: href(nd), Findings: f})
 		}
-		for ri, n := range c {
-			y := gTop + ri*gRowH
-			pos[n.ID] = [2]int{x, y}
-			nodes = append(nodes, gNode{Node: n, X: x, Y: y, Focus: n.ID == focus, More: g.More[n.ID], Short: trunc(n.Label, 24), ShortS: trunc(n.Sub, 28),
-				Href: "/graph?" + url.Values{"focus": {n.ID}, "depth": {strconv.Itoa(depth)}}.Encode()})
+		if more > 0 {
+			d.Nodes = append(d.Nodes, gNode{Node: ctxgraph.Node{ID: "more:" + cols[ci].Title, Label: fmt.Sprintf("+%d more", more), Sub: "see the cards below"}, X: x, Y: gTop + n*rh, MoreBox: true,
+				Short: fmt.Sprintf("+%d more", more), ShortS: "see the cards below"})
+			n++
+		}
+		if n > rows {
+			rows = n
 		}
 	}
-	var edges []gEdge
 	for _, e := range g.Edges {
 		a, okA := pos[e.From]
 		b, okB := pos[e.To]
 		if !okA || !okB {
 			continue
 		}
-		x1, y1, x2, y2 := a[0]+gW, a[1]+gH/2, b[0], b[1]+gH/2
+		x1, y1, x2, y2 := a[0]+bw, a[1]+bh/2, b[0], b[1]+bh/2
 		if b[0] < a[0] {
-			x1, x2 = a[0], b[0]+gW
+			x1, x2 = a[0], b[0]+bw
 		} else if b[0] == a[0] {
-			x1, x2 = a[0]+gW, b[0]+gW
+			x1, x2 = a[0]+bw, b[0]+bw
 		}
 		mx := (x1 + x2) / 2
 		if x1 == x2 {
 			mx = x1 + 28
 		}
-		hotEdge := e.Type == ctxgraph.FoundIn || e.Type == ctxgraph.FiredOn
-		edges = append(edges, gEdge{D: fmt.Sprintf("M%d %d C%d %d, %d %d, %d %d", x1, y1, mx, y1, mx, y2, x2, y2), Type: e.Type, Hot: hotEdge})
+		tip := e.Type
+		if c := num(e.Props["calls"]); c > 0 {
+			er, _ := rate(e.Props["error_rate"])
+			tip = fmt.Sprintf("%s calls, %s errors", count(e.Props["calls"]), er)
+		}
+		hotEdge := e.Type == ctxgraph.FoundIn || e.Type == ctxgraph.FiredOn || num(e.Props["error_rate"]) >= 0.05
+		d.Edges = append(d.Edges, gEdge{D: fmt.Sprintf("M%d %d C%d %d, %d %d, %d %d", x1, y1, mx, y1, mx, y2, x2, y2), Type: e.Type, Tip: tip, Hot: hotEdge})
 	}
-	return nodes, edges, titles, 10 + used*gColW, gTop + rows*gRowH + 10
+	d.W, d.H = 10+used*cw, gTop+rows*rh+10
+	return d
 }
 
 type focusOpt struct{ ID, Label string }
 
+// crumb is one step of the trail at the top of the graph.
+type crumb struct{ Label, Href string }
+
+func graphHref(v url.Values) string { return "/graph?" + v.Encode() }
+
 func (s *server) graphPage(w http.ResponseWriter, r *http.Request) {
 	full := s.cfg.Graph.Graph()
+	q := r.URL.Query()
 	depth := graphDepth(r)
-	focus := r.URL.Query().Get("focus")
-	if full.Node(focus) == nil {
-		focus = full.DefaultFocus()
+	focus, area := q.Get("focus"), q.Get("area")
+	if strings.HasPrefix(focus, "area:") { // picked from the Jump to list
+		area, focus = strings.TrimPrefix(focus, "area:"), ""
 	}
+	if focus != "" && full.Node(focus) == nil {
+		focus = ""
+	}
+	areas, areaOf := full.Areas()
+	sorted := ctxgraph.SortedAreas(areas)
 	data := map[string]any{"Updated": time.Now().Local().Format("15:04:05"), "Product": brand.DisplayName, "Depth": depth, "Focus": focus, "Stats": full.Stats(), "Full": full,
-		"Locked": ctxgraph.LockedLayers, "Free": ctxgraph.FreeRepos, "Depths": []int{1, 2, 3, 4}}
-	var svcs, repos []focusOpt
+		"Locked": ctxgraph.LockedLayers, "Free": ctxgraph.FreeRepos, "Depths": []int{1, 2, 3, 4}, "AreaCount": len(areas)}
+	var areaOpts, svcs, repos []focusOpt
+	for _, a := range sorted {
+		if a.Kind != ctxgraph.Platform {
+			areaOpts = append(areaOpts, focusOpt{"area:" + a.Name, a.Name})
+		}
+	}
 	for _, n := range full.Nodes {
 		switch n.Type {
 		case ctxgraph.Service:
@@ -199,14 +283,23 @@ func (s *server) graphPage(w http.ResponseWriter, r *http.Request) {
 			repos = append(repos, focusOpt{n.ID, n.Label})
 		}
 	}
-	data["Services"], data["Repos"] = svcs, repos
-	if focus != "" {
-		g := full.Focus(focus, depth, 12)
-		nodes, edges, titles, wd, ht := layout(g, focus, depth)
-		data["Nodes"], data["Edges"], data["W"], data["H"], data["ColTitles"] = nodes, edges, wd, ht, titles
+	data["AreaOpts"], data["Services"], data["Repos"] = areaOpts, svcs, repos
+	trail := []crumb{{"System", "/graph"}}
+	var g *ctxgraph.Graph
+	var dr drawing
+	switch {
+	case focus != "": // code level
+		data["Level"] = "code"
+		g = full.Focus(focus, depth, 12)
+		dr = layout(g, codeCols, focus, false, false, func(n ctxgraph.Node) string {
+			return graphHref(url.Values{"focus": {n.ID}, "depth": {strconv.Itoa(depth)}})
+		})
 		sel := *full.Node(focus)
-		data["Sel"] = sel
-		data["SelLink"] = nodeLink(sel)
+		if a := areaOf[focus]; a != "" {
+			trail = append(trail, crumb{a, graphHref(url.Values{"area": {a}})})
+		}
+		trail = append(trail, crumb{sel.Label, ""})
+		data["Sel"], data["SelLink"] = sel, nodeLink(sel)
 		var props []focusOpt
 		for k, v := range sel.Props {
 			if v == nil || fmt.Sprint(v) == "" || fmt.Sprint(v) == "[]" {
@@ -218,11 +311,95 @@ func (s *server) graphPage(w http.ResponseWriter, r *http.Request) {
 		data["Props"] = props
 		data["Export"] = url.Values{"focus": {focus}, "depth": {strconv.Itoa(depth)}}.Encode()
 		data["Cards"] = graphCards(g)
+	case area != "": // one business area
+		g = full.AreaView(area)
+		if g == nil {
+			http.Redirect(w, r, "/graph", http.StatusSeeOther)
+			return
+		}
+		data["Level"] = "area"
+		var ar *ctxgraph.Area
+		for _, a := range sorted {
+			if strings.EqualFold(a.Name, area) {
+				ar = a
+			}
+		}
+		if ar == nil && strings.EqualFold(area, "Platform") {
+			ar = &ctxgraph.Area{Name: "Platform", Kind: ctxgraph.Platform, Findings: map[string]int{}}
+		}
+		data["Area"] = ar
+		trail = append(trail, crumb{ar.Name, ""})
+		dr = layout(g, areaCols, "", true, true, func(n ctxgraph.Node) string {
+			if n.Type == ctxgraph.DepKind {
+				return ""
+			}
+			return graphHref(url.Values{"focus": {n.ID}})
+		})
+		data["Export"] = url.Values{"view": {"area"}, "area": {ar.Name}}.Encode()
+		data["Cards"] = graphCards(g)
+		data["AreaFns"] = areaFunctions(g)
+	default: // the system map
+		data["Level"] = "system"
+		g = full.SystemMap()
+		dr = layout(g, systemCols, "", true, true, func(n ctxgraph.Node) string {
+			switch n.Type {
+			case ctxgraph.AreaNode:
+				return graphHref(url.Values{"area": {n.Label}})
+			case ctxgraph.Service:
+				return graphHref(url.Values{"focus": {n.ID}})
+			}
+			return ""
+		})
+		data["Export"] = url.Values{"view": {"system"}}.Encode()
+		data["Cards"] = graphCards(g)
+		data["AreaRows"] = areaRows(sorted)
+	}
+	data["Trail"] = trail
+	if len(dr.Nodes) > 0 {
+		data["Draw"] = dr
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	if err := pageTmpl.ExecuteTemplate(w, "ctxgraph", data); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 	}
+}
+
+// areaRow is one row of the Business areas card.
+type areaRow struct {
+	Name, Kind, Href, Requests, Errors string
+	Bad                                bool
+	Endpoints, Functions, Findings     int
+	Sev                                string
+	Uses                               string
+}
+
+func areaRows(areas []*ctxgraph.Area) []areaRow {
+	var out []areaRow
+	for _, a := range areas {
+		er, bad := rate(a.ErrorRate())
+		sev := ""
+		for _, s := range []string{"Critical", "High", "Low"} {
+			if a.Findings[s] > 0 {
+				sev = s
+				break
+			}
+		}
+		out = append(out, areaRow{Name: a.Name, Kind: a.Kind, Href: graphHref(url.Values{"area": {a.Name}}), Requests: count(a.Requests), Errors: er, Bad: bad,
+			Endpoints: len(a.Endpoints), Functions: len(a.Functions), Findings: a.FindingCount(), Sev: sev, Uses: strings.Join(a.Uses, ", ")})
+	}
+	return out
+}
+
+// areaFunctions are the functions of an area view with open findings.
+func areaFunctions(g *ctxgraph.Graph) []gRow {
+	var out []gRow
+	for _, n := range g.Nodes {
+		if n.Type != ctxgraph.Function || num(n.Props["findings"]) == 0 {
+			continue
+		}
+		out = append(out, gRow{Name: n.Label, Sub: n.Sub, Href: graphHref(url.Values{"focus": {n.ID}}), Sev: n.Severity, Requests: count(n.Props["findings"])})
+	}
+	return out
 }
 
 func propText(v any) string {
@@ -291,7 +468,8 @@ func (s *server) graphUnlockPage(w http.ResponseWriter, r *http.Request) {
 }
 
 var graphTypeColor = map[string]string{ctxgraph.Repo: "#64748b", ctxgraph.File: "#3b82f6", ctxgraph.Function: "#0f766e", ctxgraph.Endpoint: "#16a34a",
-	ctxgraph.Service: "#6366f1", ctxgraph.Dependency: "#0891b2", ctxgraph.Finding: "#dc2626", ctxgraph.Fix: "#ea580c"}
+	ctxgraph.Service: "#6366f1", ctxgraph.Dependency: "#0891b2", ctxgraph.Finding: "#dc2626", ctxgraph.Fix: "#ea580c",
+	ctxgraph.AreaNode: "#b45309", ctxgraph.DepKind: "#0891b2"}
 
 func gColor(t string) template.CSS { return template.CSS(graphTypeColor[t]) }
 
@@ -301,45 +479,57 @@ const ctxGraphHTML = `{{define "graphlock"}}<a class="glayer locked" href="/grap
 {{define "ctxgraph"}}<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Context graph · {{.Product}}</title>{{template "style"}}</head><body data-autorefresh="15"><main class="wide">
 {{template "nav" "graph"}}
-<div class="pagehead"><div><h1>Context graph</h1><div class="sub">How your code and production connect: repositories, functions, the endpoints that run them, the services and dependencies they call, and the findings on them.</div></div><div class="gupd" title="The graph updates by itself every 15 seconds, like Runtime">Live · updated {{.Updated}}</div></div>
+<div class="pagehead"><div><h1>Context graph</h1><div class="sub">What your system does and what it runs on: business areas, the services that serve them and what they depend on. Click an area for its endpoints and code.</div></div><div class="gupd" title="The graph updates by itself every 15 seconds, like Runtime">Live · updated {{.Updated}}</div></div>
 <form class="gbar" method="get" action="/graph">
-<label>Start from <select name="focus" data-autosubmit>{{with .Services}}<optgroup label="Services">{{range .}}<option value="{{.ID}}"{{if eq .ID $.Focus}} selected{{end}}>{{.Label}}</option>{{end}}</optgroup>{{end}}{{with .Repos}}<optgroup label="Repositories">{{range .}}<option value="{{.ID}}"{{if eq .ID $.Focus}} selected{{end}}>{{.Label}}</option>{{end}}</optgroup>{{end}}{{if and (ne .Focus "") (not (hasprefix .Focus "svc:")) (not (hasprefix .Focus "repo:"))}}<option value="{{.Focus}}" selected>{{with .Sel}}{{.Label}}{{end}}</option>{{end}}</select></label>
-<label>Depth <select name="depth" data-autosubmit>{{range $d := .Depths}}<option value="{{$d}}"{{if eq $d $.Depth}} selected{{end}}>{{$d}} step{{if gt $d 1}}s{{end}}</option>{{end}}</select></label>
+<nav class="gtrail" aria-label="Where you are">{{range $i, $c := .Trail}}{{if $i}}<span class="gsep">›</span>{{end}}{{if $c.Href}}<a href="{{$c.Href}}">{{$c.Label}}</a>{{else}}<strong>{{$c.Label}}</strong>{{end}}{{end}}</nav>
+<label>Jump to <select name="focus" data-autosubmit><option value="">System map</option>{{with .AreaOpts}}<optgroup label="Business areas">{{range .}}<option value="{{.ID}}">{{.Label}}</option>{{end}}</optgroup>{{end}}{{with .Services}}<optgroup label="Services">{{range .}}<option value="{{.ID}}"{{if eq .ID $.Focus}} selected{{end}}>{{.Label}}</option>{{end}}</optgroup>{{end}}{{with .Repos}}<optgroup label="Repositories">{{range .}}<option value="{{.ID}}"{{if eq .ID $.Focus}} selected{{end}}>{{.Label}}</option>{{end}}</optgroup>{{end}}</select></label>
+{{if eq .Level "code"}}<label>Depth <select name="depth" data-autosubmit>{{range $d := .Depths}}<option value="{{$d}}"{{if eq $d $.Depth}} selected{{end}}>{{$d}} step{{if gt $d 1}}s{{end}}</option>{{end}}</select></label>{{end}}
 <button class="secondary compact" type="submit">Show</button>
 <div class="glayers"><span class="glayer on">Code</span><span class="glayer on">Production</span>{{range .Locked}}<a class="glayer locked" href="/graph/unlock?back=/graph" title="Part of the paid graph: unlock it with {{product}} cloud">{{template "lockicon"}} {{.}}</a>{{end}}</div>
 </form>
 {{with .Full.MoreRepos}}<div class="banner">Showing {{$.Free}} of {{add (len .) $.Free}} repositories: the ones production runs first. The other {{len .}} are in the paid graph. <a href="/graph/unlock?back=/graph">Unlock to get this feature</a></div>{{end}}
 <div class="tiles gstats">
-<div class="tile"><b>{{.Stats.Nodes}}</b><span>nodes, {{.Stats.Edges}} connections</span></div>
+<div class="tile"><b>{{.AreaCount}}</b><span>business areas</span></div>
 <div class="tile"><b>{{.Stats.ServicesLinked}} / {{.Stats.Services}}</b><span>services linked to code</span></div>
 <div class="tile"><b>{{.Stats.EndpointsLinked}} / {{.Stats.Endpoints}}</b><span>endpoints linked to functions</span></div>
 <div class="tile"><b>{{index .Stats.ByType "finding"}}</b><span>findings placed on the graph</span></div>
 </div>
-{{if not .Focus}}<div class="card muted">Nothing to draw yet. The graph fills in as code indexes arrive and production sends data: see <a href="/health">Setup health</a>.</div>{{else}}
+{{if not .Draw}}<div class="card muted">Nothing to draw yet. The graph fills in as code indexes arrive and production sends data: see <a href="/health">Setup health</a>.</div>{{else}}{{with .Draw}}
 <div class="gwrap">
 <div class="card gcanvas" data-graph>
-<div class="gtools"><span class="muted">Drag to move · {{len .Nodes}} nodes</span><span class="gtbtns"><button type="button" class="ib" data-graph-zoom="out" title="Zoom out" aria-label="Zoom out">−</button><button type="button" class="ib" data-graph-zoom="fit" title="Fit to the window" aria-label="Fit">Fit</button><button type="button" class="ib" data-graph-zoom="in" title="Zoom in" aria-label="Zoom in">+</button><button type="button" class="ib gfs" data-graph-full title="Full screen (Esc to close)" aria-label="Full screen"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg><span class="gfs-open">Full screen</span><span class="gfs-close">Close</span></button></span></div>
-<div class="gscroll"><svg viewBox="0 0 {{.W}} {{.H}}" width="{{.W}}" height="{{.H}}" data-w="{{.W}}" data-h="{{.H}}" role="img" aria-label="Context graph around the selected node">
-{{range .ColTitles}}<text class="gct" x="{{.X}}" y="14">{{.T}}</text>{{end}}
-{{range .Edges}}<path class="ge{{if .Hot}} hot{{end}}" d="{{.D}}"><title>{{.Type}}</title></path>{{end}}
-{{range .Nodes}}<a href="{{.Href}}"><g class="gn{{if .Focus}} focus{{end}}{{if .Hot}} hot sev-{{lower .Severity}}{{end}}" transform="translate({{.X}},{{.Y}})"><title>{{.Type}}: {{.Label}}{{with .Sub}} ({{.}}){{end}}</title><rect class="gbox" width="150" height="38" rx="8"/><rect class="gtag" width="4" height="38" rx="2" style="fill:{{gcolor .Type}}"/><text x="12" y="16" class="gl">{{.Short}}</text><text x="12" y="30" class="gs">{{.Type}}{{with .ShortS}} · {{.}}{{end}}</text>{{if .More}}<text x="146" y="30" text-anchor="end" class="gm">+{{.More}}</text>{{end}}</g></a>{{end}}
-</svg></div></div>
-<div class="card gside">{{with .Sel}}<div class="lab" style="color:{{gcolor .Type}}">{{.Type}}</div><h3 style="margin:4px 0 2px;word-break:break-word">{{.Label}}</h3>{{with .Sub}}<div class="muted code" style="word-break:break-all">{{.}}</div>{{end}}
+<div class="gview">
+<div class="gtools" role="toolbar" aria-label="Graph view"><button type="button" class="ib" data-graph-zoom="out" title="Zoom out" aria-label="Zoom out"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M8 11h6M16 16l4 4"/></svg></button><button type="button" class="ib" data-graph-zoom="fit" title="Fit to the window" aria-label="Fit to the window"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4H4v5M15 4h5v5M9 20H4v-5M15 20h5v-5"/><rect x="8.5" y="8.5" width="7" height="7" rx="1.5"/></svg></button><button type="button" class="ib" data-graph-zoom="in" title="Zoom in" aria-label="Zoom in"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M8 11h6M11 8v6M16 16l4 4"/></svg></button><button type="button" class="ib gfs" data-graph-full title="Full screen (Esc to close)" aria-label="Full screen"><svg class="gfs-open" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg><svg class="gfs-close" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"/></svg></button></div>
+<div class="gscroll"><svg viewBox="0 0 {{.W}} {{.H}}" width="{{.W}}" height="{{.H}}" data-w="{{.W}}" data-h="{{.H}}" role="img" aria-label="Context graph">
+{{range .Titles}}<text class="gct" x="{{.X}}" y="14">{{.T}}</text>{{end}}
+{{range .Edges}}<path class="ge{{if .Hot}} hot{{end}}" d="{{.D}}"><title>{{.Tip}}</title></path>{{end}}
+{{$bw := .BoxW}}{{$bh := .BoxH}}{{range .Nodes}}{{if .Href}}<a href="{{.Href}}">{{end}}<g class="gn{{if .Focus}} focus{{end}}{{if .Hot}} hot sev-{{lower .Severity}}{{end}}{{if .MoreBox}} gmore{{end}}{{if eq .Type "area"}} garea k-{{index .Props "kind"}}{{end}}" transform="translate({{.X}},{{.Y}})"><title>{{.Label}}{{with .Sub}} — {{.}}{{end}}</title><rect class="gbox" width="{{$bw}}" height="{{$bh}}" rx="9"/>{{if not .MoreBox}}<rect class="gtag" width="4" height="{{$bh}}" rx="2" style="fill:{{gcolor .Type}}"/>{{end}}<text x="13" y="{{if gt $bh 40}}20{{else}}16{{end}}" class="gl">{{.Short}}</text><text x="13" y="{{if gt $bh 40}}36{{else}}30{{end}}" class="gs">{{if or (eq .Type "area") .MoreBox}}{{.ShortS}}{{else}}{{.Type}}{{with .ShortS}} · {{.}}{{end}}{{end}}</text>{{if .Findings}}<g class="gbadge sev-{{lower .Severity}}" transform="translate({{add $bw -14}},{{if gt $bh 40}}14{{else}}12{{end}})"><circle r="9"/><text text-anchor="middle" y="3.5">{{.Findings}}</text></g>{{end}}{{if .More}}<text x="{{add $bw -4}}" y="{{add $bh -6}}" text-anchor="end" class="gm">+{{.More}}</text>{{end}}</g>{{if .Href}}</a>{{end}}{{end}}
+</svg></div></div></div>
+{{end}}
+<div class="card gside">{{if eq .Level "system"}}<div class="lab" style="color:{{gcolor "area"}}">System map</div><h3 style="margin:4px 0 6px">{{.AreaCount}} business area{{if ne .AreaCount 1}}s{{end}}</h3>
+<p class="muted" style="margin:0 0 8px">Areas come from your endpoint paths (<span class="code">/orders</span> → Orders), folder and module names, and which code calls what. Health checks, metrics and shared code fold into <strong>Platform</strong>.</p>
+<p class="muted" style="margin:0">Rename, merge or split them with <span class="code">areas.yaml</span> in the engine's data folder.</p>
+{{else if eq .Level "area"}}{{with .Area}}<div class="lab" style="color:{{gcolor "area"}}">Business area · {{.Kind}}</div><h3 style="margin:4px 0 6px">{{.Name}}</h3>
+<table class="gprops"><tr><td>endpoints</td><td>{{len .Endpoints}}</td></tr><tr><td>functions</td><td>{{len .Functions}}</td></tr><tr><td>requests</td><td>{{.Requests}}</td></tr><tr><td>open findings</td><td>{{.FindingCount}}</td></tr>{{with .Uses}}<tr><td>reaches</td><td>{{range $i, $u := .}}{{if $i}}, {{end}}{{$u}}{{end}}</td></tr>{{end}}</table>{{end}}
+{{else}}{{with .Sel}}<div class="lab" style="color:{{gcolor .Type}}">{{.Type}}</div><h3 style="margin:4px 0 2px;word-break:break-word">{{.Label}}</h3>{{with .Sub}}<div class="muted code" style="word-break:break-all">{{.}}</div>{{end}}
 {{if .Hot}}<div class="pill bad" style="margin-top:8px">{{if .Severity}}{{.Severity}}: {{end}}open findings here</div>{{end}}{{end}}
 {{with .Props}}<table class="gprops">{{range .}}<tr><td>{{.ID}}</td><td>{{.Label}}</td></tr>{{end}}</table>{{end}}
-{{with .SelLink}}<p><a href="{{.}}">Open this {{$.Sel.Type}} →</a></p>{{end}}
+{{with .SelLink}}<p><a href="{{.}}">Open this {{$.Sel.Type}} →</a></p>{{end}}{{end}}
 <h3 class="gh">Export</h3><p class="muted" style="margin:0 0 6px">This view, for your own tools:</p>
 <div class="gexp"><a class="btn secondary compact" href="/api/graph?{{.Export}}&format=json">JSON</a><a class="btn secondary compact" href="/api/graph?{{.Export}}&format=graphml">GraphML</a><a class="btn secondary compact" href="/api/graph?{{.Export}}&format=cypher">Cypher (Neo4j)</a></div>
 <a class="glocked" href="/graph/unlock?back=/graph">{{template "lockicon"}} Infrastructure, history, community knowledge and learning signals · Unlock to get this feature</a>
 </div></div>
-{{with .Cards}}<h2>In this view <span class="muted" style="font-weight:400;font-size:13px">· as of {{$.Updated}}</span></h2>
+<h2>In this view <span class="muted" style="font-weight:400;font-size:13px">· as of {{.Updated}}</span></h2>
 <div class="gcards">
+{{with .AreaRows}}<div class="card gcard gwide"><div class="gch"><span class="gdot" style="background:{{gcolor "area"}}"></span><h3>Business areas</h3><span class="muted">{{len .}}</span></div><table class="gt"><tr><th>Area</th><th>Kind</th><th class="num">Endpoints</th><th class="num">Requests</th><th class="num">Errors</th><th class="num">Findings</th><th>Reaches</th></tr>{{range .}}<tr><td><a href="{{.Href}}">{{.Name}}</a></td><td><span class="chip">{{.Kind}}</span></td><td class="num">{{.Endpoints}}</td><td class="num">{{.Requests}}</td><td class="num{{if .Bad}} bad{{end}}">{{.Errors}}</td><td class="num">{{if .Findings}}<span class="sev {{lower .Sev}}">{{.Findings}}</span>{{else}}0{{end}}</td><td class="muted">{{.Uses}}</td></tr>{{end}}</table></div>{{end}}
+{{with .AreaFns}}<div class="card gcard"><div class="gch"><span class="gdot" style="background:{{gcolor "finding"}}"></span><h3>Functions with open findings</h3><span class="muted">{{len .}}</span></div><table class="gt"><tr><th></th><th>Function</th><th class="num">Findings</th></tr>{{range .}}<tr><td>{{with .Sev}}<span class="sev {{lower .}}">{{.}}</span>{{end}}</td><td><a href="{{.Href}}">{{.Name}}</a><div class="muted">{{.Sub}}</div></td><td class="num">{{.Requests}}</td></tr>{{end}}</table></div>{{end}}
+{{with .Cards}}
 {{with .Services}}<div class="card gcard"><div class="gch"><span class="gdot" style="background:{{gcolor "service"}}"></span><h3>Services</h3><span class="muted">{{len .}}</span></div><table class="gt"><tr><th>Service</th><th class="num">Requests</th><th class="num">Errors</th><th class="num">p95</th><th>Runs</th></tr>{{range .}}<tr><td><a href="{{.Href}}">{{.Name}}</a>{{with .Sub}}<div class="muted">{{.}}</div>{{end}}</td><td class="num">{{.Requests}}</td><td class="num{{if .Bad}} bad{{end}}">{{.Errors}}</td><td class="num">{{.P95}}</td><td>{{with .Runs}}<span class="code">{{.}}</span>{{else}}<span class="muted">no code index</span>{{end}}</td></tr>{{end}}</table></div>{{end}}
 {{with .Endpoints}}<div class="card gcard"><div class="gch"><span class="gdot" style="background:{{gcolor "endpoint"}}"></span><h3>Endpoints</h3><span class="muted">{{len .}}</span></div><table class="gt"><tr><th>Endpoint</th><th class="num">Requests</th><th class="num">Errors</th><th class="num">p95</th><th>Handled by</th></tr>{{range .}}<tr><td>{{.Name}}</td><td class="num">{{.Requests}}</td><td class="num{{if .Bad}} bad{{end}}">{{.Errors}}</td><td class="num">{{.P95}}</td><td>{{with .Runs}}<span class="code">{{.}}</span>{{else}}<span class="muted">not linked</span>{{end}}</td></tr>{{end}}</table></div>{{end}}
 {{with .Deps}}<div class="card gcard"><div class="gch"><span class="gdot" style="background:{{gcolor "dependency"}}"></span><h3>Dependencies called</h3><span class="muted">{{len .}}</span></div><table class="gt"><tr><th>From → to</th><th class="num">Calls</th><th class="num">Errors</th><th class="num">p95</th></tr>{{range .}}<tr><td>{{.Name}}{{with .Sub}}<div class="muted">{{.}}</div>{{end}}</td><td class="num">{{.Requests}}</td><td class="num{{if .Bad}} bad{{end}}">{{.Errors}}</td><td class="num">{{.P95}}</td></tr>{{end}}</table></div>{{end}}
 {{with .Findings}}<div class="card gcard"><div class="gch"><span class="gdot" style="background:{{gcolor "finding"}}"></span><h3>Open findings</h3><span class="muted">{{len .}}</span></div><table class="gt"><tr><th></th><th>Finding</th><th>Where</th><th>Fix</th></tr>{{range .}}<tr><td>{{with .Sev}}<span class="sev {{lower .}}">{{.}}</span>{{end}}</td><td><a href="{{.Href}}">{{.Name}}</a><div class="muted">{{.Sub}}</div></td><td>{{with .Runs}}<span class="code">{{.}}</span>{{end}}</td><td>{{with .Fix}}{{.}}{{else}}<span class="muted">—</span>{{end}}</td></tr>{{end}}</table></div>{{end}}
 {{with .Code}}<div class="card gcard"><div class="gch"><span class="gdot" style="background:{{gcolor "repository"}}"></span><h3>Code</h3><span class="muted">{{len .}}</span></div><table class="gt"><tr><th>Repository</th><th>Commit</th><th class="num">Functions in view</th><th>Fixes marked</th></tr>{{range .}}<tr><td><a href="{{.Href}}">{{.Name}}</a></td><td><span class="code">{{.Sub}}</span></td><td class="num">{{.Requests}}</td><td>{{with .Fix}}{{.}}{{else}}<span class="muted">none</span>{{end}}</td></tr>{{end}}</table></div>{{end}}
-</div>{{end}}{{end}}
+{{end}}
+</div>{{end}}
 </main></body></html>{{end}}
 {{define "graphunlock"}}<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -366,6 +556,11 @@ const ctxGraphHTML = `{{define "graphlock"}}<a class="glayer locked" href="/grap
 </main></body></html>{{end}}`
 
 const ctxGraphCSS = `
+.gtrail{display:flex;align-items:center;gap:6px;font-size:13.5px;margin-right:6px}.gtrail .gsep{color:var(--muted)}
+.gbadge circle{fill:var(--sev-high,#d97706)}.gbadge.sev-critical circle{fill:var(--sev-critical,#dc2626)}.gbadge.sev-low circle{fill:var(--muted)}.gbadge text{fill:#fff;font-size:10.5px;font-weight:800}
+.gn.gmore .gbox{fill:transparent;stroke-dasharray:4 3}.gn.gmore .gl{fill:var(--muted)}
+.gn.garea .gl{font-size:14px}.gn.garea.k-platform .gbox{fill:color-mix(in srgb,var(--muted) 6%,var(--card))}
+.gcard.gwide{grid-column:1/-1}
 .gupd{font-size:12px;color:var(--ok);font-weight:600;white-space:nowrap;align-self:flex-start;padding:4px 10px;border:1px solid color-mix(in srgb,var(--ok) 35%,var(--line));border-radius:999px}
 .gcards{display:grid;grid-template-columns:repeat(auto-fit,minmax(380px,1fr));gap:12px}
 .gcard{padding:14px 16px}.gch{display:flex;align-items:center;gap:8px;margin-bottom:6px}.gch h3{margin:0;font-size:14px}.gdot{width:9px;height:9px;border-radius:50%}
@@ -379,14 +574,14 @@ const ctxGraphCSS = `
 .gwrap{display:grid;grid-template-columns:minmax(0,1fr) 270px;gap:12px;align-items:start}
 @media (max-width:1100px){.gwrap{grid-template-columns:1fr}}
 .gcanvas{padding:8px 10px;min-width:0}
-.gtools{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px;font-size:12px}
-.gtbtns{display:flex;gap:4px}.gtbtns .ib{min-width:30px;height:28px;padding:0 8px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--fg);font-weight:700;cursor:pointer;display:inline-flex;align-items:center;gap:5px}
-.gtbtns .ib svg{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:2}.gtbtns .ib:hover{border-color:var(--accent);color:var(--accent)}
-.gfs-close{display:none}.gfullscreen .gfs-open{display:none}.gfullscreen .gfs-close{display:inline}
-.gscroll{height:520px;overflow:auto;border:1px solid var(--line);border-radius:10px;background:color-mix(in srgb,var(--bg) 60%,var(--card));cursor:grab;overscroll-behavior:contain}
+.gview{position:relative}.gtools{position:absolute;top:8px;right:10px;z-index:3;display:flex;gap:4px;padding:3px;border-radius:10px;background:color-mix(in srgb,var(--card) 88%,transparent);border:1px solid var(--line);box-shadow:0 1px 3px rgba(0,0,0,.06)}
+.gtools .ib{width:30px;height:30px;padding:0;border:0;border-radius:7px;background:transparent;color:var(--fg);cursor:pointer;display:inline-grid;place-items:center;flex:none}
+.gtools .ib svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}.gtools .ib:hover{background:color-mix(in srgb,var(--accent) 10%,transparent);color:var(--accent)}
+.gtools .gfs-close{display:none}.gfullscreen .gtools .gfs-open{display:none}.gfullscreen .gtools .gfs-close{display:block}
+.gscroll{height:auto;max-height:580px;padding-top:44px;overflow:auto;border:1px solid var(--line);border-radius:10px;background:color-mix(in srgb,var(--bg) 60%,var(--card));cursor:grab;overscroll-behavior:contain}
 .gscroll.dragging{cursor:grabbing;user-select:none}.gscroll svg{display:block;max-width:none}
 .gfullscreen{position:fixed!important;inset:0;z-index:2000;margin:0!important;border-radius:0!important;padding:12px 16px!important;background:var(--card)}
-.gfullscreen .gscroll{height:calc(100vh - 64px)}.gfullscreen .gtools{padding-right:6px}
+.gfullscreen .gscroll{height:calc(100vh - 32px);max-height:none}
 body.gfs-on{overflow:hidden}.gct{font-size:10px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;fill:var(--muted)}
 .gcols{display:flex;gap:28px;font-size:11px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);padding:0 4px 4px}.gcols span{width:150px;flex:none}
 .ge{fill:none;stroke:color-mix(in srgb,var(--muted) 45%,transparent);stroke-width:1.2}.ge.hot{stroke:color-mix(in srgb,var(--bad) 60%,transparent);stroke-dasharray:4 3}

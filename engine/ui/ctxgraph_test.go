@@ -44,42 +44,68 @@ func TestContextGraphPage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The default is the system map: business areas, services, dependencies;
+	// no files or functions.
 	page := getPage(t, h, "/graph")
-	for _, want := range []string{"Context graph", `href="/graph"`, "shop", "POST /checkout", "checkout", "01.retry-backoff", "payments",
+	for _, want := range []string{"Context graph", `href="/graph"`, "System map", "business areas", ">Checkout<", "shop", "payments", `href="/graph?area=Checkout"`,
 		"Infrastructure", "Learning Signals", "Unlock to get this feature", "Showing 5 of 7 repositories", "services linked to code", "Cypher (Neo4j)"} {
 		if !strings.Contains(page, want) {
-			t.Errorf("graph page lacks %q", want)
+			t.Errorf("system map lacks %q", want)
 		}
+	}
+	if strings.Contains(page, "app.py:70") || strings.Contains(page, ">function") {
+		t.Error("the system map shows no functions")
 	}
 	// Cards below the graph say what is in view, and the page refreshes
 	// itself like Runtime.
-	for _, want := range []string{"In this view", "Services", "Endpoints", "Dependencies called", "Open findings", "Handled by", "checkout (90%)", "demo/shop@abc", `data-autorefresh="15"`, "Live · updated"} {
+	for _, want := range []string{"In this view", "Business areas", "Services", "Dependencies called", `data-autorefresh="15"`, "Live · updated"} {
 		if !strings.Contains(page, want) {
-			t.Errorf("graph cards lack %q", want)
+			t.Errorf("system cards lack %q", want)
 		}
 	}
-	// Large graphs stay in a fixed-size window with zoom and full screen
+	// The window: zoom and full screen as icon buttons inside it
 	// (console.js, no inline script).
-	for _, want := range []string{`class="card gcanvas" data-graph`, `class="gscroll"`, `data-graph-zoom="in"`, `data-graph-zoom="fit"`, `data-graph-full`, "Full screen"} {
+	for _, want := range []string{`class="card gcanvas" data-graph`, `class="gview"`, `class="gtools"`, `class="gscroll"`, `aria-label="Zoom in"`, `aria-label="Zoom out"`,
+		`aria-label="Fit to the window"`, `aria-label="Full screen"`} {
 		if !strings.Contains(page, want) {
 			t.Errorf("graph window lacks %q", want)
 		}
+	}
+	if strings.Contains(page, `class="gfs-open">Full screen`) {
+		t.Error("the toolbar uses icons, not text")
 	}
 	if js, _ := os.ReadFile("static/console.js"); !strings.Contains(string(js), "[data-graph]") || !strings.Contains(string(js), "__holdRefresh") {
 		t.Error("console.js handles the graph window and holds the refresh in full screen")
 	}
 	// The console's Content-Security-Policy blocks inline handlers, so the
 	// pickers submit through console.js (data-autosubmit), and a button.
-	if strings.Contains(page, "onchange=") || strings.Count(page, "data-autosubmit") != 2 {
-		t.Error("the Start from and Depth pickers must not use inline handlers")
+	if strings.Contains(page, "onchange=") || !strings.Contains(page, "data-autosubmit") {
+		t.Error("the pickers must not use inline handlers")
+	}
+	// An area: its endpoints, the functions behind them, a finding badge.
+	area := getPage(t, h, "/graph?area=Checkout")
+	for _, want := range []string{"POST /checkout", ">checkout<", ">charge<", "Functions with open findings", `class="gbadge`, `<a href="/graph">System</a>`, "<strong>Checkout</strong>"} {
+		if !strings.Contains(area, want) {
+			t.Errorf("area view lacks %q", want)
+		}
+	}
+	if p := getPage(t, h, "/graph?focus=area%3ACheckout"); !strings.Contains(p, "<strong>Checkout</strong>") {
+		t.Error("Jump to an area opens it")
+	}
+	// The code level, as before.
+	code := getPage(t, h, "/graph?focus=svc%3A7")
+	for _, want := range []string{"Open findings", "Handled by", "checkout (90%)", "demo/shop@abc", "01.retry-backoff"} {
+		if !strings.Contains(code, want) {
+			t.Errorf("code view lacks %q", want)
+		}
 	}
 	// Picking a repository draws that repository.
 	if p := getPage(t, h, "/graph?focus=repo%3Ademo%2Fshop"); !strings.Contains(p, `class="gn focus`) || !strings.Contains(p, "app.py") || !strings.Contains(p, `<option value="repo:demo/shop" selected>`) {
 		t.Error("choosing a repository draws its graph")
 	}
 	// Clicking a node refocuses the graph on it.
-	if p := getPage(t, h, "/graph?focus=fn%3Ademo%2Fshop%3Aapp.py%3Acharge&depth=1"); !strings.Contains(p, "app.py:70") || !strings.Contains(p, "Critical: open findings here") {
-		t.Error("focus on a function shows it with its finding")
+	if p := getPage(t, h, "/graph?focus=fn%3Ademo%2Fshop%3Aapp.py%3Acharge&depth=1"); !strings.Contains(p, "app.py:70") || !strings.Contains(p, "Critical: open findings here") || !strings.Contains(p, `<a href="/graph?area=Checkout">Checkout</a>`) {
+		t.Error("focus on a function shows it with its finding and its area in the trail")
 	}
 	srv := httptest.NewServer(h)
 	defer srv.Close()
@@ -94,6 +120,16 @@ func TestContextGraphPage(t *testing.T) {
 		if !strings.Contains(b, want) || !strings.Contains(r.Header.Get("Content-Disposition"), "attachment") {
 			t.Errorf("%s export: %.80s", format, b)
 		}
+	}
+	for _, v := range []string{"view=system", "view=area&area=Checkout"} {
+		var vg ctxgraph.Graph
+		r, _ := http.Get(srv.URL + "/api/graph?" + v)
+		if err := json.NewDecoder(r.Body).Decode(&vg); err != nil || len(vg.Nodes) == 0 {
+			t.Errorf("api %s: %v", v, err)
+		}
+	}
+	if r, _ := http.Get(srv.URL + "/api/graph?view=area&area=nope"); r.StatusCode != 404 {
+		t.Errorf("unknown area: %d", r.StatusCode)
 	}
 	if r, _ := http.Get(srv.URL + "/api/graph?focus=nope"); r.StatusCode != 404 {
 		t.Errorf("unknown focus: %d", r.StatusCode)
