@@ -27,6 +27,17 @@ func TestGraphCLI(t *testing.T) {
 	if b, _ := os.ReadFile(cy); !strings.Contains(string(b), "MERGE (n:Repository {id: 'repo:demo/shop'})") {
 		t.Fatalf("cypher: %.200s", b)
 	}
+	out.Reset()
+	if err := run([]string{"graph", "--view", "system", "--format", "json", ix}, &out, &errw); err != nil || !strings.Contains(out.String(), `"type": "area"`) || !strings.Contains(out.String(), "Checkout") {
+		t.Fatalf("system view: %v %.300s", err, out.String())
+	}
+	out.Reset()
+	if err := run([]string{"graph", ix}, &out, &errw); err != nil || !strings.Contains(out.String(), "business areas: ") {
+		t.Fatalf("summary lists the areas: %v %s", err, out.String())
+	}
+	if err := run([]string{"graph", "--view", "area", "--area", "nope", ix}, &out, &errw); err == nil {
+		t.Fatal("unknown area")
+	}
 	if err := run([]string{"graph"}, &out, &errw); err == nil {
 		t.Fatal("no source is a usage error")
 	}

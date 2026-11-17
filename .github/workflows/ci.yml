@@ -623,7 +623,7 @@ jobs:
       - name: Context graph (guide 18)
         run: |
           page=$(curl -fsS -b $JAR $UI/graph)
-          for w in 'Context graph' 'Infrastructure' 'Learning Signals' 'Unlock to get this feature' 'services linked to code' 'In this view' 'data-autorefresh'; do echo "$page" | grep -q "$w" || { echo "graph page lacks $w"; exit 1; }; done
+          for w in 'Context graph' 'System map' 'Business areas' 'Infrastructure' 'Learning Signals' 'Unlock to get this feature' 'services linked to code' 'In this view' 'data-autorefresh'; do echo "$page" | grep -q "$w" || { echo "graph page lacks $w"; exit 1; }; done
           curl -fsS "$UI/api/graph" | python3 -c 'import json,sys; g=json.load(sys.stdin); assert g["nodes"] and len(g["locked_layers"])==4, g.keys()'
           curl -fsS "$UI/api/graph?format=cypher" | grep -q 'MERGE (n:Repository'
       - name: Fix safety, free timeline and locked paid steps (guide 17)

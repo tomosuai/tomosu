@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"strconv"
+	"strings"
 
 	"github.com/tomosuai/tomosu/engine/codestore"
 	"github.com/tomosuai/tomosu/engine/ctxgraph"
@@ -26,6 +27,9 @@ func runGraph(args []string, out, errw io.Writer) error {
 	indexDir := fs.String("index-dir", "", "code indexes to build the graph from (without --engine)")
 	focus := fs.String("focus", "", "start from this node id (e.g. svc:7, repo:acme/shop); default: the whole graph")
 	depth := fs.Int("depth", 2, "steps from --focus")
+	view := fs.String("view", "", "system (business areas, services, dependencies) or area (with --area)")
+	areaName := fs.String("area", "", "the business area for --view area")
+	areasFile := fs.String("areas", "", "an areas file renaming and grouping business areas (without --engine)")
 	format := fs.String("format", "", "json, graphml or cypher (default: a summary)")
 	outFile := fs.String("out", "", "write to this file instead of standard output")
 	rest, err := parseAnywhere(fs, args)
@@ -41,6 +45,10 @@ func runGraph(args []string, out, errw io.Writer) error {
 		if *focus != "" {
 			q.Set("focus", *focus)
 			q.Set("depth", strconv.Itoa(*depth))
+		}
+		if *view != "" {
+			q.Set("view", *view)
+			q.Set("area", *areaName)
 		}
 		if body, err = newEngineClient(*engine, *token).raw("/api/graph?" + q.Encode()); err != nil {
 			return err
@@ -71,9 +79,17 @@ func runGraph(args []string, out, errw io.Writer) error {
 			ixs = append(ixs, ix)
 		}
 		if len(ixs) == 0 {
-			return usageError{"usage: graph --engine URL | --index-dir DIR | <index.json>... [--focus id] [--depth n] [--format json|graphml|cypher] [--out file]"}
+			return usageError{"usage: graph --engine URL | --index-dir DIR | <index.json>... [--view system | --view area --area NAME] [--focus id] [--depth n] [--format json|graphml|cypher] [--out file]"}
 		}
-		g := codeOnlyGraph(ixs, nil)
+		g := ctxgraph.Build(ctxgraph.Input{Indexes: ixs, Areas: loadAreas(*areasFile)})
+		switch *view {
+		case "system":
+			g = g.SystemMap()
+		case "area":
+			if g = g.AreaView(*areaName); g == nil {
+				return codeError{code: exitScanError, msg: "no business area " + *areaName}
+			}
+		}
 		if *focus != "" {
 			if g = g.Focus(*focus, *depth, 1<<20); g == nil {
 				return codeError{code: exitScanError, msg: "no node " + *focus}
@@ -102,6 +118,13 @@ func runGraph(args []string, out, errw io.Writer) error {
 func summary(out io.Writer, g *ctxgraph.Graph) error {
 	st := g.Stats()
 	fmt.Fprintf(out, "%d nodes, %d connections\n", st.Nodes, st.Edges)
+	if areas, _ := g.Areas(); len(areas) > 0 && st.ByType[ctxgraph.AreaNode] == 0 {
+		var names []string
+		for _, a := range ctxgraph.SortedAreas(areas) {
+			names = append(names, a.Name+" ("+a.Kind+")")
+		}
+		fmt.Fprintf(out, "business areas: %s\n", strings.Join(names, ", "))
+	}
 	for _, t := range []string{ctxgraph.Repo, ctxgraph.File, ctxgraph.Function, ctxgraph.Service, ctxgraph.Endpoint, ctxgraph.Dependency, ctxgraph.Finding, ctxgraph.Fix} {
 		if n := st.ByType[t]; n > 0 {
 			fmt.Fprintf(out, "  %-11s %d\n", t, n)
