@@ -450,7 +450,11 @@ type Payload struct {
 	EngineVersion  string          `json:"engine_version,omitempty"`
 	RulesVersion   string          `json:"rules_version,omitempty"`
 	MeasuredAt     string          `json:"measured_at"`
-	Targets        []TargetPayload `json:"targets"`
+	// Backfill marks measurements of saved scans sent after the fact, with
+	// the scan's own date: the cloud files them in the history, marked as
+	// calculated later, and never lets them replace a newer score.
+	Backfill bool            `json:"backfill,omitempty"`
+	Targets  []TargetPayload `json:"targets"`
 }
 
 // BuildPayload turns measurements into targets keyed by handle, in a stable

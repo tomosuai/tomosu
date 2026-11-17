@@ -58,13 +58,13 @@ type Action struct {
 	Area   string `json:"area,omitempty"`
 	Target string `json:"target,omitempty"`
 	// Function is the code node it sits on, for the area view.
-	Function string  `json:"-"`
+	Function string `json:"-"`
 	// Repo is the repository it is about, "" when it is about the whole
 	// engine (rules, contributions, setup).
-	Repo string `json:"repo,omitempty"`
-	Score    float64 `json:"score"`
-	Why      string  `json:"why"`
-	Color    string  `json:"-"`
+	Repo  string  `json:"repo,omitempty"`
+	Score float64 `json:"score"`
+	Why   string  `json:"why"`
+	Color string  `json:"-"`
 }
 
 // actionSet is every action, ranked, with counts per lane.

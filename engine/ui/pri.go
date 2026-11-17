@@ -72,6 +72,14 @@ type priView struct {
 	lookup func(kind, name string) (cloudclient.Score, bool)
 	// updated is when the scores were last confirmed current.
 	updated time.Time
+	// backfill says saved scans can be scored after the fact.
+	backfill bool
+}
+
+// priBackfiller scores the saved scans of a repository with their own dates
+// (optional: *cloudclient.Link has it when the engine keeps scans).
+type priBackfiller interface {
+	Backfill(ctx context.Context, repo string) (int, error)
 }
 
 func (s *server) priView() *priView {
@@ -79,7 +87,8 @@ func (s *server) priView() *priView {
 		return nil
 	}
 	st := s.cfg.PRI.Status()
-	return &priView{signed: st.SignedIn, lookup: s.cfg.PRI.Lookup(), updated: st.LastSync}
+	_, bf := s.cfg.PRI.(priBackfiller)
+	return &priView{signed: st.SignedIn, lookup: s.cfg.PRI.Lookup(), updated: st.LastSync, backfill: bf}
 }
 
 // priCard is what a PRI card needs: what it is for, where to return, and the
@@ -95,6 +104,11 @@ type priCard struct {
 	// Updated is when the score was last confirmed current: syncs that
 	// find nothing changed keep the cloud's score but move this on.
 	Updated time.Time
+	// Synced says a sync has finished since sign-in, so a missing score is
+	// not just a first sync still on its way.
+	Synced bool
+	// CanBackfill offers to score a repository's saved scans.
+	CanBackfill bool
 }
 
 func newPriCard(v *priView, forWhat, kind, back string) priCard {
@@ -103,6 +117,8 @@ func newPriCard(v *priView, forWhat, kind, back string) priCard {
 		return c
 	}
 	c.Signed = v.signed
+	c.Synced = v.signed && !v.updated.IsZero()
+	c.CanBackfill = c.Synced && v.backfill && kind == "repository"
 	if v.signed && forWhat != "" && v.lookup != nil {
 		k := pri.KindService
 		if kind == "repository" {
@@ -201,6 +217,7 @@ func (s *server) priRoutes(mux *http.ServeMux) {
 		mux.HandleFunc("POST /pri/start", s.priStart)
 		mux.HandleFunc("GET /pri/callback", s.priCallback)
 		mux.HandleFunc("POST /pri/signout", s.priSignOut)
+		mux.HandleFunc("POST /pri/backfill", s.priBackfill)
 		mux.HandleFunc("POST /pri/sync", s.priSync)
 		mux.HandleFunc("GET /api/pri/preview", s.priPreview)
 	}
@@ -350,6 +367,45 @@ func (s *server) priSignOut(w http.ResponseWriter, r *http.Request) {
 	}
 	s.event("cloud", actor, "signed out of Tomosu cloud (PRI locked again)")
 	http.Redirect(w, r, "/pri?done="+url.QueryEscape("Signed out."), http.StatusSeeOther)
+}
+
+// priBackfill scores a repository's saved scans with their own dates, for
+// repositories scanned before anyone signed up. The points are marked as
+// calculated later; nothing else changes.
+func (s *server) priBackfill(w http.ResponseWriter, r *http.Request) {
+	back := safeBack(r.FormValue("back"))
+	if back == "" {
+		back = "/findings"
+	}
+	say := func(key, msg string) {
+		sep := "?"
+		if strings.Contains(back, "?") {
+			sep = "&"
+		}
+		http.Redirect(w, r, back+sep+key+"="+url.QueryEscape(msg), http.StatusSeeOther)
+	}
+	actor, msg, ok := s.allow(r, scopeWrite, "")
+	if !ok {
+		say("problem", msg)
+		return
+	}
+	bf, ok := s.cfg.PRI.(priBackfiller)
+	repo := trim(r.FormValue("repo"), 300)
+	if !ok || repo == "" {
+		say("problem", "Saved scans can't be scored here.")
+		return
+	}
+	n, err := bf.Backfill(r.Context(), repo)
+	if err != nil {
+		say("problem", "Could not score the saved scans: "+err.Error())
+		return
+	}
+	if n == 0 {
+		say("problem", "No saved scans of "+repo+" to score. Rescan it to get a PRI.")
+		return
+	}
+	s.event("cloud", actor, fmt.Sprintf("scored %d saved scan(s) of %s for the PRI", n, repo))
+	say("done", fmt.Sprintf("Scored %d saved scan(s) of %s. They show as calculated later.", n, repo))
 }
 
 // priPreview shows exactly what the next sync would send: opaque handles and

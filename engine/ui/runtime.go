@@ -334,7 +334,8 @@ var serviceHTML = `{{define "optable"}}{{if .}}<table><tr><th>Operation</th><th 
 <span class="chip">{{$s.Instances}} instance{{if ne $s.Instances 1}}s{{end}}</span>
 <span class="chip">{{if $s.Code.Indexed}}code <span class="code">{{$s.Code.Repo}}@{{printf "%.7s" $s.Code.Commit}}</span> ({{$s.Code.Match}}){{else}}<span class="warn">{{$s.Code.Reason}}</span>{{end}}</span></div>
 {{range $s.Warnings}}<div class="conf warn">{{.}}</div>{{end}}
-</div>{{template "pricard" (pricard $.PRI $s.ServiceKeyString "service" (printf "/services/%d" $s.ID))}}</div>
+</div></div>
+{{template "pribanner" (pricard $.PRI $s.ServiceKeyString "service" (printf "/services/%d" $s.ID))}}
 {{end}}
 {{if .RecsOn}}{{with .Problem}}<div class="banner bad">{{.}}</div>{{end}}{{template "autofixdone" .}}<div class="fixhead"><h2 id="fix">What to fix</h2>{{if .Fixes}}{{template "autofixsvc" .AutoFix}}{{end}}</div>
 <p class="muted" style="margin-top:0">Production signals on this service, traced to the code most likely causing them. {{.FixCount}} of {{.FixTotal}} have a fix.</p>

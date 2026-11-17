@@ -294,3 +294,61 @@ func groupFindings(items []book.Item, prState map[string]string) (byRepo map[str
 	}
 	return byRepo, accepted, rulesVersion
 }
+
+// History measures the saved scans of a repository, one per day (the newest
+// of that day), at most 30, so a repository scanned before anyone signed up
+// can be given a PRI history (cloudclient.Link.Backfill). Only branch scans
+// keep their findings, so only those can be measured again.
+func (c *priCollector) History(ctx context.Context, repo string) ([]cloudclient.Dated, error) {
+	lister, ok := c.branches.(interface{ List() []ghscan.Scan })
+	if !ok || repo == "" {
+		return nil, nil
+	}
+	var preMerge, signals []*rules.Check
+	for _, ch := range c.recs.Checks() {
+		switch {
+		case ch.Kind == rules.KindPreMerge && ch.Scored():
+			preMerge = append(preMerge, ch)
+		case ch.Kind == rules.KindRuntime && ch.Scored():
+			signals = append(signals, ch)
+		}
+	}
+	catName := func(id string) string {
+		if src := c.view.rules.p.Load(); src != nil {
+			if cat := src.category(id); cat != nil {
+				return cat.Name
+			}
+		}
+		return ""
+	}
+	var out []cloudclient.Dated
+	day := map[string]bool{}
+	for _, sc := range lister.List() { // newest first
+		if err := ctx.Err(); err != nil {
+			return out, err
+		}
+		if !strings.EqualFold(sc.Repo, repo) || sc.At.IsZero() {
+			continue
+		}
+		d := sc.At.UTC().Format("2006-01-02")
+		if day[d] {
+			continue
+		}
+		day[d] = true
+		var applies func(*rules.Check) bool
+		if sc.AppliedKnown {
+			set := map[string]bool{}
+			for _, id := range sc.Applied {
+				set[id] = true
+			}
+			applies = func(ch *rules.Check) bool { return set[ch.ID] }
+		}
+		m := pri.Collect(pri.Input{Kind: pri.KindRepo, Name: repo, Scanned: true, Findings: sc.Findings, Checks: preMerge, Signals: signals,
+			Applicable: applies, CategoryName: catName, Files: sc.Files})
+		out = append(out, cloudclient.Dated{At: sc.At, RulesVersion: sc.Rules, Measurement: m})
+		if len(out) == 30 {
+			break
+		}
+	}
+	return out, nil
+}

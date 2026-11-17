@@ -97,7 +97,7 @@ func (s *server) dashboardData(r *http.Request) (map[string]any, error) {
 		st := fixpr.Summarise(keep, since)
 		prs = st
 	}
-	return map[string]any{"Flight": s.flight(), "PRs": prs, "GitHubOn": s.app() != nil, "Start": s.recommended(r), "Contrib": s.contribStats(r), "Dashboard": d, "Digest": s.cfg.Console.Digest(until.AddDate(0, 0, -7)), "Range": rng, "Repo": f.Repo, "Service": f.Service, "Env": f.Env,
+	return map[string]any{"PRI": s.priView(), "Flight": s.flight(), "PRs": prs, "GitHubOn": s.app() != nil, "Start": s.recommended(r), "Contrib": s.contribStats(r), "Dashboard": d, "Digest": s.cfg.Console.Digest(until.AddDate(0, 0, -7)), "Range": rng, "Repo": f.Repo, "Service": f.Service, "Env": f.Env,
 		"Repos": repos, "Services": services, "Envs": envs}, nil
 }
 
@@ -245,6 +245,7 @@ var dashTmpl = template.Must(template.Must(pageTmpl.Clone()).Funcs(template.Func
 <label>Service<select name="service" data-autosubmit><option value="">All</option>{{range .Services}}<option{{if eq . $.Service}} selected{{end}}>{{.}}</option>{{end}}</select></label>
 <label>Environment<select name="env" data-autosubmit><option value="">All</option>{{range .Envs}}<option{{if eq . $.Env}} selected{{end}}>{{.}}</option>{{end}}</select></label>
 </form>
+{{if .Repo}}{{template "pribanner" (pricard .PRI .Repo "repository" (printf "/dashboard?repo=%s" (urlquery .Repo)))}}{{end}}
 {{with .Dashboard}}<div class="tiles">
 <div class="tile"><b>{{.Headline.Open}}</b><span>open findings</span>{{with sevbar .BySeverity}}<div class="sevbar" aria-label="Open findings by severity">{{range .}}<a class="sev-{{.Key}}" href="/findings?sev={{.Key}}" style="flex-grow:{{.N}}" title="{{.N}} {{.Key}}" aria-label="{{.N}} {{.Key}}"></a>{{end}}</div>{{end}}</div>
 <div class="tile" title="Open findings also seen in production"><b>{{.Headline.SeenInProd}}</b><span>in production</span></div>

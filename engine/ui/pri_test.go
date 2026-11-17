@@ -15,11 +15,11 @@ import (
 func TestPRIPreviewIsLocked(t *testing.T) {
 	srv, _ := recsServer(t)
 	repo := firstRepo(t, srv)
-	if all := get(t, srv.URL+"/findings"); !strings.Contains(all, `class="pricard"`) || strings.Contains(all, `class="prifor"`) {
+	if all := get(t, srv.URL+"/findings"); !strings.Contains(all, `class="pribanner locked"`) || strings.Contains(all, `class="pbfor"`) {
 		t.Error("with no repository chosen the card is still there, locked, naming none")
 	}
 	page := get(t, srv.URL+"/findings?repo="+repo)
-	for _, want := range []string{`class="pricard"`, "Fragile", "Good", "Reliable", "Locked", `class="priblur" aria-hidden="true"`, `href="/pri?`} {
+	for _, want := range []string{`class="pribanner locked"`, "Fragility", "Guardrails", "Runtime signals", `class="priblur" aria-hidden="true"`, `href="/pri?`, "See your score"} {
 		if !strings.Contains(page, want) {
 			t.Errorf("findings page lacks %q", want)
 		}
@@ -45,8 +45,8 @@ func TestPRIColumnOnRuntime(t *testing.T) {
 		t.Fatal("Runtime has a locked PRI column next to Code index")
 	}
 	svc := getPage(t, h, "/services/7")
-	if !strings.Contains(svc, `class="pricard"`) {
-		t.Fatal("the service page shows the PRI card")
+	if !strings.Contains(svc, `class="pribanner locked"`) {
+		t.Fatal("the service page shows the PRI banner")
 	}
 }
 
@@ -67,7 +67,7 @@ func TestPRICardSurvivesTheRoundTrip(t *testing.T) {
 			t.Fatalf("%s: the PRI page has no Back link", from)
 		}
 		back := html.UnescapeString(b[1])
-		if strings.Contains(back, "done=") || !strings.Contains(get(t, srv.URL+back), `class="pricard"`) {
+		if strings.Contains(back, "done=") || !strings.Contains(get(t, srv.URL+back), `class="pribanner`) {
 			t.Errorf("%s: Back goes to %s, which must show the card and no one-time banner", from, back)
 		}
 		if strings.Contains(from, "branch=main") && !strings.Contains(back, "branch=main") {
