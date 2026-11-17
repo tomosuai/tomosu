@@ -203,7 +203,7 @@ func (s *server) graphPage(w http.ResponseWriter, r *http.Request) {
 	if focus != "" {
 		g := full.Focus(focus, depth, 12)
 		nodes, edges, titles, wd, ht := layout(g, focus, depth)
-		data["Nodes"], data["Edges"], data["W"], data["H"], data["ColTitles"], data["MinW"] = nodes, edges, wd, ht, titles, wd*3/4
+		data["Nodes"], data["Edges"], data["W"], data["H"], data["ColTitles"] = nodes, edges, wd, ht, titles
 		sel := *full.Node(focus)
 		data["Sel"] = sel
 		data["SelLink"] = nodeLink(sel)
@@ -317,12 +317,13 @@ const ctxGraphHTML = `{{define "graphlock"}}<a class="glayer locked" href="/grap
 </div>
 {{if not .Focus}}<div class="card muted">Nothing to draw yet. The graph fills in as code indexes arrive and production sends data: see <a href="/health">Setup health</a>.</div>{{else}}
 <div class="gwrap">
-<div class="card gcanvas">
-<svg viewBox="0 0 {{.W}} {{.H}}" style="width:100%;min-width:{{.MinW}}px" role="img" aria-label="Context graph around the selected node">
+<div class="card gcanvas" data-graph>
+<div class="gtools"><span class="muted">Drag to move · {{len .Nodes}} nodes</span><span class="gtbtns"><button type="button" class="ib" data-graph-zoom="out" title="Zoom out" aria-label="Zoom out">−</button><button type="button" class="ib" data-graph-zoom="fit" title="Fit to the window" aria-label="Fit">Fit</button><button type="button" class="ib" data-graph-zoom="in" title="Zoom in" aria-label="Zoom in">+</button><button type="button" class="ib gfs" data-graph-full title="Full screen (Esc to close)" aria-label="Full screen"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg><span class="gfs-open">Full screen</span><span class="gfs-close">Close</span></button></span></div>
+<div class="gscroll"><svg viewBox="0 0 {{.W}} {{.H}}" width="{{.W}}" height="{{.H}}" data-w="{{.W}}" data-h="{{.H}}" role="img" aria-label="Context graph around the selected node">
 {{range .ColTitles}}<text class="gct" x="{{.X}}" y="14">{{.T}}</text>{{end}}
 {{range .Edges}}<path class="ge{{if .Hot}} hot{{end}}" d="{{.D}}"><title>{{.Type}}</title></path>{{end}}
 {{range .Nodes}}<a href="{{.Href}}"><g class="gn{{if .Focus}} focus{{end}}{{if .Hot}} hot sev-{{lower .Severity}}{{end}}" transform="translate({{.X}},{{.Y}})"><title>{{.Type}}: {{.Label}}{{with .Sub}} ({{.}}){{end}}</title><rect class="gbox" width="150" height="38" rx="8"/><rect class="gtag" width="4" height="38" rx="2" style="fill:{{gcolor .Type}}"/><text x="12" y="16" class="gl">{{.Short}}</text><text x="12" y="30" class="gs">{{.Type}}{{with .ShortS}} · {{.}}{{end}}</text>{{if .More}}<text x="146" y="30" text-anchor="end" class="gm">+{{.More}}</text>{{end}}</g></a>{{end}}
-</svg></div>
+</svg></div></div>
 <div class="card gside">{{with .Sel}}<div class="lab" style="color:{{gcolor .Type}}">{{.Type}}</div><h3 style="margin:4px 0 2px;word-break:break-word">{{.Label}}</h3>{{with .Sub}}<div class="muted code" style="word-break:break-all">{{.}}</div>{{end}}
 {{if .Hot}}<div class="pill bad" style="margin-top:8px">{{if .Severity}}{{.Severity}}: {{end}}open findings here</div>{{end}}{{end}}
 {{with .Props}}<table class="gprops">{{range .}}<tr><td>{{.ID}}</td><td>{{.Label}}</td></tr>{{end}}</table>{{end}}
@@ -377,7 +378,16 @@ const ctxGraphCSS = `
 .gstats{margin:0 0 12px}
 .gwrap{display:grid;grid-template-columns:minmax(0,1fr) 270px;gap:12px;align-items:start}
 @media (max-width:1100px){.gwrap{grid-template-columns:1fr}}
-.gcanvas{overflow:auto;padding:10px 12px}.gcanvas svg{display:block}.gct{font-size:10px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;fill:var(--muted)}
+.gcanvas{padding:8px 10px;min-width:0}
+.gtools{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px;font-size:12px}
+.gtbtns{display:flex;gap:4px}.gtbtns .ib{min-width:30px;height:28px;padding:0 8px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--fg);font-weight:700;cursor:pointer;display:inline-flex;align-items:center;gap:5px}
+.gtbtns .ib svg{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:2}.gtbtns .ib:hover{border-color:var(--accent);color:var(--accent)}
+.gfs-close{display:none}.gfullscreen .gfs-open{display:none}.gfullscreen .gfs-close{display:inline}
+.gscroll{height:520px;overflow:auto;border:1px solid var(--line);border-radius:10px;background:color-mix(in srgb,var(--bg) 60%,var(--card));cursor:grab;overscroll-behavior:contain}
+.gscroll.dragging{cursor:grabbing;user-select:none}.gscroll svg{display:block;max-width:none}
+.gfullscreen{position:fixed!important;inset:0;z-index:2000;margin:0!important;border-radius:0!important;padding:12px 16px!important;background:var(--card)}
+.gfullscreen .gscroll{height:calc(100vh - 64px)}.gfullscreen .gtools{padding-right:6px}
+body.gfs-on{overflow:hidden}.gct{font-size:10px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;fill:var(--muted)}
 .gcols{display:flex;gap:28px;font-size:11px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);padding:0 4px 4px}.gcols span{width:150px;flex:none}
 .ge{fill:none;stroke:color-mix(in srgb,var(--muted) 45%,transparent);stroke-width:1.2}.ge.hot{stroke:color-mix(in srgb,var(--bad) 60%,transparent);stroke-dasharray:4 3}
 .gn .gbox{fill:var(--card);stroke:var(--line);stroke-width:1}.gn:hover .gbox{stroke:var(--accent)}

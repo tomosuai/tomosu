@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 
@@ -56,6 +57,16 @@ func TestContextGraphPage(t *testing.T) {
 		if !strings.Contains(page, want) {
 			t.Errorf("graph cards lack %q", want)
 		}
+	}
+	// Large graphs stay in a fixed-size window with zoom and full screen
+	// (console.js, no inline script).
+	for _, want := range []string{`class="card gcanvas" data-graph`, `class="gscroll"`, `data-graph-zoom="in"`, `data-graph-zoom="fit"`, `data-graph-full`, "Full screen"} {
+		if !strings.Contains(page, want) {
+			t.Errorf("graph window lacks %q", want)
+		}
+	}
+	if js, _ := os.ReadFile("static/console.js"); !strings.Contains(string(js), "[data-graph]") || !strings.Contains(string(js), "__holdRefresh") {
+		t.Error("console.js handles the graph window and holds the refresh in full screen")
 	}
 	// The console's Content-Security-Policy blocks inline handlers, so the
 	// pickers submit through console.js (data-autosubmit), and a button.
