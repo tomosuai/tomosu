@@ -45,9 +45,16 @@ func TestContextGraphPage(t *testing.T) {
 	}
 	page := getPage(t, h, "/graph")
 	for _, want := range []string{"Context graph", `href="/graph"`, "shop", "POST /checkout", "checkout", "01.retry-backoff", "payments",
-		"Infrastructure", "Other customers", "Unlock to get this feature", "Showing 5 of 7 repositories", "services linked to code", "Cypher (Neo4j)"} {
+		"Infrastructure", "Learning Signals", "Unlock to get this feature", "Showing 5 of 7 repositories", "services linked to code", "Cypher (Neo4j)"} {
 		if !strings.Contains(page, want) {
 			t.Errorf("graph page lacks %q", want)
+		}
+	}
+	// Cards below the graph say what is in view, and the page refreshes
+	// itself like Runtime.
+	for _, want := range []string{"In this view", "Services", "Endpoints", "Dependencies called", "Open findings", "Handled by", "checkout (90%)", "demo/shop@abc", `data-autorefresh="15"`, "Live · updated"} {
+		if !strings.Contains(page, want) {
+			t.Errorf("graph cards lack %q", want)
 		}
 	}
 	// The console's Content-Security-Policy blocks inline handlers, so the

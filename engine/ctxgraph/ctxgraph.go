@@ -52,7 +52,7 @@ const (
 )
 
 // LockedLayers are the paid graph's layers, shown locked in the free one.
-var LockedLayers = []string{"Infrastructure", "History", "Community", "Other customers"}
+var LockedLayers = []string{"Infrastructure", "History", "Community", "Learning Signals"}
 
 // Node is one thing in the graph.
 type Node struct {

@@ -300,6 +300,10 @@ func TestScanAPublicRepository(t *testing.T) {
 	if !strings.Contains(page, "Scan a public repository") || !strings.Contains(page, `value="main" selected`) {
 		t.Fatalf("public branches: %s", page)
 	}
+	// Scan a public repository comes after Scanned branches (owner, 2026-11-16).
+	if a, b := strings.Index(page, `id="scanned"`), strings.Index(page, `id="public"`); a < 0 || b < a {
+		t.Error("Scan a public repository is placed after Scanned branches")
+	}
 	if page := readAll(func() *http.Response { r, _ := c.Get(srv.URL + "/scan?public=octo/secret"); return r }().Body); !strings.Contains(page, "has no public repository octo/secret") {
 		t.Fatal("a private repository must not be scanned as public")
 	}
