@@ -489,7 +489,6 @@ const priHTML = `{{define "priring"}}<svg class="priring" viewBox="0 0 120 120" 
 <div class="pagehead"><div><h1>Production Reliability Index</h1><div class="sub">One score from 0 to 100 for how reliable a repository or service is, tracked over time.</div></div></div>
 {{with .Done}}<div class="banner good">{{.}}</div>{{end}}{{with .Problem}}<div class="banner bad">{{.}}</div>{{end}}
 {{if and .Live .St.SignedIn}}
-{{template "pribanner" (pricard .PRI .For .KindOr .Back)}}
 <div class="pricards">
 {{with .Score}}<section class="card pcard"><h3>Score</h3><div class="pcbig"><b>{{.PRI}}</b><span class="pbband b-{{lower .Band}}">{{.Band}}</span></div>
 {{with $.Spark}}<svg class="pcspark" viewBox="0 0 220 48" preserveAspectRatio="none" aria-label="Score over time"><polyline points="{{.}}"/></svg><div class="muted pcnote">Last {{len $.Score.History}} scores</div>{{else}}<div class="muted pcnote">The trend appears after the next change.</div>{{end}}</section>
@@ -504,7 +503,6 @@ const priHTML = `{{define "priring"}}<svg class="priring" viewBox="0 0 120 120" 
 {{else}}<div class="card"><p class="muted" style="margin:0">{{if .For}}No score for <strong>{{.For}}</strong> yet. It appears once this {{if eq .Kind "repository"}}repository is scanned{{else}}service has data{{end}}.{{else}}Open a repository or service card to see its score.{{end}}</p></div>{{end}}
 <h2 class="pch">The three bands</h2><div class="pricards bands">{{range .Bands}}<section class="card pcard"><h3 class="b-{{lower .Name}}">{{.Name}}</h3><p class="muted pcnote">from {{.From}}</p></section>{{end}}</div>
 {{else}}
-{{template "pribanner" (pricard .PRI .For .KindOr .Back)}}
 <div class="pricards">
 <section class="card pcard wide"><h3>Unlock PRI</h3>
 {{if and .Live .St.Expired}}<div class="banner bad">Your sign-in to {{product}} cloud expired. Sign in again to see your score.</div>{{end}}
