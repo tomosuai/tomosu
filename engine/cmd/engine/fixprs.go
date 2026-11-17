@@ -31,6 +31,9 @@ type fixPRService struct {
 	eval  *rules.Evaluator
 	rules func() ([]*rules.Check, string)
 	evlog *events.Store
+	// changed is told when a pull request merged or closed (the PRI counts
+	// an accepted fix again once its pull request is closed unmerged).
+	changed func()
 }
 
 var _ ui.FixPRs = (*fixPRService)(nil)
@@ -89,6 +92,9 @@ func (s *fixPRService) RefreshOn(ctx context.Context, f fixpr.Forge, canRead fun
 	changed, err := s.store.RefreshOn(ctx, f, canRead)
 	for _, r := range changed {
 		s.log(r.State, r)
+	}
+	if len(changed) > 0 && s.changed != nil {
+		s.changed()
 	}
 	return err
 }

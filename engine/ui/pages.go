@@ -122,6 +122,8 @@ var essentialSettings = map[string]struct {
 	"run.index_dir":         {otelGroup, "Folder of code indexes that link production data to code (default: indexes in the data folder). New files are picked up without a restart.", 6},
 	"run.sources":           {otelGroup, "Optional: repo=folder pairs, comma-separated, with each repository's code at the indexed commit, so findings get drop-in fixes.", 7},
 	"run.admins":            {"People", "GitHub logins allowed to change settings (comma-separated). Empty: repository admins.", 1},
+	"cloud.channels.pri":    {cloudGroup, "Send PRI data to " + brand.DisplayName + " cloud once someone has signed up from the PRI card: numbers per index under opaque codes, never code or names. On by default. Off stops every upload; signing out on the PRI page stops it at once without a restart.", 1},
+	"cloud.sync_interval":   {cloudGroup, "How often the score is refreshed in the background (default 1m, at least 1m). An Accept, a Reject or a finished scan updates it within seconds either way.", 2},
 	"contrib.repo":          {"Contributions", "Where contributions go: the rules repository (owner/name), or empty to save them as files.", 1},
 	"events_days":           {"History", "How many days the activity log and audit reports keep.", 1},
 }
@@ -129,10 +131,13 @@ var essentialSettings = map[string]struct {
 // agentGroup is the Settings section for the agent's own model.
 var agentGroup = finding.Agent() + " · your own model (optional)"
 
+// cloudGroup is the Settings section for what is sent to the cloud for PRI.
+var cloudGroup = brand.DisplayName + " cloud · PRI"
+
 // otelGroup is the Settings section for receiving OpenTelemetry data.
 const otelGroup = "OpenTelemetry · production data"
 
-var groupRank = map[string]int{otelGroup: 1, "People": 2, agentGroup: 3, "Contributions": 4, "History": 5}
+var groupRank = map[string]int{otelGroup: 1, "People": 2, agentGroup: 3, cloudGroup: 4, "Contributions": 5, "History": 6}
 
 func (s *server) apiSettings(w http.ResponseWriter, r *http.Request) {
 	if s.cfg.Console == nil {
@@ -897,6 +902,7 @@ var pagesTmpl = template.Must(template.Must(pageTmpl.Clone()).Parse(`
 <td>{{if .FromEnv}}<span class="code">{{.Value}}</span><div class="chip" title="Set by an environment variable; change it where the engine is started">environment override</div>
 {{else if .Secret}}<input type="password" name="set.{{.Key}}" placeholder="{{if .Value}}{{.Value}} (leave empty to keep){{else if and $.LegacyKey (eq .Key $.LegacyFor)}}using the key saved before (leave empty to keep){{else}}not set{{end}}" autocomplete="off"><input type="hidden" name="secret.{{.Key}}" value="1">
 {{else if eq .Key "llm.enabled"}}<select name="set.{{.Key}}"><option value="false"{{if ne .Value "true"}} selected{{end}}>Off</option><option value="true"{{if eq .Value "true"}} selected{{end}}>On</option></select>
+{{else if eq .Key "cloud.channels.pri"}}<select name="set.{{.Key}}"><option value="true"{{if ne .Value "false"}} selected{{end}}>On</option><option value="false"{{if eq .Value "false"}} selected{{end}}>Off</option></select>
 {{else if eq .Key "llm.provider"}}<select name="set.{{.Key}}" id="llm-provider" class="fixedsel" data-models="{{$.ModelSuggestions}}">{{$v := $.CurrentProvider}}{{$known := false}}{{range $p := $.Providers}}<option{{if eq $p $v}} selected{{$known = true}}{{end}}>{{$p}}</option>{{end}}{{if and $v (not $known)}}<option selected>{{$v}}</option>{{end}}</select>
 {{else if eq .Key "llm.model"}}<select name="set.{{.Key}}" id="llm-model" class="fixedsel">{{$v := .Value}}{{$known := false}}{{range index $.ModelLists $.CurrentProvider}}<option{{if eq . $v}} selected{{$known = true}}{{end}}>{{.}}</option>{{end}}{{if and $v (not $known)}}<option selected>{{$v}}</option>{{end}}</select>
 {{else}}<input type="text" name="set.{{.Key}}" value="{{.Value}}">{{end}}</td>

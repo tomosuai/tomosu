@@ -227,6 +227,13 @@ func TestPRIUnlocksAfterSignUpAndRelocksOnSignOut(t *testing.T) {
 	if pg := get(t, srv.URL+"/pri?for="+url.QueryEscape(repo)+"&kind=repository"); !strings.Contains(pg, "dev@example.com") || !strings.Contains(pg, "Sign out") {
 		t.Errorf("the PRI page does not show who is signed in:\n%s", pg)
 	}
+	if !strings.Contains(page, "updated just now") {
+		t.Error("the card must say how fresh the score is")
+	}
+	// Changes are sent as they happen: there is nothing to press.
+	if pg := get(t, srv.URL+"/pri?for="+url.QueryEscape(repo)+"&kind=repository"); strings.Contains(pg, "Sync now") || strings.Contains(pg, `action="/pri/sync"`) {
+		t.Error("the PRI page must not ask people to sync by hand")
+	}
 
 	// Sign out locks it again.
 	if r := postForm(t, srv.URL+"/pri/signout", url.Values{}, ""); !strings.Contains(r.Header.Get("Location"), "problem=") {

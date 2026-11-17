@@ -138,6 +138,10 @@ type Measurement struct {
 	// Rules says how many of the scored rules had something to check in this
 	// target's code. It is shown next to the score and stays on this machine.
 	Rules Coverage
+	// Accepted is how many accepted fixes were counted as fixed although
+	// their pull requests are not merged yet. Set by the engine's collector;
+	// shown next to the score and stays on this machine.
+	Accepted int
 }
 
 // Coverage is how many scored pre-merge rules apply to a target's code.

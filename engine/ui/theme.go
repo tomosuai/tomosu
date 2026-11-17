@@ -323,6 +323,7 @@ a.pricard:hover{box-shadow:0 8px 24px -14px rgba(0,0,0,.35);transform:translateY
 .pribands span,.pribandlist li{padding:1px 6px;border-radius:999px;border:1px solid var(--line)}
 .b-fragile{color:var(--bad)}.b-good{color:var(--warn)}.b-reliable{color:var(--ok)}
 .pricta{font-size:12px;font-weight:620;color:var(--accent);white-space:nowrap}
+.pripending{font-size:11.5px;color:var(--muted);text-align:center;line-height:1.35}
 a.primini{position:relative;display:inline-grid;place-items:center;width:36px;height:36px;color:inherit;text-decoration:none}
 a.primini svg:first-child{width:36px;height:36px;position:absolute;inset:0}
 a.primini .priblur{font-size:11px;font-weight:700;filter:blur(2.5px)}

@@ -305,6 +305,10 @@ type Score struct {
 	RulesApplied   int `json:"rules_applied,omitempty"`
 	RulesTotal     int `json:"rules_total,omitempty"`
 	RulesUncovered int `json:"rules_uncovered,omitempty"`
+	// AcceptedPending is how many accepted fixes the score already counts as
+	// fixed although their pull requests are not merged yet. From this
+	// engine, never sent.
+	AcceptedPending int `json:"accepted_pending,omitempty"`
 	// History is the last scores, oldest first.
 	History []int `json:"history,omitempty"`
 }

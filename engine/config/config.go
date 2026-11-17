@@ -242,7 +242,8 @@ type Cloud struct {
 	// Timeout is the time one request may take (default 15s).
 	Timeout time.Duration `yaml:"timeout"`
 	// SyncInterval is how often measurements are sent and scores fetched
-	// once signed in (default 1h).
+	// once signed in, on top of the syncs any change sets off (an Accept, a
+	// Reject, a finished scan, a fix pull request closing). Default 1m.
 	SyncInterval time.Duration `yaml:"sync_interval"`
 	Channels     CloudChannels `yaml:"channels"`
 }
@@ -257,7 +258,7 @@ type CloudChannels struct {
 // Defaults for the cloud link when the file leaves them out.
 const (
 	DefaultCloudTimeout      = 15 * time.Second
-	DefaultCloudSyncInterval = time.Hour
+	DefaultCloudSyncInterval = time.Minute
 	// MinCloudSyncInterval keeps a typo from turning into a request storm.
 	MinCloudSyncInterval = time.Minute
 )

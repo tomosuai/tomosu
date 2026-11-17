@@ -5,6 +5,9 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/tomosuai/tomosu/engine/cloudclient"
 )
 
 // PRI is a locked preview: a partly filled ring with a blurred sample,
@@ -74,5 +77,26 @@ func TestPRICardSurvivesTheRoundTrip(t *testing.T) {
 	// No back address: Findings, not the dashboard.
 	if pri := get(t, srv.URL+"/pri"); !strings.Contains(pri, `href="/findings"`) {
 		t.Error("with no back address Back goes to Findings")
+	}
+}
+
+// The card says when a score already counts accepted fixes that have not
+// merged, so nobody mistakes it for merged code.
+func TestPRICardSaysWhenItCountsAcceptedFixes(t *testing.T) {
+	c := priCard{For: "o/a", Kind: "repository", Score: &cloudclient.Score{PRI: 68, Band: "Good", ActiveIndices: 3}}
+	if c.Pending() != "" {
+		t.Errorf("nothing accepted, yet: %q", c.Pending())
+	}
+	c.Score.AcceptedPending = 1
+	if c.Pending() != "Includes 1 accepted fix not merged yet" {
+		t.Errorf("one: %q", c.Pending())
+	}
+	c.Score.AcceptedPending = 9
+	if c.Pending() != "Includes 9 accepted fixes not merged yet" {
+		t.Errorf("nine: %q", c.Pending())
+	}
+	c.Updated = time.Now().Add(-3 * time.Minute)
+	if c.Age() != "updated 3m ago" {
+		t.Errorf("age: %q", c.Age())
 	}
 }

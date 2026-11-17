@@ -647,3 +647,16 @@ func TestSettingsShowsOpenTelemetryFirst(t *testing.T) {
 		t.Error("the OpenTelemetry section must come first")
 	}
 }
+
+// The switch for sending PRI data is on the Settings page people see first,
+// as On/Off, not only under All settings.
+func TestPRISwitchIsInTheEssentialSettings(t *testing.T) {
+	e := startConsole(t, "")
+	page := e.get(t, "/settings")
+	if !strings.Contains(page, "cloud · PRI") || !strings.Contains(page, `name="set.cloud.channels.pri"`) || !strings.Contains(page, `name="set.cloud.sync_interval"`) {
+		t.Fatal("the PRI switch and interval are not on the default Settings page")
+	}
+	if !strings.Contains(page, `<option value="true" selected>On</option>`) {
+		t.Error("PRI sending is on by default and shown as On/Off")
+	}
+}

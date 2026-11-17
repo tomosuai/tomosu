@@ -12,7 +12,9 @@ import (
 	"github.com/tomosuai/tomosu/engine/cloudclient"
 	"github.com/tomosuai/tomosu/engine/codestore"
 	"github.com/tomosuai/tomosu/engine/finding"
+	"github.com/tomosuai/tomosu/engine/fixpr"
 	"github.com/tomosuai/tomosu/engine/ghscan"
+	"github.com/tomosuai/tomosu/engine/graph"
 	"github.com/tomosuai/tomosu/engine/indexer"
 	"github.com/tomosuai/tomosu/engine/premerge"
 	"github.com/tomosuai/tomosu/engine/pri"
@@ -32,6 +34,12 @@ type priCollector struct {
 	// rule counts.
 	ev       *rules.Evaluator
 	branches interface{ Latest() []ghscan.Scan }
+	// prs are the fix pull requests opened from Accept, to tell an accepted
+	// fix whose pull request was closed without merging (it counts again).
+	// Nil when none can be opened.
+	prs interface {
+		List() ([]fixpr.Record, error)
+	}
 	// limit bounds the time one repository's applicability may take (default
 	// two minutes). An answer that ran out of time is not kept.
 	limit time.Duration
@@ -125,8 +133,10 @@ func (c *priCollector) Collect(ctx context.Context) (cloudclient.Collection, err
 	}
 
 	// Every open finding of a repository goes in together: the rule findings
-	// and the ones a model suggested (the Tomosu agent) in the same scan.
-	byRepo, rulesVersion := groupFindings(items)
+	// and the ones a model suggested (the Tomosu agent) in the same scan. An
+	// accepted fix counts as fixed at once, before its pull request merges,
+	// so the score shows what accepting it does.
+	byRepo, accepted, rulesVersion := groupFindings(items, c.prStates())
 
 	// Every indexed repository is a target, even with no open finding.
 	files := map[string]int{}
@@ -161,6 +171,9 @@ func (c *priCollector) Collect(ctx context.Context) (cloudclient.Collection, err
 	for r := range scanned {
 		repos[r] = true
 	}
+	for r := range accepted {
+		repos[r] = true
+	}
 	names := make([]string, 0, len(repos))
 	for r := range repos {
 		names = append(names, r)
@@ -169,8 +182,10 @@ func (c *priCollector) Collect(ctx context.Context) (cloudclient.Collection, err
 
 	var out []pri.Measurement
 	for _, repo := range names {
-		out = append(out, pri.Collect(pri.Input{Kind: pri.KindRepo, Name: repo, Scanned: scanned[repo] || len(byRepo[repo]) > 0,
-			Findings: byRepo[repo], Checks: preMerge, Signals: signals, Applicable: applicable(repo), CategoryName: catName, Files: files[repo]}))
+		m := pri.Collect(pri.Input{Kind: pri.KindRepo, Name: repo, Scanned: scanned[repo] || len(byRepo[repo]) > 0 || accepted[repo] > 0,
+			Findings: byRepo[repo], Checks: preMerge, Signals: signals, Applicable: applicable(repo), CategoryName: catName, Files: files[repo]})
+		m.Accepted = accepted[repo]
+		out = append(out, m)
 	}
 
 	// Every service seen in production, with what it did and what code it runs.
@@ -193,31 +208,89 @@ func (c *priCollector) Collect(ctx context.Context) (cloudclient.Collection, err
 			in.Files = files[s.Code.Repo]
 			in.Applicable = applicable(s.Code.Repo)
 		}
-		out = append(out, pri.Collect(in))
+		m := pri.Collect(in)
+		if s.Code.Indexed {
+			m.Accepted = accepted[s.Code.Repo]
+		}
+		out = append(out, m)
 	}
 	return cloudclient.Collection{Measurements: out, RulesVersion: rulesVersion}, nil
+}
+
+// prStates returns the state of the latest fix pull request per finding.
+func (c *priCollector) prStates() map[string]string {
+	if c.prs == nil {
+		return nil
+	}
+	rs, err := c.prs.List()
+	if err != nil {
+		return nil
+	}
+	latest := map[string]fixpr.Record{}
+	for _, r := range rs {
+		if cur, ok := latest[r.FindingID]; !ok || !r.OpenedAt.Before(cur.OpenedAt) {
+			latest[r.FindingID] = r
+		}
+	}
+	out := make(map[string]string, len(latest))
+	for id, r := range latest {
+		out[id] = r.State
+	}
+	return out
 }
 
 // groupFindings sorts open findings by repository. The same problem can reach
 // the list twice, once from the code index and once from a scan of a branch
 // (their ids differ), so a finding is told apart by what it is and where, not
 // by its id. It also returns the rules version the findings were made with.
-func groupFindings(items []book.Item) (map[string][]finding.Finding, string) {
-	byRepo := map[string][]finding.Finding{}
+//
+// An accepted finding is left out, as fixed, unless its fix pull request was
+// closed without merging; accepting either copy of a problem fixes both.
+// accepted counts, per repository, the problems left out this way whose
+// pull request has not merged yet (or was never opened).
+func groupFindings(items []book.Item, prState map[string]string) (byRepo map[string][]finding.Finding, accepted map[string]int, rulesVersion string) {
+	key := func(it book.Item) string {
+		return fmt.Sprintf("%s|%s|%s|%d|%s", it.Location.Repo, it.CheckID, it.Location.File, it.Location.StartLine, it.Title)
+	}
+	fixed := map[string]bool{}   // problem key -> accepted
+	pending := map[string]bool{} // problem key -> accepted, not merged
+	for _, it := range items {
+		if it.Location.Repo == "" || it.Reaction == nil || it.Reaction.Reaction != graph.ReactionAccepted {
+			continue
+		}
+		switch prState[it.ID] {
+		case fixpr.StateClosed:
+			continue // the fix was turned down on the code host: not fixed
+		case fixpr.StateMerged:
+			fixed[key(it)] = true
+		default:
+			fixed[key(it)] = true
+			pending[key(it)] = true
+		}
+	}
+	byRepo = map[string][]finding.Finding{}
+	accepted = map[string]int{}
 	seen := map[string]bool{}
-	rulesVersion := ""
 	for _, it := range items {
 		if rulesVersion == "" {
 			rulesVersion = it.RulesVersion
 		}
-		if repo := it.Location.Repo; repo != "" {
-			key := fmt.Sprintf("%s|%s|%s|%d|%s", repo, it.CheckID, it.Location.File, it.Location.StartLine, it.Title)
-			if seen[key] {
-				continue
-			}
-			seen[key] = true
-			byRepo[repo] = append(byRepo[repo], it.Finding)
+		repo := it.Location.Repo
+		if repo == "" {
+			continue
 		}
+		k := key(it)
+		if seen[k] {
+			continue
+		}
+		seen[k] = true
+		if fixed[k] {
+			if pending[k] {
+				accepted[repo]++
+			}
+			continue
+		}
+		byRepo[repo] = append(byRepo[repo], it.Finding)
 	}
-	return byRepo, rulesVersion
+	return byRepo, accepted, rulesVersion
 }

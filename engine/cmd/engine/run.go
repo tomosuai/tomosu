@@ -30,6 +30,7 @@ import (
 
 	"github.com/tomosuai/tomosu/engine/agentmem"
 	"github.com/tomosuai/tomosu/engine/book"
+	"github.com/tomosuai/tomosu/engine/cloudclient"
 	"github.com/tomosuai/tomosu/engine/codestore"
 	"github.com/tomosuai/tomosu/engine/config"
 	"github.com/tomosuai/tomosu/engine/events"
@@ -512,7 +513,16 @@ func runEngineCtx(ctx context.Context, args []string, out, errw io.Writer) error
 			fmt.Fprintf(out, "model      %s (runtime assist for repositories with --source)\n", cfg.ModelsConfig().Name())
 		}
 	}
-	bookCfg.OnReaction = func(it *book.Item, r graph.Reaction) { addEvents(reactionEvent(r, &it.Finding, "ui")) }
+	// Set below, before the console starts taking Accepts.
+	var cloud *cloudclient.Link
+	bookCfg.OnReaction = func(it *book.Item, r graph.Reaction) {
+		addEvents(reactionEvent(r, &it.Finding, "ui"))
+		// An Accept counts as fixed in the PRI at once (and a Reject changes
+		// nothing to fix): send it now rather than at the next tick.
+		if cloud != nil {
+			cloud.Trigger()
+		}
+	}
 	if evlog != nil {
 		var rs []agentmem.Reaction
 		if m, err := store.LatestReactions(); err == nil {
@@ -566,7 +576,7 @@ func runEngineCtx(ctx context.Context, args []string, out, errw io.Writer) error
 	// The link to Tomosu cloud: idle until someone signs up from the PRI card,
 	// and never in the way of findings (every call is time-boxed and any
 	// failure is only recorded for the console).
-	cloud := newCloudLink(cfg, dataDir, &priCollector{recs: recs, view: view, code: code, ev: ev, branches: branchScans})
+	cloud = newCloudLink(cfg, dataDir, &priCollector{recs: recs, view: view, code: code, ev: ev, branches: branchScans, prs: fixpr.OpenStore(dataDir)})
 	go cloud.Run(ctx, 45*time.Second, func(f string, a ...any) { fmt.Fprintf(errw, "warning: "+f+"\n", a...) })
 	if *uiAddr != "" {
 		econf := cfg // the engine's configuration; cfg below is the console's
@@ -589,7 +599,7 @@ func runEngineCtx(ctx context.Context, args []string, out, errw io.Writer) error
 		cfg.GitHub = con.github()
 		// GitLab and Bitbucket on Connect: the customer's own OAuth application.
 		cfg.Forges = forge.OpenStore(con.dataDir)
-		prs := &fixPRService{store: fixpr.OpenStore(dataDir), gh: ghapp.OpenStore(dataDir), recs: recs, eval: ev, rules: live.Current, evlog: evlog}
+		prs := &fixPRService{store: fixpr.OpenStore(dataDir), gh: ghapp.OpenStore(dataDir), recs: recs, eval: ev, rules: live.Current, evlog: evlog, changed: cloud.Trigger}
 		cfg.FixPRs = prs
 		memDays := agentmem.DefaultDays
 		if c := con.current(); c != nil && c.LLM.MemoryDays > 0 {

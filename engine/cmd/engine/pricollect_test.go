@@ -6,6 +6,8 @@ import (
 
 	"github.com/tomosuai/tomosu/engine/book"
 	"github.com/tomosuai/tomosu/engine/finding"
+	"github.com/tomosuai/tomosu/engine/fixpr"
+	"github.com/tomosuai/tomosu/engine/graph"
 	"github.com/tomosuai/tomosu/engine/indexer"
 	"github.com/tomosuai/tomosu/engine/rules"
 )
@@ -20,12 +22,51 @@ func TestTheSameFindingFromTheIndexAndABranchScanCountsOnce(t *testing.T) {
 		{Finding: finding.Finding{ID: "f-4", CheckID: "ai.21", Title: "two", Location: at}},                    // a different model finding at the same place
 		{Finding: finding.Finding{ID: "f-5", CheckID: "01.timeout", Location: finding.Location{File: "x.py"}}}, // no repository
 	}
-	got, version := groupFindings(items)
+	got, _, version := groupFindings(items, nil)
 	if n := len(got["o/a"]); n != 4 {
 		t.Errorf("findings of o/a: %d, want 4 (the duplicate counts once)", n)
 	}
 	if version != "v1" {
 		t.Errorf("rules version %q", version)
+	}
+}
+
+// An accepted fix counts as fixed at once, before its pull request merges,
+// so the PRI shows what accepting it does; one closed without merging counts
+// again. Accepting either copy of the same problem fixes both.
+func TestAcceptedFixesCountAsFixedUntilTheirPullRequestIsClosed(t *testing.T) {
+	acc := &graph.Reaction{Reaction: graph.ReactionAccepted}
+	rej := &graph.Reaction{Reaction: graph.ReactionRejected}
+	loc := func(line int) finding.Location { return finding.Location{Repo: "o/a", File: "app.py", StartLine: line} }
+	items := []book.Item{
+		{Finding: finding.Finding{ID: "f-open", CheckID: "01.timeout", Location: loc(1)}},
+		{Finding: finding.Finding{ID: "f-no-pr", CheckID: "01.timeout", Location: loc(2)}, Reaction: acc},  // accepted, no PR yet
+		{Finding: finding.Finding{ID: "f-pr-open", CheckID: "02.logs", Location: loc(3)}, Reaction: acc},   // PR open
+		{Finding: finding.Finding{ID: "f-merged", CheckID: "02.logs", Location: loc(4)}, Reaction: acc},    // PR merged
+		{Finding: finding.Finding{ID: "f-closed", CheckID: "21.swallow", Location: loc(5)}, Reaction: acc}, // PR closed unmerged
+		{Finding: finding.Finding{ID: "f-index", CheckID: "22.retry", Location: loc(6)}},                   // same problem twice:
+		{Finding: finding.Finding{ID: "fb-branch", CheckID: "22.retry", Location: loc(6)}, Reaction: acc},  // accepted on the branch copy
+		{Finding: finding.Finding{ID: "f-rejected", CheckID: "23.leak", Location: loc(7)}, Reaction: rej},  // not accepted
+	}
+	states := map[string]string{"f-pr-open": fixpr.StateOpen, "f-merged": fixpr.StateMerged, "f-closed": fixpr.StateClosed}
+	got, accepted, _ := groupFindings(items, states)
+	var left []string
+	for _, f := range got["o/a"] {
+		left = append(left, f.ID)
+	}
+	want := []string{"f-open", "f-closed", "f-rejected"}
+	if len(left) != len(want) {
+		t.Fatalf("still counted: %v, want %v", left, want)
+	}
+	for i := range want {
+		if left[i] != want[i] {
+			t.Fatalf("still counted: %v, want %v", left, want)
+		}
+	}
+	// No PR yet, PR open, and the problem accepted on its branch copy: 3 not
+	// merged. The merged one is fixed, not pending.
+	if accepted["o/a"] != 3 {
+		t.Errorf("accepted not merged: %d, want 3", accepted["o/a"])
 	}
 }
 
