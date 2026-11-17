@@ -190,10 +190,10 @@ func TestSignUpThenSyncUnlocksScores(t *testing.T) {
 	if s := l.Status(); !s.SignedIn || s.Email != "dev@example.com" {
 		t.Fatalf("after sign-up: %+v", s)
 	}
-	if b, err := os.ReadFile(filepath.Join(st.dir, "session.json")); err != nil || !strings.Contains(string(b), cloud.token) {
+	if b, ok, err := st.db.GetDoc("cloud/session"); err != nil || !ok || !strings.Contains(string(b), cloud.token) {
 		t.Fatalf("session not stored: %v", err)
-	} else if fi, _ := os.Stat(filepath.Join(st.dir, "session.json")); fi.Mode().Perm() != 0o600 {
-		t.Errorf("session file mode %v", fi.Mode().Perm())
+	} else if fi, _ := os.Stat(st.db.Path()); fi.Mode().Perm() != 0o600 {
+		t.Errorf("state database mode %v", fi.Mode().Perm())
 	}
 
 	if err := l.Sync(ctx); err != nil {
@@ -414,10 +414,31 @@ func TestIdentityIsStableAndPrivate(t *testing.T) {
 	if a.InstallID != b.InstallID || string(a.Salt) != string(b.Salt) || len(a.Salt) < 16 {
 		t.Error("identity changes between calls")
 	}
-	if fi, _ := os.Stat(filepath.Join(st.dir, "install.json")); fi.Mode().Perm() != 0o600 {
-		t.Errorf("install.json mode %v", fi.Mode().Perm())
+	if fi, _ := os.Stat(st.db.Path()); fi.Mode().Perm() != 0o600 {
+		t.Errorf("state database mode %v", fi.Mode().Perm())
 	}
-	if fi, _ := os.Stat(st.dir); fi.Mode().Perm() != 0o700 {
+	if fi, _ := os.Stat(filepath.Dir(st.db.Path())); fi.Mode().Perm() != 0o700 {
 		t.Errorf("folder mode %v", fi.Mode().Perm())
+	}
+}
+
+func TestAnOlderCloudFolderIsImportedOnce(t *testing.T) {
+	dir := t.TempDir()
+	os.MkdirAll(filepath.Join(dir, "cloud"), 0o700)
+	os.WriteFile(filepath.Join(dir, "cloud", "install.json"), []byte(`{"install_id":"abc","salt":"AAAAAAAAAAAAAAAAAAAAAA=="}`), 0o600)
+	os.WriteFile(filepath.Join(dir, "cloud", "session.json"), []byte(`{"cloud_url":"https://c","token":"tok","email":"a@b"}`), 0o600)
+	st := OpenStore(dir)
+	id, err := st.Identity()
+	if err != nil || id.InstallID != "abc" {
+		t.Fatalf("%+v %v", id, err)
+	}
+	if se := st.Session(); se == nil || se.Token != "tok" {
+		t.Fatalf("%+v", se)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "cloud", "session.json.migrated")); err != nil {
+		t.Fatal("the old file must be kept as .migrated")
+	}
+	if err := st.ClearSession(); err != nil || st.Session() != nil {
+		t.Fatal("sign-out must forget the session")
 	}
 }

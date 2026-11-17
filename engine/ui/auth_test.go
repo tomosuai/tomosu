@@ -13,7 +13,6 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -605,8 +604,11 @@ func TestSessionsSurviveARestart(t *testing.T) {
 	if me := meOf(t, k, srv3.URL); me["can_change"] == true {
 		t.Fatal("changing the start-up key must lock browsers unlocked with the old one")
 	}
-	if st, err := os.Stat(filepath.Join(rig.store.Dir(), "sessions.json")); err != nil || st.Mode().Perm() != 0o600 {
+	if st, err := os.Stat(rig.store.DB().Path()); err != nil || st.Mode().Perm() != 0o600 {
 		t.Fatalf("sessions must be readable by the engine only: %v %v", st, err)
+	}
+	if _, ok, _ := rig.store.DB().GetDoc(sessionsDoc); !ok {
+		t.Fatal("the sessions must be kept in the state database")
 	}
 }
 

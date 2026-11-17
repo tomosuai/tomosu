@@ -11,8 +11,8 @@
 package outcome
 
 import (
+	"database/sql"
 	"encoding/json"
-	"os"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/tomosuai/tomosu/engine/fixpr"
+	"github.com/tomosuai/tomosu/engine/state"
 )
 
 // Stages, in the order a fix moves through them.
@@ -102,11 +103,12 @@ type Sources struct {
 }
 
 // Tracker keeps the first-seen times (deployed, present, reverted) that
-// cannot be read back later, in <data-dir>/outcomes.json.
+// cannot be read back later, in the engine's state database (table
+// fix_outcomes). An outcomes.json from an older version is imported once.
 type Tracker struct {
-	path string
-	src  Sources
-	now  func() time.Time
+	db  *state.DB
+	src Sources
+	now func() time.Time
 
 	mu   sync.Mutex
 	seen map[string]*seen
@@ -124,26 +126,57 @@ type seen struct {
 
 // Open opens the tracker in dataDir.
 func Open(dataDir string, src Sources) *Tracker {
-	t := &Tracker{path: filepath.Join(dataDir, "outcomes.json"), src: src, now: time.Now, seen: map[string]*seen{}}
-	if b, err := os.ReadFile(t.path); err == nil {
-		_ = json.Unmarshal(b, &t.seen)
-		if t.seen == nil {
-			t.seen = map[string]*seen{}
+	t := &Tracker{src: src, now: time.Now, seen: map[string]*seen{}}
+	db, err := state.Open(dataDir)
+	if err != nil {
+		return t // nothing is remembered across restarts; timelines still work
+	}
+	t.db = db
+	_ = db.Import("fix_outcomes", filepath.Join(dataDir, "outcomes.json"), func(tx *sql.Tx, b []byte) error {
+		var m map[string]*seen
+		if err := json.Unmarshal(b, &m); err != nil {
+			return err
+		}
+		for id, sn := range m {
+			d, _ := json.Marshal(sn)
+			if _, err := tx.Exec(`INSERT INTO fix_outcomes(fix_id,data) VALUES(?,?)`, id, string(d)); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if rows, err := db.Query(`SELECT fix_id, data FROM fix_outcomes`); err == nil {
+		defer rows.Close()
+		for rows.Next() {
+			var id, d string
+			var sn seen
+			if rows.Scan(&id, &d) == nil && json.Unmarshal([]byte(d), &sn) == nil {
+				t.seen[id] = &sn
+			}
 		}
 	}
 	return t
 }
 
 func (t *Tracker) save() {
-	b, err := json.MarshalIndent(t.seen, "", "  ")
+	if t.db == nil {
+		return
+	}
+	tx, err := t.db.Begin()
 	if err != nil {
 		return
 	}
-	_ = os.MkdirAll(filepath.Dir(t.path), 0o700)
-	tmp := t.path + ".tmp"
-	if os.WriteFile(tmp, b, 0o600) == nil {
-		_ = os.Rename(tmp, t.path)
+	for id, sn := range t.seen {
+		d, err := json.Marshal(sn)
+		if err != nil {
+			continue
+		}
+		if _, err := tx.Exec(`INSERT INTO fix_outcomes(fix_id,data) VALUES(?,?) ON CONFLICT(fix_id) DO UPDATE SET data=excluded.data`, id, string(d)); err != nil {
+			tx.Rollback()
+			return
+		}
 	}
+	_ = tx.Commit()
 }
 
 // All works out every fix's timeline now, newest pull request first.

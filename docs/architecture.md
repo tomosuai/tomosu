@@ -125,6 +125,22 @@ raw log lines — GenAI prompt and response content is dropped or hashed, and ru
 never posted to a public repository. These are hard constraints with tests that fail if a
 forbidden field ever appears in a payload.
 
+### Where the engine keeps it
+
+Everything the engine remembers is in its data folder (`--data-dir`), in SQLite files (no database server, nothing else to run):
+
+| File | Holds |
+|---|---|
+| `state/state.db` | What the engine itself remembers: fix pull requests, branch scans, the Agent's memory, fix timelines, contributions, Accept/Reject made from the terminal, the sign-ins and credentials you gave it (GitHub app and sign-in, GitLab and Bitbucket applications, access keys as hashes, the Tomosu cloud sign-in), browser sessions, and the cached PRI scores. |
+| `events/events.db` | The operations log behind the dashboard and the audit log (kept `events_days`, 365 by default). |
+| `graph/graph.db` | The runtime context graph filled from your OpenTelemetry data. It can be rebuilt. |
+
+Not in a database, on purpose: code indexes (`indexes/`, signed and moved between machines), rules, `config.yaml`, and `rules/status.json` (read by monitoring tools). The folder is private to the engine's user (`0700`; the databases `0600`).
+
+**Back up** by copying `state/state.db` while the engine is stopped, or with `sqlite3 state.db ".backup state.bak"` while it runs.
+
+**Upgrading from a version that kept JSON files:** on first start the engine imports each old file (`github/fix-prs.json`, `github/branch-scans.json`, `agent/memory.jsonl`, `outcomes.json`, `reactions.jsonl`, `contributions/index.jsonl`, `access-keys.json`, `forges/*.json`, `github/app.json`, `github/user.json`, `github/apps/*.json`, `github/sessions.json`, `cloud/*.json`, `agent/runtime-causes.json`) once, and renames it to `<name>.migrated`. Nothing is deleted; a file that cannot be read is left in place and the engine starts without it. The `.migrated` files hold the same credentials as before, so delete them once you are satisfied (to go back to the older engine, rename them back).
+
 ## Free and Pro
 
 The engine is free and open source in every mode, with no limit on repositories or services, and

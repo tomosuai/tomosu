@@ -2,16 +2,17 @@ package fixpr
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 	"sort"
 	"sync"
 	"time"
 
 	"github.com/tomosuai/tomosu/engine/ghapp"
+	"github.com/tomosuai/tomosu/engine/state"
 )
 
 // States of a fix pull request.
@@ -60,42 +61,80 @@ func (r Record) HoursToMerge() float64 {
 	return r.MergedAt.Sub(r.OpenedAt).Hours()
 }
 
-// Store keeps fix pull requests in the data folder (github/fix-prs.json).
+// Store keeps fix pull requests in the engine's state database (table
+// fix_prs). A file from an older version (github/fix-prs.json) is imported
+// once.
 type Store struct {
+	db   *state.DB
+	err  error
 	path string
 	mu   sync.Mutex
 }
 
-// OpenStore returns the store for dataDir.
+// OpenStore returns the store for dataDir. A database that cannot be opened is
+// reported by every call, so a broken data folder shows as an error, never as
+// an empty list that hides it.
 func OpenStore(dataDir string) *Store {
-	return &Store{path: filepath.Join(dataDir, "github", "fix-prs.json")}
+	s := &Store{path: filepath.Join(dataDir, "github", "fix-prs.json")}
+	s.db, s.err = state.Open(dataDir)
+	if s.err == nil {
+		s.err = s.db.Import("fix_prs", s.path, func(tx *sql.Tx, b []byte) error {
+			var rs []Record
+			if err := json.Unmarshal(b, &rs); err != nil {
+				return err
+			}
+			for _, r := range rs {
+				if err := insert(tx, r); err != nil {
+					return err
+				}
+			}
+			return nil
+		})
+		if s.err != nil {
+			// The old file stays where it is and the store starts empty, as
+			// it did when the file was missing.
+			s.err = nil
+		}
+	}
+	return s
+}
+
+type execer interface {
+	Exec(query string, args ...any) (sql.Result, error)
+}
+
+func insert(x execer, r Record) error {
+	b, err := json.Marshal(r)
+	if err != nil {
+		return err
+	}
+	_, err = x.Exec(`INSERT INTO fix_prs(host,repo,number,finding_id,opened_at,state,data) VALUES(?,?,?,?,?,?,?)`,
+		r.Host, r.Repo, r.Number, r.FindingID, r.OpenedAt.UnixMilli(), r.State, string(b))
+	return err
 }
 
 func (s *Store) load() ([]Record, error) {
-	b, err := os.ReadFile(s.path)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, nil
+	if s.err != nil {
+		return nil, s.err
 	}
+	rows, err := s.db.Query(`SELECT data FROM fix_prs ORDER BY id`)
 	if err != nil {
 		return nil, err
 	}
+	defer rows.Close()
 	var rs []Record
-	return rs, json.Unmarshal(b, &rs)
-}
-
-func (s *Store) save(rs []Record) error {
-	if err := os.MkdirAll(filepath.Dir(s.path), 0o700); err != nil {
-		return err
+	for rows.Next() {
+		var d string
+		var r Record
+		if err := rows.Scan(&d); err != nil {
+			return nil, err
+		}
+		if err := json.Unmarshal([]byte(d), &r); err != nil {
+			return nil, err
+		}
+		rs = append(rs, r)
 	}
-	b, err := json.MarshalIndent(rs, "", "  ")
-	if err != nil {
-		return err
-	}
-	tmp := s.path + ".tmp"
-	if err := os.WriteFile(tmp, b, 0o600); err != nil {
-		return err
-	}
-	return os.Rename(tmp, s.path)
+	return rs, rows.Err()
 }
 
 // List returns all records, newest first.
@@ -122,23 +161,57 @@ func (s *Store) ForFinding(id string) *Record {
 // pull request (several findings can share one pull request).
 // It reports whether the record is new.
 func (s *Store) Put(r Record) (bool, error) {
+	if s.err != nil {
+		return false, s.err
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	rs, err := s.load()
+	tx, err := s.db.Begin()
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback()
+	rows, err := tx.Query(`SELECT id, data FROM fix_prs WHERE repo=? AND number=? ORDER BY id`, r.Repo, r.Number)
 	if err != nil {
 		return false, err
 	}
 	r.Note, r.Existing = "", false
-	for i := range rs {
-		if rs[i].Repo == r.Repo && rs[i].Number == r.Number && (rs[i].FindingID == r.FindingID || rs[i].FindingID == "" || r.FindingID == "") {
-			if r.OpenedAt.IsZero() || rs[i].OpenedAt.Before(r.OpenedAt) {
-				r.OpenedAt = rs[i].OpenedAt
+	var hit int64
+	for rows.Next() {
+		var id int64
+		var d string
+		var old Record
+		if err := rows.Scan(&id, &d); err != nil {
+			rows.Close()
+			return false, err
+		}
+		if json.Unmarshal([]byte(d), &old) != nil {
+			continue
+		}
+		if old.FindingID == r.FindingID || old.FindingID == "" || r.FindingID == "" {
+			if r.OpenedAt.IsZero() || old.OpenedAt.Before(r.OpenedAt) {
+				r.OpenedAt = old.OpenedAt
 			}
-			rs[i] = r
-			return false, s.save(rs)
+			hit = id
+			break
 		}
 	}
-	return true, s.save(append(rs, r))
+	rows.Close()
+	if hit != 0 {
+		b, err := json.Marshal(r)
+		if err != nil {
+			return false, err
+		}
+		if _, err := tx.Exec(`UPDATE fix_prs SET host=?, finding_id=?, opened_at=?, state=?, data=? WHERE id=?`,
+			r.Host, r.FindingID, r.OpenedAt.UnixMilli(), r.State, string(b), hit); err != nil {
+			return false, err
+		}
+		return false, tx.Commit()
+	}
+	if err := insert(tx, r); err != nil {
+		return false, err
+	}
+	return true, tx.Commit()
 }
 
 // Change is a pull request that merged or closed since it was last checked.

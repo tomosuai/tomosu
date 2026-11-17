@@ -71,7 +71,7 @@ Signed in with GitHub, **Accept** on a finding with a drop-in fix (on its page o
 
 Accepting the same finding again shows the pull request that is already open. With the machine key (no sign-in), Accept works as before: you get the change to apply yourself.
 
-The engine checks open fix pull requests on GitHub every 5 minutes with the app's own access, so merges and closes show up without anyone signed in. The **Dashboard → Fix pull requests** section shows how many were opened, merged, still open (and with auto-merge), closed without merging, the median time to merge, the counts by fix source (template or AI-drafted) and the latest ones. They are kept in the data folder (`github/fix-prs.json`).
+The engine checks open fix pull requests on GitHub every 5 minutes with the app's own access, so merges and closes show up without anyone signed in. The **Dashboard → Fix pull requests** section shows how many were opened, merged, still open (and with auto-merge), closed without merging, the median time to merge, the counts by fix source (template or AI-drafted) and the latest ones. They are kept in the engine's state database (`<data-dir>/state/state.db`).
 
 From the terminal:
 
@@ -99,9 +99,9 @@ The page lists the scanned branches, one row per scan, newest first, with button
 
 ## Security notes
 
-- Sign-in uses GitHub's OAuth web flow with a one-time `state` value. The session is a random value in an `HttpOnly`, `SameSite=Lax` cookie, it lasts 7 days from its last use (30 days at most), or until you sign out. Sessions are kept in `github/sessions.json` (readable by the engine's user only), so restarting or rebuilding the engine does not sign anyone out. A GitHub session belongs to the app it was signed in with, and a browser unlocked with the start-up key stays unlocked only while that key is the same.
+- Sign-in uses GitHub's OAuth web flow with a one-time `state` value. The session is a random value in an `HttpOnly`, `SameSite=Lax` cookie, it lasts 7 days from its last use (30 days at most), or until you sign out. Sessions are kept in the engine's state database (`<data-dir>/state/state.db`, readable by the engine's user only), so restarting or rebuilding the engine does not sign anyone out. A GitHub session belongs to the app it was signed in with, and a browser unlocked with the start-up key stays unlocked only while that key is the same.
 - Every change from a signed-in browser also needs a CSRF value that the page adds by itself.
-- Sign-in tokens are in `github/sessions.json` (the console) or in `github/user.json` (the terminal). The app's keys are in `github/app.json`, and those of apps connected before in `github/apps/`. All these files are readable by the engine's user only.
+- Sign-in tokens (the console's and the terminal's), the app's keys and those of apps connected before are all in the engine's state database, `<data-dir>/state/state.db`, which only the engine's user can read.
 - Serve the console over HTTPS when it is not on localhost. Cookies are marked `Secure` behind HTTPS, including behind a proxy that sets `X-Forwarded-Proto: https`.
 
 GitLab and Bitbucket keep using tokens for now (see [integrations](integrations.md)).

@@ -1,6 +1,8 @@
 package outcome
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -26,7 +28,8 @@ func TestTimelineFollowsAFixToProduction(t *testing.T) {
 		Indexes: func() []Index { return idx },
 		Running: func() []Running { return []Running{{Service: "prod / shop-api", Repo: "acme/shop", Commit: "c0"}} },
 	}
-	tr := Open(t.TempDir(), src)
+	dir := t.TempDir()
+	tr := Open(dir, src)
 	tr.now = func() time.Time { return now }
 
 	tl := tr.Get("f-1")
@@ -43,7 +46,7 @@ func TestTimelineFollowsAFixToProduction(t *testing.T) {
 		t.Fatalf("deployed: %+v", tl)
 	}
 	// The first-seen time survives a restart.
-	tr2 := Open(tr.path[:len(tr.path)-len("/outcomes.json")], src)
+	tr2 := Open(dir, src)
 	tr2.now = func() time.Time { return at(30) }
 	if d := tr2.Get("f-1").DeployedAt; d == nil || !d.Equal(now) {
 		t.Fatalf("deployed time kept: %v", d)
@@ -96,5 +99,19 @@ func TestOpenAndClosedPullRequests(t *testing.T) {
 	var nilT *Tracker
 	if nilT.All() != nil {
 		t.Fatal("a nil tracker has nothing")
+	}
+}
+
+func TestAnOlderOutcomesFileIsImported(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "outcomes.json"), []byte(`{"f-9":{"present_commit":"abc"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	tr := Open(dir, Sources{})
+	if sn := tr.seen["f-9"]; sn == nil || sn.PresentCommit != "abc" {
+		t.Fatalf("%+v", tr.seen)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "outcomes.json.migrated")); err != nil {
+		t.Fatal("the old file must be kept as .migrated")
 	}
 }

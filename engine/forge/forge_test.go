@@ -311,8 +311,8 @@ func TestStoreKeepsTheSecretPrivate(t *testing.T) {
 	if a == nil || a.ClientID != "id" || a.Web != "https://gitlab.com" || a.APIBase() != "https://gitlab.com/api/v4" {
 		t.Fatalf("saved: %+v", a)
 	}
-	fi, _ := os.Stat(filepath.Join(dir, "forges", "gitlab.json"))
-	if fi.Mode().Perm() != 0o600 {
+	fi, _ := os.Stat(filepath.Join(dir, "state", "state.db"))
+	if fi == nil || fi.Mode().Perm() != 0o600 {
 		t.Fatalf("mode %v", fi.Mode())
 	}
 	if (&App{Host: Bitbucket, Web: "https://bitbucket.org"}).APIBase() != "https://api.bitbucket.org/2.0" {
@@ -321,5 +321,21 @@ func TestStoreKeepsTheSecretPrivate(t *testing.T) {
 	_ = st.Delete(GitLab)
 	if st.App(GitLab) != nil {
 		t.Fatal("deleted")
+	}
+}
+
+func TestAnOlderForgesFolderIsImportedOnce(t *testing.T) {
+	dir := t.TempDir()
+	os.MkdirAll(filepath.Join(dir, "forges"), 0o700)
+	os.WriteFile(filepath.Join(dir, "forges", "gitlab.json"), []byte(`{"client_id":"cid","secret":"s","web":"https://gitlab.com"}`), 0o600)
+	s := OpenStore(dir)
+	if a := s.App(GitLab); a == nil || a.ClientID != "cid" || a.Host != GitLab {
+		t.Fatalf("%+v", a)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "forges", "gitlab.json.migrated")); err != nil {
+		t.Fatal("the old file must be kept as .migrated")
+	}
+	if err := s.Delete(GitLab); err != nil || s.App(GitLab) != nil {
+		t.Fatal("delete")
 	}
 }

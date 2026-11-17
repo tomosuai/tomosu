@@ -491,7 +491,7 @@ func runEngineCtx(ctx context.Context, args []string, out, errw io.Writer) error
 			}
 			// Production signals no rule explains: the agent reads the
 			// investigation's suspects with the evidence (§6.3a).
-			bookCfg.AgentCache = filepath.Join(dataDir, "agent", "runtime-causes.json")
+			bookCfg.DataDir = dataDir
 			bookCfg.Investigate = func(actx context.Context, e *codestore.Entry, root string, r finding.Finding) []finding.Finding {
 				src := live.p.Load()
 				if src == nil {

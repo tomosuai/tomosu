@@ -1,7 +1,7 @@
 package ui
 
 // Browser sessions survive an engine restart: they are kept in the engine's
-// data folder (readable by the engine's user only), so rebuilding or
+// state database (readable by the engine's user only), so rebuilding or
 // restarting the engine does not ask everyone to sign in or unlock again.
 //
 // A GitHub session belongs to the app it was signed in with. Disconnecting
@@ -13,13 +13,14 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"os"
-	"path/filepath"
 	"time"
 
 	"github.com/tomosuai/tomosu/engine/forge"
 	"github.com/tomosuai/tomosu/engine/ghapp"
 )
+
+// sessionsDoc is the document the sessions are kept in.
+const sessionsDoc = "ui/sessions"
 
 const (
 	// sessionTTL is how long a session lasts without being used; using it
@@ -57,11 +58,11 @@ func keyPrint(token string) string {
 // load reads the kept sessions, dropping expired ones and key sessions made
 // with another start-up key.
 func (ss *sessions) load(token string) {
-	if ss.file == "" {
+	if ss.db == nil {
 		return
 	}
-	b, err := os.ReadFile(ss.file)
-	if err != nil {
+	b, ok, err := ss.db.GetDoc(sessionsDoc)
+	if err != nil || !ok {
 		return
 	}
 	var saved []savedSession
@@ -86,7 +87,7 @@ func (ss *sessions) load(token string) {
 
 // saveLocked writes the sessions; ss.mu is held.
 func (ss *sessions) saveLocked() {
-	if ss.file == "" {
+	if ss.db == nil {
 		return
 	}
 	out := make([]savedSession, 0, len(ss.m))
@@ -105,13 +106,7 @@ func (ss *sessions) saveLocked() {
 	if err != nil {
 		return
 	}
-	if os.MkdirAll(filepath.Dir(ss.file), 0o700) != nil {
-		return
-	}
-	tmp := ss.file + ".tmp"
-	if os.WriteFile(tmp, b, 0o600) == nil {
-		_ = os.Rename(tmp, ss.file)
-	}
+	_ = ss.db.PutDoc(sessionsDoc, b)
 }
 
 // save writes the sessions after one of them changed.

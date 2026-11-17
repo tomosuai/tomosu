@@ -34,6 +34,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/tomosuai/tomosu/engine/state"
 )
 
 // Hosts says where GitHub is: github.com, or a GitHub Enterprise Server.
@@ -550,40 +552,79 @@ func (c *Client) InstallationToken(ctx context.Context, a *App, repo string) (st
 
 // --- storage ---
 
-// Store keeps the app and the CLI's sign-in in the data folder, readable by
-// the engine's user only.
+// Store keeps the app and the CLI's sign-in in the engine's state database,
+// which only the engine's user can read (see package state). The files an
+// older version kept in <data dir>/github (app.json, user.json, apps/) are
+// imported once.
 type Store struct {
-	dir string
+	db  *state.DB
+	err error
+	old string
 	mu  sync.Mutex
 }
 
 // OpenStore returns the store under dataDir.
-func OpenStore(dataDir string) *Store { return &Store{dir: filepath.Join(dataDir, "github")} }
+func OpenStore(dataDir string) *Store {
+	s := &Store{old: filepath.Join(dataDir, "github")}
+	s.db, s.err = state.Open(dataDir)
+	if s.err != nil {
+		return s
+	}
+	for _, n := range []string{"app", "user"} {
+		_ = s.db.ImportDoc("github/"+n, filepath.Join(s.old, n+".json"))
+	}
+	if es, err := os.ReadDir(filepath.Join(s.old, "apps")); err == nil {
+		for _, e := range es {
+			if id, ok := strings.CutSuffix(e.Name(), ".json"); ok {
+				_ = s.db.ImportDoc("github/apps/"+id, filepath.Join(s.old, "apps", e.Name()))
+			}
+		}
+	}
+	return s
+}
 
-// Dir is where the files are.
-func (s *Store) Dir() string { return s.dir }
+// Dir is where the keys are kept, for messages.
+func (s *Store) Dir() string {
+	if s.db == nil {
+		return s.old
+	}
+	return filepath.Dir(s.db.Path())
+}
+
+// DB is the state database, for the console's sessions (nil when it could not
+// be opened).
+func (s *Store) DB() *state.DB { return s.db }
 
 func (s *Store) write(name string, v any) error {
-	if err := os.MkdirAll(filepath.Dir(filepath.Join(s.dir, name)), 0o700); err != nil {
-		return err
+	if s.err != nil {
+		return s.err
 	}
 	b, err := json.MarshalIndent(v, "", "  ")
 	if err != nil {
 		return err
 	}
-	tmp := filepath.Join(s.dir, name+".tmp")
-	if err := os.WriteFile(tmp, b, 0o600); err != nil {
-		return err
-	}
-	return os.Rename(tmp, filepath.Join(s.dir, name))
+	return s.db.PutDoc("github/"+name, b)
 }
 
 func (s *Store) read(name string, v any) error {
-	b, err := os.ReadFile(filepath.Join(s.dir, name))
+	if s.err != nil {
+		return s.err
+	}
+	b, ok, err := s.db.GetDoc("github/" + name)
 	if err != nil {
 		return err
 	}
+	if !ok {
+		return os.ErrNotExist
+	}
 	return json.Unmarshal(b, v)
+}
+
+func (s *Store) remove(name string) error {
+	if s.err != nil {
+		return s.err
+	}
+	return s.db.DeleteDoc("github/" + name)
 }
 
 // App returns the connected app, or nil when GitHub is not connected.
@@ -591,7 +632,7 @@ func (s *Store) App() *App {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var a App
-	if s.read("app.json", &a) != nil || a.ClientID == "" {
+	if s.read("app", &a) != nil || a.ClientID == "" {
 		return nil
 	}
 	return &a
@@ -604,7 +645,7 @@ func (s *Store) SaveApp(a *App) error {
 	if err := s.remember(a); err != nil {
 		return err
 	}
-	return s.write("app.json", a)
+	return s.write("app", a)
 }
 
 // remember keeps the app among the known apps, so connecting the
@@ -613,7 +654,7 @@ func (s *Store) remember(a *App) error {
 	if a == nil || a.ID == 0 {
 		return nil
 	}
-	return s.write(filepath.Join("apps", fmt.Sprintf("%d.json", a.ID)), a)
+	return s.write(fmt.Sprintf("apps/%d", a.ID), a)
 }
 
 // Known returns the apps this engine has connected before (the connected
@@ -621,14 +662,14 @@ func (s *Store) remember(a *App) error {
 func (s *Store) Known() []App {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	es, _ := os.ReadDir(filepath.Join(s.dir, "apps"))
 	var out []App
-	for _, e := range es {
-		if !strings.HasSuffix(e.Name(), ".json") {
-			continue
-		}
+	var names []string
+	if s.err == nil {
+		names, _ = s.db.DocNames("github/apps/")
+	}
+	for _, n := range names {
 		var a App
-		if s.read(filepath.Join("apps", e.Name()), &a) == nil && a.ClientID != "" {
+		if s.read(strings.TrimPrefix(n, "github/"), &a) == nil && a.ClientID != "" {
 			out = append(out, a)
 		}
 	}
@@ -660,11 +701,7 @@ func (s *Store) KnownByID(id int64) *App {
 func (s *Store) Forget(id int64) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	err := os.Remove(filepath.Join(s.dir, "apps", fmt.Sprintf("%d.json", id)))
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
-	return err
+	return s.remove(fmt.Sprintf("apps/%d", id))
 }
 
 // Disconnect forgets the connected app. It stays among the known apps (and
@@ -673,14 +710,14 @@ func (s *Store) Disconnect() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var a App
-	if s.read("app.json", &a) == nil && a.ClientID != "" {
+	if s.read("app", &a) == nil && a.ClientID != "" {
 		// Apps connected before known apps were kept.
 		if err := s.remember(&a); err != nil {
 			return err
 		}
 	}
-	for _, f := range []string{"app.json", "user.json"} {
-		if err := os.Remove(filepath.Join(s.dir, f)); err != nil && !errors.Is(err, os.ErrNotExist) {
+	for _, f := range []string{"app", "user"} {
+		if err := s.remove(f); err != nil {
 			return err
 		}
 	}
@@ -698,7 +735,7 @@ func (s *Store) Login() *Login {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var l Login
-	if s.read("user.json", &l) != nil || l.Token.Access == "" {
+	if s.read("user", &l) != nil || l.Token.Access == "" {
 		return nil
 	}
 	return &l
@@ -708,17 +745,14 @@ func (s *Store) Login() *Login {
 func (s *Store) SaveLogin(l *Login) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.write("user.json", l)
+	return s.write("user", l)
 }
 
 // Logout forgets the CLI's sign-in.
 func (s *Store) Logout() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if err := os.Remove(filepath.Join(s.dir, "user.json")); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
-	return nil
+	return s.remove("user")
 }
 
 // UserToken returns a usable token for the CLI's sign-in, refreshing it if

@@ -1,24 +1,26 @@
 // Package agentmem is model assist's local memory (CLAUDE.md §6.4d): the
 // verdicts, drafts and suggestions a model produced, kept in the engine's
-// data folder so later runs can reuse verdicts instead of asking again, give
+// state database so later runs can reuse verdicts instead of asking again, give
 // the model this team's earlier feedback as examples, show every agent step
 // in `explain`, and summarise the week's work in a digest.
 //
 // Memory never leaves the machine. Learning signals (§9) are built elsewhere
 // and carry none of it. Entries older than the retention (llm.memory_days,
-// 180 by default) are dropped, and `memory reset` deletes the file.
+// 180 by default) are dropped, and `memory reset` deletes them.
 package agentmem
 
 import (
 	"bufio"
+	"bytes"
+	"database/sql"
 	"encoding/json"
-	"errors"
-	"os"
 	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/tomosuai/tomosu/engine/state"
 )
 
 // Entry kinds.
@@ -92,8 +94,11 @@ func PatternKey(category, title string) string {
 // DefaultDays is the default retention.
 const DefaultDays = 180
 
-// Memory is the store. It is safe for concurrent use within one process.
+// Memory is the store. It is safe for concurrent use, also across processes
+// (`scan` and `run` share the engine's state database).
 type Memory struct {
+	db   *state.DB
+	err  error
 	path string
 	days int
 	now  func() time.Time
@@ -101,48 +106,84 @@ type Memory struct {
 }
 
 // Open returns the memory kept under dataDir. days <= 0 means DefaultDays.
+// A memory.jsonl from an older version is imported once.
 func Open(dataDir string, days int) *Memory {
 	if days <= 0 {
 		days = DefaultDays
 	}
-	return &Memory{path: filepath.Join(dataDir, "agent", "memory.jsonl"), days: days, now: time.Now}
+	m := &Memory{path: filepath.Join(dataDir, "agent", "memory.jsonl"), days: days, now: time.Now}
+	m.db, m.err = state.Open(dataDir)
+	if m.err == nil {
+		_ = m.db.Import("agent_memory", m.path, func(tx *sql.Tx, b []byte) error {
+			sc := bufio.NewScanner(bytes.NewReader(b))
+			sc.Buffer(make([]byte, 64*1024), 4<<20)
+			for sc.Scan() {
+				var e Entry
+				if json.Unmarshal(sc.Bytes(), &e) != nil {
+					continue
+				}
+				if err := insert(tx, e); err != nil {
+					return err
+				}
+			}
+			return sc.Err()
+		})
+	}
+	return m
 }
 
-// Path is the file the memory lives in.
-func (m *Memory) Path() string { return m.path }
+type execer interface {
+	Exec(query string, args ...any) (sql.Result, error)
+}
+
+func insert(x execer, e Entry) error {
+	b, err := json.Marshal(e)
+	if err != nil {
+		return err
+	}
+	_, err = x.Exec(`INSERT INTO agent_memory(at,kind,finding_id,data) VALUES(?,?,?,?)`, e.At.UnixMilli(), e.Kind, e.FindingID, string(b))
+	return err
+}
+
+// Path is where the memory lives, for messages.
+func (m *Memory) Path() string {
+	if m.db == nil {
+		return m.path
+	}
+	return m.db.Path() + " (table agent_memory)"
+}
 
 // SetNow replaces the clock (tests).
 func (m *Memory) SetNow(now func() time.Time) { m.now = now }
 
-// Append adds entries. The file is readable by its owner only.
+// Append adds entries. The database is readable by its owner only.
 func (m *Memory) Append(es ...Entry) error {
 	if len(es) == 0 {
 		return nil
 	}
+	if m.err != nil {
+		return m.err
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if err := os.MkdirAll(filepath.Dir(m.path), 0o700); err != nil {
-		return err
-	}
-	f, err := os.OpenFile(m.path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	tx, err := m.db.Begin()
 	if err != nil {
 		return err
 	}
-	defer f.Close()
-	enc := json.NewEncoder(f)
+	defer tx.Rollback()
 	for _, e := range es {
 		if e.At.IsZero() {
 			e.At = m.now()
 		}
-		if err := enc.Encode(e); err != nil {
+		if err := insert(tx, e); err != nil {
 			return err
 		}
 	}
-	return nil
+	return tx.Commit()
 }
 
-// Load returns the entries within the retention, oldest first. A missing
-// file is an empty memory.
+// Load returns the entries within the retention, oldest first. An empty
+// memory is not an error.
 func (m *Memory) Load() ([]Entry, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -150,61 +191,49 @@ func (m *Memory) Load() ([]Entry, error) {
 }
 
 func (m *Memory) load() ([]Entry, error) {
-	f, err := os.Open(m.path)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, nil
+	if m.err != nil {
+		return nil, m.err
 	}
+	cutoff := m.now().AddDate(0, 0, -m.days)
+	rows, err := m.db.Query(`SELECT data FROM agent_memory WHERE at > ? ORDER BY id`, cutoff.UnixMilli())
 	if err != nil {
 		return nil, err
 	}
-	defer f.Close()
-	cutoff := m.now().AddDate(0, 0, -m.days)
+	defer rows.Close()
 	var out []Entry
-	sc := bufio.NewScanner(f)
-	sc.Buffer(make([]byte, 64*1024), 4<<20)
-	for sc.Scan() {
+	for rows.Next() {
+		var d string
 		var e Entry
-		if json.Unmarshal(sc.Bytes(), &e) == nil && e.At.After(cutoff) {
+		if err := rows.Scan(&d); err != nil {
+			return nil, err
+		}
+		if json.Unmarshal([]byte(d), &e) == nil {
 			out = append(out, e)
 		}
 	}
-	return out, sc.Err()
+	return out, rows.Err()
 }
 
-// Prune rewrites the file without entries older than the retention.
+// Prune drops entries older than the retention.
 func (m *Memory) Prune() error {
+	if m.err != nil {
+		return m.err
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	es, err := m.load()
-	if err != nil || es == nil {
-		return err
-	}
-	tmp := m.path + ".tmp"
-	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
-	if err != nil {
-		return err
-	}
-	enc := json.NewEncoder(f)
-	for _, e := range es {
-		if err := enc.Encode(e); err != nil {
-			f.Close()
-			return err
-		}
-	}
-	if err := f.Close(); err != nil {
-		return err
-	}
-	return os.Rename(tmp, m.path)
+	_, err := m.db.Exec(`DELETE FROM agent_memory WHERE at <= ?`, m.now().AddDate(0, 0, -m.days).UnixMilli())
+	return err
 }
 
 // Reset deletes the memory.
 func (m *Memory) Reset() error {
+	if m.err != nil {
+		return m.err
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if err := os.Remove(m.path); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
-	return nil
+	_, err := m.db.Exec(`DELETE FROM agent_memory`)
+	return err
 }
 
 // Index is a loaded memory with lookups.

@@ -117,11 +117,14 @@ func TestStoreKeepsKeysPrivate(t *testing.T) {
 	if err := st.SaveLogin(&ghapp.Login{User: ghapp.User{Login: "octo"}, Token: ghapp.Token{Access: "t"}}); err != nil {
 		t.Fatal(err)
 	}
-	for _, f := range []string{"app.json", "user.json"} {
-		fi, err := os.Stat(filepath.Join(dir, "github", f))
+	for _, f := range []string{"state.db"} {
+		fi, err := os.Stat(filepath.Join(dir, "state", f))
 		if err != nil || fi.Mode().Perm() != 0o600 {
 			t.Fatalf("%s must be readable by the engine's user only: %v %v", f, err, fi.Mode())
 		}
+	}
+	if fi, err := os.Stat(filepath.Join(dir, "state")); err != nil || fi.Mode().Perm() != 0o700 {
+		t.Fatalf("the state folder must be private: %v %v", err, fi.Mode())
 	}
 	if err := st.Logout(); err != nil || st.Login() != nil {
 		t.Fatal("logout")
@@ -141,5 +144,29 @@ func TestNormalizeRepo(t *testing.T) {
 		if got := ghapp.NormalizeRepo(in, "https://github.com"); got != want {
 			t.Errorf("%s: got %s, want %s", in, got, want)
 		}
+	}
+}
+
+func TestAnOlderGitHubFolderIsImportedOnce(t *testing.T) {
+	dir := t.TempDir()
+	os.MkdirAll(filepath.Join(dir, "github", "apps"), 0o700)
+	os.WriteFile(filepath.Join(dir, "github", "app.json"), []byte(`{"id":5,"slug":"s","client_id":"c","owner":"acme"}`), 0o600)
+	os.WriteFile(filepath.Join(dir, "github", "apps", "5.json"), []byte(`{"id":5,"slug":"s","client_id":"c","owner":"acme"}`), 0o600)
+	os.WriteFile(filepath.Join(dir, "github", "user.json"), []byte(`{"user":{"login":"octo"},"token":{"access_token":"t"}}`), 0o600)
+	st := ghapp.OpenStore(dir)
+	if a := st.App(); a == nil || a.Slug != "s" {
+		t.Fatalf("%+v", a)
+	}
+	if l := st.Login(); l == nil || l.User.Login != "octo" {
+		t.Fatalf("%+v", l)
+	}
+	if a := st.KnownFor("ACME"); a == nil || a.ID != 5 {
+		t.Fatalf("known apps: %+v", a)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "github", "user.json.migrated")); err != nil {
+		t.Fatal("the old file must be kept as .migrated")
+	}
+	if err := st.Forget(5); err != nil || st.KnownByID(5) != nil {
+		t.Fatal("forget")
 	}
 }

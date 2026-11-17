@@ -4,24 +4,40 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"io/fs"
-	"os"
 	"path/filepath"
 	"sync"
 	"time"
+
+	"github.com/tomosuai/tomosu/engine/state"
 )
 
-// Store keeps the link's state in <data dir>/cloud: who is signed in, this
-// install's id and the salt behind the opaque handles, and the cached scores.
-// Everything is mode 0600 in a 0700 folder. Nothing here holds code or names.
+// Store keeps the link's state in the engine's state database: who is signed
+// in, this install's id and the salt behind the opaque handles, and the cached
+// scores. The database is private to its owner (see package state). Nothing
+// here holds code or names. Files an older version kept in <data dir>/cloud are
+// imported once.
 type Store struct {
-	dir string
+	db  *state.DB
+	err error
+	dir string // the older folder, kept for the one-time import
 	mu  sync.Mutex
 }
 
+// legacy maps the document names to the files older versions wrote.
+var legacy = map[string]string{"install": "install.json", "session": "session.json", "scores": "scores.json"}
+
 // OpenStore returns the store under dataDir.
-func OpenStore(dataDir string) *Store { return &Store{dir: filepath.Join(dataDir, "cloud")} }
+func OpenStore(dataDir string) *Store {
+	s := &Store{dir: filepath.Join(dataDir, "cloud")}
+	s.db, s.err = state.Open(dataDir)
+	if s.err == nil {
+		for name, file := range legacy {
+			_ = s.db.ImportDoc("cloud/"+name, filepath.Join(s.dir, file))
+		}
+	}
+	return s
+}
 
 // Session is a signed-in person. The token is only used against CloudURL.
 type Session struct {
@@ -50,39 +66,28 @@ type ScoreCache struct {
 }
 
 func (s *Store) read(name string, v any) error {
-	b, err := os.ReadFile(filepath.Join(s.dir, name))
+	if s.err != nil {
+		return s.err
+	}
+	b, ok, err := s.db.GetDoc("cloud/" + name)
 	if err != nil {
 		return err
+	}
+	if !ok {
+		return fs.ErrNotExist
 	}
 	return json.Unmarshal(b, v)
 }
 
-// write is atomic: a crash never leaves half a file, and the file is never world-readable.
 func (s *Store) write(name string, v any) error {
-	if err := os.MkdirAll(s.dir, 0o700); err != nil {
-		return err
+	if s.err != nil {
+		return s.err
 	}
-	b, err := json.MarshalIndent(v, "", "  ")
+	b, err := json.Marshal(v)
 	if err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(s.dir, name+".*.tmp")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(tmp.Name())
-	if err := tmp.Chmod(0o600); err != nil {
-		tmp.Close()
-		return err
-	}
-	if _, err := tmp.Write(b); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	return os.Rename(tmp.Name(), filepath.Join(s.dir, name))
+	return s.db.PutDoc("cloud/"+name, b)
 }
 
 // Identity returns this install's identity, creating it the first time.
@@ -90,7 +95,7 @@ func (s *Store) Identity() (Identity, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var id Identity
-	if err := s.read("install.json", &id); err == nil && id.InstallID != "" && len(id.Salt) >= 16 {
+	if err := s.read("install", &id); err == nil && id.InstallID != "" && len(id.Salt) >= 16 {
 		return id, nil
 	}
 	// Missing or unreadable: make a new identity. That only means new handles.
@@ -102,7 +107,7 @@ func (s *Store) Identity() (Identity, error) {
 		return Identity{}, err
 	}
 	id = Identity{InstallID: hex.EncodeToString(idb[:]), Salt: salt[:]}
-	return id, s.write("install.json", id)
+	return id, s.write("install", id)
 }
 
 // Session returns the signed-in person, or nil.
@@ -110,7 +115,7 @@ func (s *Store) Session() *Session {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var se Session
-	if err := s.read("session.json", &se); err != nil || se.Token == "" {
+	if err := s.read("session", &se); err != nil || se.Token == "" {
 		return nil
 	}
 	return &se
@@ -120,15 +125,18 @@ func (s *Store) Session() *Session {
 func (s *Store) SaveSession(se Session) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.write("session.json", se)
+	return s.write("session", se)
 }
 
 // ClearSession signs out and forgets the cached scores (they belong to that person).
 func (s *Store) ClearSession() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	for _, n := range []string{"session.json", "scores.json"} {
-		if err := os.Remove(filepath.Join(s.dir, n)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+	if s.err != nil {
+		return s.err
+	}
+	for _, n := range []string{"session", "scores"} {
+		if err := s.db.DeleteDoc("cloud/" + n); err != nil {
 			return err
 		}
 	}
@@ -140,7 +148,7 @@ func (s *Store) Scores() ScoreCache {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var c ScoreCache
-	_ = s.read("scores.json", &c)
+	_ = s.read("scores", &c)
 	return c
 }
 
@@ -148,5 +156,5 @@ func (s *Store) Scores() ScoreCache {
 func (s *Store) SaveScores(c ScoreCache) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.write("scores.json", c)
+	return s.write("scores", c)
 }
