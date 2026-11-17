@@ -47,8 +47,8 @@ func TestContextGraphPage(t *testing.T) {
 	// The default is the system map: business areas, services, dependencies;
 	// no files or functions.
 	page := getPage(t, h, "/graph")
-	for _, want := range []string{"Context graph", `href="/graph"`, "System map", "business areas", ">Checkout<", "shop", "payments", `href="/graph?area=Checkout"`,
-		"Infrastructure", "Learning Signals", "Unlock to get this feature", "Showing 5 of 7 repositories", "services linked to code", "Cypher (Neo4j)"} {
+	for _, want := range []string{"Context graph", `href="/graph"`, "System map", "business areas", ">Checkout<", "shop", "payments", `href="/graph?area=Checkout&amp;repo=demo%2Fshop"`,
+		"Infrastructure", "Learning Signals", "Unlock to get this feature", "Showing 5 of 7 repositories", `<option value="demo/shop" selected>`, "services linked to code", "Cypher (Neo4j)"} {
 		if !strings.Contains(page, want) {
 			t.Errorf("system map lacks %q", want)
 		}
@@ -84,7 +84,7 @@ func TestContextGraphPage(t *testing.T) {
 	}
 	// An area: its endpoints, the functions behind them, a finding badge.
 	area := getPage(t, h, "/graph?area=Checkout")
-	for _, want := range []string{"POST /checkout", ">checkout<", ">charge<", "Functions with open findings", `class="gbadge`, `<a href="/graph">System</a>`, "<strong>Checkout</strong>"} {
+	for _, want := range []string{"POST /checkout", ">checkout<", ">charge<", "Functions with open findings", `class="gbadge`, `<a href="/graph?repo=demo%2Fshop">System</a>`, "<strong>Checkout</strong>"} {
 		if !strings.Contains(area, want) {
 			t.Errorf("area view lacks %q", want)
 		}
@@ -99,12 +99,19 @@ func TestContextGraphPage(t *testing.T) {
 			t.Errorf("code view lacks %q", want)
 		}
 	}
-	// Picking a repository draws that repository.
-	if p := getPage(t, h, "/graph?focus=repo%3Ademo%2Fshop"); !strings.Contains(p, `class="gn focus`) || !strings.Contains(p, "app.py") || !strings.Contains(p, `<option value="repo:demo/shop" selected>`) {
-		t.Error("choosing a repository draws its graph")
+	// Picking a repository draws that repository's system map; an older
+	// link that focused a repository does the same.
+	for _, u := range []string{"/graph?repo=demo%2Fshop", "/graph?focus=repo%3Ademo%2Fshop"} {
+		if p := getPage(t, h, u); !strings.Contains(p, "System map") || !strings.Contains(p, ">Checkout<") || !strings.Contains(p, `<option value="demo/shop" selected>`) {
+			t.Errorf("%s: choosing a repository draws its system map", u)
+		}
+	}
+	// Another repository shows only its own graph.
+	if p := getPage(t, h, "/graph?repo=demo%2Fra"); strings.Contains(p, ">Checkout<") || !strings.Contains(p, `<option value="demo/ra" selected>`) {
+		t.Error("each repository has its own graph")
 	}
 	// Clicking a node refocuses the graph on it.
-	if p := getPage(t, h, "/graph?focus=fn%3Ademo%2Fshop%3Aapp.py%3Acharge&depth=1"); !strings.Contains(p, "app.py:70") || !strings.Contains(p, "Critical: open findings here") || !strings.Contains(p, `<a href="/graph?area=Checkout">Checkout</a>`) {
+	if p := getPage(t, h, "/graph?focus=fn%3Ademo%2Fshop%3Aapp.py%3Acharge&depth=1"); !strings.Contains(p, "app.py:70") || !strings.Contains(p, "Critical: open findings here") || !strings.Contains(p, `<a href="/graph?area=Checkout&amp;repo=demo%2Fshop">Checkout</a>`) {
 		t.Error("focus on a function shows it with its finding and its area in the trail")
 	}
 	srv := httptest.NewServer(h)

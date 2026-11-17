@@ -181,7 +181,7 @@ func (s *server) flight() *flightData {
 	}
 	f := &flightData{Counts: outcome.Count(ts)}
 	for _, t := range ts {
-		if len(f.Recent) == 6 {
+		if len(f.Recent) == 50 {
 			break
 		}
 		f.Recent = append(f.Recent, t)
@@ -223,9 +223,10 @@ const fixSafetyHTML = `{{define "lockicon"}}<svg class="minilock" viewBox="0 0 2
 </div>
 <div class="dash">
 <div class="card table"><h3 style="font-size:14px;margin:0 0 8px">Latest fixes</h3><table><tr><th>Fix</th><th>Repository</th><th>Stage</th></tr>
-{{range .Recent}}<tr><td><a href="/findings/{{.FindingID}}">{{.CheckID}}</a></td><td><span class="code">{{.Repo}}</span>{{if .Number}} #{{.Number}}{{end}}</td><td><span class="stage s-{{.Stage}}">{{stagelabel .Stage}}</span></td></tr>{{end}}</table></div>
+{{range $i, $t := .Recent}}{{if lt $i 5}}{{template "flightrow" $t}}{{end}}{{end}}</table>{{if gt (len .Recent) 5}}<details class="seeall"><summary>See all {{len .Recent}}</summary><table>{{range $i, $t := .Recent}}{{if ge $i 5}}{{template "flightrow" $t}}{{end}}{{end}}</table></details>{{end}}</div>
 {{template "lockcard" (fixlock "/dashboard" "Production checked after every deploy")}}
 </div>{{end}}
+{{define "flightrow"}}<tr><td><a href="/findings/{{.FindingID}}">{{.CheckID}}</a></td><td><span class="code">{{.Repo}}</span>{{if .Number}} #{{.Number}}{{end}}</td><td><span class="stage s-{{.Stage}}">{{stagelabel .Stage}}</span></td></tr>{{end}}
 {{define "fixsafety"}}<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Fix safety · {{.Product}}</title>{{template "style"}}</head><body><main>
@@ -249,7 +250,8 @@ const fixSafetyHTML = `{{define "lockicon"}}<svg class="minilock" viewBox="0 0 2
 <p class="muted">No code or names are shared.</p></div></div>
 </main></body></html>{{end}}`
 
-const fixSafetyCSS = `
+const fixSafetyCSS = `.seemore{display:inline-block;margin:8px 0 0;padding:0;border:0;background:none;color:var(--accent,#2563eb);font:inherit;font-size:13px;font-weight:600;cursor:pointer}.seemore:hover{text-decoration:underline}details.seeall{margin-top:6px}details.seeall>summary{cursor:pointer;color:var(--accent,#2563eb);font-size:13px;font-weight:600;list-style:none}details.seeall>summary::-webkit-details-marker{display:none}details.seeall[open]>summary{margin-bottom:6px}
+
 .lockrow{margin:12px 0 4px}
 .prigrid ul.wticks{list-style:none;padding-left:0}
 a.lockcard{display:flex;align-items:center;gap:14px;padding:14px 16px;border:1px dashed color-mix(in srgb,var(--accent) 45%,var(--line));border-radius:12px;background:color-mix(in srgb,var(--accent) 4%,var(--card));color:inherit;text-decoration:none}

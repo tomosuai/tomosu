@@ -120,6 +120,9 @@
     opts = opts || {};
     host.innerHTML = "";
     if (!rows.length) return empty(host, opts.empty);
+    // Long lists show their largest rows first, with a link to the rest.
+    const all = rows, limit = opts.limit === undefined ? 8 : opts.limit;
+    if (rows.length > limit) rows = rows.slice(0, limit);
     const W = host.clientWidth || 520, rowH = 22, gap = 8, R = 40;
     const names = rows.map((r) => String(opts.label ? opts.label(r.name) : r.name));
     const longest = Math.max(...names.map((n) => n.length));
@@ -153,17 +156,26 @@
       });
       hit.addEventListener("mouseleave", () => tip.hide());
     });
-    legend(host, keys);
-    table(host, ["Name"].concat(keys), rows.map((r) => [opts.label ? opts.label(r.name) : r.name].concat(keys.map((k) => fmt(r[k] || 0)))));
+    if (!opts.noLegend) legend(host, keys);
+    if (all.length > rows.length || opts.expanded) {
+      const more = document.createElement("button");
+      more.type = "button";
+      more.className = "seemore";
+      more.textContent = opts.expanded ? "Show fewer" : "See all " + all.length;
+      more.addEventListener("click", () => {
+        const o = Object.assign({}, opts, opts.expanded ? { limit: undefined, expanded: false } : { limit: Infinity, expanded: true });
+        stacked(host, all, keys, o);
+      });
+      host.appendChild(more);
+    }
+    table(host, ["Name"].concat(keys), all.map((r) => [opts.label ? opts.label(r.name) : r.name].concat(keys.map((k) => fmt(r[k] || 0)))));
   }
 
   // bars: one series of named values, largest first.
   function bars(host, obj, opts) {
     const human = (k) => k.replace(/_/g, " ").replace(/-/g, " ");
     const rows = Object.keys(obj || {}).map((k) => ({ name: human(k), value: obj[k] })).sort((a, b) => b.value - a.value || a.name.localeCompare(b.name));
-    stacked(host, rows, ["value"], opts);
-    const l = host.querySelector(".legend");
-    if (l) l.remove();
+    stacked(host, rows, ["value"], Object.assign({ noLegend: true }, opts));
   }
 
   window.Charts = { line, stacked, bars };
