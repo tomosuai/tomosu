@@ -198,7 +198,7 @@ func Open(ctx context.Context, r Request) (*Record, error) {
 	if err != nil {
 		return nil, fmt.Errorf("creating the branch %s: %w", branch, err)
 	}
-	name := firstNonEmpty(r.Check.Name, f.CheckID)
+	name := fixName(r)
 	msg := fmt.Sprintf("fix: %s in %s\n\n%s\n\n%s-Fix: %s v%d (finding %s)", name, firstNonEmpty(f.Location.Symbol, fp), f.Risk, brand.DisplayName, f.CheckID, f.CheckVersion, f.ID)
 	if err := cl.API(ctx, "PUT", "/repos/"+repo+"/contents/"+escapePath(fp), r.Token, map[string]string{
 		"message": msg, "content": base64.StdEncoding.EncodeToString(newSrc), "sha": file.SHA, "branch": branch,
@@ -297,9 +297,9 @@ func Recompute(ctx context.Context, r Request, src []byte) (*finding.Finding, er
 func Body(r Request, fresh *finding.Finding, public bool) string {
 	f, c := r.Finding, r.Check
 	var b strings.Builder
-	fmt.Fprintf(&b, "**%s** · `%s` v%d · %s\n\n", firstNonEmpty(c.Name, f.CheckID), f.CheckID, f.CheckVersion, f.Origin)
+	fmt.Fprintf(&b, "**%s** · `%s` v%d · %s\n\n", fixName(r), f.CheckID, f.CheckVersion, f.Origin)
 	fmt.Fprintf(&b, "**Risk:** %s\n\n", f.Risk)
-	if c.Prevents != "" {
+	if c != nil && c.Prevents != "" {
 		fmt.Fprintf(&b, "**Prevents:** %s\n\n", c.Prevents)
 	}
 	fmt.Fprintf(&b, "**Where:** `%s` in `%s`\n\n", fresh.Location.File, fresh.Location.Symbol)
@@ -334,6 +334,16 @@ func Body(r Request, fresh *finding.Finding, public bool) string {
 	}
 	b.WriteString(".\n")
 	return b.String()
+}
+
+// fixName is what a fix is called in commits and pull requests: its rule's
+// name, or for a finding with no rule loaded (one Tomosu Agent found), the
+// finding's title, else its check id.
+func fixName(r Request) string {
+	if r.Check != nil && r.Check.Name != "" {
+		return r.Check.Name
+	}
+	return firstNonEmpty(r.Finding.Title, r.Finding.CheckID)
 }
 
 func newRecord(r Request, repo, branch string, info repoInfo, p pull) *Record {
@@ -414,12 +424,7 @@ func addTo(ctx context.Context, cl *ghapp.Client, r Request, repo, base string, 
 	if err != nil {
 		return nil, err
 	}
-	name := f.CheckID
-	if r.Check != nil && r.Check.Name != "" {
-		name = r.Check.Name
-	} else if f.Title != "" {
-		name = f.Title
-	}
+	name := fixName(r)
 	where := firstNonEmpty(f.Location.Symbol, fp)
 	msg := fmt.Sprintf("fix: %s in %s\n\n%s\n\n%s-Fix: %s (finding %s)", name, where, f.Risk, brand.DisplayName, f.CheckID, f.ID)
 	if err := cl.API(ctx, "PUT", "/repos/"+repo+"/contents/"+escapePath(fp), r.Token, map[string]string{

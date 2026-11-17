@@ -69,12 +69,7 @@ func OpenOn(ctx context.Context, r Request, f Forge) (*Record, error) {
 		return nil, fmt.Errorf("you cannot push to %s", repo)
 	}
 	base := firstNonEmpty(fd.Location.Branch, info.DefaultBranch)
-	name := fd.CheckID
-	if r.Check != nil && r.Check.Name != "" {
-		name = r.Check.Name
-	} else if fd.Title != "" {
-		name = fd.Title
-	}
+	name := fixName(r)
 	fp := fd.Location.File
 	where := firstNonEmpty(fd.Location.Symbol, fp)
 	msg := fmt.Sprintf("fix: %s in %s\n\n%s\n\n%s-Fix: %s v%d (finding %s)", name, where, fd.Risk, brand.DisplayName, fd.CheckID, fd.CheckVersion, fd.ID)

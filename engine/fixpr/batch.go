@@ -148,12 +148,7 @@ func OpenBatch(ctx context.Context, rs []Request) (*BatchResult, error) {
 			out.Skipped[f.ID] = err.Error()
 			continue
 		}
-		name := f.CheckID
-		if r.Check != nil && r.Check.Name != "" {
-			name = r.Check.Name
-		} else if f.Title != "" {
-			name = f.Title
-		}
+		name := fixName(r)
 		msg := fmt.Sprintf("fix: %s in %s\n\n%s\n\n%s-Fix: %s v%d (finding %s)",
 			name, firstNonEmpty(f.Location.Symbol, fp), f.Risk, brand.DisplayName, f.CheckID, f.CheckVersion, f.ID)
 		if err := cl.API(ctx, "PUT", "/repos/"+repo+"/contents/"+escapePath(fp), r.Token, map[string]string{
