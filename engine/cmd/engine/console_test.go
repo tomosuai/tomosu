@@ -18,6 +18,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tomosuai/tomosu/engine/ui"
+
 	"github.com/tomosuai/tomosu/engine/internal/brand"
 )
 
@@ -328,8 +330,14 @@ func TestConsoleIntegrationsAndContributions(t *testing.T) {
 	if code != 400 || !strings.Contains(fmt.Sprint(out), "public") {
 		t.Fatalf("a public repository must be refused while tiers are unassigned: %d %v", code, out)
 	}
-	if list := e.get(t, "/contributions"); !strings.Contains(list, "Saved as a file") || !strings.Contains(list, "Pull request open") || !strings.Contains(list, "/download\">Download</a>") {
+	if list := e.get(t, "/contributions"); !strings.Contains(list, "Saved as a file") || !strings.Contains(list, `pill wait">PR`) || !strings.Contains(list, "/download\">Download</a>") {
 		t.Errorf("contributions list:\n%s", list)
+	}
+	// A proposal the person turned into a pull request shows its number.
+	_ = saveContrib(e.data, contribRecord{Contribution: ui.Contribution{ID: "c-pr42", Kind: "rule", Title: "numbered", Status: proposalOpen, Target: "acme/rules",
+		URL: "https://github.com/acme/rules/pull/42", PR: 42, At: time.Now()}})
+	if list := e.get(t, "/contributions"); !strings.Contains(list, `pill wait">PR #42 open`) || !strings.Contains(list, "Open PR #42 on GitHub") {
+		t.Error("a created pull request shows its number")
 	}
 	draft := e.get(t, "/contributions/new?from=rule:01.marker.custom")
 	if !strings.Contains(draft, "contributions/01.marker.custom/check.yaml") || !strings.Contains(draft, "Developer Certificate of Origin") {
@@ -353,7 +361,7 @@ func TestConsoleIntegrationsAndContributions(t *testing.T) {
 		!strings.Contains(loc.Query().Get("value"), "Signed-off-by: Ana B <ana@example.com>") {
 		t.Fatalf("proposal link: %d %s", r.StatusCode, r.Header.Get("Location"))
 	}
-	if list := e.get(t, "/contributions"); !strings.Contains(list, "Proposed on GitHub") || !strings.Contains(list, "Finish on GitHub") {
+	if list := e.get(t, "/contributions"); !strings.Contains(list, "Proposed on GitHub") || !strings.Contains(list, "Create PR") {
 		t.Error("the proposal is recorded under Sent and saved")
 	}
 }

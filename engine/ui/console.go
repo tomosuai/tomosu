@@ -136,6 +136,9 @@ type Contribution struct {
 	// Source is what it was made from: finding:<id> or rule:<id>.
 	Source string `json:",omitempty"`
 	At     time.Time
+	// PR is the pull request number once the person created it on GitHub
+	// (found by RefreshProposals).
+	PR int `json:"pr,omitempty"`
 }
 
 // ContributionDraft is what will be sent, for the user to review and edit.
