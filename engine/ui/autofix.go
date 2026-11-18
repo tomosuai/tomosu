@@ -740,7 +740,7 @@ const autofixHTML = `{{define "confpill"}}{{with .}}<span class="confpill {{.Ban
 {{if not .Applied}}<div class="afapply"><button type="submit" data-busy="Applying…"{{if and (eq .Sum.Accept 0) (eq .Sum.Reject 0)}} disabled{{end}}>Apply plan</button>
 <span class="muted">{{if $.GitHubOn}}{{if $.SignedIn}}Accepted fixes go into one pull request{{if .Service}} per repository{{end}}.{{else}}Sign in with GitHub to open them as one pull request.{{end}}{{else}}Connect GitHub to open them as one pull request.{{end}}</span></div>{{end}}
 </form>{{else}}<div class="card empty">Nothing is open {{if .Service}}on {{.Service}}{{else}}in {{.Repo}}{{end}}.</div>{{end}}
-<p class="muted" style="margin-top:14px">Every finding with a code change at {{pct $.Policy.AcceptAt}} confidence or more is ticked to accept; fixes marked <strong>Needs your review</strong> change existing lines, so read their pull request. Nothing is applied until you press Apply plan, and each pull request still has to pass your repository's checks.</p>
+<p class="muted" style="margin-top:14px">Every finding with a code change at {{pct $.Policy.AcceptAt}} confidence or more is ticked to accept. Nothing is applied until you press Apply plan, and each pull request still has to pass your repository's checks.</p>
 {{end}}
 </main></body></html>{{end}}`
 

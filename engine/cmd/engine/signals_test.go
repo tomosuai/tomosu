@@ -15,7 +15,7 @@ func TestLearningSignalsEndToEnd(t *testing.T) {
 	e := startConsole(t, "")
 	_ = e.get(t, "/findings")
 	_ = e.get(t, "/findings")
-	page := e.get(t, "/signals")
+	page := e.get(t, "/audit/signals")
 	for _, want := range []string{"Shared data", "The next upload, exactly", "&#34;payload_version&#34;: 1", "page.findings", "cloud.channels.signals"} {
 		if !strings.Contains(page, want) {
 			t.Errorf("signals page lacks %q", want)

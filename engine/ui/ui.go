@@ -98,7 +98,7 @@ type Config struct {
 	// the "How this connects" card on findings). Nil hides both.
 	Graph ContextGraph
 	// Signals, when set, shows the learning signals the engine sends to
-	// Tomosu cloud (/signals). Usage, when set, counts page and feature use
+	// Tomosu cloud (/audit/signals). Usage, when set, counts page and feature use
 	// for them; it is called once per request and must be quick.
 	Signals SignalsSource
 	Usage   func(name string)

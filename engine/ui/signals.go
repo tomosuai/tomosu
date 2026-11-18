@@ -51,7 +51,11 @@ type SignalsStatus struct {
 }
 
 func (s *server) signalsRoutes(mux *http.ServeMux) {
-	mux.HandleFunc("GET /signals", s.signalsPage)
+	mux.HandleFunc("GET /audit/signals", s.signalsPage)
+	// The first address of the page, kept so old links still work.
+	mux.HandleFunc("GET /signals", func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "/audit/signals", http.StatusMovedPermanently)
+	})
 	mux.HandleFunc("GET /api/signals/preview", s.signalsPreview)
 }
 
