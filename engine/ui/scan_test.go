@@ -173,15 +173,19 @@ func readAll(r interface{ Read([]byte) (int, error) }) string {
 // configured the page says so instead of offering a box that would do
 // nothing; with one, ticking it reaches the scanner and leaving it alone
 // does not.
-func TestScanAsksBeforeUsingTheModel(t *testing.T) {
+// Tomosu Intelligence follows Settings (owner, 2026-11-18): there is no
+// tick box. With the agent on, every scan uses it (assist=0 still asks for
+// rules only); with it off, the page shows what is missed and links to
+// Settings.
+func TestScanUsesIntelligenceFromSettings(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
 		on      bool
 		want    string
 		notWant string
 	}{
-		{"model off", false, brand.DisplayName + " Agent is off", `name="assist"`},
-		{"model on", true, `name="assist"`, brand.DisplayName + " Agent is off"},
+		{"model off", false, "Intelligence is off: scans use rules only", "Intelligence is off"},
+		{"model on", true, "Scan this branch", "Intelligence is off"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			scans := ghscan.OpenStore(t.TempDir())
@@ -208,24 +212,30 @@ func TestScanAsksBeforeUsingTheModel(t *testing.T) {
 			if !strings.Contains(page, tc.want) {
 				t.Errorf("scan page is missing %q:\n%s", tc.want, page)
 			}
-			if strings.Contains(page, tc.notWant) {
+			if tc.on && strings.Contains(page, tc.notWant) {
 				t.Errorf("scan page must not contain %q", tc.notWant)
+			}
+			if strings.Contains(page, `name="assist"`) {
+				t.Error("the tick box is gone: Settings decides")
+			}
+			if !tc.on && !strings.Contains(page, `href="/settings#agent"`) {
+				t.Error("the teaser must link to the setting")
 			}
 
 			form := url.Values{"format": {"html"}, "repo": {"acme/shop"}, "branch": {"main"}, "csrf": {csrfOf(c, srv.URL)}}
 			if _, err := c.PostForm(srv.URL+"/scan", form); err != nil {
 				t.Fatal(err)
 			}
-			if sc.assisted {
-				t.Error("a scan with the box unticked must not ask the model")
+			if sc.assisted != tc.on {
+				t.Errorf("a scan uses the model when Settings has it on: got %v, want %v", sc.assisted, tc.on)
 			}
-			form.Set("assist", "1")
+			form.Set("assist", "0")
 			form.Set("csrf", csrfOf(c, srv.URL))
 			if _, err := c.PostForm(srv.URL+"/scan", form); err != nil {
 				t.Fatal(err)
 			}
-			if sc.assisted != tc.on {
-				t.Errorf("assist reached the scanner = %v, want %v", sc.assisted, tc.on)
+			if sc.assisted {
+				t.Error("assist=0 asks for rules only")
 			}
 		})
 	}
@@ -233,7 +243,7 @@ func TestScanAsksBeforeUsingTheModel(t *testing.T) {
 
 // A scan records whether the model ran, and the page says so, so a scan
 // that went through the rules alone cannot be mistaken for one the model
-// looked at. Scanning again repeats the choice the scan was made with.
+// looked at. Scan again follows Settings.
 func TestScanPageSaysWhetherTheModelRan(t *testing.T) {
 	scans := ghscan.OpenStore(t.TempDir())
 	b, _, checks := booktest.SetupWith(t, "../..", true, func(c *book.Config) { c.Branches = scans.Findings })
@@ -254,9 +264,9 @@ func TestScanPageSaysWhetherTheModelRan(t *testing.T) {
 	rig.connect(t)
 	c := rig.signIn(t)
 
-	// A rules-only scan says so, and Scan again does not quietly add the model.
+	// A rules-only scan says so.
 	if _, err := c.PostForm(srv.URL+"/scan", url.Values{"format": {"html"}, "repo": {"acme/shop"},
-		"branch": {"main"}, "csrf": {csrfOf(c, srv.URL)}}); err != nil {
+		"branch": {"main"}, "assist": {"0"}, "csrf": {csrfOf(c, srv.URL)}}); err != nil {
 		t.Fatal(err)
 	}
 	r, _ := c.Get(srv.URL + "/scan")
@@ -264,12 +274,8 @@ func TestScanPageSaysWhetherTheModelRan(t *testing.T) {
 	if !strings.Contains(page, "rules only") {
 		t.Errorf("a scan without the model must be labelled:\n%s", page)
 	}
-	if strings.Contains(page, `type="hidden" name="assist" value="1"`) {
-		t.Error("Scan again on a rules-only scan must not ask the model")
-	}
-	// The model's name is on the page, so nobody has to guess which answered.
-	if rr, _ := c.Get(srv.URL + "/scan?repo=acme/shop"); !strings.Contains(readAll(rr.Body), "anthropic test-model") {
-		t.Error("the page must name the model the box would use")
+	if !strings.Contains(page, "Scan again, with "+brand.DisplayName+" Intelligence") {
+		t.Error("Scan again follows Settings, which has the agent on")
 	}
 }
 

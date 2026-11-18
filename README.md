@@ -89,7 +89,7 @@ opens on hover and **Keep open** pins it) leads to every page:
 | Page | What you do there |
 |---|---|
 | Dashboard | Recommended actions until setup is done, then the PRI charts (second row), charts, fix pull requests, **Fixes in flight** and contributions |
-| Pre-Merge | Scan any branch of your own repositories after connecting GitHub, GitLab or Bitbucket, or any public repository (optionally with **Tomosu Intelligence: patterns and anti-patterns in your code**) |
+| Pre-Merge | Scan any branch of your own repositories after connecting GitHub, GitLab or Bitbucket, or any public repository (with **Tomosu Intelligence** whenever the agent is on in Settings) |
 | Runtime | Services and endpoints linked to code, what to fix per service, a PDF report, **Auto Fix** per service and a PRI column |
 | Context graph | One repository at a time: a system map of its business areas, services and dependencies; click into an area, then into its code; live, with zoom, full screen and exports (JSON, GraphML, Cypher) |
 | Findings | One card per rule with every place it matched, each with a **confidence score**; Accept / Reject in place, **Auto Fix** for a repository, the reasoning as **Why** cards, **How this connects** to production and the **Fix safety** timeline. Accepted fixes go into **one pull or merge request per repository and branch** |

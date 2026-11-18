@@ -150,7 +150,7 @@ func TestContextGraphPage(t *testing.T) {
 			t.Errorf("unlock page lacks %q", want)
 		}
 	}
-	if svc := getPage(t, h, "/services/7"); !strings.Contains(svc, "Open in Context graph") && strings.Contains(svc, "What to fix") {
+	if svc := getPage(t, h, "/services/7"); !strings.Contains(svc, "Open in Production Context Graph") && strings.Contains(svc, "What to fix") {
 		t.Error("service page links to the graph")
 	}
 }
@@ -182,7 +182,7 @@ func TestFindingConnects(t *testing.T) {
 	srv := httptest.NewServer(h)
 	defer srv.Close()
 	page := get(t, srv.URL+"/findings/"+id)
-	for _, want := range []string{"How this connects", "charge", "POST /checkout", "shop", "Open in Context graph", "Learning signals and the infrastructure"} {
+	for _, want := range []string{"How this connects", "charge", "POST /checkout", "shop", "Open in Production Context Graph", "Learning signals and the infrastructure"} {
 		if !strings.Contains(page, want) {
 			t.Errorf("finding page lacks %q", want)
 		}

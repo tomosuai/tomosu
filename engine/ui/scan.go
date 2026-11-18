@@ -113,9 +113,11 @@ func (s *server) scanPage(w http.ResponseWriter, r *http.Request) {
 		"Repo": q.Get("repo"), "Branch": q.Get("branch"), "Done": q.Get("done"), "Problem": q.Get("problem")}
 	if s.cfg.Branches != nil {
 		data["Assist"] = s.cfg.Branches.AssistAvailable()
+		if s.cfg.Console != nil {
+			data["AgentOn"] = s.settingValue("llm.enabled") == "true"
+		}
 		data["Running"] = s.cfg.Branches.Running()
 		data["Model"] = s.cfg.Branches.ModelName()
-		data["AssistOn"] = q.Get("assist") == "1"
 		rows := scanRows(s.cfg.Branches.Scans())
 		pg := paginate(q, "page", len(rows), 10)
 		data["Scans"], data["Pager"] = pageOf(rows, pg), pg
@@ -233,6 +235,14 @@ func (s *server) publicRepo(ctx context.Context, input string) (ghscan.Info, err
 }
 
 // scanPublic starts a scan of a public repository: no app, no sign-in.
+// scanAssist says a scan uses Tomosu Intelligence (the agent with the
+// customer's own model): always when the agent is on in Settings (owner,
+// 2026-11-18; there is no tick box any more). A caller can still ask for a
+// rules-only scan with assist=0.
+func (s *server) scanAssist(r *http.Request) bool {
+	return s.cfg.Branches.AssistAvailable() && r.FormValue("assist") != "0" && r.FormValue("assist") != "false"
+}
+
 func (s *server) scanPublic(w http.ResponseWriter, r *http.Request, repo, branch string) {
 	back := "/scan?public=" + url.QueryEscape(repo) + "#public"
 	actor, msg, ok := s.allow(r, scopeWrite, "")
@@ -252,7 +262,10 @@ func (s *server) scanPublic(w http.ResponseWriter, r *http.Request, repo, branch
 		branch = info.DefaultBranch
 	}
 	h := s.publicHosts()
-	if err := s.cfg.Branches.StartWith(ScanStart{Repo: info.FullName, Branch: branch, By: actor, Hosts: &h, Visibility: "public"}); err != nil {
+	// Tomosu Intelligence uses the customer's own model, so only someone
+	// who may make changes here spends it on a public repository.
+	assist := ok && s.scanAssist(r)
+	if err := s.cfg.Branches.StartWith(ScanStart{Repo: info.FullName, Branch: branch, By: actor, Hosts: &h, Visibility: "public", Assist: assist}); err != nil {
 		redirectOr(w, r, back, http.StatusConflict, "The scan did not start: "+err.Error(), nil)
 		return
 	}
@@ -311,7 +324,7 @@ func (s *server) scanPost(w http.ResponseWriter, r *http.Request) {
 		}
 		branch = def
 	}
-	assist := r.FormValue("assist") != "" && s.cfg.Branches.AssistAvailable()
+	assist := s.scanAssist(r)
 	vis := "public"
 	if rp := se.repoMap()[strings.ToLower(repo)]; rp.Private {
 		vis = "private"
@@ -359,7 +372,7 @@ func (s *server) scanForge(w http.ResponseWriter, r *http.Request, se *session, 
 		}
 		branch = def
 	}
-	assist := r.FormValue("assist") != "" && s.cfg.Branches.AssistAvailable()
+	assist := s.scanAssist(r)
 	vis := "public"
 	if rp.Private {
 		vis = "private"
@@ -415,13 +428,11 @@ var scanTmpl = template.Must(template.Must(pageTmpl.Clone()).Funcs(template.Func
 {{with .Problem}}<div class="banner bad">{{.}}</div>{{end}}
 {{if eq .Done "started"}}<div class="banner good"><strong>Scanning {{.Repo}}{{with .Branch}} at {{.}}{{end}}.</strong> Progress shows at the bottom right.</div>
 {{else}}{{with .Done}}<div class="banner good">{{.}}</div>{{end}}{{end}}
+{{if .On}}{{template "intelteaser" .}}{{end}}
 <h2 id="mine">Scan a branch of your repositories</h2>
 {{if and .User .Repos}}<div class="card"><form id="scanform" method="post" action="/scan" class="scanform" data-scan-form><input type="hidden" name="format" value="html">
 <div class="grid2" style="align-items:end"><label>Repository<select name="repo" required data-reload-repo><option value="">Choose…</option>{{range .Repos}}<option{{if eq . $.Repo}} selected{{end}}>{{.}}</option>{{end}}</select></label>
 <label>Branch<select name="branch">{{with .BranchList}}{{range .}}<option value="{{.Name}}"{{if eq .Name $.Default}} selected{{end}}>{{.Name}}{{if eq .Name $.Default}} (default){{end}}{{if .Protected}} · protected{{end}}</option>{{end}}{{else}}<option value="">Default branch</option>{{end}}</select></label></div>
-<div class="askmodel">{{if $.Assist}}<label class="inlinecheck"><input type="checkbox" name="assist" value="1"{{if $.AssistOn}} checked{{end}}> <strong>{{product}} Intelligence: patterns and anti-patterns in your code</strong> <span class="muted">({{$.Model}})</span></label>
-<div class="muted">Verifies findings, drafts fixes and finds what rules miss. Uses your own model.</div>
-{{else}}<div class="muted"><strong>{{product}} Agent is off.</strong> Turn it on in <a href="/settings">Settings</a>.</div>{{end}}</div>
 <button type="submit">Scan this branch</button></form>
 <div class="muted" style="margin-top:8px">Signed in{{with .HostTitle}} with {{.}}{{end}} as <strong>{{.User}}</strong> · {{len .Repos}} repositor{{if eq (len .Repos) 1}}y{{else}}ies{{end}}. {{if .HostTitle}}You see the repositories you are a member of on {{.HostTitle}}.{{else}}Missing one? Add it on <a href="/integrations?next=/scan#github">Connect</a>.{{end}}</div></div>
 {{else}}<div class="card" style="display:flex;gap:16px;align-items:center;justify-content:space-between;flex-wrap:wrap">{{if .User}}<div><strong>No repositories yet.</strong> Choose which of your repositories {{.Product}} may read, private ones too.</div>
@@ -437,7 +448,7 @@ var scanTmpl = template.Must(template.Must(pageTmpl.Clone()).Funcs(template.Func
 <td class="modelcell">{{with .Model}}<span title="{{agentline .}}">{{agentshort .}}</span>{{else}}<span class="muted">rules only</span>{{end}}
 {{$row := .}}{{with .Routes}}<div class="routes">{{range .}}<a class="tag route {{.Key}}" href="/findings?repo={{$row.Repo}}&branch={{$row.Branch}}&how={{.Key}}">{{.Name}} {{.N}}</a>{{end}}</div>{{end}}</td>
 <td><a class="rbtn" href="/scan/report?id={{.ID}}" target="_blank" rel="noopener" title="Open the PDF report of {{.Repo}} at {{.Branch}}; download it from the viewer"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3h7l5 5v13H7zM14 3v5h5M10 13h6M10 17h6"/></svg>Report</a></td>
-<td><div class="icons"><a class="btn secondary compact" href="{{if .Latest}}/findings?repo={{.Repo}}&branch={{.Branch}}{{else}}/scan/findings?id={{.ID}}{{end}}" title="{{if .Latest}}View the findings of {{.Repo}} at {{.Branch}}{{else}}An earlier scan: what it found (read-only). Report opens the PDF{{end}}">View</a><form method="post" action="/scan" data-scan-form><input type="hidden" name="format" value="html">{{if eq .Visibility "public"}}<input type="hidden" name="public" value="1">{{end}}<input type="hidden" name="repo" value="{{.Repo}}"><input type="hidden" name="branch" value="{{.Branch}}">{{if .Model}}<input type="hidden" name="assist" value="1">{{end}}<button class="ib" type="submit" title="{{if .Model}}Scan again, with {{product}} Agent{{else}}Scan again, rules only{{end}}" aria-label="Scan again"><svg viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.3-5.7M20 4v5h-5"/></svg></button></form>
+<td><div class="icons"><a class="btn secondary compact" href="{{if .Latest}}/findings?repo={{.Repo}}&branch={{.Branch}}{{else}}/scan/findings?id={{.ID}}{{end}}" title="{{if .Latest}}View the findings of {{.Repo}} at {{.Branch}}{{else}}An earlier scan: what it found (read-only). Report opens the PDF{{end}}">View</a><form method="post" action="/scan" data-scan-form><input type="hidden" name="format" value="html">{{if eq .Visibility "public"}}<input type="hidden" name="public" value="1">{{end}}<input type="hidden" name="repo" value="{{.Repo}}"><input type="hidden" name="branch" value="{{.Branch}}"><button class="ib" type="submit" title="{{if $.Assist}}Scan again, with {{product}} Intelligence{{else}}Scan again, rules only{{end}}" aria-label="Scan again"><svg viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.3-5.7M20 4v5h-5"/></svg></button></form>
 <form method="post" action="/scan/forget"><input type="hidden" name="format" value="html"><input type="hidden" name="id" value="{{.ID}}"><input type="hidden" name="repo" value="{{.Repo}}"><input type="hidden" name="branch" value="{{.Branch}}"><button class="ib no" type="submit" title="Remove this scan" aria-label="Remove"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></form></div></td></tr>
 {{else}}<tr><td colspan="8" class="muted">No branch scanned yet.</td></tr>{{end}}</table></div>
 <div id="scanned-pager">{{with .Pager}}{{template "pager" .}}{{end}}</div>

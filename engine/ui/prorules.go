@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/url"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/tomosuai/tomosu/engine/book"
@@ -71,18 +72,100 @@ func (s *server) proRulesData(r *http.Request) map[string]any {
 	if s.cfg.Names != nil {
 		cats, _ = s.cfg.Names()
 	}
-	var rows []proRow
+	var all []proRow
+	catSeen := map[string]string{}
 	for _, ri := range st.Rules {
-		rows = append(rows, proRow{RuleInfo: ri, CategoryName: cats[ri.Category], Findings: counts[ri.ID]})
+		row := proRow{RuleInfo: ri, CategoryName: cats[ri.Category], Findings: counts[ri.ID]}
+		all = append(all, row)
+		catSeen[ri.Category] = row.Category1()
+	}
+	// Search, filter, sort and pages (owner, 2026-11-18); all in the
+	// address, so a view can be shared.
+	f := proFilter{Q: strings.TrimSpace(q.Get("q")), Cat: q.Get("cat"), Open: q.Get("open") == "1", Sort: q.Get("sort")}
+	switch f.Sort {
+	case "name", "category":
+	default:
+		f.Sort = "findings"
+	}
+	var rows []proRow
+	for _, row := range all {
+		if f.match(row) {
+			rows = append(rows, row)
+		}
 	}
 	sort.SliceStable(rows, func(i, j int) bool {
-		if rows[i].Findings != rows[j].Findings {
-			return rows[i].Findings > rows[j].Findings
+		a, b := rows[i], rows[j]
+		switch f.Sort {
+		case "name":
+			if na, nb := strings.ToLower(a.Label()), strings.ToLower(b.Label()); na != nb {
+				return na < nb
+			}
+		case "category":
+			if ca, cb := strings.ToLower(a.Category1()), strings.ToLower(b.Category1()); ca != cb {
+				return ca < cb
+			}
+		default:
+			if a.Findings != b.Findings {
+				return a.Findings > b.Findings
+			}
 		}
-		return rows[i].ID < rows[j].ID
+		return a.ID < b.ID
 	})
-	data["Rows"] = rows
+	var catList []proCat
+	for id, name := range catSeen {
+		catList = append(catList, proCat{ID: id, Name: name})
+	}
+	sort.Slice(catList, func(i, j int) bool { return strings.ToLower(catList[i].Name) < strings.ToLower(catList[j].Name) })
+	pg := paginate(q, "page", len(rows), 20)
+	data["Rows"], data["Pager"], data["F"], data["Cats"] = pageOf(rows, pg), pg, f, catList
+	data["Total"], data["Matching"] = len(all), len(rows)
 	return data
+}
+
+// proFilter is the Pro rules page's search, filters and sort.
+type proFilter struct {
+	Q, Cat, Sort string
+	Open         bool
+}
+
+// Any says a search or filter narrows the list.
+func (f proFilter) Any() bool { return f.Q != "" || f.Cat != "" || f.Open }
+
+func (f proFilter) match(row proRow) bool {
+	if f.Cat != "" && row.Category != f.Cat {
+		return false
+	}
+	if f.Open && row.Findings == 0 {
+		return false
+	}
+	if f.Q == "" {
+		return true
+	}
+	q := strings.ToLower(f.Q)
+	for _, v := range []string{row.ID, row.Name, row.Category, row.CategoryName, row.Prevents} {
+		if strings.Contains(strings.ToLower(v), q) {
+			return true
+		}
+	}
+	return false
+}
+
+type proCat struct{ ID, Name string }
+
+// Label is the rule's name, or its id when it has none.
+func (r proRow) Label() string {
+	if r.Name != "" {
+		return r.Name
+	}
+	return r.ID
+}
+
+// Category1 is the category's name, or its id when it has none.
+func (r proRow) Category1() string {
+	if r.CategoryName != "" {
+		return r.CategoryName
+	}
+	return r.Category
 }
 
 func (s *server) proRulesPage(w http.ResponseWriter, r *http.Request) {
@@ -131,8 +214,15 @@ const proRulesHTML = `{{define "prorules"}}<!doctype html>
 <div class="card prostat"><div class="prost">{{if $st.Active}}<span class="dot ok"></span><div><strong>{{$st.Checks}} Pro rule{{if ne $st.Checks 1}}s{{end}} in use</strong><div class="muted">Version {{$st.Version}}{{if not $st.LastCheck.IsZero}} · checked {{stamp $st.LastCheck}}{{end}} · works offline until {{stamp $st.ExpiresAt}}</div></div>
 {{else}}<span class="dot"></span><div><strong>{{if $st.LastError}}Pro rules are not in use{{else}}Getting your Pro rules…{{end}}</strong><div class="muted">{{if $st.LastError}}{{$st.LastError}}{{else}}They arrive within a minute of signing in.{{end}}</div></div>{{end}}</div>
 <form method="post" action="/prorules/refresh" class="inline"><button class="secondary compact" type="submit">Update now</button></form></div>
+{{if .Total}}<form class="filters prfilters" method="get" role="search">
+<label class="grow">Search<input type="search" name="q" value="{{.F.Q}}" placeholder="Rule, category or what it protects against"></label>
+<label>Category<select name="cat" data-autosubmit><option value="">All</option>{{range .Cats}}<option value="{{.ID}}"{{if eq .ID $.F.Cat}} selected{{end}}>{{.Name}}</option>{{end}}</select></label>
+<label>Sort by<select name="sort" data-autosubmit><option value="findings"{{if eq .F.Sort "findings"}} selected{{end}}>Open findings</option><option value="name"{{if eq .F.Sort "name"}} selected{{end}}>Name</option><option value="category"{{if eq .F.Sort "category"}} selected{{end}}>Category</option></select></label>
+<label class="inlinecheck"><input type="checkbox" name="open" value="1" data-autosubmit{{if .F.Open}} checked{{end}}> Only rules with open findings</label>
+<button class="secondary compact" type="submit">Search</button>{{if .F.Any}} <a href="/prorules">Clear</a>{{end}}</form>
+<div class="muted prcount">{{if .F.Any}}{{.Matching}} of {{.Total}} Pro rules match{{else}}{{.Total}} Pro rules{{end}}</div>{{end}}
 {{with .Rows}}<div class="card table"><table><tr><th>Rule</th><th>Category</th><th>Protects against</th><th class="num">Open findings</th></tr>
-{{range .}}<tr><td><a href="/rules/catalog/{{.ID}}">{{if .Name}}{{.Name}}{{else}}{{.ID}}{{end}}</a><div class="muted code" style="font-size:12px">{{.ID}}</div></td><td>{{if .CategoryName}}{{.CategoryName}}{{else}}{{.Category}}{{end}}</td><td>{{.Prevents}}</td><td class="num">{{if .Findings}}<a href="/findings">{{.Findings}}</a>{{else}}0{{end}}</td></tr>{{end}}</table></div>{{end}}
+{{range .}}<tr><td><a href="/rules/catalog/{{.ID}}">{{.Label}}</a><div class="muted code" style="font-size:12px">{{.ID}}</div></td><td>{{.Category1}}</td><td>{{.Prevents}}</td><td class="num">{{if .Findings}}<a href="/findings">{{.Findings}}</a>{{else}}0{{end}}</td></tr>{{end}}</table></div>{{template "pager" $.Pager}}{{else}}{{if .F.Any}}<div class="card muted">No Pro rule matches. <a href="/prorules">Clear the search</a></div>{{end}}{{end}}
 <p class="muted">How each Pro rule detects stays encrypted on this computer. Only its name and what it protects against are shown. They update by themselves and keep working offline until the date above.</p>
 {{else}}<div class="profgrid"><section class="card"><h2>What Pro adds</h2><ul class="wticks">{{range .Covers}}<li>{{.}}</li>{{end}}</ul></section>
 <section class="card"><h2>{{if and .SignedIn (ne .Plan "pro")}}Your account has no Pro plan{{else}}Get Pro{{end}}</h2>
@@ -141,6 +231,7 @@ const proRulesHTML = `{{define "prorules"}}<!doctype html>
 <p class="muted">Your code never leaves this computer. Only the rules come in.</p></section></div>{{end}}
 </main></body></html>{{end}}`
 
-const proRulesCSS = `.prostat{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:12px}.prost{display:flex;align-items:center;gap:10px}
+const proRulesCSS = `.prfilters{display:flex;flex-wrap:wrap;gap:10px;align-items:end;margin:4px 0 6px}.prfilters .grow{flex:1 1 260px}.prfilters .grow input{width:100%}.prcount{margin:0 0 8px}
+.prostat{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:12px}.prost{display:flex;align-items:center;gap:10px}
 .prost .dot{width:10px;height:10px;border-radius:50%;background:var(--muted);flex:none}.prost .dot.ok{background:var(--ok)}
 `
