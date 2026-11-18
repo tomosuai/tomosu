@@ -282,7 +282,7 @@ const (
 	// MinCloudSyncInterval keeps a typo from turning into a request storm.
 	MinCloudSyncInterval = time.Minute
 	// DefaultSignalsInterval and MinSignalsInterval: cloud.signals_interval.
-	DefaultSignalsInterval = 6 * time.Hour
+	DefaultSignalsInterval = time.Hour
 	MinSignalsInterval     = 10 * time.Minute
 )
 

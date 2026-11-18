@@ -67,7 +67,7 @@ cloud:
   ca_file: ""               # extra certificate authorities (PEM) for a gateway or proxy with a private CA
   timeout: 15s              # per request
   sync_interval: 1h         # how often measurements are sent and scores fetched (at least 1m)
-  signals_interval: 6h      # how often anonymous learning signals are sent (at least 10m)
+  signals_interval: 1h      # how often anonymous learning signals are sent (at least 10m)
   channels:
     pri: true               # send PRI measurements (numbers per index, opaque handles) once signed in
     signals: true           # send anonymous learning signals: rule and fix outcomes, agent and product use, setup health;

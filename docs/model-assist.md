@@ -43,7 +43,7 @@ With `llm.runtime` on (the default when model assist is on), `tomosu run` does t
 
 ## On a branch scan
 
-**Pre-Merge** in the console asks per scan: tick **Tomosu Intelligence: patterns and anti-patterns in your code** before scanning. It runs the same three cases over that branch's findings, under the same budget, while the downloaded code is still on the engine's machine; the code is deleted when the scan ends, as it is for a scan without the model. The box appears only when a model is configured — otherwise the page says model assist is off and links to Settings. A branch scan is a whole repository rather than a diff, which is why it is a choice each time rather than always on. From the terminal, `tomosu scan --github owner/name --branch x` has had model assist all along, since it runs the ordinary scan over the downloaded branch.
+**Pre-Merge** in the console uses **Tomosu Intelligence** on every scan whenever the agent is on in Settings (owner, 2026-11-18; there is no tick box). It runs the same three cases over that branch's findings, under the same budget, while the downloaded code is still on the engine's machine; the code is deleted when the scan ends, as it is for a scan without the model. Public repositories get it only when the person may make changes in the console. With the agent off or not set up, the Scan page shows what rules-only scans miss and links to Settings, and turning it off in Settings asks first. Scripts can still ask for a rules-only scan with `assist=0`. From the terminal, `tomosu scan --github owner/name --branch x` has had model assist all along, since it runs the ordinary scan over the downloaded branch.
 
 ## Memory and digest
 

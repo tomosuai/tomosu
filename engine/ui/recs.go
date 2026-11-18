@@ -167,6 +167,11 @@ func (s *server) recsPage(w http.ResponseWriter, r *http.Request) {
 	// just done is grayed out after Accept all or Reject all.
 	data["NoReject"] = q.Get("done") == "bulk-accepted"
 	data["NoAccept"] = q.Get("done") == "bulk-rejected"
+	// Also right after a branch scan, when the person lands here with
+	// the branch's findings.
+	if view == "open" {
+		data["ProTeaser"] = s.proTeaser(repo, all)
+	}
 	if s.cfg.Runtime != nil {
 		data["Status"] = s.cfg.Runtime.Status()
 	}
@@ -661,6 +666,7 @@ var recsHTML = `{{define "diff"}}<pre class="diff">{{range diffrows .}}<span cla
 {{template "nav" "findings"}}
 <div class="pagehead"><div><h1>Findings</h1><div class="sub">Reliability findings in your code and in production, most urgent first.</div></div></div>
 {{template "pribanner" (pricard .PRI .PRIRepo "repository" .PRIBack)}}
+{{template "proteaser" .}}
 {{template "actionbanner" .}}
 <nav class="tabs">{{$v := .View}}{{$c := .Counts}}{{range .Views}}<a href="/findings?view={{.Key}}{{with $.Origin}}&origin={{.}}{{end}}{{with $.Repo}}&repo={{.}}{{end}}{{with $.Branch}}&branch={{.}}{{end}}" {{if eq $v .Key}}class="on"{{end}}>{{.Label}}{{with count $c .Key}} ({{.}}){{end}}</a>{{end}}</nav>
 {{if eq .Done "batch"}}<div class="banner good"><strong>One pull request for {{.Scanned}} accepted fix(es) in {{.Repo}}.</strong> {{with .PR}}<a href="{{.}}">Open it on GitHub →</a>{{end}}{{if .SkippedN}} {{.SkippedN}} did not apply any more and were left out; each says why on its own page.{{end}}</div>{{end}}

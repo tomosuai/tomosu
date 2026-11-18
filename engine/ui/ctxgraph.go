@@ -576,18 +576,18 @@ var graphTypeColor = map[string]string{ctxgraph.Repo: "#64748b", ctxgraph.File: 
 func gColor(t string) template.CSS { return template.CSS(graphTypeColor[t]) }
 
 const ctxGraphHTML = `{{define "graphlock"}}<a class="glayer locked" href="/graph/unlock?back={{.}}" title="Part of the paid graph: unlock it with {{product}} cloud">{{template "lockicon"}}</a>{{end}}
-{{define "connects"}}<div class="card gconn"><div class="sthead"><h3>How this connects</h3><a class="muted" href="{{.Href}}">Open in Context graph →</a></div><div class="gchain">{{range $i, $n := .Chain}}{{if $i}}<span class="garrow">→</span>{{end}}<span class="gpill" style="--gc:{{gcolor $n.Type}}"><b>{{$n.Label}}</b><small>{{$n.Type}}{{with $n.Sub}} · {{.}}{{end}}</small></span>{{end}}</div>
+{{define "connects"}}<div class="card gconn"><div class="sthead"><h3>How this connects</h3><a class="muted" href="{{.Href}}">Open in Production Context Graph →</a></div><div class="gchain">{{range $i, $n := .Chain}}{{if $i}}<span class="garrow">→</span>{{end}}<span class="gpill" style="--gc:{{gcolor $n.Type}}"><b>{{$n.Label}}</b><small>{{$n.Type}}{{with $n.Sub}} · {{.}}{{end}}</small></span>{{end}}</div>
 <a class="glocked" href="/graph/unlock?back=/findings">{{template "lockicon"}} Learning signals and the infrastructure behind it · Unlock to get this feature</a></div>{{end}}
 {{define "ctxgraph"}}<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Context graph · {{.Product}}</title>{{template "style"}}</head><body data-autorefresh="15"><main class="wide">
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Production Context Graph · {{.Product}}</title>{{template "style"}}</head><body data-autorefresh="15"><main class="wide">
 {{template "nav" "graph"}}
-<div class="pagehead"><div><h1>Context graph</h1><div class="sub">Your business areas, the services behind them and what they depend on.</div></div><div class="gupd" title="The graph updates by itself every 15 seconds, like Runtime">Live · updated {{.Updated}}</div></div>
+<div class="pagehead"><div><h1>Production Context Graph</h1><div class="sub">Your business areas, the services behind them and what they depend on.</div></div><div class="gupd" title="The graph updates by itself every 15 seconds, like Runtime">Live · updated {{.Updated}}</div></div>
 <form class="gbar" method="get" action="/graph">
 <nav class="gtrail" aria-label="Where you are">{{range $i, $c := .Trail}}{{if $i}}<span class="gsep">›</span>{{end}}{{if $c.Href}}<a href="{{$c.Href}}">{{$c.Label}}</a>{{else}}<strong>{{$c.Label}}</strong>{{end}}{{end}}</nav>
 {{with .Repos}}<label>Repository <select name="repo" data-autosubmit>{{range .}}<option value="{{.ID}}"{{if eq .ID $.RepoQ}} selected{{end}}>{{.Label}}</option>{{end}}</select></label>{{end}}
 {{if eq .Level "code"}}<input type="hidden" name="focus" value="{{.Focus}}"><label>Depth <select name="depth" data-autosubmit>{{range $d := .Depths}}<option value="{{$d}}"{{if eq $d $.Depth}} selected{{end}}>{{$d}} step{{if gt $d 1}}s{{end}}</option>{{end}}</select></label>{{end}}
 <noscript><button class="secondary compact" type="submit">Show</button></noscript>
-<div class="glayers"><span class="glayer on">Code</span><span class="glayer on">Production</span>{{range .Locked}}<a class="glayer locked" href="/graph/unlock?back=/graph" title="Part of the paid graph: unlock it with {{product}} cloud">{{template "lockicon"}} {{.}}</a>{{end}}</div>
+<div class="glayers"><span class="glayer on">Code</span><span class="glayer on">Production</span>{{if .Locked}}<a class="glayer locked gpro" href="/graph/unlock?back=/graph" title="Pro adds {{range $i, $l := .Locked}}{{if $i}}, {{end}}{{$l}}{{end}} to this graph">{{template "lockicon"}} Unlock Pro: see the blast radius of every deploy, package and version upgrade, plus 20+ more signals</a>{{end}}</div>
 </form>
 {{with .Full.MoreRepos}}<div class="banner">Showing {{$.Free}} of {{add (len .) $.Free}} repositories: the ones production runs first. The other {{len .}} are in the paid graph. <a href="/graph/unlock?back=/graph">Unlock to get this feature</a></div>{{end}}
 <div class="tiles gstats">
@@ -601,7 +601,7 @@ const ctxGraphHTML = `{{define "graphlock"}}<a class="glayer locked" href="/grap
 <div class="card gcanvas" data-graph>
 <div class="gview">
 <div class="gtools" role="toolbar" aria-label="Graph view"><button type="button" class="ib" data-graph-zoom="out" title="Zoom out" aria-label="Zoom out"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M8 11h6M16 16l4 4"/></svg></button><button type="button" class="ib" data-graph-zoom="fit" title="Fit to the window" aria-label="Fit to the window"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4H4v5M15 4h5v5M9 20H4v-5M15 20h5v-5"/><rect x="8.5" y="8.5" width="7" height="7" rx="1.5"/></svg></button><button type="button" class="ib" data-graph-zoom="in" title="Zoom in" aria-label="Zoom in"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M8 11h6M11 8v6M16 16l4 4"/></svg></button><button type="button" class="ib gfs" data-graph-full title="Full screen (Esc to close)" aria-label="Full screen"><svg class="gfs-open" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg><svg class="gfs-close" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"/></svg></button></div>
-<div class="gscroll"><svg viewBox="0 0 {{.W}} {{.H}}" width="{{.W}}" height="{{.H}}" data-w="{{.W}}" data-h="{{.H}}" role="img" aria-label="Context graph">
+<div class="gscroll"><svg viewBox="0 0 {{.W}} {{.H}}" width="{{.W}}" height="{{.H}}" data-w="{{.W}}" data-h="{{.H}}" role="img" aria-label="Production Context Graph">
 {{with .ActTitle}}<text class="gct" x="10" y="14">{{.}}</text>{{end}}{{range .ActEdges}}<path class="gae" d="{{.D}}" style="stroke:{{.Color}}"><title>{{.Tip}}</title></path>{{end}}
 {{range .Acts}}<a href="{{.Href}}"{{if .External}} target="_blank" rel="noopener"{{end}}><g class="gn gact{{if .MoreBox}} gmore{{end}}" transform="translate(10,{{.Y}})"><title>{{.Title}}{{with .Why}} — first because: {{.}}{{end}}</title>{{if .MoreBox}}<rect class="gbox" width="300" height="40" rx="9"/><text x="13" y="17" class="gl">{{.Short}}</text><text x="13" y="32" class="gs">{{.ShortD}}</text>{{else}}<rect class="gbox" width="300" height="56" rx="9"/><rect class="gtag" width="4" height="56" rx="2" style="fill:{{.Color}}"/><text x="13" y="16" class="glane" style="fill:{{.Color}}">{{.LaneUp}}</text><text x="13" y="35" class="gl">{{.Short}}</text><text x="13" y="50" class="gs">{{.ShortD}}</text><rect class="gbtn" x="{{.BtnX}}" y="5" width="{{.BtnW}}" height="16" rx="5"/><text class="gbtnt" x="{{.BtnTX}}" y="16.5" text-anchor="middle">{{.Button}}</text>{{end}}</g></a>{{end}}
 <g transform="translate({{.DX}},0)">{{range .Titles}}<text class="gct" x="{{.X}}" y="14">{{.T}}</text>{{end}}
@@ -637,7 +637,7 @@ const ctxGraphHTML = `{{define "graphlock"}}<a class="glayer locked" href="/grap
 </main></body></html>{{end}}
 {{define "graphunlock"}}<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Context graph · {{.Product}}</title>{{template "style"}}</head><body><main>
+<title>Production Context Graph · {{.Product}}</title>{{template "style"}}</head><body><main>
 {{template "nav" "graph"}}
 {{with .Back}}<p><a href="{{.}}">← Back</a></p>{{end}}
 <div class="pagehead"><div><h1>The enterprise context graph</h1><div class="sub">Everything your production runs on, in one graph that people and coding agents can ask.</div></div></div>
@@ -674,7 +674,7 @@ const ctxGraphCSS = `.gae{fill:none;stroke-width:1.6;opacity:.55}.gact:hover .gb
 .glayers{display:flex;flex-wrap:wrap;gap:6px;margin-left:auto}
 .glayer{display:inline-flex;align-items:center;gap:5px;font-size:12px;font-weight:620;padding:4px 10px;border-radius:999px;border:1px solid var(--line);color:var(--muted);text-decoration:none}
 .glayer.on{color:var(--ok);border-color:color-mix(in srgb,var(--ok) 40%,var(--line));background:color-mix(in srgb,var(--ok) 7%,var(--card))}
-.glayer.locked{border-style:dashed;color:var(--accent)}a.glayer.locked:hover{text-decoration:none;border-style:solid}
+.glayer.locked{border-style:dashed;color:var(--accent)}.glayer.gpro{white-space:normal;line-height:1.35;max-width:100%}a.glayer.locked:hover{text-decoration:none;border-style:solid}
 .gstats{margin:0 0 12px}
 .gwrap{display:grid;grid-template-columns:minmax(0,1fr) 270px;gap:12px;align-items:start}
 @media (max-width:1100px){.gwrap{grid-template-columns:1fr}}
