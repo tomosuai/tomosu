@@ -102,19 +102,16 @@
       el("polyline", { points: pts.join(" "), fill: "none", stroke: color(si), "stroke-width": 2, "stroke-linejoin": "round" }, svg);
       let last = s.values.length - 1;
       while (last > 0 && !has(s.values[last])) last--;
-      if (direct && has(s.values[last])) labels.push({ x: x(last) + 6, y: y(s.values[last]) + 4, name: s.name });
+      if (direct && has(s.values[last])) labels.push({ x: x(last) + 6, y: y(s.values[last]) + 4, name: s.name, color: color(si) });
     });
-    // Direct labels never overlap: ones that would are moved apart, keeping
-    // their order, within the plot.
+    // Direct labels never overlap: when lines end too close together to
+    // label apart, the legend below names them instead.
     labels.sort((a, b) => a.y - b.y);
     const gap = 14;
-    for (let i = 1; i < labels.length; i++) if (labels[i].y - labels[i - 1].y < gap) labels[i].y = labels[i - 1].y + gap;
-    for (let i = labels.length - 1; i >= 0; i--) {
-      const max = (i === labels.length - 1 ? H - B : labels[i + 1].y - gap);
-      if (labels[i].y > max) labels[i].y = max;
-    }
+    const crowded = labels.some((l, i) => i > 0 && l.y - labels[i - 1].y < gap);
+    if (crowded) labels.length = 0;
     labels.forEach((l) => {
-      const t = el("text", { x: l.x, y: l.y, class: "dlabel" }, svg);
+      const t = el("text", { x: l.x, y: l.y, class: "dlabel", fill: l.color }, svg);
       t.textContent = l.name;
       // Shorten a label that would run past the chart's edge.
       const room = W - l.x - 2;
