@@ -34,10 +34,10 @@ endpoint) and every claim it makes is grounded against your code.
 **The rules matrix is the heart of the project:** a growing, evidence-backed catalogue of
 reliability patterns and anti-patterns, with the same category IDs before merge and at runtime.
 Community rules are open and stay open (DCO sign-off, no contributor agreement), and every
-deployment will be able to share anonymous outcome signals — which recommendations were applied,
-kept and made production better — so the checks get sharper for everyone. Never code, names or
-telemetry; you will see exactly what would be sent (`tomosu signals show`, or the console's **Shared data** page) and can turn
-it off with one line. Full design:
+deployment shares anonymous outcome signals — which recommendations were accepted, rejected, kept
+and made production better — so the checks get sharper for everyone. Never code, names or
+telemetry; you see exactly what is sent (`tomosu signals show`, or the console's **Shared data**
+page under Audit reports) and can turn it off with one setting. Full design:
 [`docs/architecture.md`](docs/architecture.md).
 
 ## Supported languages
@@ -88,7 +88,7 @@ opens on hover and **Keep open** pins it) leads to every page:
 
 | Page | What you do there |
 |---|---|
-| Dashboard | Recommended actions until setup is done, then charts, fix pull requests, **Fixes in flight** and contributions |
+| Dashboard | Recommended actions until setup is done, then the PRI charts (second row), charts, fix pull requests, **Fixes in flight** and contributions |
 | Pre-Merge | Scan any branch of your own repositories after connecting GitHub, GitLab or Bitbucket, or any public repository (optionally with **Tomosu Intelligence: patterns and anti-patterns in your code**) |
 | Runtime | Services and endpoints linked to code, what to fix per service, a PDF report, **Auto Fix** per service and a PRI column |
 | Context graph | One repository at a time: a system map of its business areas, services and dependencies; click into an area, then into its code; live, with zoom, full screen and exports (JSON, GraphML, Cypher) |
@@ -97,7 +97,7 @@ opens on hover and **Keep open** pins it) leads to every page:
 | Pro Rules | For a Pro account: the Pro rules in use (names and what they protect against; how they detect stays encrypted), their version and expiry, **Update now** |
 | Contributions | Make rules from accepted Tomosu Agent findings, correct a rule from a rejected finding, and propose them on GitHub (**Create PR**; the status then shows the PR number). **Auto Contribute** plans everything not yet sent (send, merge duplicates, leave out with a reason), then **Apply plan** opens one pull request as you |
 | Agent, Memory | What Tomosu Agent did this week (as cards) and what it remembers |
-| Audit reports | Repositories, files, decisions and the reliability weakness rate |
+| Audit reports | Repositories, files, decisions, the reliability weakness rate, **Sent to Tomosu cloud** (every upload, paged) and **Shared data** (`/audit/signals`: the next learning-signals upload, exactly) |
 | Connect | GitHub (organisation or personal account), GitLab and Bitbucket; OpenTelemetry lives on Setup health |
 | Indexes & storage | Code indexes, and what each branch scan indexed |
 | Settings | Every setting with its source; **Restart now** applies changes from the console |
@@ -567,7 +567,11 @@ provider **you** configure, with credential-looking values hidden first. The mod
 stays on your machine. Evidence is redacted by default — log templates, not
 raw log lines. GenAI prompt and response content is dropped or hashed. Runtime evidence is never
 posted to a public repository. These are hard constraints with tests that fail if a forbidden field
-appears in a payload. Details: [`docs/architecture.md#your-data`](docs/architecture.md#your-data).
+appears in a payload. What goes to Tomosu cloud: PRI measurements (opaque handles and numbers) and
+anonymous learning signals (counts, rule ids, fixed words and look-alike names); both are shown
+before they are sent (`/api/pri/preview`, **Shared data**), listed in Audit reports, and can be
+turned off (`cloud.channels.pri`, `cloud.channels.signals`). Details:
+[`docs/architecture.md#your-data`](docs/architecture.md#your-data).
 
 ## Project status
 
@@ -578,13 +582,15 @@ with `explain` and Accept / Reject, fix pull requests on GitHub, GitLab and Bitb
 timeline, the Production Context Graph, optional Tomosu Agent with your own model (verdicts, checked
 drafts, grounded discoveries, memory, digest, rule proposals, a benchmark), Auto Fix with confidence
 scores, contributions from the product, and the whole rule-delivery path including air-gapped
-transfers. The name is a placeholder (see *Contributing*).
+transfers. Learning signals, the PRI client (scores, history and charts) and encrypted Pro rules are
+built on the engine side; their cloud halves are specified in `cloud/` and come with milestone 8.
+The name is a placeholder (see *Contributing*).
 
 | Still to come | Milestone |
 |---|---|
 | Full end-to-end demo with a fix applied and its impact measured | 6 |
-| Feedback tracking, fingerprints, shadow mode, `signals show`, consent | 7 |
-| Cloud: rule registry, licensing, signal intake, org workspace, dashboard, optional PRI | 8 |
+| Structural fingerprints, shadow mode, impact buckets in learning signals | 7 |
+| Cloud: rule registry, licensing, signal intake (`the cloud API notes`), org workspace, dashboard, PRI service, admin and learnings pages | 8 |
 | GitHub Action, Helm chart, published image and binaries, `doctor` | 9 |
 | LSP and MCP servers | 10 |
 | Load and chaos tests, capacity guide | 11 |
@@ -602,7 +608,8 @@ The rules matrix is the point of the project, and rules are the easiest place to
 - **From the product** — reject a false positive, or write a custom rule in the console, then
   choose **Contribute**. You review and edit exactly what is sent, and sign off. It goes as a pull
   request to the rules repository or into a bundle. Terminal equivalent:
-  `tomosu rules contribute <id> --signoff "Name <email>" --yes`.
+  `tomosu rules contribute <id> --signoff "Name <email>" --yes`. Your credit and sign-off are filled
+  in from your last contribution (or your GitHub sign-in) and stay editable.
 - **Everything at once** — **Auto Contribute** on the Contributions page gathers every item not yet sent
   (rejected findings, rules Tomosu Agent updated or discovered, rules from patterns, contributions
   saved as files), cleans the examples (names, values, paths and secrets removed) and tests each
