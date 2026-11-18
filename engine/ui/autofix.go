@@ -485,6 +485,10 @@ type applyRequest struct {
 	// person signed in there; ForgeRepos are the repositories they reach.
 	Forge      fixpr.Forge
 	ForgeRepos map[string]bool
+	// Note, Event and Done replace the Auto Fix wording when another
+	// action (Accept all) applies a plan: the note on each decision, the
+	// audit entry's verb and the banner the Findings page shows.
+	Note, Event, Done string
 }
 
 // applyResult is what applying a plan did.
@@ -531,7 +535,25 @@ func (s *server) autofixApply(w http.ResponseWriter, r *http.Request) {
 	if actor != "machine key" {
 		ar.Source += ":" + actor
 	}
-	// Pull requests are opened as the person; their sign-in is read now.
+	s.prSession(r, &ar)
+	if inBackground(r) {
+		t, _ := s.tasks.start("apply", pl.ID, "Apply plan · "+pl.Scope(), actor)
+		go s.applyTask(t.ID, ar)
+		writeJSON(w, http.StatusAccepted, map[string]any{"task": t})
+		return
+	}
+	res := s.applyPlan(context.WithoutCancel(r.Context()), ar, nil)
+	if !wantsHTML(r) {
+		writeJSON(w, http.StatusOK, map[string]any{"accepted": res.Accepted, "rejected": res.Rejected, "skipped": res.Skipped, "pull_request": res.PR, "note": res.PRNote, "problems": res.Problems})
+		return
+	}
+	http.Redirect(w, r, res.Dest, http.StatusSeeOther)
+}
+
+// prSession reads the person's code-host sign-in into ar, so the pull
+// requests for accepted fixes are opened as them; without one, PRNote
+// says why they cannot be opened.
+func (s *server) prSession(r *http.Request, ar *applyRequest) {
 	if fse := s.forgeSession(r); fse != nil && s.cfg.FixPRs != nil {
 		if tok, err := s.forgeToken(r.Context(), r, fse); err != nil {
 			ar.PRNote = "Sign in with " + forge.Title(fse.host) + " again to open the " + forge.RequestWord(fse.host) + ": " + err.Error()
@@ -552,18 +574,6 @@ func (s *server) autofixApply(w http.ResponseWriter, r *http.Request) {
 			ar.PRs, ar.Token, ar.Login = true, tok, user.Login
 		}
 	}
-	if inBackground(r) {
-		t, _ := s.tasks.start("apply", pl.ID, "Apply plan · "+pl.Scope(), actor)
-		go s.applyTask(t.ID, ar)
-		writeJSON(w, http.StatusAccepted, map[string]any{"task": t})
-		return
-	}
-	res := s.applyPlan(context.WithoutCancel(r.Context()), ar, nil)
-	if !wantsHTML(r) {
-		writeJSON(w, http.StatusOK, map[string]any{"accepted": res.Accepted, "rejected": res.Rejected, "skipped": res.Skipped, "pull_request": res.PR, "note": res.PRNote, "problems": res.Problems})
-		return
-	}
-	http.Redirect(w, r, res.Dest, http.StatusSeeOther)
 }
 
 // applyTask applies a plan as a background task.
@@ -577,6 +587,9 @@ func (s *server) applyTask(id string, ar applyRequest) {
 	s.tasks.update(id, func(t *task) {
 		t.Done, t.Pct, t.Step = true, 100, ""
 		t.Note = fmt.Sprintf("%d accepted, %d rejected", res.Accepted, res.Rejected)
+		if ar.Done != "" {
+			t.Note = fmt.Sprintf("%d accepted", res.Accepted)
+		}
 		if res.Skipped > 0 {
 			t.Note += fmt.Sprintf(", %d decided meanwhile and left as they were", res.Skipped)
 		}
@@ -613,6 +626,9 @@ func (s *server) applyPlan(ctx context.Context, ar applyRequest, progress func(s
 			continue
 		}
 		note := "Auto Fix plan " + pl.ID + " (" + row.By + "): " + row.Reason
+		if ar.Note != "" {
+			note = ar.Note
+		}
 		if len(note) > 500 {
 			note = note[:500]
 		}
@@ -630,7 +646,11 @@ func (s *server) applyPlan(ctx context.Context, ar applyRequest, progress func(s
 			res.Rejected++
 		}
 	}
-	s.event("auto fix", ar.Actor, fmt.Sprintf("applied the plan for %s: %d accepted, %d rejected", pl.Scope(), res.Accepted, res.Rejected))
+	if ar.Event != "" {
+		s.event(ar.Event, ar.Actor, fmt.Sprintf("accepted: %d finding(s) in %s, %d already decided", res.Accepted, pl.Scope(), res.Skipped))
+	} else {
+		s.event("auto fix", ar.Actor, fmt.Sprintf("applied the plan for %s: %d accepted, %d rejected", pl.Scope(), res.Accepted, res.Rejected))
+	}
 	// One pull request per repository for everything accepted, opened as
 	// the person.
 	if res.Accepted > 0 && s.cfg.FixPRs != nil && ar.Forge != nil {
@@ -667,7 +687,14 @@ func (s *server) applyPlan(ctx context.Context, ar applyRequest, progress func(s
 			}
 		}
 	}
-	q := url.Values{"done": {"autofix"}, "na": {strconv.Itoa(res.Accepted)}, "nr": {strconv.Itoa(res.Rejected)}}
+	done := "autofix"
+	if ar.Done != "" {
+		done = ar.Done
+	}
+	q := url.Values{"done": {done}, "na": {strconv.Itoa(res.Accepted)}, "nr": {strconv.Itoa(res.Rejected)}}
+	if ar.Done != "" {
+		q.Set("n", strconv.Itoa(res.Accepted))
+	}
 	if pl.Repo != "" {
 		q.Set("repo", pl.Repo)
 	}

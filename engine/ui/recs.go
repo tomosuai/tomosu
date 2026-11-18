@@ -167,6 +167,9 @@ func (s *server) recsPage(w http.ResponseWriter, r *http.Request) {
 	// just done is grayed out after Accept all or Reject all.
 	data["NoReject"] = q.Get("done") == "bulk-accepted"
 	data["NoAccept"] = q.Get("done") == "bulk-rejected"
+	if view == "open" && branch == "" {
+		data["ProTeaser"] = s.proTeaser(repo, all)
+	}
 	if s.cfg.Runtime != nil {
 		data["Status"] = s.cfg.Runtime.Status()
 	}
@@ -672,6 +675,7 @@ var recsHTML = `{{define "diff"}}<pre class="diff">{{range diffrows .}}<span cla
 <form method="post" action="/api/findings/pr" class="inline"><input type="hidden" name="format" value="html"><input type="hidden" name="repo" value="{{.Repo}}"><button type="submit" class="linkbtn" data-busy="Opening…">Open one pull request</button></form></div>{{end}}{{end}}{{end}}
 {{if .Branch}}<div class="filterbar"><span class="tag state">branch {{.Branch}}{{with .Repo}} · {{.}}{{end}}</span><a href="/findings?view={{.View}}{{with .Repo}}&repo={{urlquery .}}{{end}}">{{if .Repo}}Show all branches{{else}}Show all findings{{end}}</a><a href="/scan">Scan another branch</a></div>{{end}}
 {{with .Error}}<div class="banner bad">{{.}}</div>{{end}}
+{{template "proteaser" .}}
 <div class="cardshead"><strong>{{.Matching}} matching finding{{if ne .Matching 1}}s{{end}}</strong>{{with .Pager}}{{if gt .Pages 1}} <span class="muted">· {{.Total}} rules</span>{{end}}{{end}}{{if eq .View "open"}}<span class="cardsgap"></span>{{template "autofixbtn" .}}{{template "bulkbtns" .}}{{end}}</div>
 {{if gt .Pager.Pages 1}}<div class="pagertop">{{template "pager" .Pager}}</div>{{end}}
 <div class="rcards">{{range .Cards}}{{template "rulecard" .}}{{else}}<div class="card empty">Nothing here. {{if .Repo}}Try another repository or <a href="/findings">all findings</a>.{{else}}Scan a branch on <a href="/scan">Pre-Merge</a>.{{end}}</div>{{end}}</div>

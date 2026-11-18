@@ -335,7 +335,7 @@
       sc.addEventListener("click", function (e) { if (moved) { e.preventDefault(); e.stopPropagation(); moved = false; } }, true);
       sc.addEventListener("scroll", function () { clearTimeout(sc._t); sc._t = setTimeout(save, 150); });
     });
-    document.querySelectorAll("select[data-autosubmit]").forEach(function (s) {
+    document.querySelectorAll("select[data-autosubmit], input[type=checkbox][data-autosubmit]").forEach(function (s) {
       s.addEventListener("change", function () { s.form.submit(); });
     });
     var data = document.getElementById("dash-data");
@@ -614,6 +614,19 @@
           .catch(function () { Array.prototype.forEach.call(btns, function (b) { b.disabled = false; }); f.submit(); });
       });
     });
+    // data-confirm asks before a form is sent (inline handlers are blocked
+    // by the Content-Security-Policy). Capture phase: it runs before the
+    // background-task handler below, which skips a prevented submit.
+    document.addEventListener("submit", function (ev) {
+      var f = ev.target, msg = f && f.getAttribute && f.getAttribute("data-confirm");
+      // Settings: turning Tomosu Intelligence off asks first.
+      if (!msg && f && f.querySelectorAll) {
+        Array.prototype.forEach.call(f.querySelectorAll("select[data-off-warn]"), function (sel) {
+          if (!msg && sel.getAttribute("data-was") === "true" && sel.value === "false") msg = sel.getAttribute("data-off-warn");
+        });
+      }
+      if (msg && !window.confirm(msg)) { ev.preventDefault(); ev.stopImmediatePropagation(); }
+    }, true);
     document.querySelectorAll("form[data-task-form]").forEach(function (f) {
       f.addEventListener("submit", function (ev) {
         if (ev.defaultPrevented) return;
