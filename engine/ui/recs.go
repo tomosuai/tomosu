@@ -167,7 +167,9 @@ func (s *server) recsPage(w http.ResponseWriter, r *http.Request) {
 	// just done is grayed out after Accept all or Reject all.
 	data["NoReject"] = q.Get("done") == "bulk-accepted"
 	data["NoAccept"] = q.Get("done") == "bulk-rejected"
-	if view == "open" && branch == "" {
+	// Also right after a branch scan, when the person lands here with
+	// the branch's findings.
+	if view == "open" {
 		data["ProTeaser"] = s.proTeaser(repo, all)
 	}
 	if s.cfg.Runtime != nil {
