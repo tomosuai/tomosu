@@ -5,8 +5,9 @@ package ui
 //
 //   - "intelteaser": on Scan when Tomosu Intelligence (the agent with the
 //     customer's own model) is off or not set up. Scans then use rules only.
-//   - "proteaser": on Findings for the Community plan, after the community
-//     rules: the Pro rule areas that apply to this code, locked. It names
+//   - "proteaser": on Findings for the Community plan, a one-line label
+//     below the PRI card: the community rules applied and the Pro rule
+//     areas that apply to this code, locked. It names
 //     areas only, never how a Pro rule detects, and gives no counts (the
 //     engine cannot know them without the Pro rules).
 
@@ -25,18 +26,17 @@ const teaserHTML = `{{define "intelteaser"}}{{if not .Assist}}<section class="ca
 <div class="muted">You won't get {{product}} Intelligence for broader reliability categories.</div></div></div>
 <ul class="wticks"><li>Checks every finding is real in your code, so you fix what matters first</li><li>Drafts fixes where a rule has no ready-made one, verified before you see them</li><li>Finds problems no rule covers: retries, timeouts, caching, concurrency, error handling and AI calls</li></ul>
 <div class="tzfoot"><a class="btn" href="/settings#agent">Turn on {{product}} Intelligence</a><span class="muted">Uses your own model and key. Your code goes only to the provider you choose.</span></div></section>{{end}}{{end}}
-{{define "proteaser"}}{{with .ProTeaser}}<section class="card teaser pro" aria-label="Pro rules">
-<div class="tzhead">{{template "lockicon"}}<div><strong>{{.Applied}}</strong>
-<div class="muted">Pro rules would also check {{if .Repo}}{{.Repo}}{{else}}this code{{end}} for:</div></div></div>
-<ul class="tzlocked">{{range .Areas}}<li>{{template "lockicon"}}<span><strong>{{.Name}}</strong>{{with .Why}} <span class="muted">· {{.}}</span>{{end}}</span></li>{{end}}</ul>
-<div class="tzfoot"><a class="btn" href="/prorules">Unlock Pro rules</a><span class="muted">Sign up for {{product}} cloud. Pro rules arrive encrypted to this engine; your code never leaves this computer.</span></div></section>{{end}}{{end}}`
+{{define "proteaser"}}{{with .ProTeaser}}<div class="prolabel" aria-label="Pro rules">{{template "lockicon"}}<span class="plapplied">{{.Applied}}</span>
+<span class="plareas">Pro rules would also check{{if .Repo}} {{.Repo}}{{end}} for {{range $i, $a := .Shown}}{{if $i}}, {{end}}<strong title="{{with $a.Why}}Because {{.}}{{end}}">{{$a.Name}}</strong>{{end}}{{with .More}} and {{.}} more{{end}}.</span>
+<a class="plunlock" href="/prorules">Unlock Pro rules →</a></div>{{end}}{{end}}`
 
 const teaserCSS = `.teaser{position:relative;border:1px solid color-mix(in srgb,var(--accent) 35%,var(--line));background:linear-gradient(135deg,color-mix(in srgb,var(--accent) 7%,var(--card)),var(--card) 60%);margin:0 0 16px}
 .teaser .tzhead{display:flex;gap:12px;align-items:flex-start}.teaser .tzicon,.teaser .tzhead .minilock{width:22px;height:22px;flex:none;fill:none;stroke:var(--accent);stroke-width:1.8;stroke-linejoin:round;margin-top:2px}
 .teaser .wticks{margin:10px 0 0}.teaser .tzfoot{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-top:12px}.teaser .tzfoot .muted{font-size:13px}
-.tzlocked{list-style:none;margin:10px 0 0;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:8px}
-.tzlocked li{display:flex;gap:8px;align-items:flex-start;padding:8px 10px;border:1px dashed var(--line);border-radius:8px;background:var(--card)}
-.tzlocked .minilock{width:14px;height:14px;flex:none;margin-top:3px;fill:none;stroke:var(--muted);stroke-width:2}
+.prolabel{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;margin:-4px 0 16px;padding:8px 14px;border:1px dashed color-mix(in srgb,var(--accent) 45%,var(--line));border-radius:10px;background:color-mix(in srgb,var(--accent) 5%,var(--card));font-size:14px}
+.prolabel .minilock{width:15px;height:15px;flex:none;fill:none;stroke:var(--accent);stroke-width:2}
+.prolabel .plapplied{font-weight:600}.prolabel .plareas{color:var(--muted);flex:1 1 320px}.prolabel .plareas strong{color:var(--fg);font-weight:500}
+.prolabel .plunlock{margin-left:auto;font-weight:600;white-space:nowrap}
 .offwarn{margin-top:6px;font-size:12px;color:var(--warn,#b45309)}
 `
 
@@ -45,6 +45,9 @@ type proTeaserData struct {
 	Repo    string
 	Applied string
 	Areas   []proArea
+	// Shown are the first areas named on the label; More counts the rest.
+	Shown []proArea
+	More  int
 }
 
 type proArea struct{ Name, Why string }
@@ -126,6 +129,10 @@ func (s *server) proTeaser(repo string, items []book.Item) *proTeaserData {
 	d.Areas = append(d.Areas, general...)
 	if len(d.Areas) > 6 {
 		d.Areas = d.Areas[:6]
+	}
+	d.Shown = d.Areas
+	if len(d.Shown) > 3 {
+		d.Shown, d.More = d.Areas[:3], len(d.Areas)-3
 	}
 	return d
 }
