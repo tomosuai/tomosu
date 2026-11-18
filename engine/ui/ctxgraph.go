@@ -587,7 +587,7 @@ const ctxGraphHTML = `{{define "graphlock"}}<a class="glayer locked" href="/grap
 {{with .Repos}}<label>Repository <select name="repo" data-autosubmit>{{range .}}<option value="{{.ID}}"{{if eq .ID $.RepoQ}} selected{{end}}>{{.Label}}</option>{{end}}</select></label>{{end}}
 {{if eq .Level "code"}}<input type="hidden" name="focus" value="{{.Focus}}"><label>Depth <select name="depth" data-autosubmit>{{range $d := .Depths}}<option value="{{$d}}"{{if eq $d $.Depth}} selected{{end}}>{{$d}} step{{if gt $d 1}}s{{end}}</option>{{end}}</select></label>{{end}}
 <noscript><button class="secondary compact" type="submit">Show</button></noscript>
-<div class="glayers"><span class="glayer on">Code</span><span class="glayer on">Production</span>{{range .Locked}}<a class="glayer locked" href="/graph/unlock?back=/graph" title="Part of the paid graph: unlock it with {{product}} cloud">{{template "lockicon"}} {{.}}</a>{{end}}</div>
+<div class="glayers"><span class="glayer on">Code</span><span class="glayer on">Production</span>{{if .Locked}}<a class="glayer locked gpro" href="/graph/unlock?back=/graph" title="Pro adds {{range $i, $l := .Locked}}{{if $i}}, {{end}}{{$l}}{{end}} to this graph">{{template "lockicon"}} Unlock Pro: see the blast radius of every deploy, package and version upgrade, plus 20+ more signals</a>{{end}}</div>
 </form>
 {{with .Full.MoreRepos}}<div class="banner">Showing {{$.Free}} of {{add (len .) $.Free}} repositories: the ones production runs first. The other {{len .}} are in the paid graph. <a href="/graph/unlock?back=/graph">Unlock to get this feature</a></div>{{end}}
 <div class="tiles gstats">
@@ -674,7 +674,7 @@ const ctxGraphCSS = `.gae{fill:none;stroke-width:1.6;opacity:.55}.gact:hover .gb
 .glayers{display:flex;flex-wrap:wrap;gap:6px;margin-left:auto}
 .glayer{display:inline-flex;align-items:center;gap:5px;font-size:12px;font-weight:620;padding:4px 10px;border-radius:999px;border:1px solid var(--line);color:var(--muted);text-decoration:none}
 .glayer.on{color:var(--ok);border-color:color-mix(in srgb,var(--ok) 40%,var(--line));background:color-mix(in srgb,var(--ok) 7%,var(--card))}
-.glayer.locked{border-style:dashed;color:var(--accent)}a.glayer.locked:hover{text-decoration:none;border-style:solid}
+.glayer.locked{border-style:dashed;color:var(--accent)}.glayer.gpro{white-space:normal;line-height:1.35;max-width:100%}a.glayer.locked:hover{text-decoration:none;border-style:solid}
 .gstats{margin:0 0 12px}
 .gwrap{display:grid;grid-template-columns:minmax(0,1fr) 270px;gap:12px;align-items:start}
 @media (max-width:1100px){.gwrap{grid-template-columns:1fr}}
