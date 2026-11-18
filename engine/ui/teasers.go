@@ -73,16 +73,14 @@ var proAreaList = []struct {
 	{"Caching resilience and Redis errors", nil, ""},
 }
 
-// proTeaser builds the Findings page's Pro card for the Community plan, or
-// nil when the plan is Pro or Pro rules are in use.
+// proTeaser builds the Findings page's Pro label for the Community plan, or
+// nil on the Pro plan. The plan alone decides: Pro rules fetched before a
+// sign-out keep working until they expire, but the person is on Community.
 func (s *server) proTeaser(repo string, items []book.Item) *proTeaserData {
 	if s.cfg.PRI != nil {
 		if st := s.cfg.PRI.Status(); st.SignedIn && st.Plan == cloudclient.PlanPro {
 			return nil
 		}
-	}
-	if s.cfg.ProRules != nil && s.cfg.ProRules.Status().Active {
-		return nil
 	}
 	checks := s.cfg.Recs.Checks()
 	cats := map[string]bool{}
