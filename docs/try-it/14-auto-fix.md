@@ -39,7 +39,7 @@ Wait two minutes, then open <http://127.0.0.1:7600/findings>. If the top says **
 **What "working" looks like:**
 
 - Each open finding has a small coloured score next to **Open**: how sure the engine is that the **problem is real**. Green from 70%, amber from 50%, red under 50% (only when there is a reason to doubt it). A finding starts at 70% when a rule matched, 60% when Tomosu Agent found it and the engine checked it against the code; production evidence, the agent confirming it, your build verifying the fix and your team accepting the rule raise it; the agent doubting it or your team rejecting the rule lower it. Point at it to see why.
-- Beside the score, a tag says how ready the **fix** is: **Ready to apply** (a checked change that only adds protective code), **Needs your review** (it changes existing lines or behaviour) or **Guidance only** (no code change).
+- Beside the score, a tag says how ready the **fix** is: **Ready to apply** (a checked change that only adds protective code) or **Guidance only** (no code change); other fixes carry no tag and are reviewed in their pull request.
 - Choose a **Severity** (for example *Critical*). A **Reset filters** link appears at the end of the filter bar. Click it: every filter clears and you stay on the same tab.
 
 ## 4. Auto Fix

@@ -81,13 +81,12 @@ const (
 	FixGuidance = "guidance" // written advice, no code change
 )
 
-// FixLabel is the readiness in words.
+// FixLabel is the readiness in words. A fix to review has no tag (owner,
+// 2026-11-17): its pull request is reviewed like any other.
 func (c Confidence) FixLabel() string {
 	switch c.Fix {
 	case FixReady:
 		return "Ready to apply"
-	case FixReview:
-		return "Needs your review"
 	case FixGuidance:
 		return "Guidance only"
 	}

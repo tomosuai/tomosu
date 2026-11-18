@@ -77,7 +77,7 @@
     const total = series.reduce((a, s) => a + s.values.reduce((x, y) => x + (has(y) ? Math.abs(y) + 1 : 0), 0), 0);
     if (!series.length || total === 0) return empty(host, opts.empty);
     const direct = series.length > 1 && series.length <= 4;
-    const W = host.clientWidth || 520, H = 180, L = 36, T = 10, B = 22;
+    const W = host.clientWidth || 520, H = 184, L = 36, T = 10, B = 26;
     const R = direct ? Math.min(110, 12 + 6.5 * Math.max(...series.map((s) => s.name.length))) : 16;
     const max = opts.max || Math.max(1, ...series.flatMap((s) => s.values.filter(has)));
     const x = (i) => L + (days.length < 2 ? 0 : (i * (W - L - R)) / (days.length - 1));
@@ -90,8 +90,9 @@
     });
     const step = Math.max(1, Math.ceil(days.length / Math.max(2, Math.floor((W - L - R) / 64))));
     days.forEach((d, i) => {
-      if (i % step === 0 && (days.length - 1 - i >= step / 2 || i === days.length - 1) || i === days.length - 1) el("text", { x: x(i), y: H - 6, "text-anchor": "middle", class: "axis" }, svg).textContent = d.slice(5);
+      if (i % step === 0 && (days.length - 1 - i >= step / 2 || i === days.length - 1) || i === days.length - 1) el("text", { x: x(i), y: H - 4, "text-anchor": "middle", class: "axis" }, svg).textContent = d.slice(5);
     });
+    const labels = [];
     series.forEach((s, si) => {
       const pts = s.values.map((v, i) => (has(v) ? x(i) + "," + y(v) : null)).filter((p) => p !== null);
       if (pts.length === 1) {
@@ -101,9 +102,25 @@
       el("polyline", { points: pts.join(" "), fill: "none", stroke: color(si), "stroke-width": 2, "stroke-linejoin": "round" }, svg);
       let last = s.values.length - 1;
       while (last > 0 && !has(s.values[last])) last--;
-      if (direct && has(s.values[last])) {
-        el("text", { x: x(last) + 6, y: y(s.values[last]) + 4, class: "dlabel" }, svg).textContent = s.name;
+      if (direct && has(s.values[last])) labels.push({ x: x(last) + 6, y: y(s.values[last]) + 4, name: s.name, color: color(si) });
+    });
+    // Direct labels never overlap: when lines end too close together to
+    // label apart, the legend below names them instead.
+    labels.sort((a, b) => a.y - b.y);
+    const gap = 14;
+    const crowded = labels.some((l, i) => i > 0 && l.y - labels[i - 1].y < gap);
+    if (crowded) labels.length = 0;
+    labels.forEach((l) => {
+      const t = el("text", { x: l.x, y: l.y, class: "dlabel", fill: l.color }, svg);
+      t.textContent = l.name;
+      // Shorten a label that would run past the chart's edge.
+      const room = W - l.x - 2;
+      let n = l.name.length;
+      while (n > 3 && t.getComputedTextLength && t.getComputedTextLength() > room) {
+        n--;
+        t.textContent = l.name.slice(0, n) + "…";
       }
+      el("title", {}, t).textContent = l.name;
     });
     const cross = el("line", { y1: T, y2: H - B, class: "cross", visibility: "hidden" }, svg);
     const tip = tooltip(host);

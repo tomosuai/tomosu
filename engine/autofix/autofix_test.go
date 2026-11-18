@@ -84,7 +84,7 @@ func TestConfidenceIsAboutTheProblemNotTheFix(t *testing.T) {
 	draft := &finding.Fix{Kind: finding.FixAIDraft, Patch: "--- a\n+++ b\n", BehaviorNote: "The draft rewrites existing lines, not only adds code; review the behavior change."}
 	agent := finding.Finding{ID: "a", CheckID: finding.AICheckPrefix + "21", Fix: draft}
 	c := Score(agent, History{})
-	if c.Score < 0.5 || c.Fix != FixReview || c.FixLabel() != "Needs your review" {
+	if c.Score < 0.5 || c.Fix != FixReview || c.FixLabel() != "" {
 		t.Fatalf("an agent finding with a draft to review: %+v", c)
 	}
 	rule := Score(finding.Finding{ID: "b", CheckID: "01.x", Fix: dropIn()}, History{})

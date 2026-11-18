@@ -245,7 +245,10 @@ type Cloud struct {
 	// once signed in, on top of the syncs any change sets off (an Accept, a
 	// Reject, a finished scan, a fix pull request closing). Default 1m.
 	SyncInterval time.Duration `yaml:"sync_interval"`
-	Channels     CloudChannels `yaml:"channels"`
+	// SignalsInterval is how often anonymous learning signals are sent
+	// (package signals). Default 6h, at least 10m.
+	SignalsInterval time.Duration `yaml:"signals_interval"`
+	Channels        CloudChannels `yaml:"channels"`
 	// ProRules are the Pro rules a Pro account receives (CLAUDE.md §23).
 	ProRules CloudProRules `yaml:"pro_rules"`
 }
@@ -266,6 +269,10 @@ type CloudChannels struct {
 	// PRI sends per-index PRI measurements (opaque handles, numbers only)
 	// once signed in. Default true.
 	PRI *bool `yaml:"pri"`
+	// Signals sends anonymous learning signals: how rules and fixes fare,
+	// what Tomosu Agent did, how the product is used and set up. Never code,
+	// paths, real names or personal data (`signals show`). Default true.
+	Signals *bool `yaml:"signals"`
 }
 
 // Defaults for the cloud link when the file leaves them out.
@@ -274,6 +281,9 @@ const (
 	DefaultCloudSyncInterval = time.Minute
 	// MinCloudSyncInterval keeps a typo from turning into a request storm.
 	MinCloudSyncInterval = time.Minute
+	// DefaultSignalsInterval and MinSignalsInterval: cloud.signals_interval.
+	DefaultSignalsInterval = 6 * time.Hour
+	MinSignalsInterval     = 10 * time.Minute
 )
 
 // Defaults for the model limits when the file leaves them out.
@@ -420,6 +430,9 @@ func (c *Config) validateCloud() error {
 	}
 	if c.Cloud.SyncInterval != 0 && c.Cloud.SyncInterval < MinCloudSyncInterval {
 		return fmt.Errorf("cloud.sync_interval %s is too short; use at least %s", c.Cloud.SyncInterval, MinCloudSyncInterval)
+	}
+	if c.Cloud.SignalsInterval < 0 || (c.Cloud.SignalsInterval > 0 && c.Cloud.SignalsInterval < MinSignalsInterval) {
+		return fmt.Errorf("cloud.signals_interval %s is too short; use at least %s", c.Cloud.SignalsInterval, MinSignalsInterval)
 	}
 	if raw := strings.TrimSpace(expand(c.Cloud.URL)); raw != "" {
 		u, err := url.Parse(raw)

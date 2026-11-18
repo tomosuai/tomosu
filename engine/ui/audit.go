@@ -168,7 +168,7 @@ Download: <a href="/api/audit?since={{$.Since}}{{with $.Repo}}&repo={{.}}{{end}}
 <div class="card table"><table><tr><th>When</th><th>What</th><th>Who</th><th>Detail</th></tr>
 {{range $.Activity}}<tr><td style="white-space:nowrap">{{stamp .At}}</td><td>{{.Kind}}</td><td>{{.Actor}}</td><td>{{.Repo}}{{if .Repo}} · {{end}}{{.What}}</td></tr>{{else}}<tr><td colspan="4" class="muted">None in this period.</td></tr>{{end}}</table></div>{{template "pager" $.AP}}
 <h2 id="cloud">Sent to {{product}} cloud</h2>
-<div class="muted">What this engine sent to {{product}} cloud, at a high level. Never code, names, paths or secrets. <a href="/api/pri/preview">See exactly what the next upload holds</a>.</div>
+<div class="muted">What this engine sent to {{product}} cloud, at a high level. Never code, names, paths or secrets. See exactly what the next upload holds: <a href="/audit/signals">learning signals</a> · <a href="/api/pri/preview">PRI</a>.</div>
 <div class="card table"><table><tr><th>When</th><th>What</th><th>By</th><th>Detail</th></tr>
 {{range $.Cloud}}<tr><td style="white-space:nowrap">{{stamp .At}}</td><td>{{.What}}</td><td>{{or .By "the engine"}}</td><td>{{.Detail}}</td></tr>{{else}}<tr><td colspan="4" class="muted">Nothing sent in this period.{{if not $.CloudLinked}} This engine is not signed in to {{product}} cloud.{{end}}</td></tr>{{end}}</table></div>{{template "pager" $.CP}}
 {{end}}

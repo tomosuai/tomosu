@@ -109,23 +109,24 @@ var essentialSettings = map[string]struct {
 	group, about string
 	order        int
 }{
-	"llm.enabled":           {agentGroup, "Turn " + finding.Agent() + " on with your own model.", 1},
-	"llm.provider":          {agentGroup, "anthropic or openai.", 2},
-	"llm.model":             {agentGroup, "The model to use.", 3},
-	"llm.anthropic_api_key": {agentGroup, "Your Anthropic API key.", 4},
-	"llm.openai_api_key":    {agentGroup, "Your OpenAI API key.", 5},
-	"run.listen":            {otelGroup, "127.0.0.1 for this computer only, 0.0.0.0 to receive from other machines.", 1},
-	"run.otlp_grpc_port":    {otelGroup, "OTLP gRPC port. Empty turns it off.", 2},
-	"run.otlp_http_port":    {otelGroup, "OTLP HTTP port. Empty turns it off.", 3},
-	"run.otlp_address":      {otelGroup, "Host name your apps use to reach this engine. Leave empty on a single computer.", 4},
-	"run.docker_network":    {otelGroup, "In Docker: the network apps join to reach the engine.", 5},
-	"run.index_dir":         {otelGroup, "Folder of code indexes.", 6},
-	"run.sources":           {otelGroup, "Optional repo=folder pairs, so findings get ready-to-apply fixes.", 7},
-	"run.admins":            {"People", "GitHub logins who can change settings. Empty means repository admins.", 1},
-	"cloud.channels.pri":    {cloudGroup, "Send PRI data to " + brand.DisplayName + " cloud.", 1},
-	"cloud.sync_interval":   {cloudGroup, "How often the PRI score refreshes.", 2},
-	"contrib.repo":          {"Contributions", "Rules repository for contributions (owner/name).", 1},
-	"events_days":           {"History", "Days of activity history to keep.", 1},
+	"llm.enabled":            {agentGroup, "Turn " + finding.Agent() + " on with your own model.", 1},
+	"llm.provider":           {agentGroup, "anthropic or openai.", 2},
+	"llm.model":              {agentGroup, "The model to use.", 3},
+	"llm.anthropic_api_key":  {agentGroup, "Your Anthropic API key.", 4},
+	"llm.openai_api_key":     {agentGroup, "Your OpenAI API key.", 5},
+	"run.listen":             {otelGroup, "127.0.0.1 for this computer only, 0.0.0.0 to receive from other machines.", 1},
+	"run.otlp_grpc_port":     {otelGroup, "OTLP gRPC port. Empty turns it off.", 2},
+	"run.otlp_http_port":     {otelGroup, "OTLP HTTP port. Empty turns it off.", 3},
+	"run.otlp_address":       {otelGroup, "Host name your apps use to reach this engine. Leave empty on a single computer.", 4},
+	"run.docker_network":     {otelGroup, "In Docker: the network apps join to reach the engine.", 5},
+	"run.index_dir":          {otelGroup, "Folder of code indexes.", 6},
+	"run.sources":            {otelGroup, "Optional repo=folder pairs, so findings get ready-to-apply fixes.", 7},
+	"run.admins":             {"People", "GitHub logins who can change settings. Empty means repository admins.", 1},
+	"cloud.channels.pri":     {cloudGroup, "Send PRI data to " + brand.DisplayName + " cloud.", 1},
+	"cloud.sync_interval":    {cloudGroup, "How often the PRI score refreshes.", 2},
+	"cloud.channels.signals": {cloudGroup, "Send anonymous learning signals (no code, paths, names or personal data). See what is sent on the Shared data page.", 3},
+	"contrib.repo":           {"Contributions", "Rules repository for contributions (owner/name).", 1},
+	"events_days":            {"History", "Days of activity history to keep.", 1},
 }
 
 // agentGroup is the Settings section for the agent's own model.
@@ -904,7 +905,7 @@ var pagesTmpl = template.Must(template.Must(pageTmpl.Clone()).Parse(`
 <td>{{if .FromEnv}}<span class="code">{{.Value}}</span><div class="chip" title="Set by an environment variable; change it where the engine is started">environment override</div>
 {{else if .Secret}}<input type="password" name="set.{{.Key}}" placeholder="{{if .Value}}{{.Value}} (leave empty to keep){{else if and $.LegacyKey (eq .Key $.LegacyFor)}}using the key saved before (leave empty to keep){{else}}not set{{end}}" autocomplete="off"><input type="hidden" name="secret.{{.Key}}" value="1">
 {{else if eq .Key "llm.enabled"}}<select name="set.{{.Key}}"><option value="false"{{if ne .Value "true"}} selected{{end}}>Off</option><option value="true"{{if eq .Value "true"}} selected{{end}}>On</option></select>
-{{else if eq .Key "cloud.channels.pri"}}<select name="set.{{.Key}}"><option value="true"{{if ne .Value "false"}} selected{{end}}>On</option><option value="false"{{if eq .Value "false"}} selected{{end}}>Off</option></select>
+{{else if or (eq .Key "cloud.channels.pri") (eq .Key "cloud.channels.signals")}}<select name="set.{{.Key}}"><option value="true"{{if ne .Value "false"}} selected{{end}}>On</option><option value="false"{{if eq .Value "false"}} selected{{end}}>Off</option></select>
 {{else if eq .Key "llm.provider"}}<select name="set.{{.Key}}" id="llm-provider" class="fixedsel" data-models="{{$.ModelSuggestions}}">{{$v := $.CurrentProvider}}{{$known := false}}{{range $p := $.Providers}}<option{{if eq $p $v}} selected{{$known = true}}{{end}}>{{$p}}</option>{{end}}{{if and $v (not $known)}}<option selected>{{$v}}</option>{{end}}</select>
 {{else if eq .Key "llm.model"}}<select name="set.{{.Key}}" id="llm-model" class="fixedsel">{{$v := .Value}}{{$known := false}}{{range index $.ModelLists $.CurrentProvider}}<option{{if eq . $v}} selected{{$known = true}}{{end}}>{{.}}</option>{{end}}{{if and $v (not $known)}}<option selected>{{$v}}</option>{{end}}</select>
 {{else}}<input type="text" name="set.{{.Key}}" value="{{.Value}}">{{end}}</td>

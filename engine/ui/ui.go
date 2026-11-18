@@ -97,6 +97,11 @@ type Config struct {
 	// Graph, when set, is the free Production Context Graph (/graph and
 	// the "How this connects" card on findings). Nil hides both.
 	Graph ContextGraph
+	// Signals, when set, shows the learning signals the engine sends to
+	// Tomosu cloud (/audit/signals). Usage, when set, counts page and feature use
+	// for them; it is called once per request and must be quick.
+	Signals SignalsSource
+	Usage   func(name string)
 }
 
 // Agent supplies model assist's recent work and digest.
@@ -184,7 +189,8 @@ func Handler(cfg Config) (http.Handler, error) {
 	mux.HandleFunc("GET /api/rules/status", s.status)
 	mux.HandleFunc("POST /api/rules/import", s.upload)
 	mux.HandleFunc("POST /api/rules/rollback", s.rollback)
-	return secure(mux), nil
+	s.signalsRoutes(mux)
+	return secure(s.counting(mux)), nil
 }
 
 type server struct {
