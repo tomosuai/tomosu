@@ -26,17 +26,24 @@ const teaserHTML = `{{define "intelteaser"}}{{if not .Assist}}<section class="ca
 <div class="muted">You won't get {{product}} Intelligence for broader reliability categories.</div></div></div>
 <ul class="wticks"><li>Checks every finding is real in your code, so you fix what matters first</li><li>Drafts fixes where a rule has no ready-made one, verified before you see them</li><li>Finds problems no rule covers: retries, timeouts, caching, concurrency, error handling and AI calls</li></ul>
 <div class="tzfoot"><a class="btn" href="/settings#agent">Turn on {{product}} Intelligence</a><span class="muted">Uses your own model and key. Your code goes only to the provider you choose.</span></div></section>{{end}}{{end}}
-{{define "proteaser"}}{{with .ProTeaser}}<div class="prolabel" aria-label="Pro rules">{{template "lockicon"}}<span class="plapplied">{{.Applied}}</span>
-<span class="plareas">Pro rules would also check{{if .Repo}} {{.Repo}}{{end}} for {{range $i, $a := .Shown}}{{if $i}}, {{end}}<strong title="{{with $a.Why}}Because {{.}}{{end}}">{{$a.Name}}</strong>{{end}}{{with .More}} and {{.}} more{{end}}.</span>
-<a class="plunlock" href="/prorules">Unlock Pro rules →</a></div>{{end}}{{end}}`
+{{define "proteaser"}}{{with .ProTeaser}}<div class="prolabel" aria-label="Pro rules">{{template "lockicon"}}<span class="plapplied" title="{{.Applied}}">{{.Short}}</span>
+<span class="plareas" title="Pro rules would also check {{if .Repo}}{{.Repo}}{{else}}this code{{end}} for {{range $i, $a := .Areas}}{{if $i}}, {{end}}{{$a.Name}}{{end}}">Pro adds {{range .Shown}}<span class="plpill">{{.Name}}</span>{{end}}{{with .More}}<span class="plmore">+{{.}}</span>{{end}}</span>
+<a class="plunlock" href="/prorules">Unlock Pro →</a></div>{{end}}{{end}}`
 
 const teaserCSS = `.teaser{position:relative;border:1px solid color-mix(in srgb,var(--accent) 35%,var(--line));background:linear-gradient(135deg,color-mix(in srgb,var(--accent) 7%,var(--card)),var(--card) 60%);margin:0 0 16px}
 .teaser .tzhead{display:flex;gap:12px;align-items:flex-start}.teaser .tzicon,.teaser .tzhead .minilock{width:22px;height:22px;flex:none;fill:none;stroke:var(--accent);stroke-width:1.8;stroke-linejoin:round;margin-top:2px}
 .teaser .wticks{margin:10px 0 0}.teaser .tzfoot{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-top:12px}.teaser .tzfoot .muted{font-size:13px}
-.prolabel{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;margin:-4px 0 16px;padding:8px 14px;border:1px dashed color-mix(in srgb,var(--accent) 45%,var(--line));border-radius:10px;background:color-mix(in srgb,var(--accent) 5%,var(--card));font-size:14px}
-.prolabel .minilock{width:15px;height:15px;flex:none;fill:none;stroke:var(--accent);stroke-width:2}
-.prolabel .plapplied{font-weight:600}.prolabel .plareas{color:var(--muted);flex:1 1 320px}.prolabel .plareas strong{color:var(--fg);font-weight:500}
-.prolabel .plunlock{margin-left:auto;font-weight:600;white-space:nowrap}
+.prolabel{display:flex;align-items:center;gap:10px;margin:-4px 0 14px;padding:6px 8px 6px 12px;border-radius:10px;font-size:13px;white-space:nowrap;overflow:hidden;
+border:1px solid color-mix(in srgb,var(--accent) 30%,var(--line));border-left:3px solid var(--accent);
+background:linear-gradient(90deg,color-mix(in srgb,var(--accent) 10%,var(--card)),color-mix(in srgb,#8b5cf6 7%,var(--card)))}
+.prolabel .minilock{width:14px;height:14px;flex:none;fill:none;stroke:var(--accent);stroke-width:2.2}
+.prolabel .plapplied{font-weight:650;color:var(--fg);flex:none}
+.prolabel .plareas{display:flex;align-items:center;gap:6px;min-width:0;overflow:hidden;color:var(--muted)}
+.prolabel .plpill{flex:none;padding:2px 9px;border-radius:999px;font-size:12px;font-weight:600;color:#6d28d9;background:color-mix(in srgb,#8b5cf6 14%,var(--card));border:1px solid color-mix(in srgb,#8b5cf6 30%,transparent)}
+.prolabel .plmore{flex:none;font-size:12px;font-weight:600;color:var(--muted)}
+.prolabel .plunlock{margin-left:auto;flex:none;padding:4px 12px;border-radius:999px;font-weight:650;font-size:12px;color:#fff;background:linear-gradient(90deg,var(--accent),#8b5cf6);text-decoration:none}
+.prolabel .plunlock:hover{filter:brightness(1.08);text-decoration:none}
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]) .prolabel .plpill{color:#c4b5fd}}:root[data-theme=dark] .prolabel .plpill{color:#c4b5fd}
 .offwarn{margin-top:6px;font-size:12px;color:var(--warn,#b45309)}
 `
 
@@ -44,7 +51,9 @@ const teaserCSS = `.teaser{position:relative;border:1px solid color-mix(in srgb,
 type proTeaserData struct {
 	Repo    string
 	Applied string
-	Areas   []proArea
+	// Short is the compact form shown on the label.
+	Short string
+	Areas []proArea
 	// Shown are the first areas named on the label; More counts the rest.
 	Shown []proArea
 	More  int
@@ -128,9 +137,10 @@ func (s *server) proTeaser(repo string, items []book.Item) *proTeaserData {
 	if len(d.Areas) > 6 {
 		d.Areas = d.Areas[:6]
 	}
+	d.Short = fmt.Sprintf("%d community rules applied", n)
 	d.Shown = d.Areas
-	if len(d.Shown) > 3 {
-		d.Shown, d.More = d.Areas[:3], len(d.Areas)-3
+	if len(d.Shown) > 2 {
+		d.Shown, d.More = d.Areas[:2], len(d.Areas)-2
 	}
 	return d
 }
