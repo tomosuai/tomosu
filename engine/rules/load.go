@@ -158,11 +158,46 @@ func LoadPaths(paths ...string) (*Set, error) {
 	return set, nil
 }
 
+// LoadSources loads rule YAML held in memory (name -> contents), the way LoadPaths loads a
+// folder: shallower names first, then deeper ones, each level in lexical order, and
+// tests/ and testdata/ folders skipped. It touches no file, which is how Pro rules
+// are loaded: they are decrypted in memory and must never be written to disk.
+func LoadSources(files map[string][]byte) (*Set, error) {
+	var names []string
+	for name := range files {
+		n := "/" + filepath.ToSlash(name) + "/"
+		if strings.Contains(n, "/tests/") || strings.Contains(n, "/testdata/") {
+			continue
+		}
+		if strings.HasSuffix(name, ".yaml") || strings.HasSuffix(name, ".yml") {
+			names = append(names, name)
+		}
+	}
+	sort.SliceStable(names, func(i, j int) bool {
+		di, dj := strings.Count(filepath.ToSlash(names[i]), "/"), strings.Count(filepath.ToSlash(names[j]), "/")
+		if di != dj {
+			return di < dj
+		}
+		return names[i] < names[j]
+	})
+	set := NewSet()
+	for _, name := range names {
+		if err := set.loadBytes(name, files[name]); err != nil {
+			return nil, fmt.Errorf("%s: %w", name, err)
+		}
+	}
+	return set, nil
+}
+
 func (s *Set) loadFile(path string) error {
 	b, err := os.ReadFile(path)
 	if err != nil {
 		return err
 	}
+	return s.loadBytes(path, b)
+}
+
+func (s *Set) loadBytes(path string, b []byte) error {
 	var f file
 	dec := yaml.NewDecoder(strings.NewReader(string(b)))
 	if err := dec.Decode(&f); err != nil {
