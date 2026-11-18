@@ -98,10 +98,46 @@ func (e *Envelope) signed() ([]byte, error) {
 	return json.Marshal(cp)
 }
 
-// content is what the encrypted part holds.
+// content is what the encrypted part holds: the Pro rules either as a built
+// bundle ("bundle") or, as Tomosu cloud sends them, as the rule YAML files
+// themselves ("files": name -> contents), which the engine loads in memory.
 type content struct {
-	Watermark string          `json:"watermark"`
-	Bundle    json.RawMessage `json:"bundle"`
+	Watermark string            `json:"watermark"`
+	Bundle    json.RawMessage   `json:"bundle,omitempty"`
+	Files     map[string]string `json:"files,omitempty"`
+}
+
+// Limits on the YAML files in an envelope, so a damaged or hostile one cannot exhaust memory.
+const (
+	maxFiles     = 2000
+	maxFileBytes = 1 << 20
+	maxTotal     = 16 << 20
+)
+
+// bundleFromFiles loads the rule YAML in memory and presents it as a Pro bundle.
+func bundleFromFiles(files map[string]string, version string, created time.Time) (*bundle.Bundle, error) {
+	if len(files) == 0 || len(files) > maxFiles {
+		return nil, ErrTampered
+	}
+	src := make(map[string][]byte, len(files))
+	total := 0
+	for name, body := range files {
+		total += len(body)
+		if len(body) > maxFileBytes || total > maxTotal {
+			return nil, ErrTampered
+		}
+		src[name] = []byte(body)
+	}
+	set, err := rules.LoadSources(src)
+	if err != nil {
+		return nil, ErrTampered
+	}
+	b := &bundle.Bundle{Manifest: bundle.Manifest{SchemaVersion: bundle.SchemaVersion, Channel: bundle.ChannelPro, Version: version, CreatedAt: created}}
+	for _, c := range set.Sorted() {
+		b.Checks = append(b.Checks, *c)
+	}
+	b.Manifest.Checks = len(b.Checks)
+	return b, nil
 }
 
 // Errors.
@@ -333,6 +369,13 @@ func Open(kr bundle.Keyring, e *Envelope, key *InstallKey, now time.Time, allowR
 		var c content
 		if err := json.Unmarshal(body, &c); err != nil {
 			return nil, ErrTampered
+		}
+		if len(c.Files) > 0 {
+			b, err := bundleFromFiles(c.Files, e.Manifest.Version, e.Manifest.CreatedAt)
+			if err != nil {
+				return nil, err
+			}
+			return b, nil
 		}
 		raw = c.Bundle
 	case FormatReadable:

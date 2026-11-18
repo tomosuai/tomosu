@@ -26,7 +26,7 @@ LDFLAGS := -s -w \
   -X '$(PKG).DocsURL=$(DOCS_URL)' -X '$(PKG).CloudURL=$(CLOUD_URL)' -X '$(PKG).Version=$(VERSION)' -X '$(PKG).Commit=$(COMMIT)' \
   -X '$(PKG).ContainerRegistry=$(call brand,container_registry)' -X '$(PKG).Org=$(call brand,org)' -X '$(PKG).Repo=$(call brand,repo)'
 
-.PHONY: all build test vet fmt-check deps dev-keys rules-validate rules-test bundle-dev snapshot scan-smoke rename-test ci clean eval eval-live
+.PHONY: all build test vet fmt-check deps dev-keys rules-validate rules-test rules-pro-stage rules-pro-test check-no-pro-in-snapshot bundle-dev snapshot scan-smoke rename-test ci clean eval eval-live
 
 all: build
 
@@ -54,6 +54,28 @@ rules-validate: build
 rules-test: build
 	$(NO_MODEL) ./bin/$(BINARY) rules test engine/ruletest/testdata rules
 
+# Pro rules are NOT in this repository (it is open source): they are the YAML files in the Tomosu cloud backend/pro-rules/rules (the
+# private backend repository), which Tomosu cloud sends to signed-in engines encrypted (CLAUDE.md §23). There is no bundle
+# to build. This target only CHECKS them (validate + run their examples) before you deploy, by staging them with the public
+# catalogue (categories and runtime signals) they refer to. Nothing here ever reads a Pro rule from this repository.
+#   make rules-pro-test PRO_RULES_DIR=/path/to/the Tomosu cloud backend/pro-rules/rules
+PRO_STAGE := dist/pro-src
+rules-pro-stage:
+	@test -n "$(PRO_RULES_DIR)" -a -d "$(PRO_RULES_DIR)" || { echo "set PRO_RULES_DIR to the private Pro rules folder (outside this repository)"; exit 1; }
+	rm -rf $(PRO_STAGE) && mkdir -p $(PRO_STAGE)
+	cp rules/v1/*.yaml $(PRO_STAGE)/
+	cp -R $(PRO_RULES_DIR)/. $(PRO_STAGE)/
+
+rules-pro-test: build rules-pro-stage  ## validate the private Pro rules and run their examples
+	$(NO_MODEL) ./bin/$(BINARY) rules validate $(PRO_STAGE)
+	$(NO_MODEL) ./bin/$(BINARY) rules test engine/ruletest/testdata $(PRO_STAGE)
+	rm -rf $(PRO_STAGE)
+
+check-no-pro-in-snapshot:  ## the open repo and binary must never carry Pro rules
+	@if grep -q '"tier": "pro"' $(SNAPSHOT_DIR)/bundle.json; then echo "Pro rules found in the embedded snapshot"; exit 1; fi
+	@if grep -rlE '^[[:space:]]*(- )?tier:[[:space:]]*pro[[:space:]]*$$' rules; then echo "tier: pro rules found under rules/ (they must stay out of this repository)"; exit 1; fi
+	@if [ -d rules-pro ]; then echo "rules-pro/ must not exist in this repository"; exit 1; fi
+
 bundle-dev: dev-keys rules-validate
 	./bin/$(BINARY) rules bundle --channel dev --version dev-$(COMMIT) --key .dev-keys/signing.json
 	./bin/$(BINARY) rules verify --pubkey .dev-keys/signing.pub.json dist/rules-dev-dev-$(COMMIT).json
@@ -80,7 +102,7 @@ eval:
 eval-live: build
 	bench/llm/eval-live.sh
 
-ci: fmt-check vet test rules-validate rules-test bundle-dev snapshot scan-smoke rename-test
+ci: fmt-check vet test rules-validate rules-test bundle-dev snapshot check-no-pro-in-snapshot scan-smoke rename-test
 
 clean:
 	rm -rf bin dist $(SNAPSHOT_DIR)/bundle.json $(SNAPSHOT_DIR)/bundle.json.sig $(SNAPSHOT_DIR)/trust.pub.json

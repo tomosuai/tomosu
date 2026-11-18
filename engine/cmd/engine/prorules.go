@@ -26,8 +26,12 @@ func newProRules(cfg *config.Config, ef engineFlags, dataDir string, cloud *clou
 			}
 			live.setPro(keep, version)
 		}}
+	// Tomosu cloud's own keys are built in, so nobody has to supply a key file; --trust / TOMOSU_TRUST only add to them.
+	pc.Keyring = prorules.CloudKeyring()
 	if kr, err := ef.keyring(); err == nil {
-		pc.Keyring = kr
+		for id, k := range kr {
+			pc.Keyring[id] = k
+		}
 	}
 	if cloud != nil {
 		pc.Fetch, pc.Entitled = cloud.ProRules, cloud.ProEntitled

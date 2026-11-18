@@ -1,0 +1,18 @@
+# Test rule for the Node-sealed golden envelope. Generic and harmless: it protects nothing.
+checks:
+  - id: 08.redis-no-timeout
+    category: "08"
+    kind: pre-merge
+    name: 'Redis client without a socket timeout'
+    version: 1
+    tier: pro
+    pro_only: true
+    status: active
+    weight: 0.7
+    scope: {languages: [python]}
+    detect:
+      analyzer: cel
+      target: call
+      condition: 'site.callee == "redis.Redis" && !("socket_timeout" in site.kwargs) && "pro-secret-marker" != ""'
+    risk: 'A slow Redis server holds every request that waits on it.'
+    prevents: 'Requests <piling> up & waiting behind a stalled cache.'
