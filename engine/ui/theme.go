@@ -258,6 +258,13 @@ html body button.afbtn{display:inline-flex;align-items:center;gap:7px;padding:8p
 html body button.afbtn:hover{filter:brightness(1.07);transform:translateY(-1px)}
 html body button.afbtn[disabled]{opacity:.45;cursor:not-allowed;transform:none;box-shadow:none}
 button.afbtn svg{width:16px;height:16px;fill:currentColor;stroke:none}
+html body button.bulkbtn{padding:8px 14px;border-radius:999px;font-weight:600;cursor:pointer;background:transparent;border:1px solid currentColor}
+html body button.bulkbtn.accept{color:#1a7f4b}
+html body button.bulkbtn.reject{color:#c0392b}
+html body button.bulkbtn:hover{filter:brightness(1.1)}
+html body button.bulkbtn[disabled]{opacity:.45;cursor:not-allowed}
+form.bulk,span.bulk{margin-left:8px}
+@media (prefers-color-scheme:dark){html body button.bulkbtn.accept{color:#4cc38a}html body button.bulkbtn.reject{color:#ff7b6b}}
 .afsum{display:flex;gap:12px;flex-wrap:wrap;margin:6px 0 14px}
 .afk{display:flex;align-items:baseline;gap:8px;padding:12px 18px;border-radius:12px;background:var(--card);border:1px solid var(--line)}
 .afk b{font-size:24px;font-variant-numeric:tabular-nums}.afk span{color:var(--muted);font-size:13px}
