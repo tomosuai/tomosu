@@ -333,14 +333,27 @@ func foldInto(dst *autoItem, it autoItem) {
 			rel = p[i+len(it.folder)+2:]
 		}
 		dir, file := path.Split(rel)
-		np := path.Join(rulesBase, dst.folder, dir, it.folder+"-"+file)
+		np := path.Join(ruleBase(dst.draft.Files, dst.folder), dir, it.folder+"-"+file)
 		dst.draft.Files[np] = v
 	}
 	dst.draft.Body += "\n\nMerged with a duplicate: " + it.draft.Title + " (" + it.draft.Source + ")."
 	dst.merged = append(dst.merged, it.draft.Source)
 }
 
-const rulesBase = "rules/v1/relpatterndetectors"
+// rulesBase is where rules live in the rules repository; each rule's folder
+// sits under pre-merge/<language>/ or runtime/ (layoutDir).
+const rulesBase = "rules/v1"
+
+// ruleBase is the folder a draft's rule files are in (…/<folder>), or the
+// rules root joined with the folder when the draft has none yet.
+func ruleBase(files map[string]string, folder string) string {
+	for p := range files {
+		if i := strings.Index(p, "/"+folder+"/"); i >= 0 {
+			return p[:i+len(folder)+1]
+		}
+	}
+	return path.Join(rulesBase, folder)
+}
 
 // sendable are the items the plan sends on their own.
 func sendable(items []autoItem) []autoItem {

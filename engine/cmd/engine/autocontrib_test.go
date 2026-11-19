@@ -51,7 +51,7 @@ func TestProposeBatchBuildsOneProposalAndRemembersWhatWasSent(t *testing.T) {
 	if !strings.HasPrefix(q.Get("filename"), "contributions/auto-") || !strings.Contains(q.Get("message"), "Signed-off-by: Dev One <dev@example.com>") {
 		t.Fatalf("link: %s", parts[0].URL)
 	}
-	for _, want := range []string{"## Index", "False positive: 01.timeout", "Rule: retry with key", "tier: unassigned", "rules/v1/relpatterndetectors/"} {
+	for _, want := range []string{"## Index", "False positive: 01.timeout", "Rule: retry with key", "tier: unassigned", "rules/v1/pre-merge/"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("proposal lacks %q", want)
 		}

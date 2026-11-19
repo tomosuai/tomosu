@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 )
 
@@ -60,12 +61,18 @@ func TestCatalogueLoadsAndValidates(t *testing.T) {
 		t.Errorf("every catalogue check must be tier unassigned; got %v", st.ByTier)
 	}
 	// Every scored check is implemented and ships its own examples
-	// (rules/v1/relpatterndetectors/<id>/tests), and the catalogue itself adds no logic.
+	// (rules/v1/pre-merge/<language>/<id>/tests or rules/v1/runtime/<id>/tests),
+	// and the catalogue itself adds no logic.
+	dirs := ruleDirs(t, filepath.Join(repoRoot(t), "rules", "v1"))
 	for _, c := range set.Checks {
 		if !c.Scored() {
 			continue
 		}
-		dir := filepath.Join(repoRoot(t), "rules", "v1", "relpatterndetectors", c.ID)
+		dir, ok := dirs[c.ID]
+		if !ok {
+			t.Errorf("%s is scored but has no folder under rules/v1/pre-merge/<language>/ or rules/v1/runtime/", c.ID)
+			continue
+		}
 		if _, err := os.Stat(filepath.Join(dir, "tests", "positive")); err != nil {
 			t.Errorf("%s is scored but has no examples in %s", c.ID, dir)
 		}
@@ -109,5 +116,68 @@ func TestDeeperFilesOverlayCatalogue(t *testing.T) {
 	c := set.Checks["01.x"]
 	if c.Status != StatusActive || c.Detect == nil || c.Name != "X" {
 		t.Fatalf("overlay not applied: %+v", c)
+	}
+}
+
+// ruleDirs maps each rule folder's name (its check id) to its path, under
+// rules/v1/pre-merge/<language>/ and rules/v1/runtime/.
+func ruleDirs(t *testing.T, root string) map[string]string {
+	t.Helper()
+	out := map[string]string{}
+	for _, glob := range []string{"pre-merge/*/*", "runtime/*"} {
+		ms, err := filepath.Glob(filepath.Join(root, glob))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, m := range ms {
+			if fi, err := os.Stat(m); err == nil && fi.IsDir() {
+				out[filepath.Base(m)] = m
+			}
+		}
+	}
+	return out
+}
+
+// The rules are laid out by kind and language: every folder sits under
+// pre-merge/<language>/ (its check's kind is pre-merge and its first language
+// names the folder, TypeScript with JavaScript) or runtime/ (kind runtime).
+func TestRulesLayoutByKindAndLanguage(t *testing.T) {
+	root := filepath.Join(repoRoot(t), "rules", "v1")
+	if _, err := os.Stat(filepath.Join(root, "relpatterndetectors")); err == nil {
+		t.Fatal("rules/v1/relpatterndetectors should be gone: rules live under pre-merge/<language>/ and runtime/")
+	}
+	dirs := ruleDirs(t, root)
+	if len(dirs) == 0 {
+		t.Fatal("no rule folders found")
+	}
+	set, err := LoadPaths(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for id, dir := range dirs {
+		c := set.Checks[id]
+		if c == nil {
+			t.Errorf("%s: folder name must be the check id", dir)
+			continue
+		}
+		rel, _ := filepath.Rel(root, dir)
+		parts := strings.Split(filepath.ToSlash(rel), "/")
+		switch c.Kind {
+		case KindRuntime:
+			if parts[0] != "runtime" {
+				t.Errorf("%s is a runtime signal but sits in %s", id, rel)
+			}
+		default:
+			want := "python"
+			if len(c.Scope.Languages) > 0 {
+				want = c.Scope.Languages[0]
+			}
+			if want == "typescript" {
+				want = "javascript"
+			}
+			if parts[0] != "pre-merge" || len(parts) != 3 || parts[1] != want {
+				t.Errorf("%s is a %s pre-merge check but sits in %s", id, want, rel)
+			}
+		}
 	}
 }

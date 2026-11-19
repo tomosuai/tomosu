@@ -113,7 +113,7 @@ func VariantBase(id string) (string, bool) {
 // LoadPaths loads every *.yaml / *.yml file under the given files or directories.
 // Shallower files are applied first, then deeper ones, each level in lexical
 // order. An entry whose ID already exists is merged over the earlier one, so
-// implementation files (rules/v1/relpatterndetectors/<id>/check.yaml) add detection
+// implementation files (rules/v1/pre-merge/<language>/<id>/check.yaml and rules/v1/runtime/<id>/check.yaml) add detection
 // to catalogue entries (rules/v1/*.yaml) without editing the catalogue.
 func LoadPaths(paths ...string) (*Set, error) {
 	var files []string

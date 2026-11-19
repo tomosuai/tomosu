@@ -799,7 +799,8 @@ const (
 func (c *console) ContribGitHubRepo() string { return c.current().ContribGitHubRepo() }
 
 // ruleFolder is a rule's folder name in the rules repository:
-// <category>.<name in kebab case>, as rules/v1/relpatterndetectors uses.
+// <category>.<name in kebab case>, as rules/v1/pre-merge/<language>/ and
+// rules/v1/runtime/ use.
 func ruleFolder(category, name string) string {
 	if category == "" || name == "" {
 		return ""
@@ -838,13 +839,21 @@ func (c *console) contribRuleDir(source string) string {
 var checkIDLine = regexp.MustCompile(`(?m)^(\s*-?\s*id:\s*)\S+\s*$`)
 
 // inRulesLayout puts a contribution's files where they go in the rules
-// repository (rules/v1/relpatterndetectors/<folder>/...) and gives a
-// contributed rule the folder's name as its id, instead of the local one
-// (01.x.custom, 23.proposed-...).
+// repository (rules/v1/pre-merge/<language>/<folder>/... for a check on code,
+// rules/v1/runtime/<folder>/... for a runtime signal) and gives a contributed
+// rule the folder's name as its id, instead of the local one (01.x.custom,
+// 23.proposed-...).
 func inRulesLayout(d ui.ContributionDraft, folder string) ui.ContributionDraft {
 	out := d
 	out.Files = map[string]string{}
-	base := "rules/v1/relpatterndetectors/" + folder + "/"
+	var check string
+	for p, content := range d.Files {
+		if path.Base(p) == "check.yaml" {
+			check = content
+			break
+		}
+	}
+	base := rulesBase + "/" + layoutDir(check) + "/" + folder + "/"
 	for p, content := range d.Files {
 		rel := p
 		if strings.HasPrefix(rel, "contributions/") {
@@ -903,4 +912,29 @@ func contributeAll(out io.Writer, engine, token, signoff string) error {
 		fmt.Fprintln(out, "On GitHub press Propose changes, then Create pull request.")
 	}
 	return nil
+}
+
+var (
+	kindLine     = regexp.MustCompile(`(?m)^\s*-?\s*kind:\s*"?([a-z-]+)`)
+	languageList = regexp.MustCompile(`languages:\s*\[\s*"?([a-z]+)`)
+	languageItem = regexp.MustCompile(`(?m)languages:\s*\n\s*-\s*"?([a-z]+)`)
+)
+
+// layoutDir is where a rule's folder sits under rules/v1, from its check.yaml:
+// "runtime" for a runtime signal, otherwise "pre-merge/<language>" from its
+// first language (TypeScript with JavaScript; Python when none is given).
+func layoutDir(checkYAML string) string {
+	if m := kindLine.FindStringSubmatch(checkYAML); m != nil && m[1] == "runtime" {
+		return "runtime"
+	}
+	lang := "python"
+	if m := languageList.FindStringSubmatch(checkYAML); m != nil {
+		lang = m[1]
+	} else if m := languageItem.FindStringSubmatch(checkYAML); m != nil {
+		lang = m[1]
+	}
+	if lang == "typescript" {
+		lang = "javascript"
+	}
+	return "pre-merge/" + lang
 }

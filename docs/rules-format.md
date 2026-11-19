@@ -315,16 +315,27 @@ A language variant counts toward the check it varies. `--missing` lists the chec
 
 ## Where checks live
 
-The catalogue (`rules/v1/*.yaml`) names every check. Detection logic for one check lives in its own folder, `rules/v1/relpatterndetectors/<id>/check.yaml`, which overlays the catalogue entry with the same id. Shallower files load first, so an implementation always wins over the catalogue.
+The catalogue (`rules/v1/*.yaml`) names every check. Detection logic for one check lives in its own folder, named after the check's id, which overlays the catalogue entry with the same id. Shallower files load first, so an implementation always wins over the catalogue.
+
+Folders are laid out by kind and language (owner, 2026-11-19):
+
+```
+rules/v1/
+├── premerge-checks.yaml, runtime-signals.yaml, error-codes.yaml   # the catalogue
+├── pre-merge/<language>/<id>/    # checks on code: python, javascript (and TypeScript), go, rust
+└── runtime/<id>/                 # runtime signals (no language), incl. the runtime half of error codes
+```
+
+A pre-merge check sits under its first language in `scope.languages` (Python when none is given). The folder name is always the check's id, so ids, findings and decisions never change when a folder moves.
 
 ## Tests
 
 Each implemented check needs at least one positive and one negative example:
 
 ```
-rules/v1/relpatterndetectors/<id>/check.yaml
-rules/v1/relpatterndetectors/<id>/tests/positive/*   # code the check must flag
-rules/v1/relpatterndetectors/<id>/tests/negative/*   # similar code it must not flag
+rules/v1/pre-merge/<language>/<id>/check.yaml        # or rules/v1/runtime/<id>/ for a runtime signal
+rules/v1/pre-merge/<language>/<id>/tests/positive/*  # code the check must flag
+rules/v1/pre-merge/<language>/<id>/tests/negative/*  # similar code it must not flag
 ```
 
 Each example is indexed by the language registered for its extension, so a check that applies to
@@ -335,8 +346,8 @@ In a positive example, mark **every** line that must be flagged with a trailing 
 A check with a fix template also needs fix examples:
 
 ```
-rules/v1/relpatterndetectors/<id>/tests/fixes/<name>.py         # code the check flags (any source extension)
-rules/v1/relpatterndetectors/<id>/tests/fixes/<name>.py.fixed   # exactly what the fix must produce
+rules/v1/pre-merge/<language>/<id>/tests/fixes/<name>.py         # code the check flags (any source extension)
+rules/v1/pre-merge/<language>/<id>/tests/fixes/<name>.py.fixed   # exactly what the fix must produce
 ```
 
 Without a `.fixed` file the template must **refuse** to change that code; use this for the cases where a drop-in change would not be safe.
@@ -345,5 +356,5 @@ Write examples from scratch. When a real-world false positive is found, add it t
 
 ```bash
 tomosu rules new 01.my-check --dir rules/checks   # scaffold
-tomosu rules test rules/relpatterndetectors/01.my-check        # run its examples
+tomosu rules test rules/v1/pre-merge/python/01.my-check        # run its examples
 ```

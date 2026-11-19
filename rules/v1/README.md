@@ -10,4 +10,14 @@ Drafted from the owner's patterns and anti-patterns catalogue. See CLAUDE.md §4
 
 - Every entry is `tier: unassigned` and `status: candidate`. **Nothing here may be published** until the owner finalizes tiers.
 - `pairs_with` / `related` links are **suggestions under owner review**. Treat them as data; they can change without code changes.
-- Detection logic is not here yet; it is implemented deterministically (YAML + CEL or Go analyzers) during the build.
+- Detection logic for each implemented check lives in its own folder, named after its id, with `check.yaml` and positive and negative examples in `tests/`:
+
+| Folder | Contents |
+|---|---|
+| `pre-merge/python/` | Python checks on code |
+| `pre-merge/javascript/` | JavaScript and TypeScript checks |
+| `pre-merge/go/` | Go checks |
+| `pre-merge/rust/` | Rust checks |
+| `runtime/` | runtime signals from production (no language), including the runtime half of each error code |
+
+  A new language is a new `pre-merge/<language>/` folder. See `docs/rules-format.md` "Where checks live".
