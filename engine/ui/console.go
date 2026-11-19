@@ -55,6 +55,26 @@ type Setting struct {
 	Secret                                     bool // stored in .env, shown masked, never sent back to the page
 	FromEnv                                    bool // set by a real environment variable: the page cannot override it
 	NeedsRestart                               bool
+	// Stores lists the code index storages a field belongs to (run.index_*),
+	// so the Settings page shows only the fields of the one chosen; empty
+	// means it is always shown.
+	Stores string
+}
+
+// IndexStoreTester checks the code index storage the Settings form
+// describes, before it is saved.
+type IndexStoreTester interface {
+	TestIndexStore(changes map[string]string) IndexStoreTest
+}
+
+// IndexStoreTest is what a connection test found.
+type IndexStoreTest struct {
+	OK       bool      `json:"ok"`
+	Location string    `json:"location,omitempty"`
+	Packages int       `json:"packages"`
+	Newest   time.Time `json:"newest,omitzero"`
+	Message  string    `json:"message,omitempty"`
+	Problem  string    `json:"problem,omitempty"`
 }
 
 // SaveResult says what a save did.

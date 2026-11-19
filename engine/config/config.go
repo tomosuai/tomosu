@@ -224,6 +224,21 @@ type Run struct {
 	// Admins are GitHub logins allowed to change settings in the console
 	// once GitHub is connected.
 	Admins []string `yaml:"admins"`
+	// Where CI keeps the code indexes (indexstore.go): local (the index
+	// folder only, the default), s3, gcs or azure. With a bucket, the
+	// engine pulls new index packages from it into IndexDir.
+	IndexStore        string        `yaml:"index_store"`
+	IndexBucket       string        `yaml:"index_bucket"`
+	IndexPrefix       string        `yaml:"index_prefix"`
+	IndexRegion       string        `yaml:"index_region"`
+	IndexEndpoint     string        `yaml:"index_endpoint"`
+	IndexAzureAccount string        `yaml:"index_azure_account"`
+	IndexPullInterval time.Duration `yaml:"index_pull_interval"`
+	// Secrets: kept in .env, never in the config file.
+	IndexAccessKeyID string `yaml:"index_access_key_id"`
+	IndexSecretKey   string `yaml:"index_secret_key"`
+	IndexAzureKey    string `yaml:"index_azure_key"`
+	IndexAzureSAS    string `yaml:"index_azure_sas"`
 }
 
 // Cloud holds the settings of the link to Tomosu cloud: where it is and how to
@@ -413,6 +428,9 @@ func (c *Config) validate() error {
 	}
 	if c.LLM.MaxBatchTokens != 0 && c.LLM.MaxBatchTokens < MinBatchTokens {
 		return fmt.Errorf("llm.max_batch_tokens %d is too small to hold one function; use at least %d (the default is %d)", c.LLM.MaxBatchTokens, MinBatchTokens, DefaultMaxBatchTokens)
+	}
+	if err := c.Run.validateIndexStore(); err != nil {
+		return err
 	}
 	for _, s := range c.Run.Sources {
 		if k, v, ok := strings.Cut(s, "="); !ok || k == "" || v == "" {
@@ -705,6 +723,9 @@ func (c *Config) RunSettings() []Setting {
 	addPtr("otlp-grpc-port", c.Run.OTLPGRPCPort)
 	addPtr("otlp-http-port", c.Run.OTLPHTTPPort)
 	add("index-dir", c.Run.IndexDir)
+	if c.Run.IndexPullInterval > 0 {
+		add("index-pull-interval", c.Run.IndexPullInterval.String())
+	}
 	for _, src := range c.Run.Sources {
 		add("source", src)
 	}

@@ -62,6 +62,36 @@ Verification checks the digest, and the signature when keys are configured. A pa
 
 The engine keeps the newest `--index-keep` packages per repository (default 20). It always keeps a repository's newest package.
 
+### Or choose the storage in the console
+
+**Settings → Code indexes** sets the same thing without command-line flags. Pick the storage from the list and fill in only its fields; the others are hidden:
+
+| Storage | Fields |
+|---|---|
+| Local folder | Index folder (`run.index_dir`). CI or a volume puts the indexes there. |
+| Amazon S3 (or S3-compatible) | Bucket, folder inside it, region, endpoint (only for MinIO, R2, Ceph), access key id and secret access key |
+| Google Cloud Storage | Bucket, folder inside it, HMAC access id and HMAC secret |
+| Azure Blob Storage | Storage account, container, folder inside it, account key or SAS token, endpoint (only for Azurite) |
+
+The index folder stays the one place the engine reads from: with a bucket chosen, new packages are pulled into it every **pull interval** (`run.index_pull_interval`, default 1 minute). **Test connection** checks the values in the form without saving them: it lists the bucket (read-only) and says how many code index packages it found, or why it could not. **Validate and save** writes the plain values to the config file and the keys to `.env` (never shown again); restart the engine to apply them.
+
+Empty keys on S3 fall back to the environment (`AWS_ACCESS_KEY_ID`, or the pod's workload identity), so a Kubernetes install can leave them empty. `--index-source` and `$TOMOSU_INDEX_STORE`, when set, win over these settings.
+
+| Setting | Variable | Meaning |
+|---|---|---|
+| `run.index_store` | `TOMOSU_RUN_INDEX_STORE` | `local` (default), `s3`, `gcs` or `azure` |
+| `run.index_dir` | `TOMOSU_RUN_INDEX_DIR` | Index folder (default `<data dir>/indexes`) |
+| `run.index_bucket` | `TOMOSU_RUN_INDEX_BUCKET` | Bucket (S3, GCS) or container (Azure) |
+| `run.index_prefix` | `TOMOSU_RUN_INDEX_PREFIX` | Folder inside the bucket |
+| `run.index_region` | `TOMOSU_RUN_INDEX_REGION` | S3 region |
+| `run.index_endpoint` | `TOMOSU_RUN_INDEX_ENDPOINT` | S3-compatible store or Azurite address |
+| `run.index_azure_account` | `TOMOSU_RUN_INDEX_AZURE_ACCOUNT` | Azure storage account |
+| `run.index_pull_interval` | `TOMOSU_RUN_INDEX_PULL_INTERVAL` | How often to look for new packages (at least 10s) |
+| `run.index_access_key_id` | `TOMOSU_RUN_INDEX_ACCESS_KEY_ID` | S3 access key id or GCS HMAC access id (secret) |
+| `run.index_secret_key` | `TOMOSU_RUN_INDEX_SECRET_KEY` | S3 secret access key or GCS HMAC secret (secret) |
+| `run.index_azure_key` | `TOMOSU_RUN_INDEX_AZURE_KEY` | Azure account key (secret) |
+| `run.index_azure_sas` | `TOMOSU_RUN_INDEX_AZURE_SAS` | Azure SAS token with read and list (secret; used before the key) |
+
 For cron jobs or an air-gapped transfer, the same pull runs once:
 
 ```bash

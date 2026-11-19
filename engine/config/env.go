@@ -315,6 +315,17 @@ var envKeys = []envKey{
 	{"run.otlp_grpc_port", func(c *Config, v string) error { c.Run.OTLPGRPCPort = strPtr(v); return nil }, "OTLP gRPC port"},
 	{"run.otlp_http_port", func(c *Config, v string) error { c.Run.OTLPHTTPPort = strPtr(v); return nil }, "OTLP HTTP port"},
 	{"run.index_dir", func(c *Config, v string) error { c.Run.IndexDir = v; return nil }, "folder of code indexes"},
+	{"run.index_store", func(c *Config, v string) error { c.Run.IndexStore = strings.ToLower(strings.TrimSpace(v)); return nil }, "where CI keeps the code indexes: local (the index folder only, default), s3, gcs or azure; with a bucket the engine pulls new indexes into the index folder"},
+	{"run.index_bucket", func(c *Config, v string) error { c.Run.IndexBucket = v; return nil }, "S3 or Google Cloud Storage bucket, or Azure Blob container, holding the code indexes"},
+	{"run.index_prefix", func(c *Config, v string) error { c.Run.IndexPrefix = v; return nil }, "folder inside the bucket or container (empty: the top)"},
+	{"run.index_region", func(c *Config, v string) error { c.Run.IndexRegion = v; return nil }, "S3 region of the bucket (empty: AWS_REGION, else us-east-1)"},
+	{"run.index_endpoint", func(c *Config, v string) error { c.Run.IndexEndpoint = v; return nil }, "storage address for S3-compatible stores (MinIO, R2, Ceph) or Azurite; empty for the cloud service itself"},
+	{"run.index_azure_account", func(c *Config, v string) error { c.Run.IndexAzureAccount = v; return nil }, "Azure storage account name"},
+	{"run.index_pull_interval", func(c *Config, v string) (err error) { c.Run.IndexPullInterval, err = time.ParseDuration(v); return }, "how often to look for new code indexes in the bucket, e.g. 1m (default)"},
+	{"run.index_access_key_id", func(c *Config, v string) error { c.Run.IndexAccessKeyID = v; return nil }, "S3 access key id, or Google Cloud Storage HMAC access id (secret; empty: AWS_ACCESS_KEY_ID or workload identity)"},
+	{"run.index_secret_key", func(c *Config, v string) error { c.Run.IndexSecretKey = v; return nil }, "S3 secret access key, or Google Cloud Storage HMAC secret (secret)"},
+	{"run.index_azure_key", func(c *Config, v string) error { c.Run.IndexAzureKey = v; return nil }, "Azure storage account key (secret; or a SAS token below)"},
+	{"run.index_azure_sas", func(c *Config, v string) error { c.Run.IndexAzureSAS = v; return nil }, "Azure SAS token with read and list on the container (secret)"},
 	{"run.admins", func(c *Config, v string) error { c.Run.Admins = listVal(v); return nil }, "GitHub logins who can change settings, comma-separated (empty: repository admins)"},
 	{"run.sources", func(c *Config, v string) error { c.Run.Sources = listVal(v); return nil }, "repo=folder pairs, comma-separated"},
 	{"run.otlp_address", func(c *Config, v string) error { c.Run.OTLPAddress = v; return nil }, "host name apps use to reach the OTLP ports"},
@@ -350,7 +361,8 @@ func absFromCwd(p string) string {
 
 // secretKeys are never printed.
 var secretKeys = map[string]bool{"llm.api_key": true, "llm.anthropic_api_key": true, "llm.openai_api_key": true, "integrations.github.token": true, "integrations.gitlab.token": true,
-	"integrations.bitbucket.token": true, "contrib.token": true}
+	"integrations.bitbucket.token": true, "contrib.token": true,
+	"run.index_access_key_id": true, "run.index_secret_key": true, "run.index_azure_key": true, "run.index_azure_sas": true}
 
 // IsSecret reports whether a key holds a secret (stored in .env, masked).
 func IsSecret(key string) bool { return secretKeys[key] }
@@ -572,6 +584,31 @@ func (c *Config) valueOf(key string) string {
 		return s(c.Run.OTLPHTTPPort)
 	case "run.index_dir":
 		return c.Run.IndexDir
+	case "run.index_store":
+		return c.Run.IndexStore
+	case "run.index_bucket":
+		return c.Run.IndexBucket
+	case "run.index_prefix":
+		return c.Run.IndexPrefix
+	case "run.index_region":
+		return c.Run.IndexRegion
+	case "run.index_endpoint":
+		return c.Run.IndexEndpoint
+	case "run.index_azure_account":
+		return c.Run.IndexAzureAccount
+	case "run.index_pull_interval":
+		if c.Run.IndexPullInterval == 0 {
+			return ""
+		}
+		return c.Run.IndexPullInterval.String()
+	case "run.index_access_key_id":
+		return c.Run.IndexAccessKeyID
+	case "run.index_secret_key":
+		return c.Run.IndexSecretKey
+	case "run.index_azure_key":
+		return c.Run.IndexAzureKey
+	case "run.index_azure_sas":
+		return c.Run.IndexAzureSAS
 	case "run.sources":
 		return strings.Join(c.Run.Sources, ",")
 	case "run.otlp_address":
@@ -634,8 +671,12 @@ var envSections = []envSection{
 		"Defaults for `scan`; flags on the command line override them.",
 	}, []string{"path", "repo", "rules", "exclude", "include_tests", "format"}},
 	{"Code indexes (link production data to code)", []string{
-		"Build an index in CI per commit; the engine reads them from a folder.",
-	}, []string{"index.out", "index.services", "run.index_dir", "run.sources"}},
+		"Build an index in CI per commit; the engine reads them from a folder. With",
+		"index_store set to s3, gcs or azure, CI pushes them to your bucket",
+		"(`index push`) and the engine pulls new ones into the folder.",
+	}, []string{"index.out", "index.services", "run.index_dir", "run.sources", "run.index_store", "run.index_bucket", "run.index_prefix",
+		"run.index_region", "run.index_endpoint", "run.index_azure_account", "run.index_pull_interval", "run.index_access_key_id",
+		"run.index_secret_key", "run.index_azure_key", "run.index_azure_sas"}},
 	{"Pull request comments from CI", []string{
 		"Only for posting scan results as comments from CI. Sign-in and fix pull",
 		"requests in the console use your own GitHub App instead (Connect page).",

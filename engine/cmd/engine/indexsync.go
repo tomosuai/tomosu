@@ -142,3 +142,12 @@ func indexVerify(keys []string, required bool) (indexpack.Options, error) {
 	}
 	return indexpack.Options{Keyring: kr, RequireSigned: required}, nil
 }
+
+// redactLocation is a storage location for messages: no query (endpoints and
+// options only, but a hand-written one could carry more).
+func redactLocation(loc string) string {
+	if i := strings.IndexByte(loc, '?'); i >= 0 {
+		return loc[:i]
+	}
+	return loc
+}

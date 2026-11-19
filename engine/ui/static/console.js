@@ -131,6 +131,18 @@
         model.value = ms.indexOf(cur) >= 0 ? cur : ms[0];
       });
     }
+    // Code indexes: show only the fields of the storage chosen (Local
+    // folder, S3, Google Cloud Storage, Azure Blob).
+    var store = document.getElementById("index-store");
+    if (store) {
+      var syncStore = function () {
+        document.querySelectorAll("tr[data-store]").forEach(function (tr) {
+          tr.hidden = (" " + tr.getAttribute("data-store") + " ").indexOf(" " + store.value + " ") < 0;
+        });
+      };
+      store.addEventListener("change", syncStore);
+      syncStore();
+    }
     // The restarting page waits for the engine to answer again (a new
     // process, so nothing is pending any more), then goes back.
     var wait = document.querySelector("[data-restart-wait]");
