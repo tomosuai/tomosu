@@ -30,8 +30,17 @@ for f in "${files[@]}"; do
   sed "${inplace[@]}" -e "s/${oldDisplay}/${newDisplay}/g" -e "s/${oldUpper}/${newUpper}/g" -e "s/${old}/${new}/g" "$f"
 done
 
+# Paths: tracked files and folders whose names hold the old name (for
+# example engine/cmd/<old>-pro and pro/<old>-pro_<os>_<arch>) move with it,
+# since the code now refers to them by the new name.
+while IFS= read -r f; do
+  dest="${f//${old}/${new}}"
+  mkdir -p "$(dirname "$dest")"
+  git mv -k "$f" "$dest"
+done < <(git ls-files | grep -F -- "$old" || true)
+
 # Leftover check: the old name must be gone everywhere.
-if left=$(git grep -n -I -i -e "$old" -- . ':!*go.sum' 2>/dev/null) && [ -n "$left" ]; then
+if left=$( (git grep -n -I -i -e "$old" -- . ':!*go.sum'; git ls-files | grep -F -- "$old") 2>/dev/null) && [ -n "$left" ]; then
   echo "rename incomplete; '$old' still appears in:" >&2
   echo "$left" | head -20 >&2
   exit 1
