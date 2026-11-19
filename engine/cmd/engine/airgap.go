@@ -73,7 +73,9 @@ func addEngineFlags(fs *flag.FlagSet) engineFlags {
 }
 
 func (f engineFlags) dir() string {
-	return expandHome(firstNonEmpty(*f.dataDir, os.Getenv(brand.Env("DATA_DIR")), brand.ConfigDir+"/data"))
+	d := expandHome(firstNonEmpty(*f.dataDir, os.Getenv(brand.Env("DATA_DIR")), brand.ConfigDir+"/data"))
+	rememberDataDir(d) // the Pro program's model calls need to find this run's keys
+	return d
 }
 
 func (f engineFlags) keyring() (bundle.Keyring, error) {

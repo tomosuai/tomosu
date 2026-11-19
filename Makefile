@@ -26,7 +26,7 @@ LDFLAGS := -s -w \
   -X '$(PKG).DocsURL=$(DOCS_URL)' -X '$(PKG).CloudURL=$(CLOUD_URL)' -X '$(PKG).Version=$(VERSION)' -X '$(PKG).Commit=$(COMMIT)' \
   -X '$(PKG).ContainerRegistry=$(call brand,container_registry)' -X '$(PKG).Org=$(call brand,org)' -X '$(PKG).Repo=$(call brand,repo)'
 
-.PHONY: all build test vet fmt-check deps dev-keys rules-validate rules-test rules-pro-stage rules-pro-test check-no-pro-in-snapshot bundle-dev snapshot scan-smoke rename-test ci clean eval eval-live
+.PHONY: all build test vet fmt-check deps dev-keys rules-validate rules-test rules-pro-stage rules-pro-test check-no-pro-in-snapshot build-pro bundle-dev snapshot scan-smoke rename-test ci clean eval eval-live
 
 all: build
 
@@ -70,6 +70,28 @@ rules-pro-test: build rules-pro-stage  ## validate the private Pro rules and run
 	$(NO_MODEL) ./bin/$(BINARY) rules validate $(PRO_STAGE)
 	$(NO_MODEL) ./bin/$(BINARY) rules test engine/ruletest/testdata $(PRO_STAGE)
 	rm -rf $(PRO_STAGE)
+
+# The Pro program (tomosu-pro): runs the Pro rules on the user's computer with no call to Tomosu cloud. The Pro rules are
+# inside it, each encrypted under its own key; the keys come from Tomosu cloud to a signed-in Pro account (the cloud API notes).
+# The pack (rules.enc, ciphertext only) is made by the private backend: `cd the Tomosu cloud backend && npm run pro:pack`.
+#   make build-pro PRO_PACK=/path/to/rules.enc
+# It writes pro/<binary_name>-pro_<os>_<arch> INSIDE THIS REPOSITORY (commit it), and a copy at bin/<binary_name>-pro. An engine
+# built from this repository finds it by itself (next to bin/, in pro/). Other systems: run the same command on that system (the code needs a C compiler, so it cannot be cross-built).
+PRO_OS   := $(shell cd engine && go env GOOS)
+PRO_ARCH := $(shell cd engine && go env GOARCH)
+PRO_EXT  := $(if $(filter windows,$(PRO_OS)),.exe,)
+PRO_FILE := pro/$(BINARY)-pro_$(PRO_OS)_$(PRO_ARCH)$(PRO_EXT)
+build-pro:
+	@test -n "$(PRO_PACK)" -a -f "$(PRO_PACK)" || { echo "set PRO_PACK to the rules.enc made by the backend (npm run pro:pack)"; exit 1; }
+	mkdir -p pro bin
+	cp engine/cmd/tomosu-pro/pack/rules.enc engine/cmd/tomosu-pro/pack/rules.enc.keep
+	cp engine/cmd/tomosu-pro/pack/prompts.enc engine/cmd/tomosu-pro/pack/prompts.enc.keep
+	cp "$(PRO_PACK)" engine/cmd/tomosu-pro/pack/rules.enc
+	@if [ -f "$(dir $(PRO_PACK))prompts.enc" ]; then cp "$(dir $(PRO_PACK))prompts.enc" engine/cmd/tomosu-pro/pack/prompts.enc; else echo "note: no prompts.enc next to $(PRO_PACK): the program keeps the open prompts"; fi
+	cd engine && go build -trimpath -ldflags "-s -w -X main.Version=$(VERSION)" -o ../$(PRO_FILE) ./cmd/tomosu-pro; rc=$$?; \
+	  mv cmd/tomosu-pro/pack/rules.enc.keep cmd/tomosu-pro/pack/rules.enc; mv cmd/tomosu-pro/pack/prompts.enc.keep cmd/tomosu-pro/pack/prompts.enc; exit $$rc
+	cp $(PRO_FILE) bin/$(BINARY)-pro$(PRO_EXT)
+	@echo "built $(PRO_FILE) (commit it) and bin/$(BINARY)-pro$(PRO_EXT)"
 
 check-no-pro-in-snapshot:  ## the open repo and binary must never carry Pro rules
 	@if grep -q '"tier": "pro"' $(SNAPSHOT_DIR)/bundle.json; then echo "Pro rules found in the embedded snapshot"; exit 1; fi

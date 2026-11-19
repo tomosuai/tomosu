@@ -155,7 +155,7 @@ func ReviewBatchPrompt(in ReviewBatchInput) (system, user string) {
 		s.WriteString(" Production is showing the problem described under PRODUCTION EVIDENCE, and these functions are where the evidence points. " +
 			"Find the code most likely causing it and report that first; report only risks that could cause or worsen it.")
 	}
-	system = s.String()
+	system = withOverride("review", s.String())
 
 	r := &Redactor{}
 	var u strings.Builder
@@ -208,6 +208,13 @@ func Review(ctx context.Context, cfg Config, in ReviewInput, client *http.Client
 func ReviewBatch(ctx context.Context, cfg Config, in ReviewBatchInput, client *http.Client) ([]BatchSuggestion, error) {
 	if len(in.Functions) == 0 {
 		return nil, nil
+	}
+	var wire []BatchSuggestion
+	if ok, err := viaRunner(ctx, "review", cfg, in, &wire); ok {
+		if err != nil {
+			return nil, err
+		}
+		return wire, nil
 	}
 	system, user := ReviewBatchPrompt(in)
 	cfg.MaxOutputTokens = outputBudget(len(in.Functions) * reviewAnswerAllowance)

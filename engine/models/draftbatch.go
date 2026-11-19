@@ -128,7 +128,7 @@ func DraftBatchPrompt(in DraftBatchInput, r *Redactor) (system, user string) {
 		}
 		b.WriteString("\n")
 	}
-	return system, strings.TrimRight(b.String(), "\n") + "\n"
+	return withOverride("draftbatch", system), strings.TrimRight(b.String(), "\n") + "\n"
 }
 
 // DraftBatch asks the configured provider to fix several functions in one
@@ -138,6 +138,13 @@ func DraftBatchPrompt(in DraftBatchInput, r *Redactor) (system, user string) {
 func DraftBatch(ctx context.Context, cfg Config, in DraftBatchInput, client *http.Client) (map[int]string, error) {
 	if len(in.Functions) == 0 {
 		return nil, nil
+	}
+	var wire map[int]string
+	if ok, err := viaRunner(ctx, "draftbatch", cfg, in, &wire); ok {
+		if err != nil {
+			return nil, err
+		}
+		return wire, nil
 	}
 	r := &Redactor{}
 	system, user := DraftBatchPrompt(in, r)

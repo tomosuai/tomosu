@@ -335,8 +335,41 @@ func runScan(args []string, out, errw io.Writer) error {
 	if res.Findings = stage.apply(ctx, matched, res.Findings); stage.cfg != nil && stage.cfg.LLM.Enabled {
 		premerge.Sort(res.Findings)
 	}
+	// Pro rules: for an install holding Pro keys, the scan is handed to the Pro program (tomosu-pro), which opens the
+	// rules offline and returns findings; they join the community results. No call to Tomosu cloud is made here.
+	repChecks := byID
+	if *indexFile == "" && *diff == "" {
+		pr, why, perr := runProExe(ctx, ef.dir(), root, *includeTests, *excludeThirdParty)
+		switch {
+		case perr != nil:
+			fmt.Fprintf(errw, "warning: %v; showing the community rules only\n", perr)
+		case pr != nil:
+			repChecks = make(map[string]*rules.Check, len(byID)+len(pr.Rules))
+			for id, c := range byID {
+				repChecks[id] = c
+			}
+			for id, c := range pr.stubs() {
+				if _, ok := repChecks[id]; !ok {
+					repChecks[id] = c
+				}
+			}
+			for _, f := range pr.Findings {
+				if r, ok := reacts[f.ID]; ok && r.Reaction == graph.ReactionRejected {
+					rejected++
+					continue
+				}
+				res.Findings = append(res.Findings, f)
+			}
+			premerge.Sort(res.Findings)
+			if *format == "text" && pr.Locked > 0 {
+				fmt.Fprintf(errw, "%d Pro rule(s) stay locked (no key for them yet)\n", pr.Locked)
+			}
+		case why != "":
+			fmt.Fprintf(errw, "Pro rules not applied: %s\n", why)
+		}
+	}
 	finding.SetSeverity(res.Findings)
-	rep := &report.Report{Findings: res.Findings, Checks: byID, RulesVersion: src.version, Repo: idx.Repo, Commit: idx.Commit,
+	rep := &report.Report{Findings: res.Findings, Checks: repChecks, RulesVersion: src.version, Repo: idx.Repo, Commit: idx.Commit,
 		Summary: report.Summary{Files: res.Stats.Files, ChecksRun: res.Stats.ChecksRun, SkippedFiles: res.Stats.SkippedFiles,
 			TestFiles: res.Stats.TestFiles, Diff: *diff}, Model: stage.Summary()}
 	rep.Fill()
@@ -382,7 +415,7 @@ func runScan(args []string, out, errw io.Writer) error {
 		if *ghRepo != "" {
 			vis = map[bool]string{true: "public", false: "private"}[*ghPublic]
 		}
-		if err := writeScanPDF(*pdfFile, rep, src, byID, res.Stats.Files, branch, vis); err != nil {
+		if err := writeScanPDF(*pdfFile, rep, src, repChecks, res.Stats.Files, branch, vis); err != nil {
 			return fail(err)
 		}
 		fmt.Fprintf(errw, "PDF report written to %s\n", *pdfFile)
