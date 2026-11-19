@@ -159,4 +159,4 @@ Bundle upload and rollback (for air-gapped installs) are not in the menu any mor
 
 ## Settings
 
-The Settings page shows the essentials: who may change settings (`run.admins`), your own AI model, where contributions go, and how long history is kept. **All settings** shows every setting with where its value came from.
+The Settings page shows the essentials: who may change settings (`run.admins`), your own AI model, **Code indexes** (where they come from: a local folder, Amazon S3, Google Cloud Storage or Azure Blob Storage, with only the chosen storage's fields shown and a **Test connection** button; see [code-indexes.md](code-indexes.md)), where contributions go, and how long history is kept. **All settings** shows every setting with where its value came from.

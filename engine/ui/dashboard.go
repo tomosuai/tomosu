@@ -22,6 +22,7 @@ func (s *server) consoleRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /settings", s.settingsPage)
 	mux.HandleFunc("GET /api/settings", s.apiSettings)
 	mux.HandleFunc("POST /api/settings", s.saveSettings)
+	mux.HandleFunc("POST /settings/index-store/test", s.testIndexStore)
 	mux.HandleFunc("GET /rules/catalog", s.catalogPage)
 	mux.HandleFunc("GET /api/rules/catalog", s.apiCatalog)
 	mux.HandleFunc("GET /rules/catalog/{id}", s.rulePage)

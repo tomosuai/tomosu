@@ -73,6 +73,7 @@ func (s *server) settingsPage(w http.ResponseWriter, r *http.Request) {
 			}
 			st.Group, st.About = e.group, e.about
 		}
+		st.Stores = indexFieldStores[st.Key]
 		if _, ok := groups[st.Group]; !ok {
 			order = append(order, st.Group)
 		}
@@ -99,7 +100,9 @@ func (s *server) settingsPage(w http.ResponseWriter, r *http.Request) {
 	recordedAs, person, canName := s.auditIdentity(r)
 	_ = pagesTmpl.ExecuteTemplate(w, "settings", map[string]any{"Groups": gs, "All": all, "Done": r.URL.Query().Get("done"), "Problem": r.URL.Query().Get("problem"),
 		"RecordedAs": recordedAs, "Person": person, "CanName": canName, "ModelSuggestions": modelSuggestionsJSON(), "ModelLists": settingsModels(), "Providers": settingsProviders, "CurrentProvider": s.currentProvider(),
-		"LegacyKey": s.settingValue("llm.api_key") != "", "LegacyFor": "llm." + s.currentProvider() + "_api_key"})
+		"LegacyKey": s.settingValue("llm.api_key") != "", "LegacyFor": "llm." + s.currentProvider() + "_api_key",
+		"IndexGroup": indexGroup, "IndexStore": firstNonEmptyStr(s.settingValue("run.index_store"), "local"), "IndexStores": indexStoreChoices,
+		"CanTestIndex": s.indexTester() != nil})
 }
 
 // essentialSettings are the settings the Settings page shows by default;
@@ -109,25 +112,36 @@ var essentialSettings = map[string]struct {
 	group, about string
 	order        int
 }{
-	"llm.enabled":            {agentGroup, "Turn " + finding.Agent() + " on with your own model.", 1},
-	"llm.provider":           {agentGroup, "anthropic or openai.", 2},
-	"llm.model":              {agentGroup, "The model to use.", 3},
-	"llm.anthropic_api_key":  {agentGroup, "Your Anthropic API key.", 4},
-	"llm.openai_api_key":     {agentGroup, "Your OpenAI API key.", 5},
-	"run.listen":             {otelGroup, "127.0.0.1 for this computer only, 0.0.0.0 to receive from other machines.", 1},
-	"run.otlp_grpc_port":     {otelGroup, "OTLP gRPC port. Empty turns it off.", 2},
-	"run.otlp_http_port":     {otelGroup, "OTLP HTTP port. Empty turns it off.", 3},
-	"run.otlp_address":       {otelGroup, "Host name your apps use to reach this engine. Leave empty on a single computer.", 4},
-	"run.docker_network":     {otelGroup, "In Docker: the network apps join to reach the engine.", 5},
-	"run.index_dir":          {otelGroup, "Folder of code indexes.", 6},
-	"run.sources":            {otelGroup, "Optional repo=folder pairs, so findings get ready-to-apply fixes.", 7},
-	"run.admins":             {"People", "GitHub logins who can change settings. Empty means repository admins.", 1},
-	"cloud.channels.pri":     {cloudGroup, "Send PRI data to " + brand.DisplayName + " cloud.", 1},
-	"cloud.sync_interval":    {cloudGroup, "How often the PRI score refreshes.", 2},
-	"cloud.channels.signals": {cloudGroup, "Send anonymous learning signals (no code, paths, names or personal data). See what is sent on the Shared data page.", 3},
-	"cloud.signals_interval": {cloudGroup, "How often learning signals are sent.", 4},
-	"contrib.repo":           {"Contributions", "Rules repository for contributions (owner/name).", 1},
-	"events_days":            {"History", "Days of activity history to keep.", 1},
+	"llm.enabled":             {agentGroup, "Turn " + finding.Agent() + " on with your own model.", 1},
+	"llm.provider":            {agentGroup, "anthropic or openai.", 2},
+	"llm.model":               {agentGroup, "The model to use.", 3},
+	"llm.anthropic_api_key":   {agentGroup, "Your Anthropic API key.", 4},
+	"llm.openai_api_key":      {agentGroup, "Your OpenAI API key.", 5},
+	"run.listen":              {otelGroup, "127.0.0.1 for this computer only, 0.0.0.0 to receive from other machines.", 1},
+	"run.otlp_grpc_port":      {otelGroup, "OTLP gRPC port. Empty turns it off.", 2},
+	"run.otlp_http_port":      {otelGroup, "OTLP HTTP port. Empty turns it off.", 3},
+	"run.otlp_address":        {otelGroup, "Host name your apps use to reach this engine. Leave empty on a single computer.", 4},
+	"run.docker_network":      {otelGroup, "In Docker: the network apps join to reach the engine.", 5},
+	"run.sources":             {otelGroup, "Optional repo=folder pairs, so findings get ready-to-apply fixes.", 7},
+	"run.index_store":         {indexGroup, "Where CI keeps the code indexes. Local: the index folder only. A bucket: the engine pulls new indexes from it into the index folder.", 1},
+	"run.index_dir":           {indexGroup, "Folder the engine reads code indexes from. With a bucket, new indexes are copied here. Empty: <data folder>/indexes.", 2},
+	"run.index_azure_account": {indexGroup, "Azure storage account name.", 3},
+	"run.index_bucket":        {indexGroup, "Bucket name (S3, Google Cloud Storage) or container name (Azure).", 4},
+	"run.index_prefix":        {indexGroup, "Folder inside the bucket. Empty: the top.", 5},
+	"run.index_region":        {indexGroup, "Region of the S3 bucket, for example us-east-1.", 6},
+	"run.index_endpoint":      {indexGroup, "Only for S3-compatible stores (MinIO, R2, Ceph) or Azurite: their address. Empty for the cloud service itself.", 7},
+	"run.index_access_key_id": {indexGroup, "S3 access key id, or a Google Cloud Storage HMAC access id. Empty on S3: AWS_ACCESS_KEY_ID or the pod's workload identity.", 8},
+	"run.index_secret_key":    {indexGroup, "S3 secret access key, or the Google Cloud Storage HMAC secret.", 9},
+	"run.index_azure_key":     {indexGroup, "Storage account key. Or leave it empty and give a SAS token.", 10},
+	"run.index_azure_sas":     {indexGroup, "SAS token with read and list on the container.", 11},
+	"run.index_pull_interval": {indexGroup, "How often the engine looks for new indexes in the bucket.", 12},
+	"run.admins":              {"People", "GitHub logins who can change settings. Empty means repository admins.", 1},
+	"cloud.channels.pri":      {cloudGroup, "Send PRI data to " + brand.DisplayName + " cloud.", 1},
+	"cloud.sync_interval":     {cloudGroup, "How often the PRI score refreshes.", 2},
+	"cloud.channels.signals":  {cloudGroup, "Send anonymous learning signals (no code, paths, names or personal data). See what is sent on the Shared data page.", 3},
+	"cloud.signals_interval":  {cloudGroup, "How often learning signals are sent.", 4},
+	"contrib.repo":            {"Contributions", "Rules repository for contributions (owner/name).", 1},
+	"events_days":             {"History", "Days of activity history to keep.", 1},
 }
 
 // agentGroup is the Settings section for the agent's own model.
@@ -139,7 +153,24 @@ var cloudGroup = brand.DisplayName + " cloud"
 // otelGroup is the Settings section for receiving OpenTelemetry data.
 const otelGroup = "OpenTelemetry · production data"
 
-var groupRank = map[string]int{otelGroup: 1, "People": 2, agentGroup: 3, cloudGroup: 4, "Contributions": 5, "History": 6}
+// indexGroup is the Settings section for where the code indexes come from.
+const indexGroup = "Code indexes · link production to code"
+
+var groupRank = map[string]int{otelGroup: 1, indexGroup: 2, "People": 3, agentGroup: 4, cloudGroup: 5, "Contributions": 6, "History": 7}
+
+// indexFieldStores are the storages each code index field applies to; the
+// page hides the others' fields (a field not listed is always shown).
+var indexFieldStores = map[string]string{
+	"run.index_bucket": "s3 gcs azure", "run.index_prefix": "s3 gcs azure", "run.index_region": "s3",
+	"run.index_endpoint": "s3 gcs azure", "run.index_azure_account": "azure", "run.index_access_key_id": "s3 gcs",
+	"run.index_secret_key": "s3 gcs", "run.index_azure_key": "azure", "run.index_azure_sas": "azure",
+	"run.index_pull_interval": "s3 gcs azure",
+}
+
+// indexStoreChoices label the storages in the Settings dropdown.
+var indexStoreChoices = []struct{ Value, Label string }{
+	{"local", "Local folder"}, {"s3", "Amazon S3 (or S3-compatible)"}, {"gcs", "Google Cloud Storage"}, {"azure", "Azure Blob Storage"},
+}
 
 func (s *server) apiSettings(w http.ResponseWriter, r *http.Request) {
 	if s.cfg.Console == nil {
@@ -200,18 +231,7 @@ func (s *server) saveSettings(w http.ResponseWriter, r *http.Request) {
 	// remember it first so this save is already recorded under it.
 	_, hadName := r.PostForm["actor"]
 	named := hadName && s.rememberPerson(r, r.PostFormValue("actor"))
-	changes := map[string]string{}
-	for k, v := range r.PostForm {
-		if !strings.HasPrefix(k, "set.") || len(v) == 0 {
-			continue
-		}
-		key := strings.TrimPrefix(k, "set.")
-		// An untouched secret field is empty: keep the stored value.
-		if v[0] == "" && r.PostFormValue("secret."+key) == "1" {
-			continue
-		}
-		changes[key] = v[0]
-	}
+	changes := settingsChanges(r)
 	// A model that belongs to another provider (a Claude model with
 	// OpenAI) would only fail at the first request: refuse it now.
 	if p, ok := changes["llm.provider"]; ok {
@@ -243,6 +263,52 @@ func (s *server) saveSettings(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	redirectOr(w, r, "/settings", http.StatusOK, msg, res)
+}
+
+// settingsChanges are the values the Settings form sends.
+func settingsChanges(r *http.Request) map[string]string {
+	changes := map[string]string{}
+	for k, v := range r.PostForm {
+		if !strings.HasPrefix(k, "set.") || len(v) == 0 {
+			continue
+		}
+		key := strings.TrimPrefix(k, "set.")
+		// An untouched secret field is empty: keep the stored value.
+		if v[0] == "" && r.PostFormValue("secret."+key) == "1" {
+			continue
+		}
+		changes[key] = v[0]
+	}
+	return changes
+}
+
+func (s *server) indexTester() IndexStoreTester {
+	if s.cfg.Console == nil {
+		return nil
+	}
+	t, _ := s.cfg.Console.(IndexStoreTester)
+	return t
+}
+
+// testIndexStore checks the code index storage as the form has it, without
+// saving: Settings' Test connection.
+func (s *server) testIndexStore(w http.ResponseWriter, r *http.Request) {
+	t := s.indexTester()
+	if t == nil {
+		redirectOr(w, r, "/settings", http.StatusNotFound, "needs the running engine", nil)
+		return
+	}
+	if _, msg, ok := s.allow(r, scopeAdmin, ""); !ok {
+		redirectOr(w, r, "/settings", http.StatusUnauthorized, msg, nil)
+		return
+	}
+	_ = r.ParseForm()
+	res := t.TestIndexStore(settingsChanges(r))
+	if !res.OK {
+		redirectOr(w, r, "/settings#code-indexes", http.StatusBadGateway, "Test failed (nothing saved): "+res.Problem, res)
+		return
+	}
+	redirectOr(w, r, "/settings#code-indexes", http.StatusOK, res.Message+" Nothing was saved yet.", res)
 }
 
 // --- rules catalogue and editor ---
@@ -901,17 +967,20 @@ var pagesTmpl = template.Must(template.Must(pageTmpl.Clone()).Parse(`
 <div class="card appearance" style="display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;margin-bottom:16px"><div><strong>Appearance</strong><div class="muted" style="font-size:13px">For this browser only. System default follows your computer's light or dark setting.</div></div>
 <div class="seg" role="radiogroup" aria-label="Theme"><button type="button" role="radio" data-theme-choice="system">System default</button><button type="button" role="radio" data-theme-choice="light">Light</button><button type="button" role="radio" data-theme-choice="dark">Dark</button></div></div>
 <form method="post" action="/api/settings"><input type="hidden" name="format" value="html">
-{{range .Groups}}<h2>{{.Name}}</h2><div class="card table"><table><tr><th>Setting</th><th>Value</th>{{if $.All}}<th>From</th>{{end}}</tr>
-{{range .Settings}}<tr><td><strong>{{.Key}}</strong><div class="muted" style="font-size:12px">{{.About}}</div>{{if $.All}}<div class="code muted">{{.Variable}}</div>{{end}}</td>
+{{range .Groups}}{{$isIdx := eq .Name $.IndexGroup}}<h2{{if $isIdx}} id="code-indexes"{{end}}>{{.Name}}</h2><div class="card table"><table><tr><th>Setting</th><th>Value</th>{{if $.All}}<th>From</th>{{end}}</tr>
+{{range .Settings}}<tr{{if and .Stores (not $.All)}} data-store="{{.Stores}}"{{if not (hasword .Stores $.IndexStore)}} hidden{{end}}{{end}}><td><strong>{{.Key}}</strong><div class="muted" style="font-size:12px">{{.About}}</div>{{if $.All}}<div class="code muted">{{.Variable}}</div>{{end}}</td>
 <td>{{if .FromEnv}}<span class="code">{{.Value}}</span><div class="chip" title="Set by an environment variable; change it where the engine is started">environment override</div>
 {{else if .Secret}}<input type="password" name="set.{{.Key}}" placeholder="{{if .Value}}{{.Value}} (leave empty to keep){{else if and $.LegacyKey (eq .Key $.LegacyFor)}}using the key saved before (leave empty to keep){{else}}not set{{end}}" autocomplete="off"><input type="hidden" name="secret.{{.Key}}" value="1">
 {{else if eq .Key "llm.enabled"}}<select name="set.{{.Key}}" id="agent" data-was="{{.Value}}" data-off-warn="Turn {{product}} Intelligence off? Scans will use rules only: you won't get {{product}} Intelligence for broader reliability categories, checked findings or drafted fixes."><option value="false"{{if ne .Value "true"}} selected{{end}}>Off</option><option value="true"{{if eq .Value "true"}} selected{{end}}>On</option></select>{{if ne .Value "true"}}<div class="offwarn">Off: scans use rules only. You won't get {{product}} Intelligence for broader reliability categories.</div>{{end}}
 {{else if eq .Key "cloud.signals_interval"}}<select name="set.{{.Key}}">{{$v := .Value}}{{$known := false}}{{range $o := list "15m" "30m" "1h" "6h" "24h"}}<option value="{{$o}}"{{if eq $o $v}} selected{{$known = true}}{{end}}>{{if eq $o "15m"}}Every 15 minutes{{else if eq $o "30m"}}Every 30 minutes{{else if eq $o "1h"}}Every hour{{else if eq $o "6h"}}Every 6 hours{{else}}Every day{{end}}</option>{{end}}{{if not $known}}<option value="{{$v}}" selected>Every {{$v}}</option>{{end}}</select>
 {{else if or (eq .Key "cloud.channels.pri") (eq .Key "cloud.channels.signals")}}<select name="set.{{.Key}}"><option value="true"{{if ne .Value "false"}} selected{{end}}>On</option><option value="false"{{if eq .Value "false"}} selected{{end}}>Off</option></select>
+{{else if and (eq .Key "run.index_store") (not $.All)}}<select name="set.{{.Key}}" id="index-store" class="fixedsel">{{$v := $.IndexStore}}{{$known := false}}{{range $.IndexStores}}<option value="{{.Value}}"{{if eq .Value $v}} selected{{$known = true}}{{end}}>{{.Label}}</option>{{end}}{{if not $known}}<option value="{{$v}}" selected>{{$v}}</option>{{end}}</select>
+{{else if and (eq .Key "run.index_pull_interval") (not $.All)}}<select name="set.{{.Key}}">{{$v := or .Value "1m0s"}}{{$known := false}}{{range $o := list "30s" "1m0s" "5m0s" "15m0s" "1h0m0s"}}<option value="{{$o}}"{{if eq $o $v}} selected{{$known = true}}{{end}}>{{if eq $o "30s"}}Every 30 seconds{{else if eq $o "1m0s"}}Every minute{{else if eq $o "5m0s"}}Every 5 minutes{{else if eq $o "15m0s"}}Every 15 minutes{{else}}Every hour{{end}}</option>{{end}}{{if not $known}}<option value="{{$v}}" selected>Every {{$v}}</option>{{end}}</select>
 {{else if eq .Key "llm.provider"}}<select name="set.{{.Key}}" id="llm-provider" class="fixedsel" data-models="{{$.ModelSuggestions}}">{{$v := $.CurrentProvider}}{{$known := false}}{{range $p := $.Providers}}<option{{if eq $p $v}} selected{{$known = true}}{{end}}>{{$p}}</option>{{end}}{{if and $v (not $known)}}<option selected>{{$v}}</option>{{end}}</select>
 {{else if eq .Key "llm.model"}}<select name="set.{{.Key}}" id="llm-model" class="fixedsel">{{$v := .Value}}{{$known := false}}{{range index $.ModelLists $.CurrentProvider}}<option{{if eq . $v}} selected{{$known = true}}{{end}}>{{.}}</option>{{end}}{{if and $v (not $known)}}<option selected>{{$v}}</option>{{end}}</select>
 {{else}}<input type="text" name="set.{{.Key}}" value="{{.Value}}">{{end}}</td>
-{{if $.All}}<td class="muted">{{.Source}}</td>{{end}}</tr>{{end}}</table></div>{{end}}
+{{if $.All}}<td class="muted">{{.Source}}</td>{{end}}</tr>{{end}}</table>
+{{if and $isIdx $.CanTestIndex (not $.All)}}<div class="idxtest"><button class="secondary compact" type="submit" formaction="/settings/index-store/test" data-busy="Testing…">Test connection</button><span class="muted">Checks these values without saving: lists the bucket (or folder) and counts the code indexes. CI uploads them with <span class="code">{{product}} index push --to &lt;location&gt; &lt;folder&gt;</span>.</span></div>{{end}}</div>{{end}}
 <div class="card" style="margin-top:12px">
 {{if .CanName}}<label>Your name, for the audit log (optional)<input type="text" name="actor" maxlength="80" value="{{.Person}}" placeholder="for example Ana"></label>{{with .RecordedAs}}<div class="muted" style="font-size:12px;margin-bottom:8px">Changes from this browser are recorded as <strong>{{.}}</strong>.</div>{{end}}
 {{else}}<div class="muted" style="margin-bottom:8px">Changes are recorded in the audit log as <strong>{{.RecordedAs}}</strong>, the GitHub account you signed in with.</div>{{end}}

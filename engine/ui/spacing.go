@@ -5,6 +5,7 @@ package ui
 // inset as the table, and button labels never wrap or spill out. Appended
 // last so it applies across every page.
 const spacingCSS = `
+.idxtest{display:flex;gap:12px;align-items:center;flex-wrap:wrap;padding:12px 14px;border-top:1px solid var(--line)}.idxtest .muted{font-size:12px;flex:1 1 280px}
 .card.table>h2,.card.table>h3,.card.table>h4{padding:12px 18px 6px;margin:0!important}
 .card.table>form,.card.table>p,.card.table>.pager,.card.table>a.btn,.card.table>button{margin:12px 18px 16px}
 button,.btn,a.btn,.ib,.gtbtns .ib{white-space:nowrap;flex-shrink:0}
