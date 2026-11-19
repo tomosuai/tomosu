@@ -76,7 +76,7 @@ rules-pro-test: build rules-pro-stage  ## validate the private Pro rules and run
 # The pack (rules.enc, ciphertext only) is made by the private backend: `cd the Tomosu cloud backend && npm run pro:pack`.
 #   make build-pro PRO_PACK=/path/to/rules.enc
 # It writes pro/<binary_name>-pro_<os>_<arch> INSIDE THIS REPOSITORY (commit it), and a copy at bin/<binary_name>-pro. An engine
-# built from this repository finds it by itself (next to bin/, in pro/). Other systems: they are built separately.
+# built from this repository finds it by itself (next to bin/, in pro/). Other systems: run the same command on that system (the code needs a C compiler, so it cannot be cross-built).
 PRO_OS   := $(shell cd engine && go env GOOS)
 PRO_ARCH := $(shell cd engine && go env GOARCH)
 PRO_EXT  := $(if $(filter windows,$(PRO_OS)),.exe,)
