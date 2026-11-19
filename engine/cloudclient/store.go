@@ -1,6 +1,7 @@
 package cloudclient
 
 import (
+	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -58,6 +59,11 @@ type Session struct {
 type Identity struct {
 	InstallID string `json:"install_id"`
 	Salt      []byte `json:"salt"`
+	// SignKey is the seed of this install's Ed25519 key, which signs its
+	// learning-signals uploads so Tomosu cloud can tell installs apart and
+	// reject forged or altered uploads (the cloud API notes). Only the
+	// public half is ever sent.
+	SignKey []byte `json:"sign_key,omitempty"`
 }
 
 // ScoreCache is the last answer from the cloud, kept for display and offline use.
@@ -100,7 +106,16 @@ func (s *Store) Identity() (Identity, error) {
 	defer s.mu.Unlock()
 	var id Identity
 	if err := s.read("install", &id); err == nil && id.InstallID != "" && len(id.Salt) >= 16 {
-		return id, nil
+		if len(id.SignKey) == ed25519.SeedSize {
+			return id, nil
+		}
+		// An install from before signing: keep its id and salt, add a key.
+		seed := make([]byte, ed25519.SeedSize)
+		if _, err := rand.Read(seed); err != nil {
+			return Identity{}, err
+		}
+		id.SignKey = seed
+		return id, s.write("install", id)
 	}
 	// Missing or unreadable: make a new identity. That only means new handles.
 	var idb, salt [16]byte
@@ -110,7 +125,11 @@ func (s *Store) Identity() (Identity, error) {
 	if _, err := rand.Read(salt[:]); err != nil {
 		return Identity{}, err
 	}
-	id = Identity{InstallID: hex.EncodeToString(idb[:]), Salt: salt[:]}
+	seed := make([]byte, ed25519.SeedSize)
+	if _, err := rand.Read(seed); err != nil {
+		return Identity{}, err
+	}
+	id = Identity{InstallID: hex.EncodeToString(idb[:]), Salt: salt[:], SignKey: seed}
 	return id, s.write("install", id)
 }
 

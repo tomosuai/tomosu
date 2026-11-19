@@ -121,9 +121,16 @@ func (l *Link) SendSignals(ctx context.Context, body any, summary string) error 
 	if se := l.session(); se != nil {
 		token = se.Token
 	}
+	// Signed with this install's key (the cloud API notes). Without
+	// a key (the identity could not be read) the upload still goes, unsigned,
+	// as before; the cloud decides what it accepts.
+	var sign func([]byte) map[string]string
+	if id, err := l.store.Identity(); err == nil {
+		sign = id.Signer(SignalsContext, time.Now)
+	}
 	ctx, cancel := context.WithTimeout(ctx, 4*l.cfg.Timeout+10*time.Second)
 	defer cancel()
-	if err := c.do(ctx, http.MethodPost, "/api/v1/signals", token, c.maxAttempts, body, nil); err != nil {
+	if err := c.doWith(ctx, http.MethodPost, "/api/v1/signals", token, c.maxAttempts, body, nil, sign); err != nil {
 		return err
 	}
 	l.store.LogTransfer(Transfer{What: "Learning signals", Detail: summary})

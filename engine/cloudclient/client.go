@@ -163,6 +163,13 @@ func NewClient(o Options) (*Client, error) {
 func (c *Client) BaseURL() string { return c.base.String() }
 
 func (c *Client) do(ctx context.Context, method, path, token string, attempts int, in, out any) error {
+	return c.doWith(ctx, method, path, token, attempts, in, out, nil)
+}
+
+// doWith is do with extra headers computed from the request body for each
+// attempt (sign may be nil): signed uploads get a fresh timestamp on every
+// retry.
+func (c *Client) doWith(ctx context.Context, method, path, token string, attempts int, in, out any, sign func(body []byte) map[string]string) error {
 	var body []byte
 	if in != nil {
 		var err error
@@ -183,6 +190,11 @@ func (c *Client) do(ctx context.Context, method, path, token string, attempts in
 		}
 		if token != "" {
 			req.Header.Set("Authorization", "Bearer "+token)
+		}
+		if sign != nil {
+			for k, v := range sign(body) {
+				req.Header.Set(k, v)
+			}
 		}
 
 		retry := false
