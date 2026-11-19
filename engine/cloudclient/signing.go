@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"strconv"
 	"time"
 )
@@ -41,7 +42,16 @@ func (id Identity) Signer(context string, now func() time.Time) func(body []byte
 	pub := base64.StdEncoding.EncodeToString(priv.Public().(ed25519.PublicKey))
 	return func(body []byte) map[string]string {
 		ts := now().Unix()
-		sig := ed25519.Sign(priv, SignedMessage(context, ts, id.InstallID, body))
+		// Sign the install id the body carries: learning signals may send the
+		// computer's system key there instead of this install's own id.
+		installID := id.InstallID
+		var in struct {
+			InstallID string `json:"install_id"`
+		}
+		if json.Unmarshal(body, &in) == nil && in.InstallID != "" {
+			installID = in.InstallID
+		}
+		sig := ed25519.Sign(priv, SignedMessage(context, ts, installID, body))
 		return map[string]string{
 			HeaderInstallKey: pub,
 			HeaderTimestamp:  strconv.FormatInt(ts, 10),

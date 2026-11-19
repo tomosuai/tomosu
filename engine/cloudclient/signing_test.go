@@ -95,11 +95,10 @@ func TestSignalsUploadIsSigned(t *testing.T) {
 	}))
 	defer srv.Close()
 	l, st := newLink(t, srv, Options{})
-	id, err := st.Identity()
-	if err != nil {
+	if _, err := st.Identity(); err != nil {
 		t.Fatal(err)
 	}
-	if err := l.SendSignals(context.Background(), map[string]any{"payload_version": 1, "install_id": id.InstallID}, "test"); err != nil {
+	if err := l.SendSignals(context.Background(), map[string]any{"payload_version": 1, "install_id": "a-system-key-not-the-install-id"}, "test"); err != nil {
 		t.Fatal(err)
 	}
 	if !ok {
