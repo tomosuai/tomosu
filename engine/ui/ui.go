@@ -407,10 +407,19 @@ var pageTmpl = template.Must(template.New("page").Funcs(template.FuncMap{
 	"agentline":     agentLine,
 	"agentshort":    agentShort,
 	"list":          func(v ...string) []string { return v },
-	"lower":         strings.ToLower,
-	"pricard":       newPriCard,
-	"stamp":         func(t time.Time) string { return t.Local().Format("2006-01-02 15:04") },
-	"flightrow":     newFlightRow,
+	// hasword says a space-separated list holds a word ("s3 gcs" has "s3").
+	"hasword": func(list, w string) bool {
+		for _, x := range strings.Fields(list) {
+			if x == w {
+				return true
+			}
+		}
+		return false
+	},
+	"lower":     strings.ToLower,
+	"pricard":   newPriCard,
+	"stamp":     func(t time.Time) string { return t.Local().Format("2006-01-02 15:04") },
+	"flightrow": newFlightRow,
 	"json": func(v any) string {
 		b, _ := json.Marshal(v)
 		return string(b)

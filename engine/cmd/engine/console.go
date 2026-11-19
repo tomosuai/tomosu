@@ -38,15 +38,17 @@ import (
 )
 
 type console struct {
-	cfgFile  string // the config file settings are saved to
-	dataDir  string
-	evlog    *events.Store
-	live     *liveRules
-	eval     *rules.Evaluator
-	code     *codestore.Store
-	recs     *book.Book
-	store    *graph.Store
-	puller   *indexsync.Puller
+	cfgFile string // the config file settings are saved to
+	dataDir string
+	evlog   *events.Store
+	live    *liveRules
+	eval    *rules.Evaluator
+	code    *codestore.Store
+	recs    *book.Book
+	store   *graph.Store
+	puller  *indexsync.Puller
+	// indexDir is the folder the running engine reads code indexes from.
+	indexDir string
 	view     *runtimeView
 	tokenSet bool
 	mu       sync.Mutex

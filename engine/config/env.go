@@ -315,6 +315,17 @@ var envKeys = []envKey{
 	{"run.otlp_grpc_port", func(c *Config, v string) error { c.Run.OTLPGRPCPort = strPtr(v); return nil }, "OTLP gRPC port"},
 	{"run.otlp_http_port", func(c *Config, v string) error { c.Run.OTLPHTTPPort = strPtr(v); return nil }, "OTLP HTTP port"},
 	{"run.index_dir", func(c *Config, v string) error { c.Run.IndexDir = v; return nil }, "folder of code indexes"},
+	{"run.index_store", func(c *Config, v string) error { c.Run.IndexStore = strings.ToLower(strings.TrimSpace(v)); return nil }, "where CI keeps the code indexes: local (the index folder only, default), s3, gcs or azure; with a bucket the engine pulls new indexes into the index folder"},
+	{"run.index_bucket", func(c *Config, v string) error { c.Run.IndexBucket = v; return nil }, "S3 or Google Cloud Storage bucket, or Azure Blob container, holding the code indexes"},
+	{"run.index_prefix", func(c *Config, v string) error { c.Run.IndexPrefix = v; return nil }, "folder inside the bucket or container (empty: the top)"},
+	{"run.index_region", func(c *Config, v string) error { c.Run.IndexRegion = v; return nil }, "S3 region of the bucket (empty: AWS_REGION, else us-east-1)"},
+	{"run.index_endpoint", func(c *Config, v string) error { c.Run.IndexEndpoint = v; return nil }, "storage address for S3-compatible stores (MinIO, R2, Ceph) or Azurite; empty for the cloud service itself"},
+	{"run.index_azure_account", func(c *Config, v string) error { c.Run.IndexAzureAccount = v; return nil }, "Azure storage account name"},
+	{"run.index_pull_interval", func(c *Config, v string) (err error) { c.Run.IndexPullInterval, err = time.ParseDuration(v); return }, "how often to look for new code indexes in the bucket, e.g. 1m (default)"},
+	{"run.index_access_key_id", func(c *Config, v string) error { c.Run.IndexAccessKeyID = v; return nil }, "S3 access key id, or Google Cloud Storage HMAC access id (secret; empty: AWS_ACCESS_KEY_ID or workload identity)"},
+	{"run.index_secret_key", func(c *Config, v string) error { c.Run.IndexSecretKey = v; return nil }, "S3 secret access key, or Google Cloud Storage HMAC secret (secret)"},
+	{"run.index_azure_key", func(c *Config, v string) error { c.Run.IndexAzureKey = v; return nil }, "Azure storage account key (secret; or a SAS token below)"},
+	{"run.index_azure_sas", func(c *Config, v string) error { c.Run.IndexAzureSAS = v; return nil }, "Azure SAS token with read and list on the container (secret)"},
 	{"run.admins", func(c *Config, v string) error { c.Run.Admins = listVal(v); return nil }, "GitHub logins who can change settings, comma-separated (empty: repository admins)"},
 	{"run.sources", func(c *Config, v string) error { c.Run.Sources = listVal(v); return nil }, "repo=folder pairs, comma-separated"},
 	{"run.otlp_address", func(c *Config, v string) error { c.Run.OTLPAddress = v; return nil }, "host name apps use to reach the OTLP ports"},
@@ -350,7 +361,8 @@ func absFromCwd(p string) string {
 
 // secretKeys are never printed.
 var secretKeys = map[string]bool{"llm.api_key": true, "llm.anthropic_api_key": true, "llm.openai_api_key": true, "integrations.github.token": true, "integrations.gitlab.token": true,
-	"integrations.bitbucket.token": true, "contrib.token": true}
+	"integrations.bitbucket.token": true, "contrib.token": true,
+	"run.index_access_key_id": true, "run.index_secret_key": true, "run.index_azure_key": true, "run.index_azure_sas": true}
 
 // IsSecret reports whether a key holds a secret (stored in .env, masked).
 func IsSecret(key string) bool { return secretKeys[key] }
@@ -572,6 +584,31 @@ func (c *Config) valueOf(key string) string {
 		return s(c.Run.OTLPHTTPPort)
 	case "run.index_dir":
 		return c.Run.IndexDir
+	case "run.index_store":
+		return c.Run.IndexStore
+	case "run.index_bucket":
+		return c.Run.IndexBucket
+	case "run.index_prefix":
+		return c.Run.IndexPrefix
+	case "run.index_region":
+		return c.Run.IndexRegion
+	case "run.index_endpoint":
+		return c.Run.IndexEndpoint
+	case "run.index_azure_account":
+		return c.Run.IndexAzureAccount
+	case "run.index_pull_interval":
+		if c.Run.IndexPullInterval == 0 {
+			return ""
+		}
+		return c.Run.IndexPullInterval.String()
+	case "run.index_access_key_id":
+		return c.Run.IndexAccessKeyID
+	case "run.index_secret_key":
+		return c.Run.IndexSecretKey
+	case "run.index_azure_key":
+		return c.Run.IndexAzureKey
+	case "run.index_azure_sas":
+		return c.Run.IndexAzureSAS
 	case "run.sources":
 		return strings.Join(c.Run.Sources, ",")
 	case "run.otlp_address":
@@ -634,8 +671,12 @@ var envSections = []envSection{
 		"Defaults for `scan`; flags on the command line override them.",
 	}, []string{"path", "repo", "rules", "exclude", "include_tests", "format"}},
 	{"Code indexes (link production data to code)", []string{
-		"Build an index in CI per commit; the engine reads them from a folder.",
-	}, []string{"index.out", "index.services", "run.index_dir", "run.sources"}},
+		"Build an index in CI per commit; the engine reads them from a folder. With",
+		"index_store set to s3, gcs or azure, CI pushes them to your bucket",
+		"(`index push`) and the engine pulls new ones into the folder.",
+	}, []string{"index.out", "index.services", "run.index_dir", "run.sources", "run.index_store", "run.index_bucket", "run.index_prefix",
+		"run.index_region", "run.index_endpoint", "run.index_azure_account", "run.index_pull_interval", "run.index_access_key_id",
+		"run.index_secret_key", "run.index_azure_key", "run.index_azure_sas"}},
 	{"Pull request comments from CI", []string{
 		"Only for posting scan results as comments from CI. Sign-in and fix pull",
 		"requests in the console use your own GitHub App instead (Connect page).",
@@ -665,6 +706,92 @@ var envExampleValue = map[string]string{
 	"contrib.github_repo": "tomosuai/tomosu", "llm.max_calls": "30", "llm.timeout": "60s",
 	"cloud.url": "https://cloud.example.com", "cloud.proxy": "http://proxy.example.com:3128", "cloud.ca_file": "/etc/ssl/corp-ca.pem",
 	"cloud.timeout": "15s", "cloud.sync_interval": "1m", "cloud.channels.pri": "true", "cloud.pro_rules.update_interval": "24h", "cloud.pro_rules.allow_readable": "false",
+}
+
+// directVar is a variable a command reads itself rather than a setting:
+// tokens for scripts, Pro and license files, and the standard credentials of
+// the storage that holds code indexes. Prefixed names are written without
+// the prefix (brand.Env adds it); Raw names are used as they are.
+type directVar struct {
+	name, about, example string
+	raw, secret          bool
+}
+
+// directSections are the variables the engine reads directly, grouped as the
+// example file shows them. A test in cmd/engine fails when the code reads a
+// prefixed variable that is neither a setting nor listed here.
+var directSections = []struct {
+	title string
+	intro []string
+	vars  []directVar
+}{
+	{"Engine and console", []string{
+		"Read by the commands themselves; they are not settings in config.yaml.",
+	}, []directVar{
+		{name: "CONFIG", about: "config file to read (default ./config.yaml)", example: "/etc/" + brand.BinaryName + "/config.yaml"},
+		{name: "UI_TOKEN", about: "fixed console key for scripts, CI and installs; without it a one-time key is printed at start", example: "change-me-to-a-long-random-value", secret: true},
+		{name: "LOCAL_CONSOLE", about: "true when the console is reachable only from this computer (for example a container published on 127.0.0.1): first-time setup needs no key", example: "true"},
+		{name: "INGEST_TOKEN", about: "require collectors and apps to send this bearer token on the OTLP ports (or --ingest-token-file)", example: "change-me", secret: true},
+		{name: "ENGINE", about: "address of the running engine, for command-line tools that talk to it (default http://127.0.0.1:7600)", example: "http://127.0.0.1:7600"},
+		{name: "RULES_DIR", about: "rules folder or signed bundle for `scan` (older name of RULES)", example: "./rules"},
+	}},
+	{"Code index storage", []string{
+		"Where CI pushes code indexes and the engine pulls them from. Settings ->",
+		"Code indexes sets the same; INDEX_STORE wins over it. Keys left empty in",
+		"Settings are read from the standard variables below.",
+	}, []directVar{
+		{name: "INDEX_STORE", about: "storage location for `index push`, `index pull` and `run`: a folder, s3://bucket/prefix, gs://bucket/prefix or azblob://account/container/prefix", example: "s3://acme-code-indexes/ci"},
+		{name: "AWS_ACCESS_KEY_ID", raw: true, about: "S3 access key id (also used for Google Cloud Storage when GCS_HMAC_ACCESS_ID is not set)", example: "AKIA...", secret: true},
+		{name: "AWS_SECRET_ACCESS_KEY", raw: true, about: "S3 secret access key", example: "...", secret: true},
+		{name: "AWS_SESSION_TOKEN", raw: true, about: "S3 session token, with temporary keys", example: "...", secret: true},
+		{name: "AWS_REGION", raw: true, about: "S3 region (or AWS_DEFAULT_REGION; default us-east-1)", example: "us-east-1"},
+		{name: "AWS_ENDPOINT_URL_S3", raw: true, about: "address of an S3-compatible store: MinIO, R2, Ceph (or AWS_ENDPOINT_URL)", example: "https://minio.example.com:9000"},
+		{name: "AWS_WEB_IDENTITY_TOKEN_FILE", raw: true, about: "workload identity on Kubernetes (EKS IRSA or Pod Identity), with AWS_ROLE_ARN; set by the platform", example: "/var/run/secrets/eks.amazonaws.com/serviceaccount/token"},
+		{name: "AWS_ROLE_ARN", raw: true, about: "role to assume with the web identity token", example: "arn:aws:iam::123456789012:role/code-index-reader"},
+		{name: "GCS_HMAC_ACCESS_ID", raw: true, about: "Google Cloud Storage HMAC access id", example: "GOOG...", secret: true},
+		{name: "GCS_HMAC_SECRET", raw: true, about: "Google Cloud Storage HMAC secret", example: "...", secret: true},
+		{name: "AZURE_STORAGE_KEY", raw: true, about: "Azure storage account key", example: "base64...", secret: true},
+		{name: "AZURE_STORAGE_SAS_TOKEN", raw: true, about: "Azure SAS token with read and list on the container (used before the key)", example: "sv=...", secret: true},
+	}},
+	{"Pull request comments and contributions", []string{
+		"Used when no token is set in the integrations or contrib settings above;",
+		"CI systems usually provide them.",
+	}, []directVar{
+		{name: "GITHUB_TOKEN", raw: true, about: "GitHub token for pull request comments and contributions", example: "ghp_...", secret: true},
+		{name: "GITLAB_TOKEN", raw: true, about: "GitLab token for merge request comments", example: "glpat-...", secret: true},
+		{name: "BITBUCKET_TOKEN", raw: true, about: "Bitbucket token for pull request comments", example: "...", secret: true},
+	}},
+	{"Pro rules and licenses", []string{
+		"Most installs need none of these: Pro arrives with a Pro sign-in to the cloud.",
+	}, []directVar{
+		{name: "LICENSE_ID", about: "license id, needed to accept Pro bundles (air-gapped installs)", example: "lic_..."},
+		{name: "LICENSE_TOKEN", about: "license token for `rules pull` (or --license-file)", example: "...", secret: true},
+		{name: "REGISTRY_URL", about: "rules registry address for `rules pull` (default: the built-in one)", example: "https://rules.example.com"},
+		{name: "TRUST", about: "extra trusted public key files for rule bundles and Pro keys, comma-separated", example: "/etc/" + brand.BinaryName + "/keys/signing.pub.json"},
+		{name: "PRO_EXE", about: "path to the Pro program (default: <data dir>/pro, next to the engine, or the repository's pro/ folder)", example: "/usr/local/bin/" + brand.BinaryName + "-pro"},
+		{name: "PRO_RELEASE_URL", about: "where the Pro program is downloaded from (a mirror; default: the GitHub releases)", example: "https://mirror.example.com/releases/download"},
+		{name: "PRO_PACK", about: "testing only: use this Pro rules pack instead of the one inside the Pro program", example: "./rules.enc"},
+		{name: "PRO_PROMPTS", about: "testing only: use this Pro prompt pack instead of the one inside the Pro program", example: "./prompts.enc"},
+	}},
+}
+
+// DirectEnvVariables are the variable names directSections documents.
+func DirectEnvVariables() []string {
+	var out []string
+	for _, sec := range directSections {
+		for _, v := range sec.vars {
+			out = append(out, v.envName())
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+func (v directVar) envName() string {
+	if v.raw {
+		return v.name
+	}
+	return brand.Env(v.name)
 }
 
 // EnvExample is a commented .env with every variable, for `config init --env`.
@@ -719,10 +846,28 @@ func EnvExample() string {
 			rest = append(rest, k.key)
 		}
 	}
+	n := len(envSections)
 	if len(rest) > 0 {
-		section(len(envSections)+1, "Other settings", nil, rest)
+		n++
+		section(n, "Other settings", nil, rest)
 	}
-	fmt.Fprintf(&b, "\n# %s\n# Any command flag can also be set as <PREFIX><COMMAND>_<FLAG>, for example\n", strings.Repeat("-", 74))
+	for _, sec := range directSections {
+		n++
+		fmt.Fprintf(&b, "\n# %s\n# %d. %s\n# %s\n", strings.Repeat("-", 74), n, sec.title, strings.Repeat("-", 74))
+		for _, l := range sec.intro {
+			fmt.Fprintf(&b, "# %s\n", l)
+		}
+		for _, v := range sec.vars {
+			secret := ""
+			if v.secret {
+				secret = " [secret]"
+			}
+			fmt.Fprintf(&b, "\n# %s%s\n# %s=%s\n", v.about, secret, v.envName(), v.example)
+		}
+	}
+	fmt.Fprintf(&b, "\n# %s\n# Older names still accepted: %s, %s,\n# %s and %s (use the LLM_ variables above instead).\n", strings.Repeat("-", 74),
+		brand.Env("MODELS_PROVIDER"), brand.Env("MODELS_MODEL"), brand.Env("MODELS_BASE_URL"), brand.Env("MODELS_API_KEY"))
+	b.WriteString("#\n# Any command flag can also be set as <PREFIX><COMMAND>_<FLAG>, for example\n")
 	fmt.Fprintf(&b, "# %s or %s.\n", brand.Env("SCAN_FORMAT"), brand.Env("RUN_INDEX_SOURCE"))
 	return b.String()
 }

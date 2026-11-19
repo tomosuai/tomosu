@@ -355,10 +355,16 @@ func runEngineCtx(ctx context.Context, args []string, out, errw io.Writer) error
 	// Indexes in the customer's bucket are pulled into the index folder;
 	// the folder stays the one place the engine reads from.
 	var puller *indexsync.Puller
-	if src := firstNonEmpty(*indexSource, os.Getenv(indexStoreEnv())); src != "" {
-		ist, err := objstore.Open(src, os.Getenv)
+	// Where: --index-source, then $TOMOSU_INDEX_STORE, then the storage
+	// chosen in Settings (run.index_store), whose saved keys come first.
+	var runCfg config.Run
+	if cfg != nil {
+		runCfg = cfg.Run
+	}
+	if src := firstNonEmpty(*indexSource, os.Getenv(indexStoreEnv()), runCfg.IndexLocation()); src != "" {
+		ist, err := objstore.Open(src, runCfg.IndexEnv(os.Getenv))
 		if err != nil {
-			return fmt.Errorf("--index-source: %w", err)
+			return fmt.Errorf("code index storage %s: %w", redactLocation(src), err)
 		}
 		puller = indexsync.NewPuller(ist, indexsync.PullOptions{Dir: *indexDir, Verify: verify, Keep: *indexKeep})
 		report := func(r indexsync.PullResult) {
@@ -611,7 +617,7 @@ func runEngineCtx(ctx context.Context, args []string, out, errw io.Writer) error
 	} else {
 		cfgFile = firstNonEmpty(*cf, os.Getenv(brand.Env("CONFIG")))
 	}
-	con := &console{cfgFile: cfgFile, dataDir: dataDir, evlog: evlog, live: live, eval: ev, code: code, recs: recs, store: store, puller: puller, view: view}
+	con := &console{cfgFile: cfgFile, dataDir: dataDir, evlog: evlog, live: live, eval: ev, code: code, recs: recs, store: store, puller: puller, view: view, indexDir: *indexDir}
 	con.reloadCustom()
 	// The link to Tomosu cloud: idle until someone signs up from the PRI card,
 	// and never in the way of findings (every call is time-boxed and any
