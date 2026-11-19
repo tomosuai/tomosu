@@ -43,6 +43,7 @@ import (
 	"github.com/tomosuai/tomosu/engine/internal/brand"
 	"github.com/tomosuai/tomosu/engine/models"
 	"github.com/tomosuai/tomosu/engine/outcome"
+	"github.com/tomosuai/tomosu/engine/prorules"
 	"github.com/tomosuai/tomosu/engine/rules"
 	rt "github.com/tomosuai/tomosu/engine/runtime"
 	"github.com/tomosuai/tomosu/engine/ui"
@@ -625,6 +626,26 @@ func runEngineCtx(ctx context.Context, args []string, out, errw io.Writer) error
 		fmt.Fprintf(errw, "warning: pro rules: %v\n", err)
 	}
 	go pro.Run(ctx, 30*time.Second, proInterval(cfg), func(f string, a ...any) { fmt.Fprintf(errw, "warning: "+f+"\n", a...) })
+	// The keys for the Pro program (tomosu-pro): the only thing fetched for it, now and then; scans never call the cloud.
+	proKeys := newProKeys(cfg, ef, dataDir, cloud)
+	_ = proKeys.Load()
+	go proKeys.Run(ctx, 40*time.Second, proInterval(cfg), func(f string, a ...any) { fmt.Fprintf(errw, "warning: "+f+"\n", a...) })
+	go func() { // once keys are held, fetch the Pro program from the GitHub release if it is not installed
+		wait := 2 * time.Minute
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(wait):
+			}
+			wait = 10 * time.Minute
+			if proKeys.Status().Active {
+				if err := ensureProExe(ctx, dataDir, prorules.CloudKeyring(), func(f string, a ...any) { fmt.Fprintf(errw, "note: "+f+"\n", a...) }); err != nil {
+					wait = 6 * time.Hour // a release without a Pro program is not worth asking every few minutes
+				}
+			}
+		}
+	}()
 	// Learning signals: anonymous counts of how rules, fixes, the agent and
 	// the product fare, sent every few hours (never code, paths, real names
 	// or personal data; `signals show`). Never in the way of findings.

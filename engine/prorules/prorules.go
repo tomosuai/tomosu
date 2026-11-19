@@ -329,46 +329,9 @@ func Open(kr bundle.Keyring, e *Envelope, key *InstallKey, now time.Time, allowR
 	var raw []byte
 	switch e.Format {
 	case FormatEncrypted:
-		if key == nil {
-			return nil, errNoKeyFile
-		}
-		if e.Manifest.InstallKey != key.Public() || e.Wrapped == nil {
-			return nil, ErrOtherKey
-		}
-		aad, _ := json.Marshal(e.Manifest)
-		ephRaw, err1 := base64Encoder.DecodeString(e.Wrapped.Ephemeral)
-		wn, err2 := base64Encoder.DecodeString(e.Wrapped.Nonce)
-		wct, err3 := base64Encoder.DecodeString(e.Wrapped.Ciphertext)
-		nonce, err4 := base64Encoder.DecodeString(e.Nonce)
-		ct, err5 := base64Encoder.DecodeString(e.Ciphertext)
-		if err := errors.Join(err1, err2, err3, err4, err5); err != nil {
-			return nil, ErrTampered
-		}
-		eph, err := ecdh.X25519().NewPublicKey(ephRaw)
+		c, err := decryptContent(e, key)
 		if err != nil {
-			return nil, ErrTampered
-		}
-		shared, err := key.priv.ECDH(eph)
-		if err != nil {
-			return nil, ErrTampered
-		}
-		k, err := kek(shared, ephRaw, key.priv.PublicKey().Bytes())
-		if err != nil {
-			return nil, ErrTampered
-		}
-		wa, _ := gcm(k)
-		dk, err := wa.Open(nil, wn, wct, aad)
-		if err != nil {
-			return nil, ErrTampered
-		}
-		a, _ := gcm(dk)
-		body, err := a.Open(nil, nonce, ct, aad)
-		if err != nil {
-			return nil, ErrTampered
-		}
-		var c content
-		if err := json.Unmarshal(body, &c); err != nil {
-			return nil, ErrTampered
+			return nil, err
 		}
 		if len(c.Files) > 0 {
 			b, err := bundleFromFiles(c.Files, e.Manifest.Version, e.Manifest.CreatedAt)
@@ -396,6 +359,53 @@ func Open(kr bundle.Keyring, e *Envelope, key *InstallKey, now time.Time, allowR
 		return nil, ErrNotPro
 	}
 	return b, nil
+}
+
+// decryptContent opens the encrypted part of an envelope with this install's key (signature and expiry are checked by
+// the callers first). The data key is unwrapped with the install key; the content then opens under the data key.
+func decryptContent(e *Envelope, key *InstallKey) (*content, error) {
+	if key == nil {
+		return nil, errNoKeyFile
+	}
+	if e.Manifest.InstallKey != key.Public() || e.Wrapped == nil {
+		return nil, ErrOtherKey
+	}
+	aad, _ := json.Marshal(e.Manifest)
+	ephRaw, err1 := base64Encoder.DecodeString(e.Wrapped.Ephemeral)
+	wn, err2 := base64Encoder.DecodeString(e.Wrapped.Nonce)
+	wct, err3 := base64Encoder.DecodeString(e.Wrapped.Ciphertext)
+	nonce, err4 := base64Encoder.DecodeString(e.Nonce)
+	ct, err5 := base64Encoder.DecodeString(e.Ciphertext)
+	if err := errors.Join(err1, err2, err3, err4, err5); err != nil {
+		return nil, ErrTampered
+	}
+	eph, err := ecdh.X25519().NewPublicKey(ephRaw)
+	if err != nil {
+		return nil, ErrTampered
+	}
+	shared, err := key.priv.ECDH(eph)
+	if err != nil {
+		return nil, ErrTampered
+	}
+	k, err := kek(shared, ephRaw, key.priv.PublicKey().Bytes())
+	if err != nil {
+		return nil, ErrTampered
+	}
+	wa, _ := gcm(k)
+	dk, err := wa.Open(nil, wn, wct, aad)
+	if err != nil {
+		return nil, ErrTampered
+	}
+	a, _ := gcm(dk)
+	body, err := a.Open(nil, nonce, ct, aad)
+	if err != nil {
+		return nil, ErrTampered
+	}
+	var c content
+	if err := json.Unmarshal(body, &c); err != nil {
+		return nil, ErrTampered
+	}
+	return &c, nil
 }
 
 // ProChecks are the rules a Pro bundle adds: its Pro tier checks, each

@@ -229,7 +229,7 @@ func promptWith(in DraftInput, r *Redactor) (system, user string) {
 		fmt.Fprintf(&b, "\nThe file's imports:\n```\n%s\n```\n", r.Redact(in.Imports))
 	}
 	fmt.Fprintf(&b, "\nThe function to fix:\n```\n%s\n```\n", r.Redact(in.Function))
-	return system, b.String()
+	return withOverride("draft", system), b.String()
 }
 
 var secretPatterns = []*regexp.Regexp{
@@ -313,6 +313,13 @@ func ExtractCode(reply string) (string, error) {
 // Draft asks the configured provider for a corrected function and returns
 // the code from its reply. It is time-boxed by cfg.Timeout (default 60s).
 func Draft(ctx context.Context, cfg Config, in DraftInput, client *http.Client) (string, error) {
+	var wire string
+	if ok, err := viaRunner(ctx, "draft", cfg, in, &wire); ok {
+		if err != nil {
+			return "", err
+		}
+		return wire, nil
+	}
 	r := &Redactor{}
 	system, user := promptWith(in, r)
 	reply, err := complete(ctx, cfg, client, system, user)
