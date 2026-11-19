@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"os"
 	"path/filepath"
 	"time"
 
@@ -12,8 +11,9 @@ import (
 	"github.com/tomosuai/tomosu/engine/rules"
 )
 
-// newProRules is the in-engine holder of Pro rules (CLAUDE.md §23). It no longer fetches anything: Pro rules run in the Pro
-// program (proexe.go, proassist.go).
+// newProRules keeps the Pro rules of a Pro account current (CLAUDE.md §23):
+// fetched from Tomosu cloud encrypted to this install, opened in memory,
+// added to the rules every scan uses. Without a Pro sign-in it does nothing.
 func newProRules(cfg *config.Config, ef engineFlags, dataDir string, cloud *cloudclient.Link, live *liveRules) *prorules.Manager {
 	pc := prorules.Config{Dir: filepath.Join(dataDir, "prorules"), AllowReadable: econfAllowsReadable(cfg),
 		Apply: func(cs []*rules.Check, version string) {
@@ -33,10 +33,9 @@ func newProRules(cfg *config.Config, ef engineFlags, dataDir string, cloud *clou
 			pc.Keyring[id] = k
 		}
 	}
-	// The rule files are no longer sent to the engine (the cloud route was removed): the Pro rules live encrypted inside the Pro
-	// program and are opened there with keys (proexe.go). So nothing is fetched here, and an envelope kept from an older
-	// version, which holds the rules in a form this user could open, is deleted.
-	_ = os.Remove(filepath.Join(pc.Dir, "envelope.json"))
+	if cloud != nil {
+		pc.Fetch, pc.Entitled = cloud.ProRules, cloud.ProEntitled
+	}
 	return prorules.New(pc)
 }
 

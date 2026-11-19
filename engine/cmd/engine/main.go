@@ -28,7 +28,6 @@ import (
 var startEnv = os.Environ()
 
 func main() {
-	installProRunner() // model calls of a Pro account run through the Pro program; nothing changes for anyone else
 	err := run(os.Args[1:], os.Stdout, os.Stderr)
 	if errors.Is(err, errRestart) {
 		reexec()
@@ -211,8 +210,6 @@ func run(args []string, out, errw io.Writer) error {
 		return runCloud(args[1:], out, errw)
 	case "signals":
 		return signalsCmd(args[1:], out, errw)
-	case "pro":
-		return proCmd(args[1:], out, errw)
 	case "health":
 		return runHealth(args[1:], out, errw)
 	case "runtime":
