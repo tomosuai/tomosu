@@ -88,7 +88,10 @@ func (s *signalsService) Build() (signals.Payload, int64, error) {
 	}
 	if s.link != nil {
 		if id, err := s.link.Identity(); err == nil {
+			// The signals are keyed by the system key (one per computer, the same for every clone and data folder);
+			// the salt that makes repository look-alike names stays this install's own.
 			in.InstallID, in.Salt = id.InstallID, id.Salt
+			in.InstallID, _ = cloudclient.SystemKey(id.InstallID)
 		}
 	}
 	if in.InstallID == "" {
@@ -282,6 +285,11 @@ func signalsCmd(args []string, out, errw io.Writer) error {
 	}
 	b, _ := json.MarshalIndent(p, "", "  ")
 	fmt.Fprintln(out, string(b))
+	if _, src := cloudclient.SystemKey("x"); src == cloudclient.SystemKeyMachine {
+		fmt.Fprintln(errw, "install_id is this computer's system key (a one-way hash of the operating system's machine id).")
+	} else {
+		fmt.Fprintln(errw, "install_id is this install's random id (no usable machine id here, e.g. a container or CI).")
+	}
 	if !s.on() {
 		fmt.Fprintln(errw, "Learning signals are off (cloud.channels.signals: false): nothing is sent.")
 	}
