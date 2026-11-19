@@ -115,7 +115,7 @@ func ValidateBatchPrompt(in ValidateBatchInput, r *Redactor) (system, user strin
 		}
 		b.WriteString("\n")
 	}
-	return withOverride("validate", system), strings.TrimRight(b.String(), "\n") + "\n"
+	return system, strings.TrimRight(b.String(), "\n") + "\n"
 }
 
 // ValidateBatch asks for a verdict on every problem in the request. Problems
@@ -124,13 +124,6 @@ func ValidateBatchPrompt(in ValidateBatchInput, r *Redactor) (system, user strin
 func ValidateBatch(ctx context.Context, cfg Config, in ValidateBatchInput, client *http.Client) (map[ValidateKey]Verdict, error) {
 	if len(in.Functions) == 0 {
 		return nil, nil
-	}
-	var wire []VerdictEntry
-	if ok, err := viaRunner(ctx, "validate", cfg, in, &wire); ok {
-		if err != nil {
-			return nil, err
-		}
-		return verdictsFromWire(wire), nil
 	}
 	r := &Redactor{}
 	system, user := ValidateBatchPrompt(in, r)
@@ -214,13 +207,6 @@ var verdictLine = regexp.MustCompile(`(?mi)^[ \t]*VERDICT[ \t]+(\d+)[ \t]*:[ \t]
 // corrected code by function ID and the verdicts by function and problem.
 func DraftBatchVerdicts(ctx context.Context, cfg Config, in DraftBatchInput, client *http.Client) (map[int]string, map[ValidateKey]Verdict, error) {
 	in.Verdicts = true
-	var wire DraftVerdictsResult
-	if ok, err := viaRunner(ctx, "draftbatch-verdicts", cfg, in, &wire); ok {
-		if err != nil {
-			return nil, nil, err
-		}
-		return wire.Drafts, verdictsFromWire(wire.Verdicts), nil
-	}
 	r := &Redactor{}
 	system, user := DraftBatchPrompt(in, r)
 	est := 0
