@@ -36,8 +36,10 @@ const PayloadVersion = 1
 type Payload struct {
 	PayloadVersion int    `json:"payload_version"`
 	InstallID      string `json:"install_id"`
-	EngineVersion  string `json:"engine_version,omitempty"`
-	RulesVersion   string `json:"rules_version,omitempty"`
+	// EngineID names the engine on that computer: a one-way hash of the system key and the folder it was started from.
+	EngineID      string `json:"engine_id,omitempty"`
+	EngineVersion string `json:"engine_version,omitempty"`
+	RulesVersion  string `json:"rules_version,omitempty"`
 	// Since and Until bound the period the payload covers.
 	Since time.Time `json:"since"`
 	Until time.Time `json:"until"`
@@ -142,6 +144,7 @@ type SetupCheck struct {
 // Input is everything a payload is built from.
 type Input struct {
 	InstallID     string
+	EngineID      string
 	Salt          []byte
 	EngineVersion string
 	RulesVersion  string
@@ -221,7 +224,7 @@ func Category(c string) string {
 // Build makes the payload. It reads only typed, closed fields of each
 // event; free text (details, titles, files, actors, urls) is never copied.
 func Build(in Input) Payload {
-	p := Payload{PayloadVersion: PayloadVersion, InstallID: in.InstallID, EngineVersion: in.EngineVersion, RulesVersion: in.RulesVersion,
+	p := Payload{PayloadVersion: PayloadVersion, InstallID: in.InstallID, EngineID: in.EngineID, EngineVersion: in.EngineVersion, RulesVersion: in.RulesVersion,
 		Since: in.Since.UTC(), Until: in.Until.UTC(), Context: in.Context, Setup: in.Setup, Impact: in.Impact}
 	p.Context.AgentProvider = ""
 	if in.Context.AgentProvider != "" {

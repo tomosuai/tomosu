@@ -100,3 +100,14 @@ func TestStoreAdvancesAndKeepsNewUse(t *testing.T) {
 		t.Fatalf("use counted after the payload stays: %+v", u)
 	}
 }
+
+func TestPayloadCarriesTheEngineID(t *testing.T) {
+	p := Build(Input{InstallID: "sys-1", EngineID: "0123456789abcdef0123456789abcdef", Salt: []byte("0123456789abcdef")})
+	if p.EngineID != "0123456789abcdef0123456789abcdef" {
+		t.Fatalf("engine id lost: %q", p.EngineID)
+	}
+	b, _ := json.Marshal(Build(Input{InstallID: "sys-1", Salt: []byte("0123456789abcdef")}))
+	if strings.Contains(string(b), "engine_id") {
+		t.Fatalf("an engine without an id sends no engine_id field: %s", b)
+	}
+}
