@@ -92,6 +92,10 @@ func (s *signalsService) Build() (signals.Payload, int64, error) {
 			// the salt that makes repository look-alike names stays this install's own.
 			in.InstallID, in.Salt = id.InstallID, id.Salt
 			in.InstallID, _ = cloudclient.SystemKey(id.InstallID)
+			// The engine id says which folder this engine was started from (one per computer and folder).
+			if wd, err := os.Getwd(); err == nil {
+				in.EngineID = cloudclient.EngineID(in.InstallID, wd)
+			}
 		}
 	}
 	if in.InstallID == "" {
@@ -289,6 +293,9 @@ func signalsCmd(args []string, out, errw io.Writer) error {
 		fmt.Fprintln(errw, "install_id is this computer's system key (a one-way hash of the operating system's machine id).")
 	} else {
 		fmt.Fprintln(errw, "install_id is this install's random id (no usable machine id here, e.g. a container or CI).")
+	}
+	if p.EngineID != "" {
+		fmt.Fprintln(errw, "engine_id is this engine on this computer: a one-way hash of the system key and the folder it was started from (the folder is never sent).")
 	}
 	if !s.on() {
 		fmt.Fprintln(errw, "Learning signals are off (cloud.channels.signals: false): nothing is sent.")
