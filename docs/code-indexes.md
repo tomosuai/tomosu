@@ -75,7 +75,7 @@ The engine keeps the newest `--index-keep` packages per repository (default 20).
 
 The index folder stays the one place the engine reads from: with a bucket chosen, new packages are pulled into it every **pull interval** (`run.index_pull_interval`, default 1 minute). **Test connection** checks the values in the form without saving them: it lists the bucket (read-only) and says how many code index packages it found, or why it could not. **Validate and save** writes the plain values to the config file and the keys to `.env` (never shown again); restart the engine to apply them.
 
-Empty keys on S3 fall back to the environment (`AWS_ACCESS_KEY_ID`, or the pod's workload identity), so a Kubernetes install can leave them empty. `--index-source` and `$TOMOSU_INDEX_STORE`, when set, win over these settings.
+Empty keys on S3 fall back to the environment (`AWS_ACCESS_KEY_ID`, or the pod's workload identity), so a Kubernetes install can leave them empty. When a storage is chosen here, the engine uses it. `--index-source` and `$TOMOSU_INDEX_STORE` are used only while Settings has no storage chosen (Local folder), which is how CI and containers without a console point the engine at a bucket.
 
 | Setting | Variable | Meaning |
 |---|---|---|

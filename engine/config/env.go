@@ -737,7 +737,7 @@ var directSections = []struct {
 	}},
 	{"Code index storage", []string{
 		"Where CI pushes code indexes and the engine pulls them from. Settings ->",
-		"Code indexes sets the same; INDEX_STORE wins over it. Keys left empty in",
+		"Code indexes sets the same and wins over INDEX_STORE for `run`. Keys left empty in",
 		"Settings are read from the standard variables below.",
 	}, []directVar{
 		{name: "INDEX_STORE", about: "storage location for `index push`, `index pull` and `run`: a folder, s3://bucket/prefix, gs://bucket/prefix or azblob://account/container/prefix", example: "s3://acme-code-indexes/ci"},

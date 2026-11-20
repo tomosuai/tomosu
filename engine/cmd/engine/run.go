@@ -355,13 +355,13 @@ func runEngineCtx(ctx context.Context, args []string, out, errw io.Writer) error
 	// Indexes in the customer's bucket are pulled into the index folder;
 	// the folder stays the one place the engine reads from.
 	var puller *indexsync.Puller
-	// Where: --index-source, then $TOMOSU_INDEX_STORE, then the storage
-	// chosen in Settings (run.index_store), whose saved keys come first.
+	// Where: the storage chosen in Settings (run.index_store) when there is one, so what is saved in the console is what
+	// runs; otherwise --index-source, then $TOMOSU_INDEX_STORE (CI and containers that have no Settings).
 	var runCfg config.Run
 	if cfg != nil {
 		runCfg = cfg.Run
 	}
-	if src := firstNonEmpty(*indexSource, os.Getenv(indexStoreEnv()), runCfg.IndexLocation()); src != "" {
+	if src := firstNonEmpty(runCfg.IndexLocation(), *indexSource, os.Getenv(indexStoreEnv())); src != "" {
 		ist, err := objstore.Open(src, runCfg.IndexEnv(os.Getenv))
 		if err != nil {
 			return fmt.Errorf("code index storage %s: %w", redactLocation(src), err)
