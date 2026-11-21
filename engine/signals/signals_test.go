@@ -250,6 +250,9 @@ func TestDetailedSectionsAndIdentity(t *testing.T) {
 			t.Errorf("identity off, payload holds %q:\n%s", bad, b)
 		}
 	}
+	if p.ScanLog[0].Repo != "Public repo" || p.ScanLog[1].Repo != PrivateRepo {
+		t.Errorf("identity off: public repositories are not named: %+v", p.ScanLog)
+	}
 	if len(p.ScanLog) != 3 || p.ScanLog[0].Visibility != "public" || p.ScanLog[0].By != "" || p.ScanLog[0].At != "2026-11-20T15:04:00Z" ||
 		p.ScanLog[0].DurationMs != 1200 || p.ScanLog[0].Files != 40 || !p.ScanLog[2].Failed || p.ScanLog[1].Visibility != "private" {
 		t.Errorf("scan log: %+v", p.ScanLog)
@@ -277,15 +280,26 @@ func TestDetailedSectionsAndIdentity(t *testing.T) {
 		len(id.Organizations) != 1 || len(id.PublicRepositories) != 1 {
 		t.Fatalf("identity: %+v", id)
 	}
-	if p.ScanLog[0].By != id.People[0].Key || p.ScanLog[0].Repo != id.PublicRepositories[0].Alias {
-		t.Errorf("look-alike names do not map: %+v %+v", p.ScanLog[0], id)
+	if p.ScanLog[0].By != id.People[0].Key || p.ScanLog[0].RepoKey != id.PublicRepositories[0].Alias {
+		t.Errorf("keys do not map: %+v %+v", p.ScanLog[0], id)
+	}
+	// A public repository is shown by name, a private one as "Private repo",
+	// with its key telling them apart.
+	if p.ScanLog[0].Repo != "giri/public-demo" || p.ScanLog[1].Repo != PrivateRepo || p.ScanLog[1].RepoKey == "" ||
+		p.Findings.ByRepo[0].Repo != PrivateRepo {
+		t.Errorf("repository labels: %+v %+v", p.ScanLog, p.Findings.ByRepo)
+	}
+	for _, tg := range p.Targets {
+		if tg.Name != "giri/public-demo" && tg.Name != PrivateRepo {
+			t.Errorf("target label: %+v", tg)
+		}
 	}
 	rest := p
 	rest.Identity = nil
 	rb, _ := json.Marshal(rest)
-	for _, bad := range []string{"giri", "acme", "public-demo"} {
+	for _, bad := range []string{"acme", "billing-api"} {
 		if strings.Contains(strings.ToLower(string(rb)), bad) {
-			t.Errorf("a real name outside identity: %q", bad)
+			t.Errorf("a private name outside identity: %q", bad)
 		}
 	}
 }

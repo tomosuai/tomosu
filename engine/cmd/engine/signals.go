@@ -54,6 +54,8 @@ type signalsService struct {
 	runtime  func() *signals.RuntimeStats
 	rules    func() *signals.RulesStats
 	graph    func() *signals.GraphStats
+	// public are the repositories known to be public (set by identity).
+	public map[string]bool
 }
 
 // identityOn says cloud.channels.identity is on (the default).
@@ -90,6 +92,7 @@ func (s *signalsService) identity(es []events.Event) *signals.Identity {
 		st.People[k] = p
 	}
 	_ = s.store.SetIdentityState(st)
+	s.public = st.Public
 	if !s.identityOn() {
 		return nil
 	}
@@ -186,6 +189,7 @@ func (s *signalsService) Build() (signals.Payload, int64, error) {
 	}
 	in.Lifecycle = s.lifecycle(es, signedIn)
 	in.Identity = s.identity(es)
+	in.Public = s.public
 	if s.findings != nil {
 		in.Findings = s.findings()
 	}

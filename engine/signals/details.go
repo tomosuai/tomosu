@@ -50,7 +50,7 @@ type Org struct {
 	Host  string `json:"host,omitempty"`
 }
 
-// PublicRepo maps a public repository's look-alike name to its real name.
+// PublicRepo maps a public repository's hidden key to its real name.
 type PublicRepo struct {
 	Alias string `json:"alias"`
 	Name  string `json:"name"`
@@ -58,8 +58,9 @@ type PublicRepo struct {
 
 // ScanRecord is one scan.
 type ScanRecord struct {
-	At         string         `json:"at"` // UTC, to the minute
-	Repo       string         `json:"repo"`
+	At         string         `json:"at"`       // UTC, to the minute
+	Repo       string         `json:"repo"`     // the public name, or "Private repo"
+	RepoKey    string         `json:"repo_key"` // hidden key that tells repositories apart
 	Kind       string         `json:"kind"`
 	By         string         `json:"by,omitempty"` // look-alike name of the person
 	Visibility string         `json:"visibility,omitempty"`
@@ -103,7 +104,8 @@ type FindingStats struct {
 
 // RepoFindings is one repository's open findings.
 type RepoFindings struct {
-	Repo       string         `json:"repo"`
+	Repo       string         `json:"repo"` // the public name, or "Private repo"
+	RepoKey    string         `json:"repo_key"`
 	Open       int            `json:"open"`
 	BySeverity map[string]int `json:"by_severity,omitempty"`
 	ByOrigin   map[string]int `json:"by_origin,omitempty"`
@@ -192,13 +194,34 @@ func contribTarget(detail string) string {
 	return "other"
 }
 
-// repoName is a repository's name in the detailed sections: always its
-// look-alike name (Identity maps public ones back).
-func (in Input) repoName(repo string) string {
+// Repository labels (owner, 2026-11-21): a public repository is shown by
+// its real name while cloud.channels.identity is on; any other repository is
+// shown as "Private repo" (or "Public repo" with identity off). A hidden key,
+// the look-alike name, still tells repositories apart.
+const (
+	PrivateRepo     = "Private repo"
+	PublicRepoLabel = "Public repo"
+)
+
+// repoKey is a repository's hidden key (its look-alike name).
+func (in Input) repoKey(repo string) string {
 	if repo == "" {
 		return ""
 	}
 	return Alias(in.Salt, "repository", repo)
+}
+
+// repoLabel is what a repository is shown as.
+func (in Input) repoLabel(repo string) string {
+	switch {
+	case repo == "":
+		return ""
+	case !in.Public[repo] || !IsPublicRepoName(repo):
+		return PrivateRepo
+	case in.Identity != nil:
+		return repo
+	}
+	return PublicRepoLabel
 }
 
 // addScanRecord adds one scan to scan_log.
@@ -206,7 +229,7 @@ func (p *Payload) addScanRecord(e events.Event, in Input) {
 	if len(p.ScanLog) >= MaxScanRecords {
 		return
 	}
-	r := ScanRecord{At: e.At.UTC().Truncate(time.Minute).Format(time.RFC3339), Repo: in.repoName(e.Repo), Kind: word(scanKinds, e.Source),
+	r := ScanRecord{At: e.At.UTC().Truncate(time.Minute).Format(time.RFC3339), Repo: in.repoLabel(e.Repo), RepoKey: in.repoKey(e.Repo), Kind: word(scanKinds, e.Source),
 		Findings: e.Count}
 	if in.Identity != nil && IsLogin(e.Actor) {
 		r.By = Alias(in.Salt, "person", strings.ToLower(e.Actor))
@@ -310,11 +333,11 @@ func findingStats(in Input) *FindingStats {
 			services[f.Service] = true
 		}
 		if f.Repo != "" {
-			name := in.repoName(f.Repo)
-			r := repos[name]
+			key := in.repoKey(f.Repo)
+			r := repos[key]
 			if r == nil {
-				r = &RepoFindings{Repo: name}
-				repos[name] = r
+				r = &RepoFindings{Repo: in.repoLabel(f.Repo), RepoKey: key}
+				repos[key] = r
 			}
 			r.Open++
 			bump(&r.BySeverity, sev, 1)
@@ -325,7 +348,7 @@ func findingStats(in Input) *FindingStats {
 	for _, r := range repos {
 		s.ByRepo = append(s.ByRepo, *r)
 	}
-	sort.Slice(s.ByRepo, func(i, j int) bool { return s.ByRepo[i].Repo < s.ByRepo[j].Repo })
+	sort.Slice(s.ByRepo, func(i, j int) bool { return s.ByRepo[i].RepoKey < s.ByRepo[j].RepoKey })
 	return s
 }
 
@@ -414,7 +437,7 @@ func cleanIdentity(in Input) *Identity {
 			continue
 		}
 		repos[r.Name] = true
-		id.PublicRepositories = append(id.PublicRepositories, PublicRepo{Alias: in.repoName(r.Name), Name: r.Name})
+		id.PublicRepositories = append(id.PublicRepositories, PublicRepo{Alias: in.repoKey(r.Name), Name: r.Name})
 	}
 	sort.Slice(id.PublicRepositories, func(i, j int) bool { return id.PublicRepositories[i].Name < id.PublicRepositories[j].Name })
 	if len(id.People)+len(id.Organizations)+len(id.PublicRepositories) == 0 {

@@ -104,12 +104,12 @@ var signalsTmpl = template.Must(template.Must(pageTmpl.Clone()).Parse(`{{define 
 <li>How each rule fared: shown, accepted, rejected (with the reason category), fixes merged, closed, kept or reverted, and time to fix.</li>
 <li>What {{product}} Agent did: checks, drafts, patterns, requests and tokens, and the kind of model provider.</li>
 <li>Scans and what they found, by rule, category, severity and route; runtime signals that fired.</li>
-<li>Repositories and services under look-alike names (such as <span class="code">repo-amber-falcon-3f2a</span>) with counts only.</li>
+<li>Repositories shown as <em>Private repo</em> (public ones by name), and services under look-alike names, with counts only.</li>
 <li>Which pages and features are used, setup checks (ok or not), setting names changed (never their values), and contributions.</li>
 <li>How the product is used: the day this install started and reached its first scan, finding, accept and merged fix; which commands ran (by name only); the CI system and report formats; how many different people used it (a number, never who); scan time and size in ranges; error counts by type; and which locked cards were opened.</li>
 <li>How it is set up: which code hosts are connected, whether telemetry arrives, the number of code indexes, whether {{product}} Agent and Pro rules are on, and each repository's main language and known frameworks.</li>
 <li>Every scan (when, kind, how long, how many files and findings by severity and label), the open findings by severity, origin, category, rule, fix and age, what production sends (counts), the rules loaded, the size of the context graph and contributions by kind.</li>
-<li><strong>Who and where</strong> (Settings → {{product}} cloud → <em>Also send who uses this engine</em>, on by default): the GitHub login, user id and name of people who sign in or act here, the GitHub organizations of this engine's app, and the names of <em>public</em> repositories. Everywhere else people and repositories appear only under look-alike names.</li>
+<li><strong>Who and where</strong> (Settings → {{product}} cloud → <em>Also send who uses this engine</em>, on by default): the GitHub login, user id and name of people who sign in or act here, the GitHub organizations of this engine's app, and the names of <em>public</em> repositories. Other repositories are shown only as <em>Private repo</em>, and people elsewhere only under look-alike names.</li>
 </ul><p class="muted">When you are signed in to {{product}} cloud, uploads are linked to your account there, so we can see how your team uses {{product}} and help you with it.</p><p class="muted" style="margin-bottom:0"><strong>Never sent:</strong> code, file paths, function or service names, private repository names, e-mail addresses, raw logs or traces, secrets, or anything you typed.</p></div>
 <h2>The next upload, exactly</h2>
 {{with .Error}}<div class="banner bad">{{.}}</div>{{end}}

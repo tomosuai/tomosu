@@ -102,7 +102,10 @@ type Context struct {
 
 // Target is a repository or service under its look-alike name.
 type Target struct {
+	// Alias is the hidden key that tells repositories apart; Name is what a
+	// repository is shown as: its public name, or "Private repo".
 	Alias    string `json:"alias"`
+	Name     string `json:"name,omitempty"`
 	Kind     string `json:"kind"` // repository, service
 	Scans    int    `json:"scans,omitempty"`
 	Findings int    `json:"open_findings"`
@@ -201,6 +204,10 @@ type Input struct {
 	Lifecycle    *Lifecycle
 	Integrations *Integrations
 
+	// Public are the repositories known to be public (shown by name while
+	// Identity is given); the events' public scans are added to it.
+	Public map[string]bool
+
 	// Detailed inputs (details.go). Identity is nil when
 	// cloud.channels.identity is off; the others are nil in one-shot commands.
 	Identity *Identity
@@ -270,6 +277,17 @@ func Category(c string) string {
 // Build makes the payload. It reads only typed, closed fields of each
 // event; free text (details, titles, files, actors, urls) is never copied.
 func Build(in Input) Payload {
+	pub := map[string]bool{}
+	for k, v := range in.Public {
+		pub[k] = v
+	}
+	if in.Identity != nil {
+		for _, r := range in.Identity.PublicRepositories {
+			pub[r.Name] = true
+		}
+	}
+	PublicFromEvents(pub, in.Events)
+	in.Public = pub
 	p := Payload{PayloadVersion: PayloadVersion, InstallID: in.InstallID, EngineID: in.EngineID, EngineVersion: in.EngineVersion, RulesVersion: in.RulesVersion,
 		Since: in.Since.UTC(), Until: in.Until.UTC(), Context: in.Context, Setup: in.Setup, Impact: in.Impact}
 	p.Context.AgentProvider = ""
@@ -309,6 +327,9 @@ func Build(in Input) Payload {
 		t := targets[a]
 		if t == nil {
 			t = &Target{Alias: a, Kind: kind}
+			if kind == "repository" {
+				t.Name = in.repoLabel(name)
+			}
 			targets[a] = t
 		}
 		return t
