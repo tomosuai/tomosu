@@ -34,9 +34,9 @@ endpoint) and every claim it makes is grounded against your code.
 **The rules matrix is the heart of the project:** a growing, evidence-backed catalogue of
 reliability patterns and anti-patterns, with the same category IDs before merge and at runtime.
 Community rules are open and stay open (DCO sign-off, no contributor agreement), and every
-deployment shares anonymous outcome signals — which recommendations were accepted, rejected, kept
-and made production better — so the checks get sharper for everyone. Never code, names or
-telemetry; you see exactly what is sent (`tomosu signals show`, or the console's **Shared data**
+deployment shares outcome signals — which recommendations were accepted, rejected, kept
+and made production better — so the checks get sharper for everyone. Never code, file paths,
+private repository names or telemetry; you see exactly what is sent (`tomosu signals show`, or the console's **Shared data**
 page under Audit reports) and can turn it off with one setting. Full design:
 [`docs/architecture.md`](docs/architecture.md).
 
@@ -128,7 +128,22 @@ Walkthrough: [`docs/try-it/06-console.md`](docs/try-it/06-console.md).
 
 **Context graph.** Starts from what your system does: business areas (worked out from endpoint paths, folders and call relationships; rename them with `areas.yaml`), the services that serve them and what they depend on, with a **Needs you** column of ranked actions (fix now, prevent, in flight, unblock, rules, contribute) drawn to what each affects. Click an area for its endpoints and code, then any function for the detailed view of how code and production connect, for up to five repositories (scanning and linking stay unlimited), with cards for services, endpoints, dependencies, findings and code below it. Drag, zoom or go full screen; export it for Gephi or your own Neo4j; or `tomosu graph`. Code and production are open; infrastructure, history, community knowledge and learnings from other customers are layers of Tomosu cloud behind one **Unlock Pro** link. Walkthrough: [`docs/try-it/18-context-graph.md`](docs/try-it/18-context-graph.md).
 
-**Learning signals.** Every hour by default (a choice in Settings → Tomosu cloud) the engine sends Tomosu cloud anonymous counts that make the rules more precise for everyone: how each rule fared (shown, accepted, rejected with the reason category, fixes merged, kept or reverted), what Tomosu Agent did, scans by rule and category, which pages and features are used, setup checks, and repositories and services under look-alike names (`repo-amber-falcon-3f2a`). Since payload version 2 also: the install's milestones by day (installed, first scan, finding, accept, merged fix), commands run by name, CI system and report formats, how many people used it (a number), scan time and size in ranges, error counts by type, locked cards opened, connected integrations, and each repository's main language and known frameworks. It also sends every scan (when, kind, duration, files, findings), the open findings by severity, origin, category, rule, fix and age, runtime counts, the rules loaded, the context graph's size and contributions; and, while **Also send who uses this engine** (`cloud.channels.identity`) is on, the GitHub login, user id and name of the people who use it, its GitHub organizations and the names of public repositories (every other repository is shown as **Private repo**). When you are signed in to Tomosu cloud, uploads are linked to that account. `scan` also sends once, briefly, when it ends (`TOMOSU_SIGNALS_ON_EXIT=0` stops that). Never code, file paths, real names, personal data, raw logs, secrets or anything you typed. It travels like the PRI (JSON over HTTPS; `signals export --out DIR` for an engine with no connection), is listed in Audit reports, and is shown exactly on **Shared data** (`/audit/signals`) and by `signals show`. Uploads go under the computer's **system key** (a one-way hash of its own id, so several engines on one computer count as one; containers and CI use a random id) and are signed with the engine's own key so the cloud can reject forged ones (`the cloud API notes`). On by default; `cloud.channels.signals: false` turns it off.
+**Learning signals.** Every hour by default (Settings → Tomosu cloud), and once briefly when `scan` ends, the engine sends Tomosu cloud a report of how it is used and how its rules fared. It is what makes the rules more precise for everyone. Payload version 2; full list in [`the cloud API notes`](the cloud API notes).
+
+| What goes out | Examples |
+|---|---|
+| **How each rule fared** | Shown, accepted, rejected (by reason category), fixes merged, kept or reverted, impact bucket; rule id, name and version |
+| **Scans and findings** | Every scan (time to the minute, kind, duration, files, findings by severity, origin and category; failed scans too); open findings per repository by category, rule, fix, confidence and age |
+| **Runtime** | Items received, accepted and dropped, spans, services, and firing runtime signals by id |
+| **Use of the product** | Pages and features opened, commands by name, CI system, report formats, connected integrations, setup checks, setting *names* (never values), Tomosu Agent counts, contributions, locked cards opened and sign-ups started |
+| **Lifecycle and health** | Install date and the days of the first scan, finding, accept and merged fix; days active; version upgraded from; scan time and size in ranges; error counts by type |
+| **Repositories** | Each under a look-alike key (`repo-amber-falcon-3f2a`) with its main language, known frameworks and PRI handle. When signed in to Tomosu cloud, a **team key** makes the same repository match across the team's computers |
+| **People's activity** | Per person, under a look-alike key: scans, accepts and rejects, fix pull requests, pages, commands, active days; and how many people used the engine |
+| **Who and where** (on by default; **Also send who uses this engine**, `cloud.channels.identity: false` turns it off) | The login, user id and name of people who sign in or act in the engine (GitHub, GitLab, Bitbucket), their organizations, groups and workspaces, the organization each repository belongs to, and the names of **public** repositories. Any other repository shows only as **Private repo** |
+
+**Never sent:** source code, file paths, function or service names, private repository names, e-mail addresses, raw logs or traces, secrets, setting values or anything you typed. A test fails if any of these appears.
+
+**How it travels.** JSON over HTTPS, or `signals export --out DIR` for an engine with no connection. Each upload carries the computer's **system key** (a one-way hash of its own id; containers and CI use a random id) and an **engine id** (one per folder the engine runs from, so several engines on one computer stay apart; the folder is never sent), and is signed with the engine's own key so the cloud can reject forged ones. When you are signed in to Tomosu cloud, uploads are linked to that account; otherwise they are anonymous. The next upload is shown exactly on **Shared data** (`/audit/signals`) and by `signals show`, and every upload is listed in Audit reports. On by default; `cloud.channels.signals: false` turns all of it off, and `TOMOSU_SIGNALS_ON_EXIT=0` stops the send when `scan` ends.
 
 **Plan and Pro Rules.** **Profile** shows your plan: a Tomosu cloud account is **Pro**; the engine's own GitHub, GitLab or Bitbucket sign-in alone is Community. **Pro Rules** (under Rules, next to **Community Rules**) lists a Pro account's rules by name and what they protect against; they arrive from Tomosu cloud as one encrypted package for this engine (no extra program to install), are opened in memory only, update daily and work offline until they expire, and how they detect is never shown. Plan: [`the design notes`](the design notes).
 
@@ -568,9 +583,11 @@ stays on your machine. Evidence is redacted by default — log templates, not
 raw log lines. GenAI prompt and response content is dropped or hashed. Runtime evidence is never
 posted to a public repository. These are hard constraints with tests that fail if a forbidden field
 appears in a payload. What goes to Tomosu cloud: PRI measurements (opaque handles and numbers) and
-anonymous learning signals (counts, rule ids, fixed words and look-alike names); both are shown
+learning signals (counts, rule ids, fixed words and look-alike keys, plus, while
+`cloud.channels.identity` is on, the logins and names of the people who use the engine, their
+organizations and the names of public repositories; see *Learning signals* above). Both are shown
 before they are sent (`/api/pri/preview`, **Shared data**), listed in Audit reports, and can be
-turned off (`cloud.channels.pri`, `cloud.channels.signals`). Details:
+turned off (`cloud.channels.pri`, `cloud.channels.signals`, `cloud.channels.identity`). Details:
 [`docs/architecture.md#your-data`](docs/architecture.md#your-data).
 
 ## Project status
