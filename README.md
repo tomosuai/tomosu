@@ -128,7 +128,7 @@ Walkthrough: [`docs/try-it/06-console.md`](docs/try-it/06-console.md).
 
 **Context graph.** Starts from what your system does: business areas (worked out from endpoint paths, folders and call relationships; rename them with `areas.yaml`), the services that serve them and what they depend on, with a **Needs you** column of ranked actions (fix now, prevent, in flight, unblock, rules, contribute) drawn to what each affects. Click an area for its endpoints and code, then any function for the detailed view of how code and production connect, for up to five repositories (scanning and linking stay unlimited), with cards for services, endpoints, dependencies, findings and code below it. Drag, zoom or go full screen; export it for Gephi or your own Neo4j; or `tomosu graph`. Code and production are open; infrastructure, history, community knowledge and learnings from other customers are layers of Tomosu cloud behind one **Unlock Pro** link. Walkthrough: [`docs/try-it/18-context-graph.md`](docs/try-it/18-context-graph.md).
 
-**Learning signals.** Every hour by default (Settings → Tomosu cloud), and once briefly when `scan` ends, the engine sends Tomosu cloud a report of how it is used and how its rules fared. It is what makes the rules more precise for everyone. Payload version 2; full list in [`the cloud API notes`](the cloud API notes).
+**Learning signals.** Every hour by default (Settings → Tomosu cloud), and once briefly when `scan` ends, the engine sends Tomosu cloud a report of how it is used and how its rules fared. It is what makes the rules more precise for everyone. Payload version 2; full list in [`PRIVACY.md`](PRIVACY.md).
 
 | What goes out | Examples |
 |---|---|
@@ -145,7 +145,7 @@ Walkthrough: [`docs/try-it/06-console.md`](docs/try-it/06-console.md).
 
 **How it travels.** JSON over HTTPS, or `signals export --out DIR` for an engine with no connection. Each upload carries the computer's **system key** (a one-way hash of its own id; containers and CI use a random id) and an **engine id** (one per folder the engine runs from, so several engines on one computer stay apart; the folder is never sent), and is signed with the engine's own key so the cloud can reject forged ones. When you are signed in to Tomosu cloud, uploads are linked to that account; otherwise they are anonymous. The next upload is shown exactly on **Shared data** (`/audit/signals`) and by `signals show`, and every upload is listed in Audit reports. On by default; `cloud.channels.signals: false` turns all of it off, and `TOMOSU_SIGNALS_ON_EXIT=0` stops the send when `scan` ends.
 
-**Plan and Pro Rules.** **Profile** shows your plan: a Tomosu cloud account is **Pro**; the engine's own GitHub, GitLab or Bitbucket sign-in alone is Community. **Pro Rules** (under Rules, next to **Community Rules**) lists a Pro account's rules by name and what they protect against; they arrive from Tomosu cloud as one encrypted package for this engine (no extra program to install), are opened in memory only, update daily and work offline until they expire, and how they detect is never shown. Plan: [`the design notes`](the design notes).
+**Plan and Pro Rules.** **Profile** shows your plan: a Tomosu cloud account is **Pro**; the engine's own GitHub, GitLab or Bitbucket sign-in alone is Community. **Pro Rules** (under Rules, next to **Community Rules**) lists a Pro account's rules by name and what they protect against; they arrive from Tomosu cloud as one encrypted package for this engine (no extra program to install), are opened in memory only, update daily and work offline until they expire, and how they detect is never shown.
 
 **Long pages.** Long text folds to a few lines with **See more**, and long lists show their first rows with **Show more**, on every page.
 
@@ -588,7 +588,7 @@ learning signals (counts, rule ids, fixed words and look-alike keys, plus, while
 organizations and the names of public repositories; see *Learning signals* above). Both are shown
 before they are sent (`/api/pri/preview`, **Shared data**), listed in Audit reports, and can be
 turned off (`cloud.channels.pri`, `cloud.channels.signals`, `cloud.channels.identity`). Details:
-[`docs/architecture.md#your-data`](docs/architecture.md#your-data).
+[`PRIVACY.md`](PRIVACY.md).
 
 ## Project status
 
@@ -600,14 +600,14 @@ timeline, the Production Context Graph, optional Tomosu Agent with your own mode
 drafts, grounded discoveries, memory, digest, rule proposals, a benchmark), Auto Fix with confidence
 scores, contributions from the product, and the whole rule-delivery path including air-gapped
 transfers. Learning signals, the PRI client (scores, history and charts) and encrypted Pro rules are
-built on the engine side; their cloud halves are specified in `cloud/` and come with milestone 8.
+built on the engine side; their cloud halves run in Tomosu cloud and come with milestone 8.
 The name is a placeholder (see *Contributing*).
 
 | Still to come | Milestone |
 |---|---|
 | Full end-to-end demo with a fix applied and its impact measured | 6 |
 | Structural fingerprints, shadow mode, impact buckets in learning signals | 7 |
-| Cloud: rule registry, licensing, signal intake (`the cloud API notes`), org workspace, dashboard, PRI service, admin and learnings pages | 8 |
+| Cloud: rule registry, licensing, signal intake, org workspace, dashboard, PRI service, admin and learnings pages | 8 |
 | GitHub Action, Helm chart, published image and binaries, `doctor` | 9 |
 | LSP and MCP servers | 10 |
 | Load and chaos tests, capacity guide | 11 |
@@ -659,7 +659,6 @@ step, and CI fails if any occurrence survives. Never write the name in code — 
 | `no drop-in change for this one` | The rule has no template, or it does not fit this file. Use the model (`llm.enabled: true`) or apply the guidance by hand |
 | `model assist took longer than llm.max_run_time` | The provider is slow; the rules' findings are shown unchanged. The work finished by then is kept. Raise `TOMOSU_LLM_MAX_RUN_TIME` (default 10m), raise `TOMOSU_LLM_CONCURRENCY` or lower `TOMOSU_LLM_MAX_FUNCTIONS` |
 | Settings page: `... is set by the environment variable ...` | That value comes from where the engine is started (shell, Docker, Kubernetes); change it there |
-| `... is public: while rule tiers are unassigned ...` | Contributions go only to the private rules repository, or choose `bundle` |
 | `.env ... is tracked by git` | Your `.env` may hold a key: `git rm --cached .env` (it is already in `.gitignore`) |
 | Build fails in a tree-sitter package | No C compiler. macOS: `xcode-select --install`. Debian: `apt install build-essential` |
 | ``make: *** unterminated call to function `shell'`` | `make` older than 4.3. `brew install make`, use `gmake` |
@@ -684,4 +683,6 @@ step, and CI fails if any occurrence survives. Never write the name in code — 
 | [`docs/architecture.md`](docs/architecture.md) | How it all fits together, privacy, free vs Pro |
 | [`docs/air-gapped.md`](docs/air-gapped.md) | Rule updates, including air-gapped installs |
 | [`docs/development.md`](docs/development.md) | Layout, signing keys, channels, conventions |
-| [`CLAUDE.md`](CLAUDE.md) | The full build brief, every decision and the acceptance criteria |
+| [`CLAUDE.md`](CLAUDE.md) | Ground rules and commands for coding agents working in this repository |
+| [`PRIVACY.md`](PRIVACY.md) | What the engine sends to Tomosu cloud, what it never sends, and how to turn it off |
+| [`CONTRIBUTING.md`](CONTRIBUTING.md) | How to contribute rules and code (DCO sign-off) |

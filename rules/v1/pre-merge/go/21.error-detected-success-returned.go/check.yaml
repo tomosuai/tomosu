@@ -5,6 +5,7 @@ checks:
   - id: 21.error-detected-success-returned.go
     category: "21"
     kind: pre-merge
+    tier: community
     name: 'Error detected but success returned (Go)'
     prevents: 'The caller is told the operation succeeded and moves on, but the write never happened, so data is silently lost.'
     version: 1

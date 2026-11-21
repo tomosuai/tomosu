@@ -1,6 +1,6 @@
 # Tomosu rules matrix — v1 subset — PRE-MERGE CHECKS (Python)
 # Source: TOMOSU_RECOMMENDATIONS capability overview (Sections 2 and 3), drafted for v1.
-# All entries: tier unassigned, status candidate, languages [python] unless noted.
+# All entries: tier community, status candidate, languages [python] unless noted.
 # pairs_with: runtime signal IDs from runtime-signals.yaml. These are SUGGESTED pairings — owner to review.
 # status deferred: not applicable to Python in v1, or needs data v1 does not receive.
 # standing: true = one of the original standing checks (descriptions written for v1; the PDF lists names only).
@@ -8,7 +8,7 @@
 schema_version: 1
 kind: pre-merge
 defaults:
-  tier: unassigned
+  tier: community
   status: candidate
   languages: [python]
 

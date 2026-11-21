@@ -7,6 +7,7 @@ checks:
   - id: 18.task-captures-changing-variable.go
     category: "18"
     kind: pre-merge
+    tier: community
     name: 'Goroutine captures the loop variable (Go before 1.22)'
     prevents: 'Work applied to the wrong item: some items processed twice, others skipped.'
     version: 1

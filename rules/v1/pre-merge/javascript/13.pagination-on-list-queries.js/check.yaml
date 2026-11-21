@@ -5,6 +5,7 @@ checks:
   - id: 13.pagination-on-list-queries.js
     category: "13"
     kind: pre-merge
+    tier: community
     name: 'Pagination enforced on list queries (JavaScript)'
     prevents: 'Unbounded list queries grow with data and time out.'
     version: 1

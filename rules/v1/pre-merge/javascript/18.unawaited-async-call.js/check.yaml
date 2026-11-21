@@ -5,6 +5,7 @@ checks:
   - id: 18.unawaited-async-call.js
     category: "18"
     kind: pre-merge
+    tier: community
     name: 'Unawaited async call loses work or crashes the process (JavaScript)'
     prevents: 'Work silently dropped, and unhandled rejections that terminate the process on Node 15 and later.'
     version: 1

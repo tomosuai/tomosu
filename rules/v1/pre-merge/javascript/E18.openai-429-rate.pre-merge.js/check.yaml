@@ -4,6 +4,7 @@ checks:
   - id: E18.openai-429-rate.pre-merge.js
     category: "E18"
     kind: pre-merge
+    tier: community
     name: 'OpenAI rate limit: retry ignores server delay (JavaScript)'
     prevents: 'A retry storm on a throttled account, on top of the SDK''s own retries.'
     version: 1

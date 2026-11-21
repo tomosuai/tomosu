@@ -1,0 +1,8 @@
+Tomosu
+Copyright 2026 The Tomosu Authors
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+It includes the community rules matrix in rules/, under the same license.
+
+Third-party Go modules used by the engine are listed in engine/go.mod; each
+keeps its own license.

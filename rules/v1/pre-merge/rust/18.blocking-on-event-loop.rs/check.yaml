@@ -7,6 +7,7 @@ checks:
   - id: 18.blocking-on-event-loop.rs
     category: "18"
     kind: pre-merge
+    tier: community
     name: 'Blocking work on the async runtime (Rust)'
     prevents: 'One slow call freezes every task on that worker thread, health checks fail and the runtime stops making progress.'
     version: 1
