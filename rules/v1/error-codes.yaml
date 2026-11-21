@@ -10,7 +10,7 @@
 schema_version: 1
 kind: error-code
 defaults:
-  tier: unassigned
+  tier: community
   status: candidate
   languages: [python]
 

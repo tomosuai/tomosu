@@ -327,8 +327,8 @@ func TestConsoleIntegrationsAndContributions(t *testing.T) {
 	f.public = true
 	code, out = e.post(t, "/api/contributions", url.Values{"source": {"rule:01.marker.custom"}, "kind": {"rule"}, "title": {"t"}, "target": {"acme/rules"}, "dco": {"1"},
 		"file.contributions/x/check.yaml": {"checks: []"}, "signoff": {"Ana B <ana@example.com>"}})
-	if code != 400 || !strings.Contains(fmt.Sprint(out), "public") {
-		t.Fatalf("a public repository must be refused while tiers are unassigned: %d %v", code, out)
+	if code != 200 || out["Status"] != "pull request open" {
+		t.Fatalf("a public rules repository takes contributions now the community rules are open: %d %v", code, out)
 	}
 	if list := e.get(t, "/contributions"); !strings.Contains(list, "Saved as a file") || !strings.Contains(list, `pill wait">PR`) || !strings.Contains(list, "/download\">Download</a>") {
 		t.Errorf("contributions list:\n%s", list)

@@ -1,0 +1,69 @@
+# Contributing to Tomosu
+
+Thank you for helping. The rules matrix is the heart of the project, and rules are the easiest
+place to start.
+
+## Ways to contribute
+
+- **A rule idea, no code needed.** Open a *Rule idea* issue: the failure you saw in production,
+  a short code example, and the fix.
+- **A rule.** `tomosu rules new <id>` scaffolds a check with test folders;
+  `tomosu rules test <dir>` runs it against its examples; `tomosu rules try <dir> <path>` runs it
+  on your own code. Format: [docs/rules-format.md](docs/rules-format.md).
+- **From the product.** Reject a false positive or write a custom rule in the console, then choose
+  **Contribute**. You review exactly what is sent, and nothing is sent without your click.
+- **Code.** Bug fixes, new languages, integrations and docs are all welcome. For anything large,
+  open an issue first so we can agree on the approach.
+
+## What a rule needs
+
+1. A `check.yaml` with `id`, `category`, `kind`, `name`, `risk`, `prevents` and a deterministic
+   `detect` condition (CEL, or a Go analyzer for complex cases; Go analyzers are accepted from
+   maintainers only).
+2. Positive examples in `tests/positive/` (code the rule must flag, each line marked
+   `# expect-finding`) and negative examples in `tests/negative/` (safe code it must not flag).
+   Write them from scratch or take them from public code you may share; never copy from
+   proprietary sources.
+3. The production failure it prevents, with public sources (post-mortems, issues, docs).
+4. `pairs_with` when a runtime signal exists for the same failure, so findings can be confirmed by
+   production data.
+5. A fix (`remediation.template`) only if it is safe: additive, compiles with its imports, no
+   change to signatures or behaviour beyond what the rule states.
+
+New rules start as `tier: unassigned` and `status: candidate`. Maintainers review them, run them
+in shadow mode, and set the tier when they merge.
+
+## Pull requests
+
+```bash
+make ci   # formatting, vet, tests, every rule's examples, bundle and smoke scan
+```
+
+- Keep changes small and tested; add tests next to the code.
+- **No breaking changes**: config keys, flags, file formats and API answers stay compatible.
+- If your change adds anything the engine sends outside the user's environment, update
+  [PRIVACY.md](PRIVACY.md) and the payload tests in `engine/signals`.
+- Document every new command and setting.
+
+## Sign-off (DCO)
+
+Every commit must be signed off under the [Developer Certificate of Origin](https://developercertificate.org/):
+
+```bash
+git commit -s -m "your message"
+```
+
+This adds `Signed-off-by: Your Name <you@example.com>` and certifies that you wrote the change or
+have the right to submit it under the project's license. There is no contributor license
+agreement, and the project never asks for relicensing rights. To keep your e-mail private, use
+your GitHub no-reply address.
+
+## License
+
+By contributing, you agree that your contribution is licensed under the
+[Apache License 2.0](LICENSE), like the rest of the project. Contributed rules stay under that
+license permanently (see [GOVERNANCE.md](GOVERNANCE.md)).
+
+## Conduct
+
+Everyone taking part follows the [Code of Conduct](CODE_OF_CONDUCT.md).

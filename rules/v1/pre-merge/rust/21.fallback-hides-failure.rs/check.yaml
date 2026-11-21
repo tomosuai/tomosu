@@ -6,6 +6,7 @@ checks:
   - id: 21.fallback-hides-failure.rs
     category: "21"
     kind: pre-merge
+    tier: community
     name: 'Fallback value hides failure as valid answer (Rust)'
     prevents: 'A dependency outage silently returns a default that callers cannot tell apart from a real answer.'
     version: 1

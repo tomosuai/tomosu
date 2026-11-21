@@ -4,6 +4,7 @@ checks:
   - id: 01.retry-backoff.js
     category: "01"
     kind: pre-merge
+    tier: community
     name: 'Retry policy with backoff (JavaScript)'
     prevents: 'Immediate retries multiply load on a dependency that is already failing.'
     version: 1

@@ -5,6 +5,7 @@ checks:
   - id: 18.blocking-on-event-loop.js
     category: "18"
     kind: pre-merge
+    tier: community
     name: 'Blocking work on the event loop (JavaScript)'
     prevents: 'One slow synchronous call freezing every concurrent request on the process.'
     version: 1

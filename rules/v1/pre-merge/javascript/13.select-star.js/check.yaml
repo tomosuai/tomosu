@@ -4,6 +4,7 @@ checks:
   - id: 13.select-star.js
     category: "13"
     kind: pre-merge
+    tier: community
     name: 'SELECT * prevention (JavaScript)'
     prevents: 'Reads that grow silently as columns are added.'
     version: 1

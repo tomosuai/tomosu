@@ -25,7 +25,7 @@ checks:
     kind: pre-merge            # pre-merge | runtime
     name: External call timeouts
     version: 1
-    tier: unassigned           # unassigned | community | pro (stays unassigned until the owner decides)
+    tier: community            # community | pro | unassigned (new contributions start unassigned; maintainers set it)
     pro_only: false            # true = never graduates to community
     status: active             # candidate | shadow | active | trusted | retired | deferred
     pairs_with: [R11.calls-timing-out]

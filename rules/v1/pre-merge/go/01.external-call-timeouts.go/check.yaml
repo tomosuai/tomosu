@@ -5,6 +5,7 @@ checks:
   - id: 01.external-call-timeouts.go
     category: "01"
     kind: pre-merge
+    tier: community
     name: 'External call timeouts (Go)'
     prevents: 'Outbound calls without explicit timeouts hang until worker capacity is exhausted.'
     version: 1

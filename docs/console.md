@@ -116,7 +116,7 @@ From a rejected finding (a false positive or a wrong fix), or from one of your c
 3. Sign off: tick the Developer Certificate of Origin box and give `Name <email>`.
 4. Send it as a pull request to the rules repository set in `contrib.repo`, or save it as a bundle you send yourself.
 
-Nothing is sent automatically. **While rule tiers are unassigned, a public repository is refused**: contributions go only to the private rules repository, or into a bundle. The Contributions page tracks each one (bundle saved, pull request open, merged or closed).
+Nothing is sent automatically. Contributions go as a pull request to the rules repository (`contrib.github_repo`), or into a bundle; a contributed rule arrives as `tier: unassigned` and the maintainers set its tier when they merge it. The Contributions page tracks each one (bundle saved, pull request open, merged or closed).
 
 The same works from the terminal for your rules:
 

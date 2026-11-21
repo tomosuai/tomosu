@@ -6,6 +6,7 @@ checks:
   - id: 18.lock-not-released.go
     category: "18"
     kind: pre-merge
+    tier: community
     name: 'Lock not released on every exit path (Go)'
     prevents: 'One failed request leaves a mutex held, every later request blocks forever, and the service looks healthy while serving nothing.'
     version: 1

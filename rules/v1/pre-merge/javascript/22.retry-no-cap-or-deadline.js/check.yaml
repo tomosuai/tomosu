@@ -4,6 +4,7 @@ checks:
   - id: 22.retry-no-cap-or-deadline.js
     category: "22"
     kind: pre-merge
+    tier: community
     name: 'Retry has no attempt cap or overall deadline (JavaScript)'
     prevents: 'A caller held forever by a dependency that stays down.'
     version: 1

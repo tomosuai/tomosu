@@ -5,6 +5,7 @@ checks:
   - id: 11.unbounded-parallel-calls.js
     category: "11"
     kind: pre-merge
+    tier: community
     name: 'Unlimited parallel calls sized by input (JavaScript)'
     prevents: 'A large input triggers thousands of simultaneous calls, exhausting connections and overloading the downstream.'
     version: 1

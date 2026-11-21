@@ -4,6 +4,7 @@ checks:
   - id: 21.fallback-hides-failure.js
     category: "21"
     kind: pre-merge
+    tier: community
     name: 'Fallback value hides failure as valid answer (JavaScript)'
     prevents: 'A failed dependency is served to users as an empty or default answer, with nothing recording it.'
     version: 1

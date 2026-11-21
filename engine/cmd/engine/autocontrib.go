@@ -457,12 +457,8 @@ func agentMerge(ctx context.Context, mc models.Config, items []autoItem) error {
 // batchPull opens one pull request with every item, as the token's owner.
 func (c *console) batchPull(ctx context.Context, cfg *config.Config, repo, tok string, items []autoItem, summary, signoff, actor, credit string) (*ui.AutoPart, error) {
 	gh := codehost.NewGitHub(cfg.Contrib.API, repo, tok)
-	public, _, err := gh.Check(ctx)
-	if err != nil {
+	if _, _, err := gh.Check(ctx); err != nil {
 		return nil, err
-	}
-	if public {
-		return nil, fmt.Errorf("%s is public, and rules stay private while tiers are unassigned", repo)
 	}
 	id := newContribID()
 	title := fmt.Sprintf("Auto Contribute: %d item%s", len(items), pluralS(len(items)))

@@ -115,10 +115,12 @@ with the Collector's load-balancing exporter.
 
 | | Your organization's data | Learning signals |
 |---|---|---|
-| Contains | Findings with file, function and service names, redacted evidence, code index, score history | Check id and version, coarse context (language, framework, service type), reaction, author type, time to fix, impact bucket, structural fingerprints, hashed org id |
-| Never contains | Source code | Code, names, paths, raw telemetry, payloads, secrets, personal data |
-| Who sees it | You only | Aggregated across organizations |
-| Default | **Isolated, always** | **Shared by default**, printable in full with `tomosu signals show` (milestone 7), one-line opt-out |
+| Contains | Findings with file, function and service names, redacted evidence, code index, score history | Rule outcomes, scans and findings as counts, product use, runtime counts, repositories and people under look-alike keys; while `cloud.channels.identity` is on, the logins and names of people who use the engine, their organizations and public repository names |
+| Never contains | Source code | Code, file paths, function or service names, private repository names, e-mail addresses, raw telemetry, payloads, secrets, setting values, free text |
+| Who sees it | You only | Tomosu |
+| Default | **Isolated, always** | **Shared by default**, printable in full with `tomosu signals show` or on **Shared data**, one-line opt-out |
+
+The full list, with every setting: [`PRIVACY.md`](../PRIVACY.md).
 
 Source code never leaves your environment. Evidence is redacted by default — log templates, not
 raw log lines — GenAI prompt and response content is dropped or hashed, and runtime evidence is

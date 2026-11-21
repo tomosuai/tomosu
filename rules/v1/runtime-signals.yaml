@@ -1,6 +1,6 @@
 # Tomosu rules matrix — v1 subset — RUNTIME SIGNALS
 # Source: TOMOSU_RECOMMENDATIONS capability overview (Sections 4 and 5), drafted for v1.
-# All entries: tier unassigned, status candidate. Detection logic to be implemented deterministically.
+# All entries: tier community, status candidate. Detection logic to be implemented deterministically.
 # inputs: which OpenTelemetry data the signal needs (traces | metrics | logs | k8s-events | deploy-events).
 # Pairings to pre-merge checks are declared on the pre-merge side (pairs_with) and resolved by category ID.
 # investigates: the pre-merge categories whose checks can explain a signal of this category. When a signal
@@ -10,7 +10,7 @@
 schema_version: 1
 kind: runtime
 defaults:
-  tier: unassigned
+  tier: community
   status: candidate
 
 categories:

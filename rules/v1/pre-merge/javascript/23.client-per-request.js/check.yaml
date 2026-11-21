@@ -5,6 +5,7 @@ checks:
   - id: 23.client-per-request.js
     category: "23"
     kind: pre-merge
+    tier: community
     name: 'New client or pool created per request (JavaScript)'
     prevents: 'Socket and connection exhaustion under load, and a connection setup paid on every request.'
     version: 1

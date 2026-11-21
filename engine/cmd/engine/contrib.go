@@ -6,8 +6,8 @@ package main
 // fix) or one of the user's rules becomes a contribution. The user reviews
 // and edits exactly what is sent, signs off (DCO), and it goes as a pull
 // request to the configured rules repository or is saved as a bundle. Nothing
-// is sent automatically, and nothing goes to a public repository while rule
-// tiers are unassigned.
+// is sent automatically. Contributed rules arrive as tier unassigned; the
+// maintainers review them and set the tier.
 
 import (
 	"archive/tar"
@@ -419,12 +419,10 @@ func submitContribution(ctx context.Context, dataDir string, cfg *config.Config,
 			return nil, fmt.Errorf("no token for %s: set %s in Settings, or choose \"bundle\"", target, config.KeyEnv("contrib.token"))
 		}
 		gh := codehost.NewGitHub(cfg.Contrib.API, target, tok)
-		public, _, err := gh.Check(ctx)
-		if err != nil {
+		// The rules repository is public now that the community rules are open; a
+		// contribution still starts as tier unassigned and maintainers decide.
+		if _, _, err := gh.Check(ctx); err != nil {
 			return nil, fmt.Errorf("checking %s: %v", target, err)
-		}
-		if public {
-			return nil, fmt.Errorf("%s is public: while rule tiers are unassigned, contributions go only to the private rules repository (or a bundle)", target)
 		}
 		url, n, err := gh.PullRequest(ctx, "contrib/"+rec.ID, d.Title, body, d.Title+"\n\nSigned-off-by: "+d.SignOff, d.Files)
 		if err != nil {

@@ -6,6 +6,7 @@ checks:
   - id: 18.shared-map-unsynchronized.go
     category: "18"
     kind: pre-merge
+    tier: community
     name: 'Shared map modified without synchronization (Go)'
     prevents: 'The process aborting with "fatal error: concurrent map writes" under load.'
     version: 1
