@@ -1,6 +1,7 @@
-# v1 rules subset (PRIVATE)
+# v1 rules
 
-Drafted from the owner's patterns and anti-patterns catalogue. See CLAUDE.md §4.2 and §6.
+The community rules matrix: reliability patterns and anti-patterns, with the same category IDs
+before merge and at runtime. Licensed under Apache-2.0 and open for good (see `GOVERNANCE.md`).
 
 | File | Contents |
 |---|---|
@@ -8,8 +9,8 @@ Drafted from the owner's patterns and anti-patterns catalogue. See CLAUDE.md §4
 | `premerge-checks.yaml` | 151 Python pre-merge checks (01, 02, 10–13, 17, 18, 21–24, 27, A01, A04, A21); 9 `deferred` |
 | `error-codes.yaml` | 87 error-code rows (E01–E03, E05, E06 PostgreSQL, E08 Redis, E13, E18); each yields a pre-merge check and a runtime signal |
 
-- Every entry is `tier: unassigned` and `status: candidate`. **Nothing here may be published** until the owner finalizes tiers.
-- `pairs_with` / `related` links are **suggestions under owner review**. Treat them as data; they can change without code changes.
+- Every entry is `tier: community`. Entries start as `status: candidate` and become `active` once their detection passes its examples.
+- `pairs_with` / `related` links connect a pre-merge check to the runtime signal it prevents. They are data and can change without code changes.
 - Detection logic for each implemented check lives in its own folder, named after its id, with `check.yaml` and positive and negative examples in `tests/`:
 
 | Folder | Contents |

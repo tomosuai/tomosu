@@ -4,6 +4,7 @@ checks:
   - id: 21.todo-in-error-handling.js
     category: "21"
     kind: pre-merge
+    tier: community
     name: 'To-do placeholder left in error handling (JavaScript)'
     prevents: 'An error path everyone believes is handled, which was never finished.'
     version: 1

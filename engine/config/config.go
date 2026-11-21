@@ -292,6 +292,11 @@ type CloudChannels struct {
 	// what Tomosu Agent did, how the product is used and set up. Never code,
 	// paths, real names or personal data (`signals show`). Default true.
 	Signals *bool `yaml:"signals"`
+	// Identity also sends, with the learning signals, who uses the engine
+	// (GitHub login, user id and name), the organizations of its GitHub App
+	// and the names of public repositories (owner, 2026-11-21). Never private
+	// repository names, code, paths or secrets. Default true.
+	Identity *bool `yaml:"identity"`
 }
 
 // Defaults for the cloud link when the file leaves them out.

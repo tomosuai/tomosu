@@ -6,6 +6,7 @@ checks:
   - id: 21.broad-handler-exits-process.rs
     category: "21"
     kind: pre-merge
+    tier: community
     name: 'Transient failure panics the task or process (Rust)'
     prevents: 'A brief upstream glitch seen by every instance at once makes every instance abort, turning a blip into an outage everywhere.'
     version: 1

@@ -57,8 +57,8 @@ func TestCatalogueLoadsAndValidates(t *testing.T) {
 	if st.Total != catalogue+variants {
 		t.Errorf("total = %d, want %d catalogue checks + %d language variants", st.Total, catalogue, variants)
 	}
-	if st.ByTier[TierUnassigned] != st.Total {
-		t.Errorf("every catalogue check must be tier unassigned; got %v", st.ByTier)
+	if st.ByTier[TierCommunity] != st.Total {
+		t.Errorf("every catalogue check must be tier community; got %v", st.ByTier)
 	}
 	// Every scored check is implemented and ships its own examples
 	// (rules/v1/pre-merge/<language>/<id>/tests or rules/v1/runtime/<id>/tests),

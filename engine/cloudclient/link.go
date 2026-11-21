@@ -216,13 +216,30 @@ func (l *Link) Complete(ctx context.Context, state, code string) error {
 		provider = p.provider
 	}
 	if err := l.store.SaveSession(Session{CloudURL: l.CloudURL(), Token: a.Token, Email: a.Email, InstallID: id.InstallID, SignedIn: time.Now().UTC(), ExpiresAt: a.ExpiresAt,
-		Provider: provider, Plan: a.Plan}); err != nil {
+		Provider: provider, Plan: a.Plan, TeamSalt: a.TeamSalt}); err != nil {
 		return err
 	}
 	l.store.LogTransfer(Transfer{What: "Sign-in", By: a.Email, Detail: "The sign-in code from " + firstNonEmptyStr(provider, "the provider") + " and this engine's random install id, to open the account. No code or names."})
 	l.forget()
 	l.Trigger()
 	return nil
+}
+
+// TeamSalt is the team's secret behind the team keys of repositories in
+// the learning signals: from the sign-in answer, else asked for once.
+func (l *Link) TeamSalt(ctx context.Context) ([]byte, error) {
+	se := l.session()
+	if se == nil {
+		return nil, errors.New("not signed in")
+	}
+	if len(se.TeamSalt) >= 16 {
+		return se.TeamSalt, nil
+	}
+	c, err := l.client()
+	if err != nil {
+		return nil, err
+	}
+	return c.TeamSalt(ctx, se.Token)
 }
 
 // SignOut forgets the sign-in and the cached scores. Nothing more is sent.

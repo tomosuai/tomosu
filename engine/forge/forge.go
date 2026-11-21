@@ -218,6 +218,8 @@ func (t Token) Expired() bool {
 type User struct {
 	Login string `json:"login"`
 	Name  string `json:"name,omitempty"`
+	// ID is the person's id on the host: a number on GitLab, a uuid on Bitbucket.
+	ID string `json:"id,omitempty"`
 }
 
 // Repo is a repository the person can reach.
@@ -404,20 +406,26 @@ func (c *Client) Me(ctx context.Context, tok string) (*User, error) {
 			Username    string `json:"username"`
 			Nickname    string `json:"nickname"`
 			DisplayName string `json:"display_name"`
+			UUID        string `json:"uuid"`
 		}
 		if err := c.call(ctx, tok, "GET", "/user", nil, &u); err != nil {
 			return nil, err
 		}
-		return &User{Login: firstOr(u.Username, u.Nickname), Name: u.DisplayName}, nil
+		return &User{Login: firstOr(u.Username, u.Nickname), Name: u.DisplayName, ID: u.UUID}, nil
 	}
 	var u struct {
 		Username string `json:"username"`
 		Name     string `json:"name"`
+		ID       int64  `json:"id"`
 	}
 	if err := c.call(ctx, tok, "GET", "/user", nil, &u); err != nil {
 		return nil, err
 	}
-	return &User{Login: u.Username, Name: u.Name}, nil
+	id := ""
+	if u.ID > 0 {
+		id = strconv.FormatInt(u.ID, 10)
+	}
+	return &User{Login: u.Username, Name: u.Name, ID: id}, nil
 }
 
 // maxPages caps how many pages of repositories are read.

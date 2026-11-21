@@ -5,6 +5,7 @@ checks:
   - id: 11.regex-catastrophic-backtracking.js
     category: "11"
     kind: pre-merge
+    tier: community
     name: 'Regular expression with catastrophic backtracking on input (JavaScript)'
     prevents: 'One crafted request pinning the event loop, which freezes every other request on the process.'
     version: 1

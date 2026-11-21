@@ -30,7 +30,7 @@
 | `engine/explain` | The reasoning trail behind a finding, shared by the CLI and the UI |
 | `demo/` | Instrumented demo shop, partner services, load generator, collector config, Compose file |
 | `engine/internal/snapshot` | Signed rules bundle embedded in the binary (filled by `make snapshot`) |
-| `rules/` | Rules matrix data. **Private**: every check is `tier: unassigned` until tiers are final. |
+| `rules/` | Rules matrix data: the community rules, `tier: community`, open under Apache-2.0. |
 | `branding.yaml` | The product name and URLs, in one place |
 
 ## Common tasks
@@ -65,7 +65,7 @@ The script updates `branding.yaml`, rewrites every tracked file, and fails if th
 ## Signing keys
 
 - **Development:** `make dev-keys` writes `.dev-keys/signing.json` (private) and `signing.pub.json`. These are disposable and gitignored.
-- **Production:** owner-held keys in a cloud KMS, signing with Sigstore/cosign. That plugs in behind `bundle.Signer`; nothing else changes.
+- **Production:** maintainer-held keys in a cloud KMS, signing with Sigstore/cosign. That plugs in behind `bundle.Signer`; nothing else changes.
 - Engines trust a keyring of several public keys at once, so keys can be rotated without breaking installed engines.
 
 ## Bundles and channels
@@ -94,4 +94,4 @@ cp /tmp/outbox/rules-* /tmp/engine/inbox/                            # "cross th
 
 ## Commits
 
-Commit as the owner's GitHub identity (see CLAUDE.md §19), on a branch, with one pull request per milestone.
+Work on a branch and open a pull request. Every commit is signed off under the DCO (`git commit -s`); see [CONTRIBUTING.md](../CONTRIBUTING.md). Use your GitHub no-reply e-mail address if you do not want your own published.

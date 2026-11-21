@@ -6,6 +6,7 @@ checks:
   - id: 23.pooled-connection-not-returned.js
     category: "23"
     kind: pre-merge
+    tier: community
     name: 'Pooled connection not returned on error (JavaScript)'
     prevents: 'Each failed request drains one database connection until every request waits forever.'
     version: 1

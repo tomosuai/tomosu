@@ -30,7 +30,10 @@ import (
 )
 
 // PayloadVersion is the version of the payload's shape.
-const PayloadVersion = 1
+// Version 2 (owner, 2026-11-21, the design notes) adds
+// lifecycle, surfaces, people, integrations, funnels, performance, errors,
+// teasers, impact counts and repository context; every v1 field stays.
+const PayloadVersion = 2
 
 // Payload is one upload.
 type Payload struct {
@@ -57,13 +60,45 @@ type Payload struct {
 	Settings      map[string]int     `json:"settings_changed,omitempty"`
 	Access        int                `json:"access_changes,omitempty"`
 	Impact        map[string]float64 `json:"impact,omitempty"`
+
+	// Version 2 groups (see v2.go): counts, buckets, day-precision dates and
+	// words from closed lists only.
+	ImpactCounts map[string]int            `json:"impact_counts,omitempty"`
+	Lifecycle    *Lifecycle                `json:"lifecycle,omitempty"`
+	Surfaces     Surfaces                  `json:"surfaces"`
+	People       People                    `json:"people"`
+	Integrations *Integrations             `json:"integrations,omitempty"`
+	Funnels      Funnels                   `json:"funnels"`
+	Performance  Performance               `json:"performance"`
+	Errors       map[string]int            `json:"errors,omitempty"`
+	Teasers      map[string]map[string]int `json:"teasers,omitempty"`
+
+	// Detailed sections (owner, 2026-11-21; see details.go). Everything that
+	// names a person, an organization or a public repository is in Identity
+	// only, and only while cloud.channels.identity is on; the rest refers to
+	// repositories and people by look-alike names.
+	ScanLog       []ScanRecord   `json:"scan_log,omitempty"`
+	Findings      *FindingStats  `json:"findings,omitempty"`
+	RuntimeStats  *RuntimeStats  `json:"runtime,omitempty"`
+	RulesCatalog  *RulesStats    `json:"rules_catalog,omitempty"`
+	Graph         *GraphStats    `json:"graph,omitempty"`
+	ContribTarget map[string]int `json:"contributions_by_target,omitempty"`
+	Identity      *Identity      `json:"identity,omitempty"`
+	// PeopleActivity is what each person did, under their key (team.go).
+	PeopleActivity []PersonActivity `json:"people_activity,omitempty"`
+
+	// Not sent: the Store counters this payload was built from (taken away
+	// once it is confirmed) and the runtime totals behind the runtime
+	// section's changes (the next baseline).
+	UsageSnapshot map[string]int `json:"-"`
+	RuntimeTotals *RuntimeStats  `json:"-"`
 }
 
 // Context is coarse facts about the install.
 type Context struct {
 	OS       string `json:"os,omitempty"`
 	Arch     string `json:"arch,omitempty"`
-	RunsIn   string `json:"runs_in,omitempty"` // host, docker, kubernetes
+	RunsIn   string `json:"runs_in,omitempty"` // host, docker, kubernetes, ci
 	Repos    int    `json:"repositories"`
 	Services int    `json:"services"`
 	// Plan is community or pro.
@@ -75,25 +110,39 @@ type Context struct {
 
 // Target is a repository or service under its look-alike name.
 type Target struct {
-	Alias    string `json:"alias"`
-	Kind     string `json:"kind"` // repository, service
-	Scans    int    `json:"scans,omitempty"`
-	Findings int    `json:"open_findings"`
-	Accepted int    `json:"accepted,omitempty"`
-	Rejected int    `json:"rejected,omitempty"`
-	Merged   int    `json:"fix_prs_merged,omitempty"`
+	// Alias is the hidden key that tells repositories apart; Name is what a
+	// repository is shown as: its public name, or "Private repo".
+	Alias string `json:"alias"`
+	Name  string `json:"name,omitempty"`
+	Kind  string `json:"kind"` // repository, service
+	// TeamKey is the repository's key shared by the team's computers and
+	// PRIHandle the handle its PRI score carries.
+	TeamKey   string `json:"team_key,omitempty"`
+	PRIHandle string `json:"pri_handle,omitempty"`
+	Scans     int    `json:"scans,omitempty"`
+	Findings  int    `json:"open_findings"`
+	Accepted  int    `json:"accepted,omitempty"`
+	Rejected  int    `json:"rejected,omitempty"`
+	Merged    int    `json:"fix_prs_merged,omitempty"`
 	// Size is a bucket of how many findings the latest scan had.
 	Size string `json:"size,omitempty"`
+	// Language is the repository's main language and Frameworks the known
+	// libraries it uses, both from closed lists (v2).
+	Language   string   `json:"language,omitempty"`
+	Frameworks []string `json:"frameworks,omitempty"`
 }
 
 // RuleStat is how one rule fared.
 type RuleStat struct {
-	CheckID  string         `json:"check_id"`
-	Category string         `json:"category,omitempty"`
-	Shown    int            `json:"shown"`
-	Accepted int            `json:"accepted"`
-	Rejected int            `json:"rejected"`
-	Reasons  map[string]int `json:"reject_reasons,omitempty"`
+	CheckID string `json:"check_id"`
+	// CheckVersion and Name are the catalogue's (custom rules have neither).
+	CheckVersion int            `json:"check_version,omitempty"`
+	Name         string         `json:"name,omitempty"`
+	Category     string         `json:"category,omitempty"`
+	Shown        int            `json:"shown"`
+	Accepted     int            `json:"accepted"`
+	Rejected     int            `json:"rejected"`
+	Reasons      map[string]int `json:"reject_reasons,omitempty"`
 	// ByAgent counts decisions made by an agent rather than a person.
 	ByAgent int `json:"by_agent,omitempty"`
 	// Routes say how its findings were produced (rule fix, agent draft...).
@@ -104,6 +153,11 @@ type RuleStat struct {
 	MedianHoursToFix float64 `json:"median_hours_to_fix,omitempty"`
 	Merged           int     `json:"fix_prs_merged,omitempty"`
 	Closed           int     `json:"fix_prs_closed,omitempty"`
+	// Kept and Reverted are its merged fixes followed into later code;
+	// Impact counts its accepted fixes by impact bucket.
+	Kept     int            `json:"kept,omitempty"`
+	Reverted int            `json:"reverted,omitempty"`
+	Impact   map[string]int `json:"impact,omitempty"`
 }
 
 // FixStats are fix pull requests by what happened and where the fix came from.
@@ -126,6 +180,7 @@ type AgentStats struct {
 // ScanStats are scans and what they found, by catalogue category.
 type ScanStats struct {
 	Scans      int            `json:"scans"`
+	Failed     int            `json:"failed,omitempty"`
 	Findings   int            `json:"findings"`
 	ByCategory map[string]int `json:"by_category,omitempty"`
 	ByCheck    map[string]int `json:"by_check,omitempty"`
@@ -160,8 +215,37 @@ type Input struct {
 	SettingNames map[string]bool
 	// Kept and Reverted are fixes followed after merging (package outcome).
 	Kept, Reverted int
-	// Impact is the share of applied fixes by impact bucket.
+	// Impact is the share of applied fixes by impact bucket. When nil, it is
+	// worked out from the impact buckets recorded on Accept events.
 	Impact map[string]float64
+
+	// Version 2 inputs. Lifecycle is the install's milestones (kept by the
+	// Store); Integrations is read from the running engine (nil from a
+	// one-shot command); SignedIn says someone is signed in to Tomosu cloud.
+	Lifecycle    *Lifecycle
+	Integrations *Integrations
+
+	// Public are the repositories known to be public (shown by name while
+	// Identity is given); the events' public scans are added to it.
+	Public map[string]bool
+
+	// Detailed inputs (details.go). Identity is nil when
+	// cloud.channels.identity is off; the others are nil in one-shot commands.
+	Identity *Identity
+	Findings []FindingFact
+	Runtime  *RuntimeStats
+	Rules    *RulesStats
+	Graph    *GraphStats
+
+	// TeamSalt is the team's secret from the Tomosu cloud account (nil when
+	// never signed in); RuleInfo gives a catalogue rule's name and version;
+	// KeptByCheck and RevertedByCheck are fixes followed after merging, per
+	// rule; PersonHost is the code host of each known login (lowercase).
+	TeamSalt        []byte
+	RuleInfo        func(checkID string) (name string, version int, ok bool)
+	KeptByCheck     map[string]int
+	RevertedByCheck map[string]int
+	PersonHost      map[string]string
 }
 
 // Fixed words a payload may carry, each list closed.
@@ -224,6 +308,17 @@ func Category(c string) string {
 // Build makes the payload. It reads only typed, closed fields of each
 // event; free text (details, titles, files, actors, urls) is never copied.
 func Build(in Input) Payload {
+	pub := map[string]bool{}
+	for k, v := range in.Public {
+		pub[k] = v
+	}
+	if in.Identity != nil {
+		for _, r := range in.Identity.PublicRepositories {
+			pub[r.Name] = true
+		}
+	}
+	PublicFromEvents(pub, in.Events)
+	in.Public = pub
 	p := Payload{PayloadVersion: PayloadVersion, InstallID: in.InstallID, EngineID: in.EngineID, EngineVersion: in.EngineVersion, RulesVersion: in.RulesVersion,
 		Since: in.Since.UTC(), Until: in.Until.UTC(), Context: in.Context, Setup: in.Setup, Impact: in.Impact}
 	p.Context.AgentProvider = ""
@@ -238,13 +333,23 @@ func Build(in Input) Payload {
 				p.Usage[k] += v
 			}
 		}
+		if len(p.Usage) == 0 {
+			p.Usage = nil
+		}
 	}
+	p.addCounters(in.Usage)
+	p.Lifecycle, p.Integrations = in.Lifecycle, in.Integrations
 	rules := map[string]*RuleStat{}
 	rule := func(id, cat string) *RuleStat {
 		id = CheckID(id, in.Known)
 		r := rules[id]
 		if r == nil {
 			r = &RuleStat{CheckID: id, Category: Category(cat)}
+			if in.RuleInfo != nil && id != "custom" && !strings.HasPrefix(id, "ai.") {
+				if n, v, ok := in.RuleInfo(id); ok {
+					r.Name, r.CheckVersion = cleanRuleName(n), v
+				}
+			}
 			rules[id] = r
 		}
 		return r
@@ -258,16 +363,25 @@ func Build(in Input) Payload {
 		t := targets[a]
 		if t == nil {
 			t = &Target{Alias: a, Kind: kind}
+			if kind == "repository" {
+				t.Name = in.repoLabel(name)
+				t.TeamKey, t.PRIHandle = in.teamKey(name), in.priHandle(name)
+			}
 			targets[a] = t
 		}
 		return t
 	}
+	var latestSignals map[string]int
+	latestActive, sawActive := 0, false
 	hoursFix := map[string][]float64{}
 	var hoursMerge []float64
 	for _, e := range in.Events {
 		switch e.Kind {
 		case events.KindScan:
 			p.Scans.Scans++
+			if scanFailed(e) {
+				p.Scans.Failed++
+			}
 			p.Scans.Findings += e.Count
 			bump(&p.Scans.Kinds, word(scanKinds, e.Source), 1)
 			for k, n := range intMap(e.Data["by_category"]) {
@@ -290,7 +404,15 @@ func Build(in Input) Payload {
 				t.Scans++
 				t.Findings = e.Count
 				t.Size = sizeBucket(e.Count)
+				if l, _ := e.Data["language"].(string); languages[l] {
+					t.Language = l
+				}
+				if fw := frameworksOf(e.Data["frameworks"]); len(fw) > 0 {
+					t.Frameworks = fw
+				}
 			}
+			p.addScan(e)
+			p.addScanRecord(e, in)
 		case events.KindFindings:
 			if t := target("repository", e.Repo); t != nil {
 				t.Findings = e.Count
@@ -324,6 +446,10 @@ func Build(in Input) Payload {
 					t.Rejected++
 				}
 				bump(&r.Reasons, word(reasons, e.Detail), 1)
+			}
+			if b, _ := e.Data["impact"].(string); b != "" {
+				bump(&p.ImpactCounts, word(impactBuckets, b), 1)
+				bump(&r.Impact, word(impactBuckets, b), 1)
 			}
 			if e.Service != "" {
 				target("service", e.Service)
@@ -359,16 +485,21 @@ func Build(in Input) Payload {
 				}
 			}
 		case events.KindSignals:
+			// Each event is a snapshot of the signals active at that moment, so
+			// the payload carries the latest snapshot, not a sum of snapshots
+			// (a sum counted the same signal once per snapshot).
+			// The running engine names the firing signals (by_signal); an
+			// older one only counted them.
+			latestSignals = map[string]int{}
 			for k, n := range intMap(e.Data["by_signal"]) {
-				if reSignalID.MatchString(k) {
-					bump(&p.Runtime, k, n)
+				if reSignalID.MatchString(k) && n > 0 {
+					latestSignals[k] = n
 				}
 			}
-			if len(e.Data) == 0 && e.Count > 0 {
-				bump(&p.Runtime, "active", e.Count)
-			}
+			latestActive, sawActive = e.Count, true
 		case events.KindContribution:
 			bump(&p.Contributions, word(contribKinds, e.Label), 1)
+			bump(&p.ContribTarget, contribTarget(e.Detail), 1)
 		case events.KindSetting:
 			if in.SettingNames[e.Detail] {
 				bump(&p.Settings, e.Detail, 1)
@@ -377,14 +508,46 @@ func Build(in Input) Payload {
 			}
 		case events.KindAccess:
 			p.Access++
+		case events.KindPublish:
+			bump(&p.Surfaces.Published, word(codeHosts, strings.ToLower(e.Label)), 1)
 		}
+	}
+	for k, n := range latestSignals {
+		bump(&p.Runtime, k, n)
+	}
+	if sawActive && latestActive > 0 && len(latestSignals) == 0 {
+		bump(&p.Runtime, "active", latestActive)
+	}
+	p.People.Active = people(in.Events)
+	p.addDetails(in)
+	p.addPeopleActivity(in)
+	p.addRepoOwners(in, targetRepos(in.Events))
+	if len(in.Usage) > 0 {
+		p.UsageSnapshot = map[string]int{}
+		for k, n := range in.Usage {
+			p.UsageSnapshot[k] = n
+		}
+	}
+	for id, n := range in.KeptByCheck {
+		if n > 0 {
+			rule(id, categoryOfID(id)).Kept += n
+		}
+	}
+	for id, n := range in.RevertedByCheck {
+		if n > 0 {
+			rule(id, categoryOfID(id)).Reverted += n
+		}
+	}
+	p.Lifecycle = activeDays(p.Lifecycle, in.Events)
+	if in.Impact == nil && len(p.ImpactCounts) > 0 {
+		p.Impact = shares(p.ImpactCounts)
 	}
 	for id, hs := range hoursFix {
 		rules[id].MedianHoursToFix = median(hs)
 	}
 	p.Fixes.MedianHoursToMerge = median(hoursMerge)
 	for _, r := range rules {
-		if r.Shown+r.Accepted+r.Rejected+r.Merged+r.Closed > 0 {
+		if r.Shown+r.Accepted+r.Rejected+r.Merged+r.Closed+r.Kept+r.Reverted > 0 {
 			p.Rules = append(p.Rules, *r)
 		}
 	}
@@ -394,6 +557,21 @@ func Build(in Input) Payload {
 	}
 	sort.Slice(p.Targets, func(i, j int) bool { return p.Targets[i].Alias < p.Targets[j].Alias })
 	return p
+}
+
+// categoryOfID is the category part of a rule id ("22" of "22.retry-...").
+func categoryOfID(id string) string {
+	c, _, _ := strings.Cut(strings.TrimPrefix(id, "ai."), ".")
+	return c
+}
+
+// cleanRuleName keeps a catalogue rule's name as short plain text.
+func cleanRuleName(n string) string {
+	n = strings.TrimSpace(nameDropper.Replace(n))
+	if r := []rune(n); len(r) > 120 {
+		n = string(r[:120])
+	}
+	return n
 }
 
 // rePage is a page or feature name as the console counts it: lowercase
@@ -476,8 +654,11 @@ func Alias(salt []byte, kind, name string) string {
 	m.Write([]byte(kind + "\x00" + name))
 	sum := m.Sum(nil)
 	prefix := "repo"
-	if kind == "service" {
+	switch kind {
+	case "service":
 		prefix = "svc"
+	case "person":
+		prefix = "user"
 	}
 	return prefix + "-" + adjectives[int(sum[0])%len(adjectives)] + "-" + nouns[int(sum[1])%len(nouns)] + "-" + hex.EncodeToString(sum[2:4])
 }

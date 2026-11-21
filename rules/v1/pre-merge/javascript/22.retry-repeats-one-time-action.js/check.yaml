@@ -4,6 +4,7 @@ checks:
   - id: 22.retry-repeats-one-time-action.js
     category: "22"
     kind: pre-merge
+    tier: community
     name: 'Retry repeats payments or other one-time actions (JavaScript)'
     prevents: 'Duplicate charges, orders or messages when a reply is lost rather than the request.'
     version: 1

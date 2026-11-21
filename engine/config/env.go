@@ -337,6 +337,7 @@ var envKeys = []envKey{
 	{"cloud.sync_interval", func(c *Config, v string) (err error) { c.Cloud.SyncInterval, err = time.ParseDuration(v); return }, "how often the PRI score refreshes, e.g. 5m (at least 1m)"},
 	{"cloud.channels.pri", func(c *Config, v string) error { b, err := boolVal(v); c.Cloud.Channels.PRI = &b; return err }, "send PRI data to the cloud (default: on)"},
 	{"cloud.channels.signals", func(c *Config, v string) error { b, err := boolVal(v); c.Cloud.Channels.Signals = &b; return err }, "send anonymous learning signals to the cloud (default: on; see `signals show`)"},
+	{"cloud.channels.identity", func(c *Config, v string) error { b, err := boolVal(v); c.Cloud.Channels.Identity = &b; return err }, "with the learning signals, also send who uses the engine (GitHub login, user id, name), its GitHub organizations and public repository names (default: on)"},
 	{"cloud.signals_interval", func(c *Config, v string) (err error) { c.Cloud.SignalsInterval, err = time.ParseDuration(v); return }, "how often learning signals are sent, e.g. 1h (at least 10m)"},
 	{"cloud.pro_rules.update_interval", func(c *Config, v string) (err error) {
 		c.Cloud.ProRules.UpdateInterval, err = time.ParseDuration(v)
@@ -632,6 +633,8 @@ func (c *Config) valueOf(key string) string {
 		return b(c.Cloud.Channels.PRI, true)
 	case "cloud.channels.signals":
 		return b(c.Cloud.Channels.Signals, true)
+	case "cloud.channels.identity":
+		return b(c.Cloud.Channels.Identity, true)
 	case "cloud.signals_interval":
 		if c.Cloud.SignalsInterval == 0 {
 			return shortDuration(DefaultSignalsInterval)
@@ -737,6 +740,7 @@ var directSections = []struct {
 		{name: "INGEST_TOKEN", about: "require collectors and apps to send this bearer token on the OTLP ports (or --ingest-token-file)", example: "change-me", secret: true},
 		{name: "ENGINE", about: "address of the running engine, for command-line tools that talk to it (default http://127.0.0.1:7600)", example: "http://127.0.0.1:7600"},
 		{name: "RULES_DIR", about: "rules folder or signed bundle for `scan` (older name of RULES)", example: "./rules"},
+		{name: "SIGNALS_ON_EXIT", about: "0 stops `scan` from sending the learning signals when it ends (a short, time-boxed upload; cloud.channels.signals: false stops all uploads)", example: "0"},
 	}},
 	{"Code index storage", []string{
 		"Where CI pushes code indexes and the engine pulls them from. Settings ->",

@@ -205,7 +205,12 @@ func TestCatalogueRoundTrip(t *testing.T) {
 		t.Fatalf("round trip lost checks: %d vs %d", len(got.Checks), len(set.Checks))
 	}
 	com, _ := Build(set, BuildOptions{Channel: ChannelCommunity, Version: "c", CreatedAt: now})
-	if len(com.Checks) != 0 {
-		t.Fatalf("no unassigned check may ship in the community channel; got %d", len(com.Checks))
+	if len(com.Checks) == 0 {
+		t.Fatalf("the community rules must ship in the community channel")
+	}
+	for _, c := range com.Checks {
+		if c.Tier != rules.TierCommunity {
+			t.Fatalf("only community checks may ship in the community channel; %s is %s", c.ID, c.Tier)
+		}
 	}
 }

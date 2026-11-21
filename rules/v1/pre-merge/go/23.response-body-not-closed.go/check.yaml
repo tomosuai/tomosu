@@ -6,6 +6,7 @@ checks:
   - id: 23.response-body-not-closed.go
     category: "23"
     kind: pre-merge
+    tier: community
     name: 'Response body not closed on every path (Go)'
     prevents: 'Leaked HTTP connections whenever a dependency returns errors, until the service runs out of connections.'
     version: 1

@@ -6,6 +6,7 @@ checks:
   - id: 01.external-call-timeouts.rs
     category: "01"
     kind: pre-merge
+    tier: community
     name: 'External call timeouts (Rust)'
     prevents: 'Outbound calls without explicit timeouts hang until worker capacity is exhausted.'
     version: 1

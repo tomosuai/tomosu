@@ -29,7 +29,7 @@ The PRI card on **Findings** is locked until you sign up for Tomosu cloud. This 
 
 ## Behind a proxy or a gateway
 
-Set `cloud.proxy: http://proxy.example.com:3128` (or `HTTPS_PROXY`), and `cloud.ca_file: /path/to/ca.pem` if the proxy or gateway uses a private certificate. See `the design notes` §12 for the options.
+Set `cloud.proxy: http://proxy.example.com:3128` (or `HTTPS_PROXY`), and `cloud.ca_file: /path/to/ca.pem` if the proxy or gateway uses a private certificate.
 
 ## Start over
 

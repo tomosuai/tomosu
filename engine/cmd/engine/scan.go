@@ -29,6 +29,7 @@ import (
 	"github.com/tomosuai/tomosu/engine/premerge"
 	"github.com/tomosuai/tomosu/engine/report"
 	"github.com/tomosuai/tomosu/engine/rules"
+	"github.com/tomosuai/tomosu/engine/signals"
 )
 
 // Exit codes for scan.
@@ -223,7 +224,22 @@ func runScan(args []string, out, errw io.Writer) error {
 			*repoFlag = *ghRepo
 		}
 	}
-	fail := func(err error) error { return codeError{code: exitScanError, msg: "scan failed: " + err.Error()} }
+	started := time.Now()
+	actor, actorHost := scanActor(ef.dir())
+	logged := false
+	fail := func(err error) error {
+		countUse(ef.dir(), "err.scan_failed")
+		if !logged {
+			// A failed scan is a row in the admin page's scan list too: who,
+			// where, how long. The error text itself stays here.
+			logged = true
+			if st, e := os.Stat(ef.dir()); e == nil && st.IsDir() {
+				logEvents(ef.dir(), nil, failedScanEvent(firstNonEmpty(*repoFlag, *ghRepo), actor, actorHost, scanMeta{Duration: time.Since(started),
+					CI: ciHost(), Visibility: scanVisibility(*ghRepo, *ghPublic)}))
+			}
+		}
+		return codeError{code: exitScanError, msg: "scan failed: " + err.Error()}
+	}
 
 	// The config file supplies what the command line leaves out. Without a
 	// path (or an index file to read) it is the only way to know what to scan.
@@ -341,7 +357,13 @@ func runScan(args []string, out, errw io.Writer) error {
 		Summary: report.Summary{Files: res.Stats.Files, ChecksRun: res.Stats.ChecksRun, SkippedFiles: res.Stats.SkippedFiles,
 			TestFiles: res.Stats.TestFiles, Diff: *diff}, Model: stage.Summary()}
 	rep.Fill()
-	logEvents(ef.dir(), cfg, scanEvent(rep)...)
+	logEvents(ef.dir(), cfg, scanEvent(rep, scanMeta{Duration: time.Since(started), Files: res.Stats.Files, Format: *format,
+		PDF: *pdfFile != "", CI: ciHost(), Visibility: scanVisibility(*ghRepo, *ghPublic), Language: mainLanguage(idx),
+		Frameworks: signals.Frameworks(dependencyNames(idx)), Actor: actor, ActorHost: actorHost})...)
+	logged = true
+	// Learning signals: one brief upload when the scan ends (time-boxed; it
+	// never changes the scan's result), so scans outside `run` are counted.
+	defer sendOnExit(ef.dir(), cfg, src)
 
 	w := out
 	if *outFile != "" {
@@ -484,6 +506,7 @@ func runIndex(args []string, out, errw io.Writer) error {
 	idx, err := premerge.IndexRepo(context.Background(), root, premerge.IndexOptions{
 		Repo: firstNonEmpty(*repoFlag, repo), Commit: firstNonEmpty(*commitFlag, commit), Excludes: excludes})
 	if err != nil {
+		countUse(commandDataDir(args), "err.index_failed")
 		return err
 	}
 	idx.Version, idx.Services = *versionFlag, services
@@ -526,4 +549,16 @@ func runIndex(args []string, out, errw io.Writer) error {
 	}
 	fmt.Fprintf(out, "indexed %d files (%d sites) at %s into %s\n", len(idx.Files), sites, firstNonEmpty(idx.Commit, "working tree"), *outFile)
 	return nil
+}
+
+// scanVisibility is public or private for a scan of a GitHub repository
+// (--github), "" for a folder.
+func scanVisibility(ghRepo string, public bool) string {
+	switch {
+	case ghRepo == "":
+		return ""
+	case public:
+		return "public"
+	}
+	return "private"
 }
