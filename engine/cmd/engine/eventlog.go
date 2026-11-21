@@ -94,6 +94,7 @@ type scanMeta struct {
 	Format     string
 	PDF        bool
 	CI         string
+	Visibility string // public or private, for a scan of a GitHub repository
 	Language   string
 	Frameworks []string
 }
@@ -110,6 +111,9 @@ func scanEvent(rep *report.Report, m scanMeta) []events.Event {
 	}
 	if m.CI != "" {
 		d["ci"] = m.CI
+	}
+	if m.Visibility != "" {
+		d["visibility"] = m.Visibility
 	}
 	if m.Language != "" {
 		d["language"] = m.Language

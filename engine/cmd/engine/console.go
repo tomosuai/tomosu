@@ -34,6 +34,7 @@ import (
 	"github.com/tomosuai/tomosu/engine/premerge"
 	"github.com/tomosuai/tomosu/engine/rules"
 	"github.com/tomosuai/tomosu/engine/ruletest"
+	"github.com/tomosuai/tomosu/engine/signals"
 	"github.com/tomosuai/tomosu/engine/ui"
 )
 
@@ -776,6 +777,9 @@ func (c *console) github() *ui.GitHub {
 			if c.evlog != nil {
 				_ = c.evlog.Add(events.Event{Kind: events.KindAccess, Label: kind, Source: "ui", Actor: actor, Detail: detail})
 			}
+		},
+		OnSignIn: func(u ghapp.User) {
+			signals.OpenStore(c.dataDir).SignedIn(signals.Person{Login: u.Login, GitHubID: u.ID, Name: u.Name, Host: "github"})
 		},
 	}
 }

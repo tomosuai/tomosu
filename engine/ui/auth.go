@@ -46,6 +46,9 @@ type GitHub struct {
 	Admins func() []string
 	// OnEvent records a sign-in, connect or disconnect in the operations log.
 	OnEvent func(kind, actor, detail string)
+	// OnSignIn is told who signed in with GitHub (login, user id, name), for
+	// the learning signals' identity section (cloud.channels.identity).
+	OnSignIn func(ghapp.User)
 }
 
 const (
@@ -989,6 +992,9 @@ func (s *server) callback(w http.ResponseWriter, r *http.Request) {
 	s.sess.put(se)
 	setSessionCookies(w, r, se)
 	s.event("sign-in", user.Login, "signed in with GitHub")
+	if s.cfg.GitHub != nil && s.cfg.GitHub.OnSignIn != nil {
+		s.cfg.GitHub.OnSignIn(*user)
+	}
 	if fromInstall {
 		s.event("github", user.Login, "app installed or updated")
 		n := len(se.repoMap())

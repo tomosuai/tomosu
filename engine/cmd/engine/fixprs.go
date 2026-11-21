@@ -361,6 +361,9 @@ func (b branchScanner) StartWith(q ui.ScanStart) error {
 		if b.evlog != nil {
 			d := snapshotOf(sc.Findings)
 			d["branch"], d["files"] = branch, sc.Files
+			if q.Visibility != "" {
+				d["visibility"] = q.Visibility
+			}
 			_ = b.evlog.Add(events.Event{Kind: events.KindScan, Repo: repo, Source: "branch scan", Actor: by, Label: branch, Detail: "branch " + branch, Count: len(sc.Findings), Data: d})
 		}
 		_ = b.store.Put(*sc)

@@ -653,6 +653,63 @@ func runEngineCtx(ctx context.Context, args []string, out, errw io.Writer) error
 	}
 	sig.rulesVersion = func() string { _, v := live.Current(); return v }
 	sig.health = con.Health
+	sig.findings = func() []signals.FindingFact {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		var out []signals.FindingFact
+		for _, v := range []string{"open", "rejected"} {
+			items, err := recs.List(ctx, book.Filter{View: v})
+			if err != nil {
+				continue
+			}
+			for _, it := range items {
+				out = append(out, findingFact(it))
+			}
+		}
+		return out
+	}
+	sig.runtime = func() *signals.RuntimeStats {
+		st := view.Status()
+		r := &signals.RuntimeStats{ItemsReceived: st.Received, ItemsAccepted: st.Accepted, ItemsDropped: st.Dropped, Mode: st.Mode,
+			CodeIndexes: st.Indexes, ActiveSignals: st.Signals, ActiveFindings: st.ActiveFindings}
+		if st.OTLP != nil {
+			r.Spans = st.OTLP.Spans
+		}
+		if svcs, err := view.Services(); err == nil {
+			r.Services = len(svcs)
+		}
+		return r
+	}
+	sig.rules = func() *signals.RulesStats {
+		checks, _ := live.Current()
+		r := &signals.RulesStats{Pro: len(live.proChecks()), ByTier: map[string]int{}, ByStatus: map[string]int{}, ByKind: map[string]int{}, ByCategory: map[string]int{}}
+		if cp := live.custom.Load(); cp != nil {
+			r.Custom = len(*cp)
+		}
+		for _, c := range checks {
+			r.Total++
+			r.ByTier[string(c.Tier)]++
+			r.ByStatus[string(c.Status)]++
+			r.ByKind[string(c.Kind)]++
+			r.ByCategory[c.Category]++
+		}
+		return r
+	}
+	signalsGraph := &graphSource{code: code, view: view, recs: recs, ttl: 5 * time.Minute, areasFile: filepath.Join(dataDir, "areas.yaml")}
+	sig.graph = func() *signals.GraphStats {
+		g := signalsGraph.Graph()
+		if g == nil {
+			return nil
+		}
+		out := &signals.GraphStats{Nodes: map[string]int{}, Edges: map[string]int{}, Repos: len(g.Repos), MoreRepos: len(g.MoreRepos), LockedLayers: len(g.Locked)}
+		for _, n := range g.Nodes {
+			out.Nodes[n.Type]++
+		}
+		for _, e := range g.Edges {
+			out.Edges[e.Type]++
+		}
+		return out
+	}
 	sig.integrations = func() signals.Integrations {
 		st := view.Status()
 		i := signals.Integrations{OTelReceiving: st.Received > 0, LoadMode: st.Mode, Drops: signals.DropsBucket(st.Dropped),

@@ -72,6 +72,18 @@ type Payload struct {
 	Performance  Performance               `json:"performance"`
 	Errors       map[string]int            `json:"errors,omitempty"`
 	Teasers      map[string]map[string]int `json:"teasers,omitempty"`
+
+	// Detailed sections (owner, 2026-11-21; see details.go). Everything that
+	// names a person, an organization or a public repository is in Identity
+	// only, and only while cloud.channels.identity is on; the rest refers to
+	// repositories and people by look-alike names.
+	ScanLog       []ScanRecord   `json:"scan_log,omitempty"`
+	Findings      *FindingStats  `json:"findings,omitempty"`
+	RuntimeStats  *RuntimeStats  `json:"runtime,omitempty"`
+	RulesCatalog  *RulesStats    `json:"rules_catalog,omitempty"`
+	Graph         *GraphStats    `json:"graph,omitempty"`
+	ContribTarget map[string]int `json:"contributions_by_target,omitempty"`
+	Identity      *Identity      `json:"identity,omitempty"`
 }
 
 // Context is coarse facts about the install.
@@ -188,6 +200,14 @@ type Input struct {
 	// one-shot command); SignedIn says someone is signed in to Tomosu cloud.
 	Lifecycle    *Lifecycle
 	Integrations *Integrations
+
+	// Detailed inputs (details.go). Identity is nil when
+	// cloud.channels.identity is off; the others are nil in one-shot commands.
+	Identity *Identity
+	Findings []FindingFact
+	Runtime  *RuntimeStats
+	Rules    *RulesStats
+	Graph    *GraphStats
 }
 
 // Fixed words a payload may carry, each list closed.
@@ -331,6 +351,7 @@ func Build(in Input) Payload {
 				}
 			}
 			p.addScan(e)
+			p.addScanRecord(e, in)
 		case events.KindFindings:
 			if t := target("repository", e.Repo); t != nil {
 				t.Findings = e.Count
@@ -417,6 +438,7 @@ func Build(in Input) Payload {
 			}
 		case events.KindContribution:
 			bump(&p.Contributions, word(contribKinds, e.Label), 1)
+			bump(&p.ContribTarget, contribTarget(e.Detail), 1)
 		case events.KindSetting:
 			if in.SettingNames[e.Detail] {
 				bump(&p.Settings, e.Detail, 1)
@@ -436,6 +458,7 @@ func Build(in Input) Payload {
 		bump(&p.Runtime, "active", latestActive)
 	}
 	p.People.Active = people(in.Events)
+	p.addDetails(in)
 	p.Lifecycle = activeDays(p.Lifecycle, in.Events)
 	if in.Impact == nil && len(p.ImpactCounts) > 0 {
 		p.Impact = shares(p.ImpactCounts)
@@ -537,8 +560,11 @@ func Alias(salt []byte, kind, name string) string {
 	m.Write([]byte(kind + "\x00" + name))
 	sum := m.Sum(nil)
 	prefix := "repo"
-	if kind == "service" {
+	switch kind {
+	case "service":
 		prefix = "svc"
+	case "person":
+		prefix = "user"
 	}
 	return prefix + "-" + adjectives[int(sum[0])%len(adjectives)] + "-" + nouns[int(sum[1])%len(nouns)] + "-" + hex.EncodeToString(sum[2:4])
 }

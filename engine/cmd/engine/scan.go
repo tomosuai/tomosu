@@ -346,7 +346,8 @@ func runScan(args []string, out, errw io.Writer) error {
 			TestFiles: res.Stats.TestFiles, Diff: *diff}, Model: stage.Summary()}
 	rep.Fill()
 	logEvents(ef.dir(), cfg, scanEvent(rep, scanMeta{Duration: time.Since(started), Files: res.Stats.Files, Format: *format,
-		PDF: *pdfFile != "", CI: ciHost(), Language: mainLanguage(idx), Frameworks: signals.Frameworks(dependencyNames(idx))})...)
+		PDF: *pdfFile != "", CI: ciHost(), Visibility: scanVisibility(*ghRepo, *ghPublic), Language: mainLanguage(idx),
+		Frameworks: signals.Frameworks(dependencyNames(idx))})...)
 	// Learning signals: one brief upload when the scan ends (time-boxed; it
 	// never changes the scan's result), so scans outside `run` are counted.
 	defer sendOnExit(ef.dir(), cfg, src)
@@ -535,4 +536,16 @@ func runIndex(args []string, out, errw io.Writer) error {
 	}
 	fmt.Fprintf(out, "indexed %d files (%d sites) at %s into %s\n", len(idx.Files), sites, firstNonEmpty(idx.Commit, "working tree"), *outFile)
 	return nil
+}
+
+// scanVisibility is public or private for a scan of a GitHub repository
+// (--github), "" for a folder.
+func scanVisibility(ghRepo string, public bool) string {
+	switch {
+	case ghRepo == "":
+		return ""
+	case public:
+		return "public"
+	}
+	return "private"
 }

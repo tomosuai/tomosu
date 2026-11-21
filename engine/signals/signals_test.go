@@ -139,7 +139,8 @@ func TestVersion2HoldsOnlyClosedWords(t *testing.T) {
 			"feature.auto-fix": 3, "feature.auto-fix-apply": 1, "page.pri": 2, "feature.pri-sign-up": 1}})
 	b, _ := json.Marshal(p)
 	out := strings.ToLower(string(b))
-	for _, bad := range []string{"acme", "jane", "bob", "@", "secret-repo", "jenkins", "https://", "15:04"} {
+	// (Scan times are in scan_log to the minute since the detailed sections.)
+	for _, bad := range []string{"acme", "jane", "bob", "@", "secret-repo", "jenkins", "https://"} {
 		if strings.Contains(out, bad) {
 			t.Errorf("payload holds %q:\n%s", bad, b)
 		}
@@ -209,5 +210,82 @@ func TestRuntimeSignalsAreTheLatestSnapshot(t *testing.T) {
 	p = Build(Input{InstallID: "inst-1", Salt: []byte("0123456789abcdef"), Events: []events.Event{evs[0], {ID: 9, At: at.Add(time.Hour), Kind: events.KindSignals, Count: 0}}})
 	if _, ok := p.Runtime["active"]; ok {
 		t.Errorf("nothing active at the end of the period: %v", p.Runtime)
+	}
+}
+
+// The detailed sections: every scan, the findings, runtime, rules and graph,
+// with people and repositories under look-alike names; real names only in
+// Identity, and only when it is given (cloud.channels.identity on).
+func TestDetailedSectionsAndIdentity(t *testing.T) {
+	salt := []byte("0123456789abcdef")
+	at := time.Date(2026, 11, 20, 15, 4, 5, 0, time.UTC)
+	evs := []events.Event{
+		{ID: 1, At: at, Kind: events.KindScan, Repo: "giri/public-demo", Source: "public scan", Actor: "giri", Count: 4, Data: map[string]any{
+			"duration_ms": 1200.0, "files": 40.0, "by_severity": map[string]any{"high": 4.0}, "by_label": map[string]any{"Pre-merge review": 4.0}}},
+		{ID: 2, At: at, Kind: events.KindScan, Repo: "acme/private-payments", Source: "branch scan", Actor: "giri", Count: 2,
+			Data: map[string]any{"visibility": "private", "files": 9.0}},
+		{ID: 3, At: at, Kind: events.KindScan, Repo: "acme/broken", Source: "branch scan", Detail: "branch main failed: timeout"},
+		{ID: 4, At: at, Kind: events.KindContribution, Label: "rule", Detail: "pull request started on GitHub acme/rules"},
+	}
+	public := map[string]bool{}
+	PublicFromEvents(public, evs)
+	if !public["giri/public-demo"] || public["acme/private-payments"] {
+		t.Fatalf("public repositories: %v", public)
+	}
+	in := Input{InstallID: "inst-1", Salt: salt, Events: evs, Until: at.Add(48 * time.Hour),
+		Findings: []FindingFact{
+			{Repo: "acme/private-payments", Service: "billing-api", CheckID: "22.x", Category: "22", Severity: "High", Origin: "Pre-merge + Runtime",
+				Route: "rule-fix", Fix: "template", Status: "open", Confidence: 0.82, CreatedAt: at},
+			{Repo: "acme/private-payments", CheckID: "01.y", Category: "01", Severity: "Low", Origin: "Pre-merge review", Status: "rejected"},
+		},
+		Runtime: &RuntimeStats{ItemsReceived: 900, Mode: "acme mode", Services: 2},
+		Rules:   &RulesStats{Total: 3, ByTier: map[string]int{"unassigned": 2, "acme": 1}, ByCategory: map[string]int{"22": 2, "acme": 1}},
+		Graph:   &GraphStats{Nodes: map[string]int{"repository": 2, "Acme Node": 1}, Repos: 2},
+	}
+	// Identity off: no real name anywhere.
+	p := Build(in)
+	b, _ := json.Marshal(p)
+	for _, bad := range []string{"giri", "acme", "public-demo", "billing-api", "timeout"} {
+		if strings.Contains(strings.ToLower(string(b)), bad) {
+			t.Errorf("identity off, payload holds %q:\n%s", bad, b)
+		}
+	}
+	if len(p.ScanLog) != 3 || p.ScanLog[0].Visibility != "public" || p.ScanLog[0].By != "" || p.ScanLog[0].At != "2026-11-20T15:04:00Z" ||
+		p.ScanLog[0].DurationMs != 1200 || p.ScanLog[0].Files != 40 || !p.ScanLog[2].Failed || p.ScanLog[1].Visibility != "private" {
+		t.Errorf("scan log: %+v", p.ScanLog)
+	}
+	f := p.Findings
+	if f == nil || f.Total != 2 || f.ByStatus["open"] != 1 || f.ByStatus["rejected"] != 1 || f.BySeverity["high"] != 1 ||
+		f.ByConfidence["70-89"] != 1 || f.ByAge["1-7d"] != 1 || f.ByFix["template"] != 1 || f.Services != 1 || len(f.ByRepo) != 1 || f.ByRepo[0].Open != 1 {
+		t.Errorf("findings: %+v", f)
+	}
+	if p.RuntimeStats.Mode != "other" || p.RulesCatalog.ByTier["other"] != 1 || p.RulesCatalog.ByCategory["other"] != 1 || p.Graph.Nodes["other"] != 1 {
+		t.Errorf("closed words: %+v %+v %+v", p.RuntimeStats, p.RulesCatalog, p.Graph)
+	}
+	if p.ContribTarget["pull-request"] != 1 {
+		t.Errorf("contributions by target: %v", p.ContribTarget)
+	}
+	// Identity on: names only there, mapped from the look-alike names used elsewhere.
+	in.Identity = &Identity{
+		People:             []Person{{Login: "giri", GitHubID: 11621219, Name: "Giri <b>R</b>", Host: "github"}, {Login: "not a login!"}},
+		Organizations:      []Org{{Login: "acme", Type: "Organization", Host: "github"}, {Login: "acme"}},
+		PublicRepositories: []PublicRepo{{Name: "giri/public-demo"}, {Name: "../etc/passwd"}},
+	}
+	p = Build(in)
+	id := p.Identity
+	if id == nil || len(id.People) != 1 || id.People[0].GitHubID != 11621219 || id.People[0].Name != "Giri bR/b" ||
+		len(id.Organizations) != 1 || len(id.PublicRepositories) != 1 {
+		t.Fatalf("identity: %+v", id)
+	}
+	if p.ScanLog[0].By != id.People[0].Key || p.ScanLog[0].Repo != id.PublicRepositories[0].Alias {
+		t.Errorf("look-alike names do not map: %+v %+v", p.ScanLog[0], id)
+	}
+	rest := p
+	rest.Identity = nil
+	rb, _ := json.Marshal(rest)
+	for _, bad := range []string{"giri", "acme", "public-demo"} {
+		if strings.Contains(strings.ToLower(string(rb)), bad) {
+			t.Errorf("a real name outside identity: %q", bad)
+		}
 	}
 }

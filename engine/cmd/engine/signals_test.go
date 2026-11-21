@@ -31,9 +31,24 @@ func TestLearningSignalsEndToEnd(t *testing.T) {
 	if err := json.Unmarshal([]byte(out[:strings.LastIndex(out, "}")+1]), &p); err != nil {
 		t.Fatalf("not JSON: %v\n%s", err, out)
 	}
-	for _, bad := range []string{"acme/svc", "acme", e.src, e.data} {
+	// Real names may appear only in the identity section (people, GitHub
+	// organizations, public repositories; cloud.channels.identity), never
+	// elsewhere; paths never appear at all.
+	for _, bad := range []string{e.src, e.data} {
 		if strings.Contains(out, bad) {
-			t.Errorf("signals show names %q:\n%s", bad, out)
+			t.Errorf("signals show holds a path %q:\n%s", bad, out)
+		}
+	}
+	rest := map[string]any{}
+	for k, v := range p {
+		if k != "identity" {
+			rest[k] = v
+		}
+	}
+	rb, _ := json.Marshal(rest)
+	for _, bad := range []string{"acme/svc", "acme"} {
+		if strings.Contains(string(rb), bad) {
+			t.Errorf("a name outside the identity section %q:\n%s", bad, rb)
 		}
 	}
 	if !strings.Contains(out, `"install_id"`) || !strings.Contains(out, `"page.findings"`) {
@@ -59,8 +74,11 @@ func TestLearningSignalsEndToEnd(t *testing.T) {
 		t.Fatalf("outbox: %v", files)
 	}
 	b, _ := os.ReadFile(files[0])
-	if strings.Contains(string(b), "acme") {
-		t.Error("the outbox file names the repository")
+	var exported map[string]any
+	_ = json.Unmarshal(b, &exported)
+	delete(exported, "identity")
+	if eb, _ := json.Marshal(exported); strings.Contains(string(eb), "acme") {
+		t.Error("the outbox file names the repository outside the identity section")
 	}
 	// After an export the next payload starts where it ended: page use was carried.
 	out, _ = cli(t, "signals", "show", "--data-dir", e.data, "--config", e.cfg, "--rules", e.rules)

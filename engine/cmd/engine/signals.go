@@ -20,9 +20,14 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tomosuai/tomosu/engine/autofix"
+	"github.com/tomosuai/tomosu/engine/book"
 	"github.com/tomosuai/tomosu/engine/cloudclient"
 	"github.com/tomosuai/tomosu/engine/config"
 	"github.com/tomosuai/tomosu/engine/events"
+	"github.com/tomosuai/tomosu/engine/finding"
+	"github.com/tomosuai/tomosu/engine/ghapp"
+	"github.com/tomosuai/tomosu/engine/graph"
 	"github.com/tomosuai/tomosu/engine/internal/brand"
 	"github.com/tomosuai/tomosu/engine/signals"
 	"github.com/tomosuai/tomosu/engine/ui"
@@ -43,6 +48,66 @@ type signalsService struct {
 	// integrations is how the running engine is set up (nil in one-shot
 	// commands, which then send no integrations group).
 	integrations func() signals.Integrations
+	// The detailed sections, read from the running engine (nil in one-shot
+	// commands): open and decided findings, runtime, rules and the graph.
+	findings func() []signals.FindingFact
+	runtime  func() *signals.RuntimeStats
+	rules    func() *signals.RulesStats
+	graph    func() *signals.GraphStats
+}
+
+// identityOn says cloud.channels.identity is on (the default).
+func (s *signalsService) identityOn() bool {
+	c := s.cfg()
+	return c == nil || config.On(c.Cloud.Channels.Identity)
+}
+
+// identity brings the kept people and public repositories up to date with
+// these events and, when cloud.channels.identity is on, returns the
+// identity section: people, the GitHub App's organizations and public
+// repositories. The first time, the whole operations log is read.
+func (s *signalsService) identity(es []events.Event) *signals.Identity {
+	st := s.store.IdentityState()
+	actors := map[string]time.Time{}
+	if !st.Initialized && s.evlog != nil {
+		if all, err := s.evlog.Query(events.Filter{}); err == nil {
+			signals.PublicFromEvents(st.Public, all)
+			signals.ActorsFromEvents(actors, all)
+		}
+		st.Initialized = true
+	}
+	signals.PublicFromEvents(st.Public, es)
+	signals.ActorsFromEvents(actors, es)
+	for login, at := range actors {
+		k := strings.ToLower(login)
+		p := st.People[k]
+		if p.Login == "" {
+			p.Login = login
+		}
+		if d := at.UTC().Format("2006-01-02"); d > p.LastSeen {
+			p.LastSeen = d
+		}
+		st.People[k] = p
+	}
+	_ = s.store.SetIdentityState(st)
+	if !s.identityOn() {
+		return nil
+	}
+	id := &signals.Identity{}
+	for _, p := range st.People {
+		id.People = append(id.People, p)
+	}
+	for name := range st.Public {
+		id.PublicRepositories = append(id.PublicRepositories, signals.PublicRepo{Name: name})
+	}
+	gh := ghapp.OpenStore(s.dataDir)
+	for _, a := range gh.Known() {
+		id.Organizations = append(id.Organizations, signals.Org{Login: a.Owner, Type: a.OwnerType, Host: "github"})
+	}
+	if a := gh.App(); a != nil {
+		id.Organizations = append(id.Organizations, signals.Org{Login: a.Owner, Type: a.OwnerType, Host: "github"})
+	}
+	return id
 }
 
 func newSignals(dataDir string, evlog *events.Store, link *cloudclient.Link, cfg func() *config.Config) *signalsService {
@@ -120,6 +185,19 @@ func (s *signalsService) Build() (signals.Payload, int64, error) {
 		}
 	}
 	in.Lifecycle = s.lifecycle(es, signedIn)
+	in.Identity = s.identity(es)
+	if s.findings != nil {
+		in.Findings = s.findings()
+	}
+	if s.runtime != nil {
+		in.Runtime = s.runtime()
+	}
+	if s.rules != nil {
+		in.Rules = s.rules()
+	}
+	if s.graph != nil {
+		in.Graph = s.graph()
+	}
 	if s.integrations != nil {
 		i := s.integrations()
 		i.SignedIn = signedIn
@@ -437,4 +515,31 @@ func signalsInterval(cfg *config.Config) time.Duration {
 		return cfg.Cloud.SignalsInterval
 	}
 	return config.DefaultSignalsInterval
+}
+
+// findingFact reduces a finding to what the learning signals may carry: no
+// title, file, line, code or evidence text.
+func findingFact(it book.Item) signals.FindingFact {
+	f := it.Finding
+	ff := signals.FindingFact{Repo: f.Location.Repo, CheckID: f.CheckID, Category: f.Category, Severity: f.Severity,
+		Origin: f.Origin.Label(), Route: finding.RouteOf(f).Key, Status: "open", CreatedAt: f.CreatedAt,
+		Confidence: autofix.Score(f, autofix.History{}).Score}
+	for _, e := range f.Evidence {
+		if e.Service != "" {
+			ff.Service = e.Service
+			break
+		}
+	}
+	if f.Fix != nil {
+		ff.Fix = f.Fix.Kind
+	}
+	if it.Reaction != nil {
+		switch it.Reaction.Reaction {
+		case graph.ReactionAccepted:
+			ff.Status = "accepted"
+		case graph.ReactionRejected:
+			ff.Status = "rejected"
+		}
+	}
+	return ff
 }
