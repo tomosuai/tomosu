@@ -190,3 +190,24 @@ func TestUpgradedFrom(t *testing.T) {
 		t.Error("Upgraded")
 	}
 }
+
+// Runtime signals are snapshots: the payload carries the latest one, not
+// the sum of every snapshot in the period.
+func TestRuntimeSignalsAreTheLatestSnapshot(t *testing.T) {
+	at := time.Now()
+	evs := []events.Event{
+		{ID: 1, At: at, Kind: events.KindSignals, Count: 5},
+		{ID: 2, At: at.Add(time.Minute), Kind: events.KindSignals, Count: 7},
+		{ID: 3, At: at.Add(2 * time.Minute), Kind: events.KindSignals, Count: 3},
+		{ID: 4, At: at, Kind: events.KindSignals, Data: map[string]any{"by_signal": map[string]any{"R11.retry-amplification": 2.0}}},
+		{ID: 5, At: at.Add(time.Minute), Kind: events.KindSignals, Data: map[string]any{"by_signal": map[string]any{"R11.retry-amplification": 1.0, "R02.p99-latency": 4.0}}},
+	}
+	p := Build(Input{InstallID: "inst-1", Salt: []byte("0123456789abcdef"), Events: evs})
+	if p.Runtime["active"] != 3 || p.Runtime["R11.retry-amplification"] != 1 || p.Runtime["R02.p99-latency"] != 4 {
+		t.Errorf("runtime signals: %v", p.Runtime)
+	}
+	p = Build(Input{InstallID: "inst-1", Salt: []byte("0123456789abcdef"), Events: []events.Event{evs[0], {ID: 9, At: at.Add(time.Hour), Kind: events.KindSignals, Count: 0}}})
+	if _, ok := p.Runtime["active"]; ok {
+		t.Errorf("nothing active at the end of the period: %v", p.Runtime)
+	}
+}

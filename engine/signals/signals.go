@@ -293,6 +293,8 @@ func Build(in Input) Payload {
 		}
 		return t
 	}
+	var latestSignals map[string]int
+	latestActive, sawActive := 0, false
 	hoursFix := map[string][]float64{}
 	var hoursMerge []float64
 	for _, e := range in.Events {
@@ -400,13 +402,18 @@ func Build(in Input) Payload {
 				}
 			}
 		case events.KindSignals:
-			for k, n := range intMap(e.Data["by_signal"]) {
-				if reSignalID.MatchString(k) {
-					bump(&p.Runtime, k, n)
+			// Each event is a snapshot of the signals active at that moment, so
+			// the payload carries the latest snapshot, not a sum of snapshots
+			// (a sum counted the same signal once per snapshot).
+			if bySignal := intMap(e.Data["by_signal"]); len(bySignal) > 0 {
+				latestSignals = map[string]int{}
+				for k, n := range bySignal {
+					if reSignalID.MatchString(k) && n > 0 {
+						latestSignals[k] = n
+					}
 				}
-			}
-			if len(e.Data) == 0 && e.Count > 0 {
-				bump(&p.Runtime, "active", e.Count)
+			} else if len(e.Data) == 0 {
+				latestActive, sawActive = e.Count, true
 			}
 		case events.KindContribution:
 			bump(&p.Contributions, word(contribKinds, e.Label), 1)
@@ -421,6 +428,12 @@ func Build(in Input) Payload {
 		case events.KindPublish:
 			bump(&p.Surfaces.Published, word(codeHosts, strings.ToLower(e.Label)), 1)
 		}
+	}
+	for k, n := range latestSignals {
+		bump(&p.Runtime, k, n)
+	}
+	if sawActive && latestActive > 0 {
+		bump(&p.Runtime, "active", latestActive)
 	}
 	p.People.Active = people(in.Events)
 	p.Lifecycle = activeDays(p.Lifecycle, in.Events)
