@@ -14,6 +14,7 @@ checks:
     kind: pre-merge
     name: 'Model call without an explicit timeout'
     version: 1
+    tier: community
     status: active
     weight: 0.75
     pairs_with: [R11.calls-timing-out, R02.p99-far-slower, R02.failures-slower-than-success]

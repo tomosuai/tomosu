@@ -103,7 +103,10 @@ TOKEN="${TOKEN:-demo-token-change-me}"
 id=$(curl -fsS "$UI/api/findings?view=seen" | python3 -c 'import json,sys; print([f["id"] for f in json.load(sys.stdin)["findings"] if f["check_id"]=="01.retry-backoff" and f["location"]["symbol"]=="checkout"][0])')
 code=$(curl -s -o /dev/null -w '%{http_code}' -X POST "$UI/api/findings/$id/accept" -d token=wrong-token-0000000)
 [ "$code" = 401 ] || { echo "FAILED: accept without the token answered $code"; exit 1; }
-curl -fsS -X POST "$UI/api/findings/$id/accept" -H "Authorization: Bearer $TOKEN" | grep -q 'time.sleep(' || { echo "FAILED: accept did not return the change"; exit 1; }
+# Read the whole answer first: piping it into grep -q lets grep stop early, and curl then fails
+# with "Failed writing body", which pipefail turns into a failed check even though the change was there.
+accepted=$(curl -fsS -X POST "$UI/api/findings/$id/accept" -H "Authorization: Bearer $TOKEN")
+grep -q 'time.sleep(' <<<"$accepted" || { echo "FAILED: accept did not return the change"; exit 1; }
 rid=$(curl -fsS "$UI/api/findings?view=all-with-rejected" | python3 -c 'import json,sys; print([f["id"] for f in json.load(sys.stdin)["findings"] if f["check_id"]=="24.expiry-stampede"][0])')
 curl -fsS -X POST "$UI/api/findings/$rid/reject" -H "Authorization: Bearer $TOKEN" -d reason=handled-elsewhere >/dev/null
 if curl -fsS "$UI/api/findings" | grep -q "$rid"; then echo "FAILED: rejected finding still open"; exit 1; fi

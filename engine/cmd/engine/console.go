@@ -377,6 +377,9 @@ func (c *console) CustomizeRule(id, actor string) (string, error) {
 	cp := *ch
 	cp.ID = ch.ID + ".custom"
 	cp.Status = rules.StatusShadow
+	// A customer's own rule is never community (SaveRule refuses any other tier); since the open-source
+	// release every catalogue rule is tier community, so the copy must not inherit it.
+	cp.Tier = rules.TierUnassigned
 	cp.Contributor = "local"
 	cp.Version = 1
 	cp.Notes = strings.TrimSpace("Customized from " + ch.ID + ". " + ch.Notes)
