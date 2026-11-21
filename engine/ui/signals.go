@@ -106,7 +106,9 @@ var signalsTmpl = template.Must(template.Must(pageTmpl.Clone()).Parse(`{{define 
 <li>Scans and what they found, by rule, category, severity and route; runtime signals that fired.</li>
 <li>Repositories and services under look-alike names (such as <span class="code">repo-amber-falcon-3f2a</span>) with counts only.</li>
 <li>Which pages and features are used, setup checks (ok or not), setting names changed (never their values), and contributions.</li>
-</ul><p class="muted" style="margin-bottom:0"><strong>Never sent:</strong> code, file paths, real repository, service or function names, people's names or e-mail addresses, raw logs or traces, secrets, or anything you typed.</p></div>
+<li>How the product is used: the day this install started and reached its first scan, finding, accept and merged fix; which commands ran (by name only); the CI system and report formats; how many different people used it (a number, never who); scan time and size in ranges; error counts by type; and which locked cards were opened.</li>
+<li>How it is set up: which code hosts are connected, whether telemetry arrives, the number of code indexes, whether {{product}} Agent and Pro rules are on, and each repository's main language and known frameworks.</li>
+</ul><p class="muted">When you are signed in to {{product}} cloud, uploads are linked to your account there, so we can see how your team uses {{product}} and help you with it.</p><p class="muted" style="margin-bottom:0"><strong>Never sent:</strong> code, file paths, real repository, service or function names, people's names or e-mail addresses, raw logs or traces, secrets, or anything you typed.</p></div>
 <h2>The next upload, exactly</h2>
 {{with .Error}}<div class="banner bad">{{.}}</div>{{end}}
 {{with .JSON}}<pre class="diff" data-nofold><span>{{.}}</span></pre>{{end}}
@@ -170,6 +172,42 @@ func (s *server) counting(h http.Handler) http.Handler {
 		if n := usageName(r); n != "" {
 			s.cfg.Usage(n)
 		}
+		if n := teaserName(r); n != "" {
+			s.cfg.Usage(n)
+		}
 		h.ServeHTTP(w, r)
 	})
+}
+
+// teaserName is a teaser step for the learning signals, or "": a locked
+// card or sign-up link opened (GET /pri with the page it came from) and a
+// sign-up started (POST /pri/start). It names the console page the teaser
+// was on ("teaser.dashboard.opened"), never anything typed.
+func teaserName(r *http.Request) string {
+	p := strings.Trim(r.URL.Path, "/")
+	step, back := "", ""
+	switch {
+	case r.Method == http.MethodGet && p == "pri":
+		q := r.URL.Query()
+		if q.Get("done") != "" || q.Get("problem") != "" {
+			return ""
+		}
+		step, back = "opened", q.Get("back")
+	case r.Method == http.MethodPost && p == "pri/start":
+		step, back = "signup", r.URL.Query().Get("back")
+		if back == "" && strings.HasPrefix(r.Header.Get("Content-Type"), "application/x-www-form-urlencoded") {
+			back = r.PostFormValue("back")
+		}
+	default:
+		return ""
+	}
+	seg, _, _ := strings.Cut(strings.TrimPrefix(back, "/"), "/")
+	seg, _, _ = strings.Cut(seg, "?")
+	if seg == "" {
+		seg = "pri"
+	}
+	if !rePageSeg.MatchString(seg) {
+		return ""
+	}
+	return "teaser." + seg + "." + step
 }

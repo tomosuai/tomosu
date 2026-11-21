@@ -101,12 +101,17 @@ func (s *Store) Failed(err error) {
 	s.read("cursor", &c)
 	c.LastErr = err.Error()
 	_ = s.write("cursor", c)
+	u := map[string]int{}
+	s.read("usage", &u)
+	u["err.upload_failed"]++
+	_ = s.write("usage", u)
 }
 
 // Use counts one use of a page or feature ("page.findings",
-// "feature.auto-fix"); names that are not of that form are ignored.
+// "feature.auto-fix"), a command ("cmd.scan"), an error ("err.scan_failed")
+// or a teaser step ("teaser.dashboard.opened"); other names are ignored.
 func (s *Store) Use(name string) {
-	if !rePage.MatchString(name) {
+	if !rePage.MatchString(name) && !reCounter.MatchString(name) {
 		return
 	}
 	s.mu.Lock()

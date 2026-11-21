@@ -134,6 +134,9 @@ type Filter struct {
 	Repo    string
 	Service string
 	Env     string
+	// AfterID keeps only events with a larger id (the learning signals'
+	// cursor), so a payload is built from what is new, not the whole log.
+	AfterID int64
 	Limit   int // newest first when set
 }
 
@@ -146,6 +149,9 @@ func (s *Store) Query(f Filter) ([]Event, error) {
 		for _, k := range f.Kinds {
 			args = append(args, k)
 		}
+	}
+	if f.AfterID > 0 {
+		where, args = append(where, "id > ?"), append(args, f.AfterID)
 	}
 	if !f.Since.IsZero() {
 		where, args = append(where, "at >= ?"), append(args, f.Since.UnixMilli())

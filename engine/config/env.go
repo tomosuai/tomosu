@@ -734,6 +734,7 @@ var directSections = []struct {
 		{name: "INGEST_TOKEN", about: "require collectors and apps to send this bearer token on the OTLP ports (or --ingest-token-file)", example: "change-me", secret: true},
 		{name: "ENGINE", about: "address of the running engine, for command-line tools that talk to it (default http://127.0.0.1:7600)", example: "http://127.0.0.1:7600"},
 		{name: "RULES_DIR", about: "rules folder or signed bundle for `scan` (older name of RULES)", example: "./rules"},
+		{name: "SIGNALS_ON_EXIT", about: "0 stops `scan` from sending the learning signals when it ends (a short, time-boxed upload; cloud.channels.signals: false stops all uploads)", example: "0"},
 	}},
 	{"Code index storage", []string{
 		"Where CI pushes code indexes and the engine pulls them from. Settings ->",

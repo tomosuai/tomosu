@@ -45,6 +45,7 @@ import (
 	"github.com/tomosuai/tomosu/engine/outcome"
 	"github.com/tomosuai/tomosu/engine/rules"
 	rt "github.com/tomosuai/tomosu/engine/runtime"
+	"github.com/tomosuai/tomosu/engine/signals"
 	"github.com/tomosuai/tomosu/engine/ui"
 )
 
@@ -652,6 +653,28 @@ func runEngineCtx(ctx context.Context, args []string, out, errw io.Writer) error
 	}
 	sig.rulesVersion = func() string { _, v := live.Current(); return v }
 	sig.health = con.Health
+	sig.integrations = func() signals.Integrations {
+		st := view.Status()
+		i := signals.Integrations{OTelReceiving: st.Received > 0, LoadMode: st.Mode, Drops: signals.DropsBucket(st.Dropped),
+			CodeIndexes: st.Indexes, CodeHosts: map[string]bool{"github": ghapp.OpenStore(dataDir).App() != nil}}
+		fs := forge.OpenStore(dataDir)
+		i.CodeHosts["gitlab"], i.CodeHosts["bitbucket"] = fs.App(forge.GitLab) != nil, fs.App(forge.Bitbucket) != nil
+		if c := con.current(); c != nil {
+			i.ModelEnabled = c.LLM.Enabled
+		}
+		ps := pro.Status()
+		switch {
+		case ps.Active:
+			i.ProRules, i.ProExpiresIn = "active", signals.ExpiresInBucket(time.Until(ps.ExpiresAt))
+		case !ps.ExpiresAt.IsZero() && time.Now().After(ps.ExpiresAt):
+			i.ProRules = "expired"
+		case ps.Entitled:
+			i.ProRules = "none"
+		default:
+			i.ProRules = "not-entitled"
+		}
+		return i
+	}
 	go sig.Run(ctx, 2*time.Minute, signalsInterval(cfg), func(f string, a ...any) { fmt.Fprintf(errw, "warning: "+f+"\n", a...) })
 	if *uiAddr != "" {
 		econf := cfg // the engine's configuration; cfg below is the console's
@@ -675,7 +698,8 @@ func runEngineCtx(ctx context.Context, args []string, out, errw io.Writer) error
 		cfg.GitHub = con.github()
 		// GitLab and Bitbucket on Connect: the customer's own OAuth application.
 		cfg.Forges = forge.OpenStore(con.dataDir)
-		prs := &fixPRService{store: fixpr.OpenStore(dataDir), gh: ghapp.OpenStore(dataDir), recs: recs, eval: ev, rules: live.Current, evlog: evlog, changed: cloud.Trigger}
+		prs := &fixPRService{store: fixpr.OpenStore(dataDir), gh: ghapp.OpenStore(dataDir), recs: recs, eval: ev, rules: live.Current, evlog: evlog, changed: cloud.Trigger,
+			failed: func() { sig.Use("err.pr_open_failed") }}
 		cfg.FixPRs = prs
 		memDays := agentmem.DefaultDays
 		if c := con.current(); c != nil && c.LLM.MemoryDays > 0 {

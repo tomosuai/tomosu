@@ -29,6 +29,7 @@ import (
 	"github.com/tomosuai/tomosu/engine/premerge"
 	"github.com/tomosuai/tomosu/engine/report"
 	"github.com/tomosuai/tomosu/engine/rules"
+	"github.com/tomosuai/tomosu/engine/signals"
 )
 
 // Exit codes for scan.
@@ -223,7 +224,11 @@ func runScan(args []string, out, errw io.Writer) error {
 			*repoFlag = *ghRepo
 		}
 	}
-	fail := func(err error) error { return codeError{code: exitScanError, msg: "scan failed: " + err.Error()} }
+	started := time.Now()
+	fail := func(err error) error {
+		countUse(ef.dir(), "err.scan_failed")
+		return codeError{code: exitScanError, msg: "scan failed: " + err.Error()}
+	}
 
 	// The config file supplies what the command line leaves out. Without a
 	// path (or an index file to read) it is the only way to know what to scan.
@@ -340,7 +345,11 @@ func runScan(args []string, out, errw io.Writer) error {
 		Summary: report.Summary{Files: res.Stats.Files, ChecksRun: res.Stats.ChecksRun, SkippedFiles: res.Stats.SkippedFiles,
 			TestFiles: res.Stats.TestFiles, Diff: *diff}, Model: stage.Summary()}
 	rep.Fill()
-	logEvents(ef.dir(), cfg, scanEvent(rep)...)
+	logEvents(ef.dir(), cfg, scanEvent(rep, scanMeta{Duration: time.Since(started), Files: res.Stats.Files, Format: *format,
+		PDF: *pdfFile != "", CI: ciHost(), Language: mainLanguage(idx), Frameworks: signals.Frameworks(dependencyNames(idx))})...)
+	// Learning signals: one brief upload when the scan ends (time-boxed; it
+	// never changes the scan's result), so scans outside `run` are counted.
+	defer sendOnExit(ef.dir(), cfg, src)
 
 	w := out
 	if *outFile != "" {
@@ -483,6 +492,7 @@ func runIndex(args []string, out, errw io.Writer) error {
 	idx, err := premerge.IndexRepo(context.Background(), root, premerge.IndexOptions{
 		Repo: firstNonEmpty(*repoFlag, repo), Commit: firstNonEmpty(*commitFlag, commit), Excludes: excludes})
 	if err != nil {
+		countUse(commandDataDir(args), "err.index_failed")
 		return err
 	}
 	idx.Version, idx.Services = *versionFlag, services

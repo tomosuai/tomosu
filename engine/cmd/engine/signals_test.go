@@ -15,8 +15,9 @@ func TestLearningSignalsEndToEnd(t *testing.T) {
 	e := startConsole(t, "")
 	_ = e.get(t, "/findings")
 	_ = e.get(t, "/findings")
+	_ = e.get(t, "/pri?back=%2Fdashboard") // a locked card opened from the dashboard
 	page := e.get(t, "/audit/signals")
-	for _, want := range []string{"Shared data", "The next upload, exactly", "&#34;payload_version&#34;: 1", "page.findings", "cloud.channels.signals"} {
+	for _, want := range []string{"Shared data", "The next upload, exactly", "&#34;payload_version&#34;: 2", "page.findings", "cloud.channels.signals"} {
 		if !strings.Contains(page, want) {
 			t.Errorf("signals page lacks %q", want)
 		}
@@ -37,6 +38,16 @@ func TestLearningSignalsEndToEnd(t *testing.T) {
 	}
 	if !strings.Contains(out, `"install_id"`) || !strings.Contains(out, `"page.findings"`) {
 		t.Errorf("payload:\n%s", out)
+	}
+	// Version 2: the install's lifecycle and the teaser opened from the
+	// dashboard are there (integrations come only from the running engine).
+	for _, want := range []string{`"lifecycle"`, `"installed_on"`, `"teasers"`, `"dashboard"`, `"opened"`, `"surfaces"`} {
+		if !strings.Contains(out, want) {
+			t.Errorf("payload lacks %s:\n%s", want, out)
+		}
+	}
+	if lc, ok := p["lifecycle"].(map[string]any); !ok || len(lc["installed_on"].(string)) != len("2006-01-02") {
+		t.Errorf("lifecycle dates are by day: %v", p["lifecycle"])
 	}
 	dir := t.TempDir()
 	out, err = cli(t, "signals", "export", "--out", dir, "--data-dir", e.data, "--config", e.cfg, "--rules", e.rules)

@@ -111,3 +111,82 @@ func TestPayloadCarriesTheEngineID(t *testing.T) {
 		t.Fatalf("an engine without an id sends no engine_id field: %s", b)
 	}
 }
+
+// Version 2 groups carry only counts, buckets, day dates and closed words:
+// whatever the operations log or the counters hold, nothing else leaks.
+func TestVersion2HoldsOnlyClosedWords(t *testing.T) {
+	at := time.Date(2026, 11, 20, 15, 4, 5, 0, time.UTC)
+	evs := []events.Event{
+		{ID: 1, At: at, Kind: events.KindScan, Repo: "acme/secret-repo", Source: "cli", Count: 12, Actor: "jane", Data: map[string]any{
+			"duration_ms": 42000.0, "files": 350.0, "format": "sarif", "pdf": true, "ci": "github",
+			"language": "python", "frameworks": []any{"fastapi", "httpx", "acme-internal-lib", "FastAPI"}}},
+		{ID: 2, At: at, Kind: events.KindScan, Repo: "acme/secret-repo", Source: "cli", Count: 0, Data: map[string]any{
+			"format": "acme format", "ci": "jenkins at acme.example.com", "language": "acme-lang"}},
+		{ID: 3, At: at.Add(24 * time.Hour), Kind: events.KindReaction, CheckID: "22.x", Label: "accepted", Actor: "bob",
+			Data: map[string]any{"impact": "-50% or more"}},
+		{ID: 4, At: at.Add(24 * time.Hour), Kind: events.KindReaction, CheckID: "22.x", Label: "accepted", Actor: "agent:bot",
+			Data: map[string]any{"impact": "a lot better for jane@acme.com"}},
+		{ID: 5, At: at, Kind: events.KindPublish, Label: "github", Detail: "https://github.com/acme/secret-repo/pull/1"},
+		{ID: 6, At: at, Kind: events.KindPublish, Label: "acme-forge"},
+	}
+	l := &Lifecycle{}
+	Milestones(l, evs, true, at.Add(48*time.Hour))
+	p := Build(Input{InstallID: "inst-1", Salt: []byte("0123456789abcdef"), Events: evs, Lifecycle: l,
+		Integrations: CleanIntegrations(Integrations{CodeHosts: map[string]bool{"github": true, "acme.git": true}, LoadMode: "acme mode",
+			Drops: DropsBucket(5), ProRules: "active", ProExpiresIn: ExpiresInBucket(10 * 24 * time.Hour)}),
+		Usage: map[string]int{"cmd.scan": 2, "cmd.acme": 1, "err.scan_failed": 1, "err.acme_secret": 1,
+			"teaser.dashboard.opened": 2, "teaser.dashboard.signup": 1, "teaser.dashboard.acme": 4, "teaser.Bad Page.opened": 1,
+			"feature.auto-fix": 3, "feature.auto-fix-apply": 1, "page.pri": 2, "feature.pri-sign-up": 1}})
+	b, _ := json.Marshal(p)
+	out := strings.ToLower(string(b))
+	for _, bad := range []string{"acme", "jane", "bob", "@", "secret-repo", "jenkins", "https://", "15:04"} {
+		if strings.Contains(out, bad) {
+			t.Errorf("payload holds %q:\n%s", bad, b)
+		}
+	}
+	if p.PayloadVersion != 2 {
+		t.Errorf("payload_version %d", p.PayloadVersion)
+	}
+	if p.Lifecycle == nil || p.Lifecycle.InstalledOn != "2026-11-20" || p.Lifecycle.FirstScan != "2026-11-20" || p.Lifecycle.FirstFinding != "2026-11-20" ||
+		p.Lifecycle.FirstAccept != "2026-11-21" || p.Lifecycle.FirstSignin != "2026-11-22" || p.Lifecycle.ActiveDays != 2 {
+		t.Errorf("lifecycle: %+v", p.Lifecycle)
+	}
+	s := p.Surfaces
+	if s.CI["github"] != 1 || s.CI["other"] != 1 || s.Reports["sarif"] != 1 || s.Reports["pdf"] != 1 || s.Reports["other"] != 1 ||
+		s.Commands["scan"] != 2 || s.Commands["other"] != 1 || s.Published["github"] != 1 || s.Published["other"] != 1 {
+		t.Errorf("surfaces: %+v", s)
+	}
+	if p.People.Active != 2 {
+		t.Errorf("people: %+v (an agent is not a person)", p.People)
+	}
+	if p.Errors["scan_failed"] != 1 || p.Errors["other"] != 1 {
+		t.Errorf("errors: %v", p.Errors)
+	}
+	if p.Teasers["dashboard"]["opened"] != 2 || p.Teasers["dashboard"]["signup"] != 1 || len(p.Teasers) != 1 || len(p.Teasers["dashboard"]) != 2 {
+		t.Errorf("teasers: %v", p.Teasers)
+	}
+	if p.Funnels.AutoFix != (Step{Planned: 3, Applied: 1}) || p.Funnels.PRISignup != (Step{Planned: 2, Applied: 1}) {
+		t.Errorf("funnels: %+v", p.Funnels)
+	}
+	if p.Performance.ScanSeconds["10-60s"] != 1 || p.Performance.FilesScanned["100-999"] != 1 || p.Performance.FindingsPerScan["10-49"] != 1 {
+		t.Errorf("performance: %+v", p.Performance)
+	}
+	if p.ImpactCounts["-50% or more"] != 1 || p.ImpactCounts["other"] != 1 || p.Impact["-50% or more"] != 0.5 {
+		t.Errorf("impact: %v %v", p.ImpactCounts, p.Impact)
+	}
+	if len(p.Targets) != 1 || p.Targets[0].Language != "python" || strings.Join(p.Targets[0].Frameworks, ",") != "fastapi,httpx" {
+		t.Errorf("target context: %+v", p.Targets)
+	}
+	i := p.Integrations
+	if i == nil || !i.CodeHosts["github"] || len(i.CodeHosts) != 1 || i.LoadMode != "other" || i.Drops != "<1k" || i.ProExpiresIn != "7-30d" {
+		t.Errorf("integrations: %+v", i)
+	}
+}
+
+// The version an upgrade came from is sent once, and only when it looks
+// like a version.
+func TestUpgradedFrom(t *testing.T) {
+	if Upgraded("", "1.2.0") != "" || Upgraded("1.2.0", "1.2.0") != "" || Upgraded("1.1.0", "1.2.0") != "1.1.0" || Upgraded("bad version!", "1.2.0") != "" {
+		t.Error("Upgraded")
+	}
+}

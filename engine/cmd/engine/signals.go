@@ -17,6 +17,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"time"
 
 	"github.com/tomosuai/tomosu/engine/cloudclient"
@@ -39,6 +40,9 @@ type signalsService struct {
 	rulesVersion func() string
 	health       func() []ui.HealthCheck
 	outcomes     func() (kept, reverted int)
+	// integrations is how the running engine is set up (nil in one-shot
+	// commands, which then send no integrations group).
+	integrations func() signals.Integrations
 }
 
 func newSignals(dataDir string, evlog *events.Store, link *cloudclient.Link, cfg func() *config.Config) *signalsService {
@@ -65,14 +69,9 @@ func (s *signalsService) Build() (signals.Payload, int64, error) {
 	cur := s.store.Cursor()
 	var es []events.Event
 	if s.evlog != nil {
-		all, err := s.evlog.Query(events.Filter{})
-		if err != nil {
+		var err error
+		if es, err = s.evlog.Query(events.Filter{AfterID: cur.LastID}); err != nil {
 			return signals.Payload{}, 0, err
-		}
-		for _, e := range all {
-			if e.ID > cur.LastID {
-				es = append(es, e)
-			}
 		}
 	}
 	last := cur.LastID
@@ -105,14 +104,26 @@ func (s *signalsService) Build() (signals.Payload, int64, error) {
 		in.RulesVersion = s.rulesVersion()
 	}
 	in.Context = signals.Context{OS: runtime.GOOS, Arch: runtime.GOARCH, RunsIn: runsIn(), Plan: "community"}
+	if ciHost() != "" {
+		in.Context.RunsIn = "ci"
+	}
 	if s.evlog != nil {
 		repos, svcs, _ := s.evlog.Facets()
 		in.Context.Repos, in.Context.Services = len(repos), len(svcs)
 	}
+	signedIn := false
 	if s.link != nil {
-		if st := s.link.Status(); st.SignedIn && st.Plan == cloudclient.PlanPro {
+		st := s.link.Status()
+		signedIn = st.SignedIn && !st.Expired
+		if st.SignedIn && st.Plan == cloudclient.PlanPro {
 			in.Context.Plan = "pro"
 		}
+	}
+	in.Lifecycle = s.lifecycle(es, signedIn)
+	if s.integrations != nil {
+		i := s.integrations()
+		i.SignedIn = signedIn
+		in.Integrations = signals.CleanIntegrations(i)
 	}
 	if c := s.cfg(); c != nil && c.LLM.Enabled {
 		in.Context.AgentProvider = c.ModelsConfig().Provider
@@ -160,7 +171,53 @@ func (s *signalsService) Send(ctx context.Context) error {
 		}
 		return err
 	}
-	return s.store.Advance(last, p.Until, p.Usage)
+	return s.advance(last, p)
+}
+
+// advance moves the cursor past a confirmed payload: the events and counters
+// it carried are not sent again, and its engine version is remembered.
+func (s *signalsService) advance(last int64, p signals.Payload) error {
+	s.store.Sent(p.EngineVersion)
+	return s.store.Advance(last, p.Until, sentCounters(p))
+}
+
+// sentCounters are the Store counters a payload carried, by their Store names.
+func sentCounters(p signals.Payload) map[string]int {
+	u := map[string]int{}
+	for k, n := range p.Usage {
+		u[k] += n
+	}
+	for k, n := range p.Surfaces.Commands {
+		u["cmd."+k] += n
+	}
+	for k, n := range p.Errors {
+		u["err."+k] += n
+	}
+	for page, steps := range p.Teasers {
+		for step, n := range steps {
+			u["teaser."+page+"."+step] += n
+		}
+	}
+	return u
+}
+
+// lifecycle brings the install's milestones up to date with these events and
+// returns them for the payload. The first time, the whole operations log is
+// read so an install that sent signals before keeps its real dates.
+func (s *signalsService) lifecycle(es []events.Event, signedIn bool) *signals.Lifecycle {
+	st := s.store.Lifecycle()
+	now := time.Now()
+	if !st.Initialized && s.evlog != nil {
+		if all, err := s.evlog.Query(events.Filter{}); err == nil {
+			signals.Milestones(&st.Lifecycle, all, signedIn, now)
+		}
+		st.Initialized = true
+	}
+	signals.Milestones(&st.Lifecycle, es, signedIn, now)
+	_ = s.store.SetLifecycle(st)
+	l := st.Lifecycle
+	l.UpgradedFrom = signals.Upgraded(st.SentVersion, brand.Version)
+	return &l
 }
 
 // Export writes the next payload to dir (the outbox of an engine with no
@@ -188,7 +245,7 @@ func (s *signalsService) Export(dir string) (string, error) {
 	if s.link != nil {
 		cloudclient.OpenStore(s.dataDir).LogTransfer(cloudclient.Transfer{What: "Learning signals (outbox file)", Detail: signalsSummary(p)})
 	}
-	return name, s.store.Advance(last, p.Until, p.Usage)
+	return name, s.advance(last, p)
 }
 
 // Run sends signals in the background: once after first, then every
@@ -228,6 +285,77 @@ func (s *signalsService) Preview() (any, ui.SignalsStatus, error) {
 	}
 	return p, st, err
 }
+
+// ciHost names the CI system the engine runs in (github, gitlab, bitbucket,
+// other), or "" outside CI.
+func ciHost() string {
+	switch {
+	case os.Getenv("GITHUB_ACTIONS") == "true":
+		return "github"
+	case os.Getenv("GITLAB_CI") != "":
+		return "gitlab"
+	case os.Getenv("BITBUCKET_BUILD_NUMBER") != "":
+		return "bitbucket"
+	case os.Getenv("CI") == "true" || os.Getenv("CI") == "1":
+		return "other"
+	}
+	return ""
+}
+
+// countUse counts a command, an error or a teaser step for the learning
+// signals (it stays on this machine until an upload carries it). Only when
+// the data folder already exists, so a quick command never creates one.
+func countUse(dataDir, name string) {
+	if dataDir == "" {
+		return
+	}
+	if st, err := os.Stat(dataDir); err != nil || !st.IsDir() {
+		return
+	}
+	signals.OpenStore(dataDir).Use(name)
+}
+
+// sendOnExit tries, once and briefly, to upload the learning signals at the
+// end of a one-shot command (scan in a terminal or CI), so use outside
+// `run` is not lost. It never delays the command by more than the time box
+// and never changes its result; what is not sent waits for the next upload.
+// <PREFIX>SIGNALS_ON_EXIT=0 turns it off (cloud.channels.signals: false
+// turns all uploads off).
+func sendOnExit(dataDir string, cfg *config.Config, src *ruleSource) {
+	if v := os.Getenv(brand.Env("SIGNALS_ON_EXIT")); v == "0" || strings.EqualFold(v, "false") {
+		return
+	}
+	link := newCloudLink(cfg, dataDir, nil)
+	if !link.Open() {
+		return
+	}
+	s := newSignals(dataDir, openEvents(dataDir, cfg), link, func() *config.Config { return cfg })
+	if !s.on() {
+		return
+	}
+	if src != nil {
+		ids := map[string]bool{}
+		for _, c := range src.checks {
+			ids[c.ID] = true
+		}
+		version := src.version
+		s.known, s.rulesVersion = func(id string) bool { return ids[id] }, func() string { return version }
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), signalsOnExitTimeout)
+	defer cancel()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_ = s.Send(ctx)
+	}()
+	select {
+	case <-done:
+	case <-ctx.Done():
+	}
+}
+
+// signalsOnExitTimeout bounds sendOnExit.
+var signalsOnExitTimeout = 2 * time.Second
 
 // runsIn says how the engine runs: kubernetes, docker or host.
 func runsIn() string {

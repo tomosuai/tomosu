@@ -30,7 +30,10 @@ import (
 )
 
 // PayloadVersion is the version of the payload's shape.
-const PayloadVersion = 1
+// Version 2 (owner, 2026-11-21, the design notes) adds
+// lifecycle, surfaces, people, integrations, funnels, performance, errors,
+// teasers, impact counts and repository context; every v1 field stays.
+const PayloadVersion = 2
 
 // Payload is one upload.
 type Payload struct {
@@ -57,13 +60,25 @@ type Payload struct {
 	Settings      map[string]int     `json:"settings_changed,omitempty"`
 	Access        int                `json:"access_changes,omitempty"`
 	Impact        map[string]float64 `json:"impact,omitempty"`
+
+	// Version 2 groups (see v2.go): counts, buckets, day-precision dates and
+	// words from closed lists only.
+	ImpactCounts map[string]int            `json:"impact_counts,omitempty"`
+	Lifecycle    *Lifecycle                `json:"lifecycle,omitempty"`
+	Surfaces     Surfaces                  `json:"surfaces"`
+	People       People                    `json:"people"`
+	Integrations *Integrations             `json:"integrations,omitempty"`
+	Funnels      Funnels                   `json:"funnels"`
+	Performance  Performance               `json:"performance"`
+	Errors       map[string]int            `json:"errors,omitempty"`
+	Teasers      map[string]map[string]int `json:"teasers,omitempty"`
 }
 
 // Context is coarse facts about the install.
 type Context struct {
 	OS       string `json:"os,omitempty"`
 	Arch     string `json:"arch,omitempty"`
-	RunsIn   string `json:"runs_in,omitempty"` // host, docker, kubernetes
+	RunsIn   string `json:"runs_in,omitempty"` // host, docker, kubernetes, ci
 	Repos    int    `json:"repositories"`
 	Services int    `json:"services"`
 	// Plan is community or pro.
@@ -84,6 +99,10 @@ type Target struct {
 	Merged   int    `json:"fix_prs_merged,omitempty"`
 	// Size is a bucket of how many findings the latest scan had.
 	Size string `json:"size,omitempty"`
+	// Language is the repository's main language and Frameworks the known
+	// libraries it uses, both from closed lists (v2).
+	Language   string   `json:"language,omitempty"`
+	Frameworks []string `json:"frameworks,omitempty"`
 }
 
 // RuleStat is how one rule fared.
@@ -160,8 +179,15 @@ type Input struct {
 	SettingNames map[string]bool
 	// Kept and Reverted are fixes followed after merging (package outcome).
 	Kept, Reverted int
-	// Impact is the share of applied fixes by impact bucket.
+	// Impact is the share of applied fixes by impact bucket. When nil, it is
+	// worked out from the impact buckets recorded on Accept events.
 	Impact map[string]float64
+
+	// Version 2 inputs. Lifecycle is the install's milestones (kept by the
+	// Store); Integrations is read from the running engine (nil from a
+	// one-shot command); SignedIn says someone is signed in to Tomosu cloud.
+	Lifecycle    *Lifecycle
+	Integrations *Integrations
 }
 
 // Fixed words a payload may carry, each list closed.
@@ -238,7 +264,12 @@ func Build(in Input) Payload {
 				p.Usage[k] += v
 			}
 		}
+		if len(p.Usage) == 0 {
+			p.Usage = nil
+		}
 	}
+	p.addCounters(in.Usage)
+	p.Lifecycle, p.Integrations = in.Lifecycle, in.Integrations
 	rules := map[string]*RuleStat{}
 	rule := func(id, cat string) *RuleStat {
 		id = CheckID(id, in.Known)
@@ -290,7 +321,14 @@ func Build(in Input) Payload {
 				t.Scans++
 				t.Findings = e.Count
 				t.Size = sizeBucket(e.Count)
+				if l, _ := e.Data["language"].(string); languages[l] {
+					t.Language = l
+				}
+				if fw := frameworksOf(e.Data["frameworks"]); len(fw) > 0 {
+					t.Frameworks = fw
+				}
 			}
+			p.addScan(e)
 		case events.KindFindings:
 			if t := target("repository", e.Repo); t != nil {
 				t.Findings = e.Count
@@ -324,6 +362,9 @@ func Build(in Input) Payload {
 					t.Rejected++
 				}
 				bump(&r.Reasons, word(reasons, e.Detail), 1)
+			}
+			if b, _ := e.Data["impact"].(string); b != "" {
+				bump(&p.ImpactCounts, word(impactBuckets, b), 1)
 			}
 			if e.Service != "" {
 				target("service", e.Service)
@@ -377,7 +418,14 @@ func Build(in Input) Payload {
 			}
 		case events.KindAccess:
 			p.Access++
+		case events.KindPublish:
+			bump(&p.Surfaces.Published, word(codeHosts, strings.ToLower(e.Label)), 1)
 		}
+	}
+	p.People.Active = people(in.Events)
+	p.Lifecycle = activeDays(p.Lifecycle, in.Events)
+	if in.Impact == nil && len(p.ImpactCounts) > 0 {
+		p.Impact = shares(p.ImpactCounts)
 	}
 	for id, hs := range hoursFix {
 		rules[id].MedianHoursToFix = median(hs)
