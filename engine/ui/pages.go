@@ -140,6 +140,7 @@ var essentialSettings = map[string]struct {
 	"cloud.sync_interval":     {cloudGroup, "How often the PRI score refreshes.", 2},
 	"cloud.channels.signals":  {cloudGroup, "Send anonymous learning signals (no code, paths, names or personal data). See what is sent on the Shared data page.", 3},
 	"cloud.signals_interval":  {cloudGroup, "How often learning signals are sent.", 4},
+	"cloud.license_key":       {cloudGroup, "License key for Pro rules where nobody signs in (servers, CI). Create one in " + brand.DisplayName + " cloud. A sign-in wins.", 5},
 	"contrib.repo":            {"Contributions", "Rules repository for contributions (owner/name).", 1},
 	"events_days":             {"History", "Days of activity history to keep.", 1},
 }

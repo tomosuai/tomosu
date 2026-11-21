@@ -23,6 +23,7 @@ import (
 
 	"github.com/tomosuai/tomosu/engine/agentmem"
 	"github.com/tomosuai/tomosu/engine/book"
+	"github.com/tomosuai/tomosu/engine/cloudclient"
 	"github.com/tomosuai/tomosu/engine/codestore"
 	"github.com/tomosuai/tomosu/engine/config"
 	"github.com/tomosuai/tomosu/engine/events"
@@ -32,6 +33,7 @@ import (
 	"github.com/tomosuai/tomosu/engine/internal/brand"
 	"github.com/tomosuai/tomosu/engine/models"
 	"github.com/tomosuai/tomosu/engine/premerge"
+	"github.com/tomosuai/tomosu/engine/prorules"
 	"github.com/tomosuai/tomosu/engine/rules"
 	"github.com/tomosuai/tomosu/engine/ruletest"
 	"github.com/tomosuai/tomosu/engine/ui"
@@ -51,7 +53,9 @@ type console struct {
 	indexDir string
 	view     *runtimeView
 	tokenSet bool
-	mu       sync.Mutex
+	// pro keeps the Pro rules current; nil until the engine has set it up.
+	pro *prorules.Manager
+	mu  sync.Mutex
 }
 
 func (c *console) customDir() string   { return filepath.Join(c.dataDir, "custom-rules") }
@@ -742,6 +746,12 @@ func (c *console) Health() []ui.HealthCheck {
 		fmt.Sprintf("GitHub %s · %d access key(s) · start-up key %s", map[bool]string{true: "connected", false: "not connected"}[gh != nil], len(keys),
 			map[bool]string{true: "fixed", false: "one-time (printed at start-up)"}[c.tokenSet]),
 		"connect GitHub so people sign in as themselves, or create an access key in Settings → Access keys")
+	if c.pro != nil {
+		name, detail, fix, ok, warn := proHealth(c.pro.Status(), time.Now())
+		if name != "" {
+			add(name, ok, warn, detail, fix)
+		}
+	}
 	add("Contributions", true, false, "proposed as pull requests to "+cfg.ContribGitHubRepo()+" from the contributor's own GitHub account, or saved as files", "")
 	add("Operations log", c.evlog != nil, true, map[bool]string{true: "recording (dashboard on)", false: "unavailable: the data folder is not writable"}[c.evlog != nil],
 		"make the data folder writable by the engine")
@@ -751,6 +761,50 @@ func (c *console) Health() []ui.HealthCheck {
 		}
 	}
 	return out
+}
+
+// proHealth is the Pro rules line of the setup checks (and `health`): whether they are in use, which version, until when,
+// and the exact fix when the sign-in or license key does not work. Nothing at all for an install with neither.
+func proHealth(st prorules.Status, now time.Time) (name, detail, fix string, ok, warn bool) {
+	name = "Pro rules"
+	if !st.Entitled && !st.Active {
+		if st.LastError != "" {
+			return name, "not in use: " + st.LastError, "sign in to " + brand.DisplayName + " cloud with a Pro plan, or set " + config.KeyEnv("cloud.license_key"), false, true
+		}
+		return "", "", "", true, false
+	}
+	via := map[bool]string{true: " with the license key", false: " with the sign-in"}[st.Source == cloudclient.ProSourceLicense]
+	if st.Active {
+		detail = fmt.Sprintf("%d in use%s, version %s, expires %s", st.Checks, via, st.Version, st.ExpiresAt.Local().Format("2006-01-02"))
+		if st.Prompts > 0 {
+			detail += fmt.Sprintf(", %d Pro prompt(s)", st.Prompts)
+		}
+		left := st.ExpiresAt.Sub(now)
+		if st.LastError != "" {
+			detail += "; last update failed: " + st.LastError
+			return name, detail, proFix(st.LastError), left > 3*24*time.Hour, true
+		}
+		return name, detail, "", true, false
+	}
+	if st.LastError == "" {
+		return name, "fetching" + via + "…", "", true, true
+	}
+	return name, "not in use: " + st.LastError, proFix(st.LastError), false, false
+}
+
+// proFix turns a Pro rules error into the step that fixes it.
+func proFix(msg string) string {
+	switch {
+	case strings.Contains(msg, "license key (cloud.license_key) is not valid"):
+		return "create a new license key in " + brand.DisplayName + " cloud and set " + config.KeyEnv("cloud.license_key") + " to it"
+	case strings.Contains(msg, "maximum"):
+		return "remove an engine you no longer use from the license key in " + brand.DisplayName + " cloud, or ask for a higher limit"
+	case strings.Contains(msg, "no Pro plan"):
+		return "sign in with an account that has a Pro plan"
+	case strings.Contains(msg, "expired"):
+		return "let the engine reach " + brand.DisplayName + " cloud (check cloud.url and the proxy), then press Update now on Pro Rules"
+	}
+	return "check that the engine can reach " + brand.DisplayName + " cloud (cloud.url, proxy), then press Update now on Pro Rules"
 }
 
 func hostToken(cfg *config.Config, host string) string {

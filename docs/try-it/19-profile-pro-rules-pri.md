@@ -35,8 +35,18 @@ Each starts with a strip of three small cards: your **Plan**, the **PRI** (how m
 
 1. Click **Pro Rules** in the left menu (under Rules, next to **Community Rules**, the rules that ship with the engine).
 2. **Community:** you see what Pro adds and **Sign up for Pro**.
-3. **Pro:** within a minute of signing in you see "N Pro rules in use", their version and until when they work offline, and each rule by name with what it protects against and how many open findings it has in your code. **Update now** checks for newer ones; they also update daily by themselves.
-4. How a Pro rule detects is never shown anywhere. The rules arrive encrypted for this engine only; a copy on another computer does not open.
+3. **Pro:** within a minute of signing in you see "N Pro rules in use", when they were updated ("Updated today"), when they expire ("expires in 14 days"; they renew by themselves long before), how many **Pro prompts** your model calls use, and each rule by name with what it protects against and how many open findings it has in your code. **Update now** checks for newer ones; they also update daily by themselves.
+4. How a Pro rule detects, and what a Pro prompt says, is never shown anywhere. They arrive encrypted for this engine only; a copy on another computer does not open. With Tomosu Intelligence on, the first model call prints "model calls use the Pro prompts (encrypted, not shown)".
+5. **Setup health** has a **Pro rules** line: in use, version, expiry, and the exact fix when something is wrong.
+
+## Servers and CI: license key
+
+Where nobody signs in, use a license key instead:
+
+1. In Tomosu cloud, create a license key (it is shown once). Each key serves up to 10 engines; you can remove engines you no longer use.
+2. On the engine or in CI, set `TOMOSU_CLOUD_LICENSE_KEY` (a CI secret, a Kubernetes secret, or `.env`).
+3. `tomosu run` fetches the Pro rules within a minute; `tomosu scan` fetches them at the start of each scan and prints "Pro rules: N in use (with the license key …)". Without a license key, `scan` is exactly as before.
+4. In CI, keep the engine's data folder between runs (a CI cache of `--data-dir`), so your pipeline counts as one engine rather than a new one each run.
 
 ## Settings
 
@@ -44,5 +54,6 @@ Each starts with a strip of three small cards: your **Plan**, the **PRI** (how m
 |---|---|
 | `cloud.pro_rules.update_interval` | How often Pro rules are fetched: `24h` (default) or `168h` |
 | `cloud.pro_rules.allow_readable` | Development only: accept Pro rules that are signed but not encrypted. The Pro rules page shows a warning while it is on |
+| `cloud.license_key` | License key for Pro rules where nobody signs in (servers, CI). Secret: `.env` or `TOMOSU_CLOUD_LICENSE_KEY`. A sign-in wins |
 
 Command line and tools: `GET /api/profile`, `GET /api/prorules`.

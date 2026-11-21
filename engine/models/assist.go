@@ -115,7 +115,7 @@ func ValidateBatchPrompt(in ValidateBatchInput, r *Redactor) (system, user strin
 		}
 		b.WriteString("\n")
 	}
-	return system, strings.TrimRight(b.String(), "\n") + "\n"
+	return withOverride("validate", system), strings.TrimRight(b.String(), "\n") + "\n"
 }
 
 // ValidateBatch asks for a verdict on every problem in the request. Problems

@@ -44,6 +44,10 @@ type Config struct {
 	// Refresh is how long an unchanged upload is skipped before it is sent
 	// again anyway. Default 15m.
 	Refresh time.Duration
+	// LicenseKey (cloud.license_key) fetches the account's Pro rules on an
+	// engine nobody signs in to (servers, CI). Used only for Pro rules, and
+	// only while nobody is signed in.
+	LicenseKey string
 }
 
 // Status is what the console shows.

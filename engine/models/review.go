@@ -155,7 +155,7 @@ func ReviewBatchPrompt(in ReviewBatchInput) (system, user string) {
 		s.WriteString(" Production is showing the problem described under PRODUCTION EVIDENCE, and these functions are where the evidence points. " +
 			"Find the code most likely causing it and report that first; report only risks that could cause or worsen it.")
 	}
-	system = s.String()
+	system = withOverride("review", s.String())
 
 	r := &Redactor{}
 	var u strings.Builder

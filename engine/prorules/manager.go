@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"sync"
@@ -24,6 +25,9 @@ const (
 	AnswerOK          = "ok"           // a new envelope follows
 	AnswerCurrent     = "current"      // the engine already has the latest
 	AnswerNotEntitled = "not_entitled" // the account has no Pro plan
+	// AnswerInstallLimit: the license key already serves its maximum number of engines. Only requests made with a
+	// license key can get it.
+	AnswerInstallLimit = "install_limit"
 )
 
 // Response is the cloud's answer.
@@ -31,6 +35,8 @@ type Response struct {
 	Status   string    `json:"status"`
 	Envelope *Envelope `json:"envelope,omitempty"`
 	Message  string    `json:"message,omitempty"`
+	// MaxInstalls comes with AnswerInstallLimit.
+	MaxInstalls int `json:"max_installs,omitempty"`
 }
 
 // Fetcher asks the cloud, with the signed-in account.
@@ -50,18 +56,25 @@ type Config struct {
 	// Apply puts the Pro rules in use (nil takes them out); called from
 	// Load and Refresh.
 	Apply func(checks []*rules.Check, version string)
-	Now   func() time.Time
+	// ApplyPrompts puts the Pro prompts the package carries in use (nil takes them out), alongside Apply. Optional.
+	ApplyPrompts func(prompts map[string]string)
+	// Source names how the engine is entitled ("sign-in" or "license key"), for the status; optional.
+	Source func() string
+	Now    func() time.Time
 }
 
 // Status is what the console shows: never any detection logic.
 type Status struct {
-	Entitled  bool       `json:"entitled"`
-	Active    bool       `json:"active"`
-	Format    string     `json:"format,omitempty"`
-	Version   string     `json:"version,omitempty"`
-	CreatedAt time.Time  `json:"created_at,omitempty"`
-	ExpiresAt time.Time  `json:"expires_at,omitempty"`
-	Checks    int        `json:"checks"`
+	Entitled  bool      `json:"entitled"`
+	Active    bool      `json:"active"`
+	Format    string    `json:"format,omitempty"`
+	Version   string    `json:"version,omitempty"`
+	CreatedAt time.Time `json:"created_at,omitempty"`
+	ExpiresAt time.Time `json:"expires_at,omitempty"`
+	Checks    int       `json:"checks"`
+	// Prompts is how many Pro prompts are in use (never their names' text or content beyond the count).
+	Prompts   int        `json:"prompts"`
+	Source    string     `json:"source,omitempty"`
 	Rules     []RuleInfo `json:"rules,omitempty"`
 	LastCheck time.Time  `json:"last_check,omitempty"`
 	LastError string     `json:"last_error,omitempty"`
@@ -108,10 +121,10 @@ func (m *Manager) use(e *Envelope) error {
 	if err != nil {
 		return m.fail(err)
 	}
-	b, err := Open(m.cfg.Keyring, e, key, m.cfg.Now(), m.cfg.AllowReadable)
+	b, prompts, err := OpenWithPrompts(m.cfg.Keyring, e, key, m.cfg.Now(), m.cfg.AllowReadable)
 	if err != nil {
-		if errors.Is(err, ErrExpired) && m.cfg.Apply != nil {
-			m.cfg.Apply(nil, "")
+		if errors.Is(err, ErrExpired) {
+			m.takeOut()
 		}
 		m.mu.Lock()
 		m.st.Active = false
@@ -122,12 +135,29 @@ func (m *Manager) use(e *Envelope) error {
 	if m.cfg.Apply != nil {
 		m.cfg.Apply(checks, e.Manifest.Version)
 	}
+	if m.cfg.ApplyPrompts != nil {
+		m.cfg.ApplyPrompts(prompts)
+	}
 	m.mu.Lock()
+	m.st.Prompts = len(prompts)
 	m.st.Active, m.st.Format, m.st.Version = true, e.Format, e.Manifest.Version
 	m.st.CreatedAt, m.st.ExpiresAt, m.st.Checks, m.st.Rules = e.Manifest.CreatedAt, e.Manifest.ExpiresAt, len(checks), e.Manifest.Rules
 	m.st.LastError = ""
 	m.mu.Unlock()
 	return nil
+}
+
+// takeOut stops using the Pro rules and prompts (at expiry).
+func (m *Manager) takeOut() {
+	if m.cfg.Apply != nil {
+		m.cfg.Apply(nil, "")
+	}
+	if m.cfg.ApplyPrompts != nil {
+		m.cfg.ApplyPrompts(nil)
+	}
+	m.mu.Lock()
+	m.st.Prompts = 0
+	m.mu.Unlock()
 }
 
 func (m *Manager) fail(err error) error {
@@ -156,8 +186,8 @@ func (m *Manager) Refresh(ctx context.Context) error {
 	m.mu.Unlock()
 	if !entitled || m.cfg.Fetch == nil {
 		// Expired rules stop even with nobody signed in.
-		if m.expired() && m.cfg.Apply != nil {
-			m.cfg.Apply(nil, "")
+		if m.expired() {
+			m.takeOut()
 			m.mu.Lock()
 			m.st.Active = false
 			m.mu.Unlock()
@@ -183,13 +213,19 @@ func (m *Manager) Refresh(ctx context.Context) error {
 		m.st.Entitled = false
 		m.mu.Unlock()
 		return m.fail(errors.New("this Tomosu cloud account has no Pro plan"))
+	case AnswerInstallLimit:
+		msg := "this license key is already used by its maximum number of engines"
+		if resp.MaxInstalls > 0 {
+			msg = fmt.Sprintf("this license key is already used by its maximum of %d engines", resp.MaxInstalls)
+		}
+		return m.fail(errors.New(msg + "; remove an engine you no longer use from the key in Tomosu cloud, or ask Tomosu to raise the limit"))
 	case AnswerOK:
 	default:
 		return m.fail(errors.New("Tomosu cloud gave an answer this engine does not understand"))
 	}
 	// Check it opens before keeping it, so a bad envelope never replaces a
 	// good one.
-	if _, err := Open(m.cfg.Keyring, resp.Envelope, key, m.cfg.Now(), m.cfg.AllowReadable); err != nil {
+	if _, _, err := OpenWithPrompts(m.cfg.Keyring, resp.Envelope, key, m.cfg.Now(), m.cfg.AllowReadable); err != nil {
 		return m.fail(err)
 	}
 	b, _ := json.Marshal(resp.Envelope)
@@ -216,6 +252,9 @@ func (m *Manager) Status() Status {
 	st.Rules = append([]RuleInfo(nil), m.st.Rules...)
 	if m.cfg.Entitled != nil {
 		st.Entitled = m.cfg.Entitled()
+	}
+	if m.cfg.Source != nil {
+		st.Source = m.cfg.Source()
 	}
 	return st
 }

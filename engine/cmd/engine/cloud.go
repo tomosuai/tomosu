@@ -18,8 +18,10 @@ func newCloudLink(cfg *config.Config, dataDir string, col cloudclient.Collector)
 		c := cfg.Cloud
 		lc.Options.URL, lc.Options.Proxy, lc.Options.CAFile, lc.Options.Timeout = c.URL, c.Proxy, c.CAFile, c.Timeout
 		lc.SyncInterval, lc.SendPRI = c.SyncInterval, config.On(c.Channels.PRI)
+		lc.LicenseKey = strings.TrimSpace(c.LicenseKey)
 	} else {
 		lc.Options.URL = strings.TrimSpace(os.Getenv(brand.Env("CLOUD_URL")))
+		lc.LicenseKey = strings.TrimSpace(os.Getenv(brand.Env("CLOUD_LICENSE_KEY")))
 	}
 	return cloudclient.New(lc, cloudclient.OpenStore(dataDir), col)
 }

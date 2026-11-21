@@ -229,7 +229,7 @@ func promptWith(in DraftInput, r *Redactor) (system, user string) {
 		fmt.Fprintf(&b, "\nThe file's imports:\n```\n%s\n```\n", r.Redact(in.Imports))
 	}
 	fmt.Fprintf(&b, "\nThe function to fix:\n```\n%s\n```\n", r.Redact(in.Function))
-	return system, b.String()
+	return withOverride("draft", system), b.String()
 }
 
 var secretPatterns = []*regexp.Regexp{

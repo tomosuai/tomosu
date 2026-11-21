@@ -2,6 +2,7 @@ package ui
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/url"
 	"sort"
@@ -61,6 +62,13 @@ func (s *server) proRulesData(r *http.Request) map[string]any {
 	}
 	st := s.cfg.ProRules.Status()
 	data["St"], data["Readable"] = st, s.cfg.ProRules.Readable()
+	if st.Active {
+		now := time.Now()
+		data["Updated"], data["ExpiresIn"] = daysAgo(st.CreatedAt, now), daysLeft(st.ExpiresAt, now)
+	}
+	if st.Source == cloudclient.ProSourceLicense && st.Entitled {
+		data["Plan"] = cloudclient.PlanPro // an engine with a license key and no sign-in
+	}
 	counts := map[string]int{}
 	if s.cfg.Recs != nil && st.Active {
 		items, _ := s.cfg.Recs.List(r.Context(), book.Filter{View: "open"})
@@ -168,6 +176,38 @@ func (r proRow) Category1() string {
 	return r.Category
 }
 
+// daysAgo says when the Pro rules in use were issued: "today", "yesterday" or "N days ago".
+func daysAgo(t, now time.Time) string {
+	if t.IsZero() {
+		return ""
+	}
+	d := int(now.Local().Truncate(24*time.Hour).Sub(t.Local().Truncate(24*time.Hour)).Hours() / 24)
+	switch {
+	case d <= 0:
+		return "today"
+	case d == 1:
+		return "yesterday"
+	}
+	return fmt.Sprintf("%d days ago", d)
+}
+
+// daysLeft says when the Pro rules in use stop working: "in N days", "tomorrow", "today".
+func daysLeft(t, now time.Time) string {
+	if t.IsZero() {
+		return ""
+	}
+	h := t.Sub(now).Hours()
+	switch {
+	case h <= 0:
+		return "now"
+	case h < 24:
+		return "today"
+	case h < 48:
+		return "tomorrow"
+	}
+	return fmt.Sprintf("in %d days", int(h/24))
+}
+
 func (s *server) proRulesPage(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	if err := pageTmpl.ExecuteTemplate(w, "prorules", s.proRulesData(r)); err != nil {
@@ -211,8 +251,8 @@ const proRulesHTML = `{{define "prorules"}}<!doctype html>
 {{with .Problem}}<div class="banner bad">{{.}}</div>{{end}}{{with .Done}}<div class="banner good">{{.}}</div>{{end}}
 {{if .Readable}}<div class="banner warn"><strong>Development mode:</strong> Pro rules are accepted without encryption (<span class="code">cloud.pro_rules.allow_readable</span>). Turn it off before sharing this engine.</div>{{end}}
 {{$st := .St}}{{if and $st $st.Entitled}}
-<div class="card prostat"><div class="prost">{{if $st.Active}}<span class="dot ok"></span><div><strong>{{$st.Checks}} Pro rule{{if ne $st.Checks 1}}s{{end}} in use</strong><div class="muted">Version {{$st.Version}}{{if not $st.LastCheck.IsZero}} · checked {{stamp $st.LastCheck}}{{end}} · works offline until {{stamp $st.ExpiresAt}}</div></div>
-{{else}}<span class="dot"></span><div><strong>{{if $st.LastError}}Pro rules are not in use{{else}}Getting your Pro rules…{{end}}</strong><div class="muted">{{if $st.LastError}}{{$st.LastError}}{{else}}They arrive within a minute of signing in.{{end}}</div></div>{{end}}</div>
+<div class="card prostat"><div class="prost">{{if $st.Active}}<span class="dot ok"></span><div><strong>{{$st.Checks}} Pro rule{{if ne $st.Checks 1}}s{{end}} in use</strong><div class="muted">Updated {{.Updated}} · expires {{.ExpiresIn}} ({{stamp $st.ExpiresAt}}), renewed by itself before then{{if $st.Prompts}} · {{$st.Prompts}} Pro prompt{{if ne $st.Prompts 1}}s{{end}} for model calls{{end}}</div><div class="muted">Version {{$st.Version}}{{if not $st.LastCheck.IsZero}} · checked {{stamp $st.LastCheck}}{{end}}{{if eq $st.Source "license key"}} · with this engine's license key{{end}}</div>{{if $st.LastError}}<div class="muted">Last update failed: {{$st.LastError}}</div>{{end}}</div>
+{{else}}<span class="dot"></span><div><strong>{{if $st.LastError}}Pro rules are not in use{{else}}Getting your Pro rules…{{end}}</strong><div class="muted">{{if $st.LastError}}{{$st.LastError}}{{else}}They arrive within a minute of signing in{{if eq $st.Source "license key"}} (or of starting with a license key){{end}}.{{end}}</div></div>{{end}}</div>
 <form method="post" action="/prorules/refresh" class="inline"><button class="secondary compact" type="submit">Update now</button></form></div>
 {{if .Total}}<form class="filters prfilters" method="get" role="search">
 <label class="grow">Search<input type="search" name="q" value="{{.F.Q}}" placeholder="Rule, category or what it protects against"></label>
