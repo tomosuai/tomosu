@@ -56,3 +56,6 @@ engine/go.sum
 # Pro rules never live in this repository: they are in the private backend (the Tomosu cloud backend/pro-rules/rules)
 /rules-pro/
 /pro-rules*/
+
+# A local `go build` inside engine/ writes this binary; never commit it
+/engine/engine
