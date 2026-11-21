@@ -173,6 +173,15 @@ func (s *server) counting(h http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if n := usageName(r); n != "" {
 			s.cfg.Usage(n)
+			// The same use under the signed-in person, so the admin page can
+			// show what each person does (sent under their look-alike key).
+			if se := s.session(r); se != nil && !se.key && se.user.Login != "" {
+				host := se.host
+				if host == "" {
+					host = "github"
+				}
+				s.cfg.Usage("who:" + host + ":" + se.user.Login + ":" + n)
+			}
 		}
 		if n := teaserName(r); n != "" {
 			s.cfg.Usage(n)

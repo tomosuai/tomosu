@@ -42,9 +42,12 @@ type signalsService struct {
 	cfg     func() *config.Config
 	// known says a rule id is in the catalogue (community or Pro).
 	known        func(string) bool
+	ruleInfo     func(string) (string, int, bool)
 	rulesVersion func() string
 	health       func() []ui.HealthCheck
 	outcomes     func() (kept, reverted int)
+	// outcomesByCheck is the same per rule id.
+	outcomesByCheck func() (kept, reverted map[string]int)
 	// integrations is how the running engine is set up (nil in one-shot
 	// commands, which then send no integrations group).
 	integrations func() signals.Integrations
@@ -54,8 +57,10 @@ type signalsService struct {
 	runtime  func() *signals.RuntimeStats
 	rules    func() *signals.RulesStats
 	graph    func() *signals.GraphStats
-	// public are the repositories known to be public (set by identity).
+	// public are the repositories known to be public (set by identity);
+	// hosts the code host of each known login (lowercase).
 	public map[string]bool
+	hosts  map[string]string
 }
 
 // identityOn says cloud.channels.identity is on (the default).
@@ -70,7 +75,7 @@ func (s *signalsService) identityOn() bool {
 // repositories. The first time, the whole operations log is read.
 func (s *signalsService) identity(es []events.Event) *signals.Identity {
 	st := s.store.IdentityState()
-	actors := map[string]time.Time{}
+	actors := map[string]signals.Seen{}
 	if !st.Initialized && s.evlog != nil {
 		if all, err := s.evlog.Query(events.Filter{}); err == nil {
 			signals.PublicFromEvents(st.Public, all)
@@ -80,19 +85,44 @@ func (s *signalsService) identity(es []events.Event) *signals.Identity {
 	}
 	signals.PublicFromEvents(st.Public, es)
 	signals.ActorsFromEvents(actors, es)
-	for login, at := range actors {
+	for login, seen := range actors {
 		k := strings.ToLower(login)
+		host := seen.Host
+		if host == "" {
+			// An event without a host: the person already known by that
+			// login on GitLab or Bitbucket, else GitHub.
+			for _, h := range []string{"gitlab", "bitbucket"} {
+				if _, ok := st.People[h+":"+k]; ok {
+					if _, gh := st.People[k]; !gh {
+						host = h
+					}
+				}
+			}
+		}
+		if host != "" && host != "github" {
+			k = host + ":" + k
+		}
 		p := st.People[k]
 		if p.Login == "" {
 			p.Login = login
 		}
-		if d := at.UTC().Format("2006-01-02"); d > p.LastSeen {
+		if p.Host == "" {
+			p.Host = firstNonEmpty(host, "github")
+		}
+		if d := seen.At.UTC().Format("2006-01-02"); d > p.LastSeen {
 			p.LastSeen = d
 		}
 		st.People[k] = p
 	}
 	_ = s.store.SetIdentityState(st)
 	s.public = st.Public
+	s.hosts = map[string]string{}
+	for _, p := range st.People {
+		l := strings.ToLower(p.Login)
+		if p.Host == "github" || s.hosts[l] == "" {
+			s.hosts[l] = p.Host
+		}
+	}
 	if !s.identityOn() {
 		return nil
 	}
@@ -109,6 +139,10 @@ func (s *signalsService) identity(es []events.Event) *signals.Identity {
 	}
 	if a := gh.App(); a != nil {
 		id.Organizations = append(id.Organizations, signals.Org{Login: a.Owner, Type: a.OwnerType, Host: "github"})
+	}
+	// GitLab groups and Bitbucket workspaces, from the people who signed in there.
+	for _, o := range s.store.ForgeOrgs() {
+		id.Organizations = append(id.Organizations, o)
 	}
 	return id
 }
@@ -189,12 +223,26 @@ func (s *signalsService) Build() (signals.Payload, int64, error) {
 	}
 	in.Lifecycle = s.lifecycle(es, signedIn)
 	in.Identity = s.identity(es)
-	in.Public = s.public
+	in.Public, in.PersonHost = s.public, s.hosts
+	in.TeamSalt = s.store.TeamSalt()
+	in.RuleInfo = s.ruleInfo
+	if s.outcomesByCheck != nil {
+		in.KeptByCheck, in.RevertedByCheck = s.outcomesByCheck()
+	}
 	if s.findings != nil {
 		in.Findings = s.findings()
 	}
+	var runtimeTotals *signals.RuntimeStats
 	if s.runtime != nil {
-		in.Runtime = s.runtime()
+		if raw := s.runtime(); raw != nil {
+			// Item and span counts are sent as the change since the last
+			// confirmed upload, so a restart or a missed upload never
+			// double-counts or loses them.
+			tot := *raw
+			runtimeTotals = &tot
+			d := s.store.RuntimeBaseline().Since(*raw)
+			in.Runtime = &d
+		}
 	}
 	if s.rules != nil {
 		in.Rules = s.rules()
@@ -218,7 +266,9 @@ func (s *signalsService) Build() (signals.Payload, int64, error) {
 	if s.outcomes != nil {
 		in.Kept, in.Reverted = s.outcomes()
 	}
-	return signals.Build(in), last, nil
+	p := signals.Build(in)
+	p.RuntimeTotals = runtimeTotals
+	return p, last, nil
 }
 
 // signalsSummary says what a payload held, in plain words, for the audit report.
@@ -243,6 +293,7 @@ func (s *signalsService) Send(ctx context.Context) error {
 	if s.link == nil {
 		return errors.New("no link to Tomosu cloud")
 	}
+	s.fetchTeamSalt(ctx)
 	p, last, err := s.Build()
 	if err != nil {
 		return err
@@ -260,11 +311,18 @@ func (s *signalsService) Send(ctx context.Context) error {
 // it carried are not sent again, and its engine version is remembered.
 func (s *signalsService) advance(last int64, p signals.Payload) error {
 	s.store.Sent(p.EngineVersion)
+	if t := p.RuntimeTotals; t != nil {
+		_ = s.store.SetRuntimeBaseline(signals.RuntimeBaseline{Received: t.ItemsReceived, Accepted: t.ItemsAccepted, Dropped: t.ItemsDropped, Spans: t.Spans})
+	}
 	return s.store.Advance(last, p.Until, sentCounters(p))
 }
 
 // sentCounters are the Store counters a payload carried, by their Store names.
 func sentCounters(p signals.Payload) map[string]int {
+	if p.UsageSnapshot != nil {
+		// Exactly the counters the payload was built from.
+		return p.UsageSnapshot
+	}
 	u := map[string]int{}
 	for k, n := range p.Usage {
 		u[k] += n
@@ -281,6 +339,23 @@ func sentCounters(p signals.Payload) map[string]int {
 		}
 	}
 	return u
+}
+
+// fetchTeamSalt asks Tomosu cloud, once, for the team's secret behind the
+// team keys of repositories, when someone is signed in and the engine does
+// not have it yet. Time-boxed; without it uploads simply carry no team keys.
+func (s *signalsService) fetchTeamSalt(ctx context.Context) {
+	if s.link == nil || len(s.store.TeamSalt()) > 0 {
+		return
+	}
+	if st := s.link.Status(); !st.SignedIn || st.Expired {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	if b, err := s.link.TeamSalt(ctx); err == nil && len(b) >= 16 {
+		_ = s.store.SetTeamSalt(b)
+	}
 }
 
 // lifecycle brings the install's milestones up to date with these events and
@@ -394,7 +469,15 @@ func countUse(dataDir, name string) {
 	if st, err := os.Stat(dataDir); err != nil || !st.IsDir() {
 		return
 	}
-	signals.OpenStore(dataDir).Use(name)
+	st := signals.OpenStore(dataDir)
+	st.Use(name)
+	if strings.HasPrefix(name, "cmd.") {
+		if login, host := scanActor(dataDir); login != "" {
+			if c := signals.WhoCounter(host, login, name); c != "" {
+				st.Use(c)
+			}
+		}
+	}
 }
 
 // sendOnExit tries, once and briefly, to upload the learning signals at the
@@ -422,6 +505,7 @@ func sendOnExit(dataDir string, cfg *config.Config, src *ruleSource) {
 		}
 		version := src.version
 		s.known, s.rulesVersion = func(id string) bool { return ids[id] }, func() string { return version }
+		s.ruleInfo = ruleInfoOf(src)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), signalsOnExitTimeout)
 	defer cancel()
@@ -481,6 +565,7 @@ func signalsCmd(args []string, out, errw io.Writer) error {
 		}
 		version := src.version
 		s.known, s.rulesVersion = func(id string) bool { return ids[id] }, func() string { return version }
+		s.ruleInfo = ruleInfoOf(src)
 	}
 	if args[0] == "export" {
 		if *outDir == "" {
@@ -546,4 +631,44 @@ func findingFact(it book.Item) signals.FindingFact {
 		}
 	}
 	return ff
+}
+
+// ruleInfoOf gives a catalogue rule's name and version from loaded rules.
+func ruleInfoOf(src *ruleSource) func(string) (string, int, bool) {
+	type info struct {
+		name    string
+		version int
+	}
+	m := map[string]info{}
+	for _, c := range src.checks {
+		m[c.ID] = info{c.Name, c.Version}
+	}
+	return func(id string) (string, int, bool) {
+		i, ok := m[id]
+		return i.name, i.version, ok
+	}
+}
+
+// scanActor is who ran a terminal or CI scan, and on which code host: the
+// CI's user (GitHub Actions, GitLab CI), else the person signed in with
+// `login github` on this machine; "" when nobody is known.
+func scanActor(dataDir string) (login, host string) {
+	switch ciHost() {
+	case "github":
+		return os.Getenv("GITHUB_ACTOR"), "github"
+	case "gitlab":
+		return os.Getenv("GITLAB_USER_LOGIN"), "gitlab"
+	case "bitbucket", "other":
+		return "", ""
+	}
+	if dataDir == "" {
+		return "", ""
+	}
+	if st, err := os.Stat(dataDir); err != nil || !st.IsDir() {
+		return "", ""
+	}
+	if l := ghapp.OpenStore(dataDir).Login(); l != nil {
+		return l.User.Login, "github"
+	}
+	return "", ""
 }

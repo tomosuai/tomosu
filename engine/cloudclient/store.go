@@ -52,6 +52,8 @@ type Session struct {
 	// the cloud gave the account, "" when the cloud did not say.
 	Provider string `json:"provider,omitempty"`
 	Plan     string `json:"plan,omitempty"`
+	// TeamSalt is the team's secret from the sign-in answer, when the cloud sent one.
+	TeamSalt []byte `json:"team_salt,omitempty"`
 }
 
 // Identity is this install: a random id the cloud files scores under, and the

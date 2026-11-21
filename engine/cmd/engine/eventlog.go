@@ -97,6 +97,9 @@ type scanMeta struct {
 	Visibility string // public or private, for a scan of a GitHub repository
 	Language   string
 	Frameworks []string
+	// Actor is who ran the scan (the CI's user, or the person signed in
+	// with `login github`) and ActorHost their code host.
+	Actor, ActorHost string
 }
 
 // scanEvent records one scan and, when the model ran, its run.
@@ -125,11 +128,30 @@ func scanEvent(rep *report.Report, m scanMeta) []events.Event {
 		}
 		d["frameworks"] = fw
 	}
-	es := []events.Event{{Kind: events.KindScan, Repo: rep.Repo, Source: "cli", Count: len(rep.Findings), Data: d}}
+	if m.ActorHost != "" {
+		d["actor_host"] = m.ActorHost
+	}
+	es := []events.Event{{Kind: events.KindScan, Repo: rep.Repo, Source: "cli", Actor: m.Actor, Count: len(rep.Findings), Data: d}}
 	if rep.Model != nil {
 		es = append(es, modelRunEvent(rep.Repo, "scan", rep.Model))
 	}
 	return es
+}
+
+// failedScanEvent records a terminal or CI scan that failed: no findings,
+// and not the error itself.
+func failedScanEvent(repo, actor, host string, m scanMeta) events.Event {
+	d := map[string]any{"failed": true, "duration_ms": float64(m.Duration.Milliseconds())}
+	if m.CI != "" {
+		d["ci"] = m.CI
+	}
+	if m.Visibility != "" {
+		d["visibility"] = m.Visibility
+	}
+	if host != "" {
+		d["actor_host"] = host
+	}
+	return events.Event{Kind: events.KindScan, Repo: repo, Source: "cli", Actor: actor, Detail: "scan failed", Data: d}
 }
 
 func modelRunEvent(repo, mode string, m *report.ModelSummary) events.Event {

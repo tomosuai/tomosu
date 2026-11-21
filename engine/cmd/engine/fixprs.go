@@ -348,19 +348,27 @@ func (b branchScanner) StartWith(q ui.ScanStart) error {
 	}
 	go func() {
 		defer b.running.done(repo, branch)
+		started := time.Now()
 		ctx, cancel := context.WithTimeout(context.Background(), scanTimeout)
 		defer cancel()
 		sc, err := ghscan.Run(ctx, req)
+		// The person's code host, so their key matches their sign-in.
+		host := firstNonEmpty(q.Host, "github")
 		if err != nil {
 			if b.evlog != nil {
+				d := map[string]any{"failed": true, "duration_ms": float64(time.Since(started).Milliseconds()), "actor_host": host}
+				if q.Visibility != "" {
+					d["visibility"] = q.Visibility
+				}
 				_ = b.evlog.Add(events.Event{Kind: events.KindScan, Repo: repo, Source: "branch scan", Actor: by, Label: branch,
-					Detail: "branch " + branch + " failed: " + err.Error()})
+					Detail: "branch " + branch + " failed: " + err.Error(), Data: d})
 			}
 			return
 		}
 		if b.evlog != nil {
 			d := snapshotOf(sc.Findings)
 			d["branch"], d["files"] = branch, sc.Files
+			d["duration_ms"], d["actor_host"] = float64(time.Since(started).Milliseconds()), host
 			if q.Visibility != "" {
 				d["visibility"] = q.Visibility
 			}

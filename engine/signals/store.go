@@ -109,9 +109,10 @@ func (s *Store) Failed(err error) {
 
 // Use counts one use of a page or feature ("page.findings",
 // "feature.auto-fix"), a command ("cmd.scan"), an error ("err.scan_failed")
-// or a teaser step ("teaser.dashboard.opened"); other names are ignored.
+// a teaser step ("teaser.dashboard.opened") or one person's use
+// (WhoCounter); other names are ignored.
 func (s *Store) Use(name string) {
-	if !rePage.MatchString(name) && !reCounter.MatchString(name) {
+	if !rePage.MatchString(name) && !reCounter.MatchString(name) && !reWho.MatchString(name) {
 		return
 	}
 	s.mu.Lock()

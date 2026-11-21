@@ -225,8 +225,19 @@ func runScan(args []string, out, errw io.Writer) error {
 		}
 	}
 	started := time.Now()
+	actor, actorHost := scanActor(ef.dir())
+	logged := false
 	fail := func(err error) error {
 		countUse(ef.dir(), "err.scan_failed")
+		if !logged {
+			// A failed scan is a row in the admin page's scan list too: who,
+			// where, how long. The error text itself stays here.
+			logged = true
+			if st, e := os.Stat(ef.dir()); e == nil && st.IsDir() {
+				logEvents(ef.dir(), nil, failedScanEvent(firstNonEmpty(*repoFlag, *ghRepo), actor, actorHost, scanMeta{Duration: time.Since(started),
+					CI: ciHost(), Visibility: scanVisibility(*ghRepo, *ghPublic)}))
+			}
+		}
 		return codeError{code: exitScanError, msg: "scan failed: " + err.Error()}
 	}
 
@@ -347,7 +358,8 @@ func runScan(args []string, out, errw io.Writer) error {
 	rep.Fill()
 	logEvents(ef.dir(), cfg, scanEvent(rep, scanMeta{Duration: time.Since(started), Files: res.Stats.Files, Format: *format,
 		PDF: *pdfFile != "", CI: ciHost(), Visibility: scanVisibility(*ghRepo, *ghPublic), Language: mainLanguage(idx),
-		Frameworks: signals.Frameworks(dependencyNames(idx))})...)
+		Frameworks: signals.Frameworks(dependencyNames(idx)), Actor: actor, ActorHost: actorHost})...)
+	logged = true
 	// Learning signals: one brief upload when the scan ends (time-boxed; it
 	// never changes the scan's result), so scans outside `run` are counted.
 	defer sendOnExit(ef.dir(), cfg, src)

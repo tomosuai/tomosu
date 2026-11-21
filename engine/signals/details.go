@@ -29,6 +29,17 @@ type Identity struct {
 	People             []Person     `json:"people,omitempty"`
 	Organizations      []Org        `json:"organizations,omitempty"`
 	PublicRepositories []PublicRepo `json:"public_repositories,omitempty"`
+	// RepoOwners names the organization (or account) each repository in the
+	// payload belongs to, private ones included, by its keys.
+	RepoOwners []RepoOwner `json:"repo_owners,omitempty"`
+}
+
+// RepoOwner is one repository's organization.
+type RepoOwner struct {
+	RepoKey string `json:"repo_key"`
+	TeamKey string `json:"team_key,omitempty"`
+	Owner   string `json:"owner"`
+	Host    string `json:"host,omitempty"`
 }
 
 // Person is someone who signed in to this engine or acted in it.
@@ -39,6 +50,8 @@ type Person struct {
 	GitHubID int64  `json:"github_id,omitempty"`
 	Name     string `json:"name,omitempty"`
 	Host     string `json:"host,omitempty"` // github, gitlab, bitbucket
+	// UserID is the person's id on GitLab (a number) or Bitbucket (a uuid).
+	UserID   string `json:"user_id,omitempty"`
 	LastSeen string `json:"last_seen,omitempty"`
 }
 
@@ -58,9 +71,12 @@ type PublicRepo struct {
 
 // ScanRecord is one scan.
 type ScanRecord struct {
-	At         string         `json:"at"`       // UTC, to the minute
-	Repo       string         `json:"repo"`     // the public name, or "Private repo"
-	RepoKey    string         `json:"repo_key"` // hidden key that tells repositories apart
+	At      string `json:"at"`       // UTC, to the minute
+	Repo    string `json:"repo"`     // the public name, or "Private repo"
+	RepoKey string `json:"repo_key"` // hidden key that tells repositories apart
+	// TeamKey is the same repository's key on every computer of the team
+	// (from the Tomosu cloud account).
+	TeamKey    string         `json:"team_key,omitempty"`
 	Kind       string         `json:"kind"`
 	By         string         `json:"by,omitempty"` // look-alike name of the person
 	Visibility string         `json:"visibility,omitempty"`
@@ -106,9 +122,12 @@ type FindingStats struct {
 type RepoFindings struct {
 	Repo       string         `json:"repo"` // the public name, or "Private repo"
 	RepoKey    string         `json:"repo_key"`
+	TeamKey    string         `json:"team_key,omitempty"`
 	Open       int            `json:"open"`
 	BySeverity map[string]int `json:"by_severity,omitempty"`
 	ByOrigin   map[string]int `json:"by_origin,omitempty"`
+	ByCategory map[string]int `json:"by_category,omitempty"`
+	ByCheck    map[string]int `json:"by_check,omitempty"`
 }
 
 // RuntimeStats is what the running engine receives and finds in production.
@@ -122,6 +141,10 @@ type RuntimeStats struct {
 	CodeIndexes    int    `json:"code_indexes"`
 	ActiveSignals  int    `json:"active_signals"`
 	ActiveFindings int    `json:"active_findings"`
+	// Counters says the item and span counts are the change since the last
+	// confirmed upload ("since-last-upload"); before payloads said nothing
+	// and sent running totals.
+	Counters string `json:"counters,omitempty"`
 }
 
 // RulesStats is the rules catalogue the engine runs.
@@ -145,8 +168,9 @@ type GraphStats struct {
 }
 
 var (
-	reWord      = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,30}$`)
-	reLogin     = regexp.MustCompile(`^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$`)
+	reWord = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,30}$`)
+	// A GitHub, GitLab or Bitbucket login.
+	reLogin     = regexp.MustCompile(`^[A-Za-z0-9](?:[A-Za-z0-9._-]{0,38})$`)
 	reRepoName  = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}$`)
 	tiers       = wordSet("unassigned", "community", "pro")
 	statuses    = wordSet("candidate", "shadow", "active", "trusted", "retired")
@@ -167,13 +191,20 @@ func CleanPerson(salt []byte, p Person) (Person, bool) {
 	if r := []rune(p.Name); len(r) > 100 {
 		p.Name = string(r[:100])
 	}
-	if p.Host != "" {
-		p.Host = word(codeHosts, p.Host)
+	p.Host = strings.ToLower(p.Host)
+	if p.Host == "" || !codeHosts[p.Host] {
+		p.Host = "github"
 	}
 	if p.GitHubID < 0 {
 		p.GitHubID = 0
 	}
-	p.Key = Alias(salt, "person", strings.ToLower(p.Login))
+	if p.Host != "github" {
+		p.GitHubID = 0
+	}
+	if p.UserID != "" && !reUserID.MatchString(p.UserID) {
+		p.UserID = ""
+	}
+	p.Key = PersonKey(salt, p.Host, p.Login)
 	return p, true
 }
 
@@ -230,9 +261,9 @@ func (p *Payload) addScanRecord(e events.Event, in Input) {
 		return
 	}
 	r := ScanRecord{At: e.At.UTC().Truncate(time.Minute).Format(time.RFC3339), Repo: in.repoLabel(e.Repo), RepoKey: in.repoKey(e.Repo), Kind: word(scanKinds, e.Source),
-		Findings: e.Count}
-	if in.Identity != nil && IsLogin(e.Actor) {
-		r.By = Alias(in.Salt, "person", strings.ToLower(e.Actor))
+		Findings: e.Count, TeamKey: in.teamKey(e.Repo)}
+	if IsPersonActor(e.Actor) {
+		r.By = PersonKey(in.Salt, in.actorHost(e), e.Actor)
 	}
 	if v, _ := e.Data["visibility"].(string); v != "" {
 		r.Visibility = word(visibility, v)
@@ -249,7 +280,7 @@ func (p *Payload) addScanRecord(e events.Event, in Input) {
 		r.DurationMs = int(ms)
 	}
 	r.Files = toInt(e.Data["files"])
-	r.Failed = e.Data == nil && strings.Contains(e.Detail, "failed")
+	r.Failed = scanFailed(e)
 	for k, n := range intMap(e.Data["by_severity"]) {
 		bump(&r.BySeverity, strings.ToLower(word(severities, k)), n)
 	}
@@ -273,6 +304,9 @@ func (p *Payload) addDetails(in Input) {
 	p.RuntimeStats = in.Runtime
 	if p.RuntimeStats != nil && p.RuntimeStats.Mode != "" {
 		p.RuntimeStats.Mode = word(loadModes, p.RuntimeStats.Mode)
+	}
+	if p.RuntimeStats != nil && p.RuntimeStats.Counters != CountersSinceLastUpload {
+		p.RuntimeStats.Counters = ""
 	}
 	if in.Rules != nil {
 		r := *in.Rules
@@ -336,12 +370,14 @@ func findingStats(in Input) *FindingStats {
 			key := in.repoKey(f.Repo)
 			r := repos[key]
 			if r == nil {
-				r = &RepoFindings{Repo: in.repoLabel(f.Repo), RepoKey: key}
+				r = &RepoFindings{Repo: in.repoLabel(f.Repo), RepoKey: key, TeamKey: in.teamKey(f.Repo)}
 				repos[key] = r
 			}
 			r.Open++
 			bump(&r.BySeverity, sev, 1)
 			bump(&r.ByOrigin, origin, 1)
+			bump(&r.ByCategory, Category(strings.TrimPrefix(f.Category, "ai.")), 1)
+			bump(&r.ByCheck, CheckID(f.CheckID, in.Known), 1)
 		}
 	}
 	s.Services = len(services)
@@ -420,13 +456,19 @@ func cleanIdentity(in Input) *Identity {
 	sort.Slice(id.People, func(i, j int) bool { return id.People[i].Login < id.People[j].Login })
 	orgs := map[string]bool{}
 	for _, o := range in.Identity.Organizations {
-		if !reLogin.MatchString(o.Login) || orgs[strings.ToLower(o.Login)] {
+		h := strings.ToLower(o.Host)
+		if !codeHosts[h] {
+			h = "github"
+		}
+		ok := strings.ToLower(h + ":" + o.Login)
+		if !reLogin.MatchString(o.Login) || orgs[ok] {
 			continue
 		}
-		orgs[strings.ToLower(o.Login)] = true
+		orgs[ok] = true
 		o.Type = word(wordSet("Organization", "User"), o.Type)
-		if o.Host != "" {
-			o.Host = word(codeHosts, o.Host)
+		o.Host = strings.ToLower(o.Host)
+		if !codeHosts[o.Host] {
+			o.Host = "github"
 		}
 		id.Organizations = append(id.Organizations, o)
 	}
@@ -459,24 +501,49 @@ func PublicFromEvents(set map[string]bool, es []events.Event) {
 	}
 }
 
+// Seen is when a person last acted, and on which code host (when the event
+// says; "" otherwise).
+type Seen struct {
+	At   time.Time
+	Host string
+}
+
 // ActorsFromEvents adds the logins of people who acted in these events.
-func ActorsFromEvents(set map[string]time.Time, es []events.Event) {
+func ActorsFromEvents(set map[string]Seen, es []events.Event) {
 	for _, e := range es {
 		a := strings.TrimSpace(e.Actor)
-		if a == "" || strings.HasPrefix(a, "agent") || !IsLogin(a) {
+		if !IsPersonActor(a) {
 			continue
 		}
-		if e.At.After(set[a]) {
-			set[a] = e.At
+		s := set[a]
+		if h, _ := e.Data["actor_host"].(string); codeHosts[h] {
+			s.Host = h
 		}
+		if e.At.After(s.At) {
+			s.At = e.At
+		}
+		set[a] = s
 	}
 }
+
+// scanFailed says a scan event records a scan that failed.
+func scanFailed(e events.Event) bool {
+	if f, _ := e.Data["failed"].(bool); f {
+		return true
+	}
+	return e.Data == nil && strings.Contains(e.Detail, "failed")
+}
+
+var reUserID = regexp.MustCompile(`^[A-Za-z0-9{}-]{1,64}$`)
 
 // IdentityState is what the Store keeps for Identity between uploads: the
 // people seen (by login) and the public repositories (by name).
 type IdentityState struct {
 	People map[string]Person `json:"people,omitempty"`
 	Public map[string]bool   `json:"public,omitempty"`
+	// Orgs are GitLab groups and Bitbucket workspaces of people who signed
+	// in there ("host:login" → Org).
+	Orgs map[string]Org `json:"orgs,omitempty"`
 	// Initialized says the whole operations log was read once.
 	Initialized bool `json:"initialized"`
 }
@@ -511,6 +578,9 @@ func (s *Store) SignedIn(p Person) {
 	}
 	st := s.IdentityState()
 	k := strings.ToLower(p.Login)
+	if p.Host != "" && p.Host != "github" {
+		k = p.Host + ":" + k
+	}
 	old := st.People[k]
 	if p.GitHubID == 0 {
 		p.GitHubID = old.GitHubID
@@ -520,6 +590,9 @@ func (s *Store) SignedIn(p Person) {
 	}
 	if p.Host == "" {
 		p.Host = old.Host
+	}
+	if p.UserID == "" {
+		p.UserID = old.UserID
 	}
 	p.LastSeen = day(time.Now())
 	st.People[k] = p

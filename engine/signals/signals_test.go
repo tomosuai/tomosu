@@ -204,8 +204,19 @@ func TestRuntimeSignalsAreTheLatestSnapshot(t *testing.T) {
 		{ID: 5, At: at.Add(time.Minute), Kind: events.KindSignals, Data: map[string]any{"by_signal": map[string]any{"R11.retry-amplification": 1.0, "R02.p99-latency": 4.0}}},
 	}
 	p := Build(Input{InstallID: "inst-1", Salt: []byte("0123456789abcdef"), Events: evs})
-	if p.Runtime["active"] != 3 || p.Runtime["R11.retry-amplification"] != 1 || p.Runtime["R02.p99-latency"] != 4 {
+	// The latest snapshot names its signals, so they are sent by id.
+	if _, ok := p.Runtime["active"]; ok || p.Runtime["R11.retry-amplification"] != 1 || p.Runtime["R02.p99-latency"] != 4 {
 		t.Errorf("runtime signals: %v", p.Runtime)
+	}
+	// An older engine only counted them.
+	p = Build(Input{InstallID: "inst-1", Salt: []byte("0123456789abcdef"), Events: evs[:3]})
+	if p.Runtime["active"] != 3 || len(p.Runtime) != 1 {
+		t.Errorf("counted runtime signals: %v", p.Runtime)
+	}
+	// A snapshot with nothing firing clears the ids of an earlier one.
+	p = Build(Input{InstallID: "inst-1", Salt: []byte("0123456789abcdef"), Events: []events.Event{evs[4], {ID: 6, At: at.Add(time.Hour), Kind: events.KindSignals}}})
+	if len(p.Runtime) != 0 {
+		t.Errorf("nothing firing at the end: %v", p.Runtime)
 	}
 	p = Build(Input{InstallID: "inst-1", Salt: []byte("0123456789abcdef"), Events: []events.Event{evs[0], {ID: 9, At: at.Add(time.Hour), Kind: events.KindSignals, Count: 0}}})
 	if _, ok := p.Runtime["active"]; ok {
@@ -253,7 +264,7 @@ func TestDetailedSectionsAndIdentity(t *testing.T) {
 	if p.ScanLog[0].Repo != "Public repo" || p.ScanLog[1].Repo != PrivateRepo {
 		t.Errorf("identity off: public repositories are not named: %+v", p.ScanLog)
 	}
-	if len(p.ScanLog) != 3 || p.ScanLog[0].Visibility != "public" || p.ScanLog[0].By != "" || p.ScanLog[0].At != "2026-11-20T15:04:00Z" ||
+	if len(p.ScanLog) != 3 || p.ScanLog[0].Visibility != "public" || !strings.HasPrefix(p.ScanLog[0].By, "user-") || p.ScanLog[0].At != "2026-11-20T15:04:00Z" ||
 		p.ScanLog[0].DurationMs != 1200 || p.ScanLog[0].Files != 40 || !p.ScanLog[2].Failed || p.ScanLog[1].Visibility != "private" {
 		t.Errorf("scan log: %+v", p.ScanLog)
 	}
@@ -301,5 +312,118 @@ func TestDetailedSectionsAndIdentity(t *testing.T) {
 		if strings.Contains(strings.ToLower(string(rb)), bad) {
 			t.Errorf("a private name outside identity: %q", bad)
 		}
+	}
+}
+
+// Gaps found from the admin page's wireframes (owner, 2026-11-21): who ran
+// each scan, a team-wide repository key, what each person did, signal ids,
+// repository owners, the PRI handle, per-rule outcomes and names, findings
+// by category and rule per repository, failed scans and runtime changes.
+func TestGapsForTheAdminPage(t *testing.T) {
+	salt := []byte("0123456789abcdef")
+	team := []byte("team-secret-0123456789")
+	at := time.Date(2026, 11, 21, 9, 30, 0, 0, time.UTC)
+	evs := []events.Event{
+		{ID: 1, At: at, Kind: events.KindScan, Repo: "https://github.com/acme/payments.git", Source: "cli", Actor: "giri", Count: 1,
+			Data: map[string]any{"actor_host": "github", "duration_ms": 900.0}},
+		{ID: 2, At: at, Kind: events.KindScan, Repo: "acme/payments", Source: "cli", Actor: "dev.one", Data: map[string]any{"failed": true, "actor_host": "gitlab"}},
+		{ID: 3, At: at, Kind: events.KindReaction, Repo: "acme/payments", CheckID: "22.retry", Category: "22", Label: "accepted", Actor: "giri",
+			Data: map[string]any{"impact": "-50% or more"}},
+		{ID: 4, At: at.Add(24 * time.Hour), Kind: events.KindReaction, CheckID: "22.retry", Label: "rejected", Detail: "false-positive", Actor: "giri"},
+		{ID: 5, At: at, Kind: events.KindScan, Repo: "acme/payments", Source: "cli", Actor: "ui"},
+	}
+	known := func(id string) bool { return id == "22.retry" }
+	in := Input{InstallID: "inst-1", Salt: salt, TeamSalt: team, Events: evs, Known: known, Until: at.Add(48 * time.Hour),
+		RuleInfo:    func(id string) (string, int, bool) { return "Retry without idempotency", 3, id == "22.retry" },
+		KeptByCheck: map[string]int{"22.retry": 2}, RevertedByCheck: map[string]int{"22.retry": 1},
+		Usage:    map[string]int{"who:github:giri:page.findings": 3, "who:github:giri:cmd.scan": 2, "page.findings": 3},
+		Findings: []FindingFact{{Repo: "acme/payments", CheckID: "22.retry", Category: "22", Severity: "High", Origin: "Runtime", Status: "open"}},
+	}
+	p := Build(in)
+	// 1 and 3: who ran each scan, and what each person did.
+	giri := PersonKey(salt, "github", "giri")
+	dev := PersonKey(salt, "gitlab", "dev.one")
+	if p.ScanLog[0].By != giri || p.ScanLog[1].By != dev || p.ScanLog[2].By != "" {
+		t.Errorf("scan by: %+v", p.ScanLog)
+	}
+	var g *PersonActivity
+	for i := range p.PeopleActivity {
+		if p.PeopleActivity[i].Key == giri {
+			g = &p.PeopleActivity[i]
+		}
+	}
+	if g == nil || g.Scans != 1 || g.Accepted != 1 || g.Rejected != 1 || g.Reasons["false-positive"] != 1 || g.Pages["page.findings"] != 3 ||
+		g.Commands["scan"] != 2 || len(g.ActiveDays) != 2 || len(p.PeopleActivity) != 2 {
+		t.Errorf("people activity: %+v", p.PeopleActivity)
+	}
+	// 2: the same repository, written two ways, has one team key.
+	if p.ScanLog[0].TeamKey == "" || p.ScanLog[0].TeamKey != p.ScanLog[1].TeamKey || p.ScanLog[0].RepoKey == p.ScanLog[1].RepoKey {
+		t.Errorf("team keys: %+v", p.ScanLog)
+	}
+	// 6: the PRI handle.
+	for _, tg := range p.Targets {
+		if tg.Kind == "repository" && (len(tg.PRIHandle) != 32 || tg.TeamKey == "") {
+			t.Errorf("target: %+v", tg)
+		}
+	}
+	// 7 and 12: per-rule outcomes, impact, name and version.
+	if len(p.Rules) != 1 || p.Rules[0].Kept != 2 || p.Rules[0].Reverted != 1 || p.Rules[0].Impact["-50% or more"] != 1 ||
+		p.Rules[0].CheckVersion != 3 || p.Rules[0].Name != "Retry without idempotency" {
+		t.Errorf("rules: %+v", p.Rules)
+	}
+	// 8: findings by category and rule per repository.
+	if r := p.Findings.ByRepo[0]; r.ByCategory["22"] != 1 || r.ByCheck["22.retry"] != 1 || r.TeamKey == "" {
+		t.Errorf("findings by repo: %+v", r)
+	}
+	// 10: failed scans.
+	if !p.ScanLog[1].Failed || p.Scans.Failed != 1 {
+		t.Errorf("failed scans: %+v %+v", p.ScanLog[1], p.Scans)
+	}
+	// 5: owners only in identity, and only while identity is on.
+	if p.Identity != nil {
+		t.Errorf("identity off: %+v", p.Identity)
+	}
+	in.Identity = &Identity{}
+	p = Build(in)
+	if p.Identity == nil || len(p.Identity.RepoOwners) != 2 || p.Identity.RepoOwners[0].Owner != "acme" {
+		t.Errorf("repository owners: %+v", p.Identity)
+	}
+	// The per-person counters stay local: never sent by login.
+	b, _ := json.Marshal(p.PeopleActivity)
+	if strings.Contains(string(b), "giri") || strings.Contains(string(b), "who:") {
+		t.Errorf("people activity names a person: %s", b)
+	}
+	// Without the team secret there are no team keys.
+	in.TeamSalt = nil
+	if p = Build(in); p.ScanLog[0].TeamKey != "" {
+		t.Errorf("team key without a team secret")
+	}
+}
+
+func TestRepoSlugAndRuntimeChanges(t *testing.T) {
+	for in, want := range map[string]string{
+		"https://github.com/acme/payments.git": "acme/payments",
+		"git@github.com:acme/payments.git":     "acme/payments",
+		"acme/payments":                        "acme/payments",
+		"https://gitlab.com/grp/sub/proj":      "grp/sub/proj",
+		"payments":                             "",
+		"/home/me/payments":                    "",
+	} {
+		if got := RepoSlug(in); got != want {
+			t.Errorf("RepoSlug(%q) = %q, want %q", in, got, want)
+		}
+	}
+	b := RuntimeBaseline{Received: 100, Accepted: 90, Dropped: 10, Spans: 50}
+	d := b.Since(RuntimeStats{ItemsReceived: 150, ItemsAccepted: 130, ItemsDropped: 20, Spans: 80})
+	if d.ItemsReceived != 50 || d.ItemsAccepted != 40 || d.ItemsDropped != 10 || d.Spans != 30 || d.Counters != CountersSinceLastUpload {
+		t.Errorf("change: %+v", d)
+	}
+	// Restarted: the totals are the change.
+	d = b.Since(RuntimeStats{ItemsReceived: 20, ItemsAccepted: 20})
+	if d.ItemsReceived != 20 || d.ItemsAccepted != 20 {
+		t.Errorf("after a restart: %+v", d)
+	}
+	if WhoCounter("github", "giri", "page.findings") != "who:github:giri:page.findings" || WhoCounter("github", "not a login", "page.x") != "" {
+		t.Errorf("who counter")
 	}
 }

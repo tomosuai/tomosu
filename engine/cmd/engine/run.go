@@ -599,9 +599,20 @@ func runEngineCtx(ctx context.Context, args []string, out, errw io.Writer) error
 			if items, err := recs.List(ctx, book.Filter{View: "open"}); err == nil && evlog != nil {
 				snap, key := findingsSnapshots(items)
 				active, _ := evaluator.Findings(rt.Filter{Status: "active"})
-				key += fmt.Sprintf("|signals=%d", len(active))
+				bySignal := map[string]any{}
+				for _, f := range active {
+					n, _ := bySignal[f.CheckID].(float64)
+					bySignal[f.CheckID] = n + 1
+				}
+				key += fmt.Sprintf("|signals=%d|%v", len(active), bySignal)
 				if key != lastKey || time.Since(lastSnap) > 30*time.Minute {
-					addEvents(append(snap, events.Event{Kind: events.KindSignals, Source: "run", Count: len(active)})...)
+					// Which runtime signals are firing, by id, for the
+					// learning signals' runtime section.
+					var data map[string]any
+					if len(bySignal) > 0 {
+						data = map[string]any{"by_signal": bySignal}
+					}
+					addEvents(append(snap, events.Event{Kind: events.KindSignals, Source: "run", Count: len(active), Data: data})...)
 					lastKey, lastSnap = key, time.Now()
 				}
 			}
@@ -650,6 +661,21 @@ func runEngineCtx(ctx context.Context, args []string, out, errw io.Writer) error
 			}
 		}
 		return false
+	}
+	sig.ruleInfo = func(id string) (string, int, bool) {
+		if src := live.p.Load(); src != nil {
+			for _, c := range src.checks {
+				if c.ID == id {
+					return c.Name, c.Version, true
+				}
+			}
+		}
+		for _, c := range live.proChecks() {
+			if c.ID == id {
+				return c.Name, c.Version, true
+			}
+		}
+		return "", 0, false
 	}
 	sig.rulesVersion = func() string { _, v := live.Current(); return v }
 	sig.health = con.Health
@@ -755,6 +781,11 @@ func runEngineCtx(ctx context.Context, args []string, out, errw io.Writer) error
 		cfg.GitHub = con.github()
 		// GitLab and Bitbucket on Connect: the customer's own OAuth application.
 		cfg.Forges = forge.OpenStore(con.dataDir)
+		cfg.OnForgeSignIn = func(host string, u forge.User, groups []string) {
+			st := signals.OpenStore(con.dataDir)
+			st.SignedIn(signals.Person{Login: u.Login, Name: u.Name, Host: host, UserID: u.ID})
+			st.AddOrgs(host, groups)
+		}
 		prs := &fixPRService{store: fixpr.OpenStore(dataDir), gh: ghapp.OpenStore(dataDir), recs: recs, eval: ev, rules: live.Current, evlog: evlog, changed: cloud.Trigger,
 			failed: func() { sig.Use("err.pr_open_failed") }}
 		cfg.FixPRs = prs
@@ -768,6 +799,18 @@ func runEngineCtx(ctx context.Context, args []string, out, errw io.Writer) error
 		fixes := newFixTracker(dataDir, prs.store, recs, code, view)
 		cfg.Fixes = fixes
 		sig.outcomes = func() (int, int) { c := outcome.Count(fixes.All()); return c.Kept, c.Reverted }
+		sig.outcomesByCheck = func() (map[string]int, map[string]int) {
+			kept, reverted := map[string]int{}, map[string]int{}
+			for _, t := range fixes.All() {
+				switch t.Stage {
+				case outcome.StageKept:
+					kept[t.CheckID]++
+				case outcome.StageReverted:
+					reverted[t.CheckID]++
+				}
+			}
+			return kept, reverted
+		}
 		go watchFixes(ctx, fixes, 5*time.Minute)
 		cfg.Graph = &graphSource{code: code, view: view, recs: recs, prs: prs.store, ttl: 10 * time.Second, areasFile: filepath.Join(dataDir, "areas.yaml")}
 		cfg.UnlockCode = ui.NewUnlockCode()
