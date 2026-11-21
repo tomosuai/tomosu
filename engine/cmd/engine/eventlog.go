@@ -6,12 +6,14 @@ package main
 
 import (
 	"strings"
+	"time"
 
 	"github.com/tomosuai/tomosu/engine/agentmem"
 	"github.com/tomosuai/tomosu/engine/config"
 	"github.com/tomosuai/tomosu/engine/events"
 	"github.com/tomosuai/tomosu/engine/finding"
 	"github.com/tomosuai/tomosu/engine/graph"
+	"github.com/tomosuai/tomosu/engine/indexer"
 	"github.com/tomosuai/tomosu/engine/report"
 )
 
@@ -83,13 +85,73 @@ func categoryOf(checkID string) string {
 	return c
 }
 
+// scanMeta is how a scan ran, for the learning signals: how long it took,
+// how many files, the report format, the CI system (if any) and the
+// repository's main language and known frameworks (closed lists only).
+type scanMeta struct {
+	Duration   time.Duration
+	Files      int
+	Format     string
+	PDF        bool
+	CI         string
+	Visibility string // public or private, for a scan of a GitHub repository
+	Language   string
+	Frameworks []string
+	// Actor is who ran the scan (the CI's user, or the person signed in
+	// with `login github`) and ActorHost their code host.
+	Actor, ActorHost string
+}
+
 // scanEvent records one scan and, when the model ran, its run.
-func scanEvent(rep *report.Report) []events.Event {
-	es := []events.Event{{Kind: events.KindScan, Repo: rep.Repo, Source: "cli", Count: len(rep.Findings), Data: snapshotOf(rep.Findings)}}
+func scanEvent(rep *report.Report, m scanMeta) []events.Event {
+	d := snapshotOf(rep.Findings)
+	if d == nil {
+		d = map[string]any{}
+	}
+	d["duration_ms"], d["files"], d["format"] = float64(m.Duration.Milliseconds()), float64(m.Files), m.Format
+	if m.PDF {
+		d["pdf"] = true
+	}
+	if m.CI != "" {
+		d["ci"] = m.CI
+	}
+	if m.Visibility != "" {
+		d["visibility"] = m.Visibility
+	}
+	if m.Language != "" {
+		d["language"] = m.Language
+	}
+	if len(m.Frameworks) > 0 {
+		fw := make([]any, len(m.Frameworks))
+		for i, f := range m.Frameworks {
+			fw[i] = f
+		}
+		d["frameworks"] = fw
+	}
+	if m.ActorHost != "" {
+		d["actor_host"] = m.ActorHost
+	}
+	es := []events.Event{{Kind: events.KindScan, Repo: rep.Repo, Source: "cli", Actor: m.Actor, Count: len(rep.Findings), Data: d}}
 	if rep.Model != nil {
 		es = append(es, modelRunEvent(rep.Repo, "scan", rep.Model))
 	}
 	return es
+}
+
+// failedScanEvent records a terminal or CI scan that failed: no findings,
+// and not the error itself.
+func failedScanEvent(repo, actor, host string, m scanMeta) events.Event {
+	d := map[string]any{"failed": true, "duration_ms": float64(m.Duration.Milliseconds())}
+	if m.CI != "" {
+		d["ci"] = m.CI
+	}
+	if m.Visibility != "" {
+		d["visibility"] = m.Visibility
+	}
+	if host != "" {
+		d["actor_host"] = host
+	}
+	return events.Event{Kind: events.KindScan, Repo: repo, Source: "cli", Actor: actor, Detail: "scan failed", Data: d}
 }
 
 func modelRunEvent(repo, mode string, m *report.ModelSummary) events.Event {
@@ -158,4 +220,37 @@ func seedEvents(st *events.Store, reactions []agentmem.Reaction, mem []agentmem.
 		}})
 	}
 	_ = st.Add(es...)
+}
+
+// mainLanguage is the language most of the index's files are in.
+func mainLanguage(idx *indexer.Index) string {
+	if idx == nil {
+		return ""
+	}
+	n := map[string]int{}
+	best := ""
+	for _, f := range idx.Files {
+		if f.Language == "" {
+			continue
+		}
+		n[f.Language]++
+		if n[f.Language] > n[best] || (n[f.Language] == n[best] && f.Language < best) {
+			best = f.Language
+		}
+	}
+	return best
+}
+
+// dependencyNames are the libraries the index's projects depend on.
+func dependencyNames(idx *indexer.Index) []string {
+	if idx == nil {
+		return nil
+	}
+	var out []string
+	for _, p := range idx.Projects {
+		for name := range p.Dependencies {
+			out = append(out, name)
+		}
+	}
+	return out
 }

@@ -167,6 +167,9 @@ func run(args []string, out, errw io.Writer) error {
 	if _, err := config.LoadDotEnv(""); err != nil {
 		return codeError{code: exitScanError, msg: err.Error()}
 	}
+	if countedCommands[args[0]] {
+		countUse(commandDataDir(args[1:]), "cmd."+args[0])
+	}
 	switch args[0] {
 	case "version":
 		fmt.Fprintf(out, "%s %s (%s)\n", brand.BinaryName, brand.Version, brand.Commit)
@@ -530,4 +533,30 @@ func keysGenerate(args []string, out io.Writer) error {
 	}
 	fmt.Fprintf(out, "development key %s written to %s (never commit this directory)\n", k.KeyID, *dir)
 	return nil
+}
+
+// countedCommands are the commands the learning signals count (by name
+// only, never their arguments).
+var countedCommands = map[string]bool{"rules": true, "run": true, "scan": true, "index": true, "config": true, "explain": true,
+	"fix": true, "graph": true, "ui": true, "memory": true, "publish": true, "digest": true, "contrib": true, "audit": true,
+	"unlock-link": true, "keys": true, "cloud": true, "signals": true, "health": true, "runtime": true, "connect": true,
+	"disconnect": true, "login": true, "logout": true, "auth": true}
+
+// commandDataDir is the data folder a command will use: --data-dir when it
+// is given, else the environment or the default (as engineFlags.dir).
+func commandDataDir(args []string) string {
+	dir := ""
+	for i, a := range args {
+		switch {
+		case a == "--data-dir" || a == "-data-dir":
+			if i+1 < len(args) {
+				dir = args[i+1]
+			}
+		case strings.HasPrefix(a, "--data-dir="):
+			dir = strings.TrimPrefix(a, "--data-dir=")
+		case strings.HasPrefix(a, "-data-dir="):
+			dir = strings.TrimPrefix(a, "-data-dir=")
+		}
+	}
+	return expandHome(firstNonEmpty(dir, os.Getenv(brand.Env("DATA_DIR")), brand.ConfigDir+"/data"))
 }

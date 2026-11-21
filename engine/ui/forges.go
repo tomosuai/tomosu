@@ -301,6 +301,19 @@ func (s *server) forgeCallback(w http.ResponseWriter, r *http.Request) {
 	s.sess.put(se)
 	setSessionCookies(w, r, se)
 	s.event("sign-in", user.Login, "signed in with "+title)
+	if s.cfg.OnForgeSignIn != nil {
+		// The groups (GitLab) or workspaces (Bitbucket) of the repositories
+		// the person can push to, for the learning signals' identity section.
+		var groups []string
+		seen := map[string]bool{}
+		for _, rp := range repos {
+			if g, _, ok := strings.Cut(rp.FullName, "/"); ok && rp.Push && !seen[strings.ToLower(g)] && len(groups) < 100 {
+				seen[strings.ToLower(g)] = true
+				groups = append(groups, g)
+			}
+		}
+		s.cfg.OnForgeSignIn(host, *user, groups)
+	}
 	if next == "" {
 		next = "/findings"
 	}

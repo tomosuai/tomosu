@@ -16,6 +16,7 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -279,6 +280,9 @@ type exchangeResponse struct {
 		// signed up ("google", "github").
 		Plan     string `json:"plan"`
 		Provider string `json:"provider"`
+		// TeamSalt (base64, optional) is the team's secret behind the team
+		// keys of repositories in the learning signals.
+		TeamSalt string `json:"team_salt"`
 	} `json:"user"`
 }
 
@@ -286,6 +290,7 @@ type exchangeResponse struct {
 type Account struct {
 	Token, Email, Plan, Provider string
 	ExpiresAt                    time.Time
+	TeamSalt                     []byte
 }
 
 // Exchange trades the one-time code from the sign-up redirect (and the PKCE
@@ -307,7 +312,37 @@ func (c *Client) ExchangeAccount(ctx context.Context, code, verifier, installID 
 	if r.Token == "" {
 		return Account{}, &Error{Kind: ErrServer, Detail: "the answer held no token"}
 	}
-	return Account{Token: r.Token, Email: r.User.Email, Plan: r.User.Plan, Provider: r.User.Provider, ExpiresAt: r.ExpiresAt}, nil
+	return Account{Token: r.Token, Email: r.User.Email, Plan: r.User.Plan, Provider: r.User.Provider, ExpiresAt: r.ExpiresAt,
+		TeamSalt: decodeSalt(r.User.TeamSalt)}, nil
+}
+
+// TeamSalt asks for the team's secret behind the team keys of repositories
+// (GET /api/v1/team, engine token). A cloud without it answers 404.
+func (c *Client) TeamSalt(ctx context.Context, token string) ([]byte, error) {
+	var r struct {
+		TeamSalt string `json:"team_salt"`
+	}
+	if err := c.do(ctx, http.MethodGet, "/api/v1/team", token, 1, nil, &r); err != nil {
+		return nil, err
+	}
+	b := decodeSalt(r.TeamSalt)
+	if b == nil {
+		return nil, &Error{Kind: ErrServer, Detail: "the answer held no team secret"}
+	}
+	return b, nil
+}
+
+// decodeSalt reads a base64 secret of at least 16 bytes, or nil.
+func decodeSalt(s string) []byte {
+	if s == "" {
+		return nil
+	}
+	for _, enc := range []*base64.Encoding{base64.StdEncoding, base64.RawStdEncoding, base64.URLEncoding, base64.RawURLEncoding} {
+		if b, err := enc.DecodeString(s); err == nil && len(b) >= 16 && len(b) <= 128 {
+			return b
+		}
+	}
+	return nil
 }
 
 // IndexScore is one index of a score.

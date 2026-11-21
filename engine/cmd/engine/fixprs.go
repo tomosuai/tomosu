@@ -34,6 +34,15 @@ type fixPRService struct {
 	// changed is told when a pull request merged or closed (the PRI counts
 	// an accepted fix again once its pull request is closed unmerged).
 	changed func()
+	// failed is told when a fix pull request could not be opened (counted
+	// for the learning signals, never with the reason's text).
+	failed func()
+}
+
+func (s *fixPRService) fail() {
+	if s.failed != nil {
+		s.failed()
+	}
 }
 
 var _ ui.FixPRs = (*fixPRService)(nil)
@@ -59,6 +68,7 @@ func (s *fixPRService) Open(ctx context.Context, it *book.Item, token, login, li
 	rec, err := fixpr.Open(ctx, fixpr.Request{Finding: it.Finding, Check: check, Eval: s.eval, RulesVersion: version,
 		Hosts: a.Hosts(), Token: token, Login: login, Link: link, FixSource: src, OpenPRs: s.store.OpenPulls()})
 	if err != nil {
+		s.fail()
 		return nil, err
 	}
 	return rec, s.Record(*rec)
@@ -82,6 +92,7 @@ func (s *fixPRService) OpenOn(ctx context.Context, it *book.Item, f fixpr.Forge,
 	rec, err := fixpr.OpenOn(ctx, fixpr.Request{Finding: it.Finding, Check: check, Eval: s.eval, RulesVersion: version,
 		Login: login, Link: link, FixSource: src, OpenPRs: s.store.OpenPulls()}, f)
 	if err != nil {
+		s.fail()
 		return nil, err
 	}
 	return rec, s.Record(*rec)
@@ -128,6 +139,7 @@ func (s *fixPRService) OpenBatch(ctx context.Context, items []*book.Item, token,
 	}
 	res, err := fixpr.OpenBatch(ctx, rs)
 	if err != nil {
+		s.fail()
 		return res, err
 	}
 	for _, rec := range res.Records {
@@ -336,19 +348,30 @@ func (b branchScanner) StartWith(q ui.ScanStart) error {
 	}
 	go func() {
 		defer b.running.done(repo, branch)
+		started := time.Now()
 		ctx, cancel := context.WithTimeout(context.Background(), scanTimeout)
 		defer cancel()
 		sc, err := ghscan.Run(ctx, req)
+		// The person's code host, so their key matches their sign-in.
+		host := firstNonEmpty(q.Host, "github")
 		if err != nil {
 			if b.evlog != nil {
+				d := map[string]any{"failed": true, "duration_ms": float64(time.Since(started).Milliseconds()), "actor_host": host}
+				if q.Visibility != "" {
+					d["visibility"] = q.Visibility
+				}
 				_ = b.evlog.Add(events.Event{Kind: events.KindScan, Repo: repo, Source: "branch scan", Actor: by, Label: branch,
-					Detail: "branch " + branch + " failed: " + err.Error()})
+					Detail: "branch " + branch + " failed: " + err.Error(), Data: d})
 			}
 			return
 		}
 		if b.evlog != nil {
 			d := snapshotOf(sc.Findings)
 			d["branch"], d["files"] = branch, sc.Files
+			d["duration_ms"], d["actor_host"] = float64(time.Since(started).Milliseconds()), host
+			if q.Visibility != "" {
+				d["visibility"] = q.Visibility
+			}
 			_ = b.evlog.Add(events.Event{Kind: events.KindScan, Repo: repo, Source: "branch scan", Actor: by, Label: branch, Detail: "branch " + branch, Count: len(sc.Findings), Data: d})
 		}
 		_ = b.store.Put(*sc)

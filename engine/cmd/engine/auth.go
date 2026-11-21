@@ -28,6 +28,7 @@ import (
 	"github.com/tomosuai/tomosu/engine/ghapp"
 	"github.com/tomosuai/tomosu/engine/ghapp/ghtest"
 	"github.com/tomosuai/tomosu/engine/internal/brand"
+	"github.com/tomosuai/tomosu/engine/signals"
 )
 
 // githubHosts returns github.com or the Enterprise Server from the config.
@@ -235,6 +236,7 @@ func runLogin(args []string, out, errw io.Writer) error {
 	}
 	fmt.Fprintf(out, "Signed in to GitHub as %s.\n", user.Login)
 	logEvents(ef.dir(), cfg, events.Event{Kind: events.KindAccess, Source: "cli", Actor: user.Login, Detail: "signed in with GitHub"})
+	signals.OpenStore(ef.dir()).SignedIn(signals.Person{Login: user.Login, GitHubID: user.ID, Name: user.Name, Host: "github"})
 	return nil
 }
 

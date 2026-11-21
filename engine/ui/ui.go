@@ -34,7 +34,11 @@ import (
 
 // Config configures the UI handler.
 type Config struct {
-	Installer *install.Installer
+	// OnForgeSignIn is told who signed in with GitLab or Bitbucket and the
+	// groups or workspaces of the repositories they can push to, for the
+	// learning signals' identity section.
+	OnForgeSignIn func(host string, u forge.User, groups []string)
+	Installer     *install.Installer
 	// Token authorizes uploads and rollbacks. Required.
 	Token string
 	// InboxDir is shown on the page when a watcher is running.

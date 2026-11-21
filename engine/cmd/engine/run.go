@@ -45,6 +45,7 @@ import (
 	"github.com/tomosuai/tomosu/engine/outcome"
 	"github.com/tomosuai/tomosu/engine/rules"
 	rt "github.com/tomosuai/tomosu/engine/runtime"
+	"github.com/tomosuai/tomosu/engine/signals"
 	"github.com/tomosuai/tomosu/engine/ui"
 )
 
@@ -598,9 +599,20 @@ func runEngineCtx(ctx context.Context, args []string, out, errw io.Writer) error
 			if items, err := recs.List(ctx, book.Filter{View: "open"}); err == nil && evlog != nil {
 				snap, key := findingsSnapshots(items)
 				active, _ := evaluator.Findings(rt.Filter{Status: "active"})
-				key += fmt.Sprintf("|signals=%d", len(active))
+				bySignal := map[string]any{}
+				for _, f := range active {
+					n, _ := bySignal[f.CheckID].(float64)
+					bySignal[f.CheckID] = n + 1
+				}
+				key += fmt.Sprintf("|signals=%d|%v", len(active), bySignal)
 				if key != lastKey || time.Since(lastSnap) > 30*time.Minute {
-					addEvents(append(snap, events.Event{Kind: events.KindSignals, Source: "run", Count: len(active)})...)
+					// Which runtime signals are firing, by id, for the
+					// learning signals' runtime section.
+					var data map[string]any
+					if len(bySignal) > 0 {
+						data = map[string]any{"by_signal": bySignal}
+					}
+					addEvents(append(snap, events.Event{Kind: events.KindSignals, Source: "run", Count: len(active), Data: data})...)
 					lastKey, lastSnap = key, time.Now()
 				}
 			}
@@ -650,8 +662,102 @@ func runEngineCtx(ctx context.Context, args []string, out, errw io.Writer) error
 		}
 		return false
 	}
+	sig.ruleInfo = func(id string) (string, int, bool) {
+		if src := live.p.Load(); src != nil {
+			for _, c := range src.checks {
+				if c.ID == id {
+					return c.Name, c.Version, true
+				}
+			}
+		}
+		for _, c := range live.proChecks() {
+			if c.ID == id {
+				return c.Name, c.Version, true
+			}
+		}
+		return "", 0, false
+	}
 	sig.rulesVersion = func() string { _, v := live.Current(); return v }
 	sig.health = con.Health
+	sig.findings = func() []signals.FindingFact {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		var out []signals.FindingFact
+		for _, v := range []string{"open", "rejected"} {
+			items, err := recs.List(ctx, book.Filter{View: v})
+			if err != nil {
+				continue
+			}
+			for _, it := range items {
+				out = append(out, findingFact(it))
+			}
+		}
+		return out
+	}
+	sig.runtime = func() *signals.RuntimeStats {
+		st := view.Status()
+		r := &signals.RuntimeStats{ItemsReceived: st.Received, ItemsAccepted: st.Accepted, ItemsDropped: st.Dropped, Mode: st.Mode,
+			CodeIndexes: st.Indexes, ActiveSignals: st.Signals, ActiveFindings: st.ActiveFindings}
+		if st.OTLP != nil {
+			r.Spans = st.OTLP.Spans
+		}
+		if svcs, err := view.Services(); err == nil {
+			r.Services = len(svcs)
+		}
+		return r
+	}
+	sig.rules = func() *signals.RulesStats {
+		checks, _ := live.Current()
+		r := &signals.RulesStats{Pro: len(live.proChecks()), ByTier: map[string]int{}, ByStatus: map[string]int{}, ByKind: map[string]int{}, ByCategory: map[string]int{}}
+		if cp := live.custom.Load(); cp != nil {
+			r.Custom = len(*cp)
+		}
+		for _, c := range checks {
+			r.Total++
+			r.ByTier[string(c.Tier)]++
+			r.ByStatus[string(c.Status)]++
+			r.ByKind[string(c.Kind)]++
+			r.ByCategory[c.Category]++
+		}
+		return r
+	}
+	signalsGraph := &graphSource{code: code, view: view, recs: recs, ttl: 5 * time.Minute, areasFile: filepath.Join(dataDir, "areas.yaml")}
+	sig.graph = func() *signals.GraphStats {
+		g := signalsGraph.Graph()
+		if g == nil {
+			return nil
+		}
+		out := &signals.GraphStats{Nodes: map[string]int{}, Edges: map[string]int{}, Repos: len(g.Repos), MoreRepos: len(g.MoreRepos), LockedLayers: len(g.Locked)}
+		for _, n := range g.Nodes {
+			out.Nodes[n.Type]++
+		}
+		for _, e := range g.Edges {
+			out.Edges[e.Type]++
+		}
+		return out
+	}
+	sig.integrations = func() signals.Integrations {
+		st := view.Status()
+		i := signals.Integrations{OTelReceiving: st.Received > 0, LoadMode: st.Mode, Drops: signals.DropsBucket(st.Dropped),
+			CodeIndexes: st.Indexes, CodeHosts: map[string]bool{"github": ghapp.OpenStore(dataDir).App() != nil}}
+		fs := forge.OpenStore(dataDir)
+		i.CodeHosts["gitlab"], i.CodeHosts["bitbucket"] = fs.App(forge.GitLab) != nil, fs.App(forge.Bitbucket) != nil
+		if c := con.current(); c != nil {
+			i.ModelEnabled = c.LLM.Enabled
+		}
+		ps := pro.Status()
+		switch {
+		case ps.Active:
+			i.ProRules, i.ProExpiresIn = "active", signals.ExpiresInBucket(time.Until(ps.ExpiresAt))
+		case !ps.ExpiresAt.IsZero() && time.Now().After(ps.ExpiresAt):
+			i.ProRules = "expired"
+		case ps.Entitled:
+			i.ProRules = "none"
+		default:
+			i.ProRules = "not-entitled"
+		}
+		return i
+	}
 	go sig.Run(ctx, 2*time.Minute, signalsInterval(cfg), func(f string, a ...any) { fmt.Fprintf(errw, "warning: "+f+"\n", a...) })
 	if *uiAddr != "" {
 		econf := cfg // the engine's configuration; cfg below is the console's
@@ -675,7 +781,13 @@ func runEngineCtx(ctx context.Context, args []string, out, errw io.Writer) error
 		cfg.GitHub = con.github()
 		// GitLab and Bitbucket on Connect: the customer's own OAuth application.
 		cfg.Forges = forge.OpenStore(con.dataDir)
-		prs := &fixPRService{store: fixpr.OpenStore(dataDir), gh: ghapp.OpenStore(dataDir), recs: recs, eval: ev, rules: live.Current, evlog: evlog, changed: cloud.Trigger}
+		cfg.OnForgeSignIn = func(host string, u forge.User, groups []string) {
+			st := signals.OpenStore(con.dataDir)
+			st.SignedIn(signals.Person{Login: u.Login, Name: u.Name, Host: host, UserID: u.ID})
+			st.AddOrgs(host, groups)
+		}
+		prs := &fixPRService{store: fixpr.OpenStore(dataDir), gh: ghapp.OpenStore(dataDir), recs: recs, eval: ev, rules: live.Current, evlog: evlog, changed: cloud.Trigger,
+			failed: func() { sig.Use("err.pr_open_failed") }}
 		cfg.FixPRs = prs
 		memDays := agentmem.DefaultDays
 		if c := con.current(); c != nil && c.LLM.MemoryDays > 0 {
@@ -687,6 +799,18 @@ func runEngineCtx(ctx context.Context, args []string, out, errw io.Writer) error
 		fixes := newFixTracker(dataDir, prs.store, recs, code, view)
 		cfg.Fixes = fixes
 		sig.outcomes = func() (int, int) { c := outcome.Count(fixes.All()); return c.Kept, c.Reverted }
+		sig.outcomesByCheck = func() (map[string]int, map[string]int) {
+			kept, reverted := map[string]int{}, map[string]int{}
+			for _, t := range fixes.All() {
+				switch t.Stage {
+				case outcome.StageKept:
+					kept[t.CheckID]++
+				case outcome.StageReverted:
+					reverted[t.CheckID]++
+				}
+			}
+			return kept, reverted
+		}
 		go watchFixes(ctx, fixes, 5*time.Minute)
 		cfg.Graph = &graphSource{code: code, view: view, recs: recs, prs: prs.store, ttl: 10 * time.Second, areasFile: filepath.Join(dataDir, "areas.yaml")}
 		cfg.UnlockCode = ui.NewUnlockCode()
