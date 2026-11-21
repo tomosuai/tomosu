@@ -40,6 +40,10 @@ const MaxPeopleActivity = 200
 // GitLab), or "" when it is not one of those.
 func RepoSlug(repo string) string {
 	r := strings.TrimSpace(repo)
+	// A folder on disk is not a repository name.
+	if strings.HasPrefix(r, "/") || strings.HasPrefix(r, ".") || strings.HasPrefix(r, "~") || strings.Contains(r, "\\") {
+		return ""
+	}
 	switch {
 	case strings.Contains(r, "://"):
 		r = r[strings.Index(r, "://")+3:]
