@@ -1,5 +1,11 @@
 # Detection logic for one runtime signal. Overlays the catalogue entry with the same id.
 # Thresholds live in params so they can be tuned without code changes.
+# Precision pass (2026-11-22): "client disconnected" alone is the normal close of a websocket,
+# SSE or keep-alive connection, and a bare "context canceled" is any Go cancellation (shutdown,
+# errgroup). Now the line must tie the disconnect to a request in flight (before / while / during
+# a request or response, "client prematurely closed", "client closed request", Starlette's
+# ClientDisconnect, a proxy or handler context canceled); idle keep-alive closes are excluded.
+# The 499 alternative was dropped: numbers reach rules as <num>.
 checks:
   - id: R03.client-gave-up
     category: "R03"
@@ -11,9 +17,11 @@ checks:
       analyzer: cel
       target: log
       condition: |-
-        runtime.template.matches(params.gave_up) && runtime.count >= params.min_count
+        runtime.template.matches(params.gave_up) && !runtime.template.matches(params.normal_close) &&
+          runtime.count >= params.min_count
       params:
-        gave_up: '(?i)client (closed|disconnected|aborted|gave up)|request (was )?(aborted|cancell?ed by (the )?client)|clientdisconnect|context canceled|status[=: ]+499\b'
+        gave_up: '(?i)client (closed|disconnected|aborted|gave up|went away)[^.;]*\b(before|while|during|mid)\b|client prematurely closed|client closed request|request (was )?(aborted|cancell?ed) by (the )?client|clientdisconnect|(proxy error|request|handler)[^.;]*context canceled'
+        normal_close: '(?i)waiting for (the )?(next )?request|keep-?alive|idle'
         min_count: 5
       # Many servers log a client disconnect at info or warning level, so the level is not required.
     remediation:

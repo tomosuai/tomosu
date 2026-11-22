@@ -1,5 +1,8 @@
 # Detection logic for one runtime signal. Overlays the catalogue entry with the same id.
 # Thresholds live in params so they can be tuned without code changes.
+# Precision pass (2026-11-22): three resets out of hundreds of thousands of cache calls (idle
+# connections closed by the server, a failover) fired on busy services; the refused calls must
+# now also be at least 1% of the calls.
 checks:
   - id: R10.cache-connections-refused
     category: "R10"
@@ -11,8 +14,9 @@ checks:
       analyzer: cel
       target: call
       condition: |-
-        runtime.is_cache && runtime.refused >= params.min_refused
+        runtime.is_cache && runtime.refused >= params.min_refused && runtime.refused_share >= params.min_share
       params:
         min_refused: 3
+        min_share: 0.01
     remediation:
       summary: 'Check the cache''s connection limit and health; reuse a shared client pool and degrade to the source of truth with a timeout.'

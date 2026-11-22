@@ -1,5 +1,8 @@
 # Detection logic for one runtime signal. Overlays the catalogue entry with the same id.
 # Thresholds live in params so they can be tuned without code changes.
+# Precision pass (2026-11-22): three failed lookups fired whatever the call volume; a busy
+# service sees a few transient resolver errors. Now at least 10 calls and 1% of them failing to
+# resolve.
 checks:
   - id: R11.dns-resolution-failing
     category: "R11"
@@ -11,8 +14,11 @@ checks:
       analyzer: cel
       target: call
       condition: |-
-        runtime.dns_failures >= params.min_failures
+        runtime.dns_failures >= params.min_failures && runtime.calls >= params.min_calls &&
+          double(runtime.dns_failures) >= params.min_share * double(runtime.calls)
       params:
         min_failures: 3
+        min_calls: 10
+        min_share: 0.01
     remediation:
       summary: 'Check the dependency''s DNS name and the resolver; cache resolutions sensibly and fail fast with a clear error.'

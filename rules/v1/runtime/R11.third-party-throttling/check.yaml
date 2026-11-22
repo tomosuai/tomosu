@@ -1,5 +1,7 @@
 # Detection logic for one runtime signal. Overlays the catalogue entry with the same id.
 # Thresholds live in params so they can be tuned without code changes.
+# Precision pass (2026-11-22): at the minimum volume one throttled call out of ten was 10%;
+# also require at least 3 throttled calls in the window.
 checks:
   - id: R11.third-party-throttling
     category: "R11"
@@ -11,9 +13,11 @@ checks:
       analyzer: cel
       target: call
       condition: |-
-        runtime.calls >= params.min_calls && runtime.share_429 >= params.min_share
+        runtime.calls >= params.min_calls && runtime.share_429 >= params.min_share &&
+          runtime.share_429 * double(runtime.calls) >= params.min_throttled
       params:
         min_calls: 10
         min_share: 0.05
+        min_throttled: 2.5
     remediation:
       summary: 'Pace calls to the provider''s limits: honour Retry-After, queue or batch work, and alert before the quota is reached.'

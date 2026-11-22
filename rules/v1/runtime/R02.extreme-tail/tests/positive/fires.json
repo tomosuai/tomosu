@@ -1,5 +1,7 @@
 {
   "runtime": {
+    "kind": "server",
+    "name": "GET /orders/{id}",
     "count": 400,
     "p50_ms": 50,
     "p99_ms": 3000

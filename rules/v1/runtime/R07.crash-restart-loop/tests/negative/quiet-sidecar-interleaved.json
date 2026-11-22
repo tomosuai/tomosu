@@ -1,0 +1,9 @@
+{
+  "runtime": {
+    "name": "k8s.container.restarts",
+    "minutes": 30,
+    "first": 0.0,
+    "last": 5.0,
+    "delta_avg": 2.5862
+  }
+}

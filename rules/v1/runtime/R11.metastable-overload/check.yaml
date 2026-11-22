@@ -1,5 +1,10 @@
 # Detection logic for one runtime signal. Overlays the catalogue entry with the same id.
 # Thresholds live in params so they can be tuned without code changes.
+# Precision pass (2026-11-22): a call's error_rate counts 4xx answers as errors (client spans
+# mark them), so a lookup that answers 404 for a third of the ids, called a few times per
+# request, looked like a dependency stuck in overload. The current window must now also show
+# overload-type failures (5xx, timeouts, refused, throttled) at the same rate. The baseline can
+# only use error_rate: the engine gives no base_ versions of those shares.
 checks:
   - id: R11.metastable-overload
     category: "R11"
@@ -13,7 +18,8 @@ checks:
       condition: |-
         runtime.calls >= params.min_calls && runtime.base_count >= params.min_calls &&
           runtime.error_rate >= params.min_error_rate && runtime.base_error_rate >= params.min_error_rate &&
-          runtime.error_rate >= runtime.base_error_rate && runtime.repeat_share >= params.min_repeat_share
+          runtime.error_rate >= runtime.base_error_rate && runtime.repeat_share >= params.min_repeat_share &&
+          runtime.share_5xx + runtime.timeout_share + runtime.refused_share + runtime.share_429 >= params.min_error_rate
       params:
         min_calls: 20
         min_error_rate: 0.2

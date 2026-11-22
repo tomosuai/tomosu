@@ -1,0 +1,7 @@
+{
+  "runtime": {
+    "base_logs": 120,
+    "logs": 0,
+    "spans": 400
+  }
+}

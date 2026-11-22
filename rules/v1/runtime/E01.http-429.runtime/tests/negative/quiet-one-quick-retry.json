@@ -1,0 +1,9 @@
+{
+  "runtime": {
+    "is_genai": false,
+    "peer": "api.partner.example",
+    "calls": 60,
+    "share_429": 0.1,
+    "fast_retries": 1
+  }
+}

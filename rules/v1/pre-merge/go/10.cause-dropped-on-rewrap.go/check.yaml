@@ -2,6 +2,11 @@
 # Wave 2 of the community rules coverage plan (internal/the design notes).
 # Starts in shadow: findings are counted, not shown, until it proves precise on real code.
 # Examples in tests/ are written from scratch for this repository.
+# Precision pass (2026-11-22): most hits were in start-up and configuration code (Caddy's Provision/Validate,
+# cmd* entry points, setup/config loaders, main/init), where the error is printed and the process stops, so no
+# caller ever matches the cause; those functions are skipped. So are values from recover() (a deferred recover
+# that formats the value, a variable named like panicErr, a function named for panics, or the `fmt.Errorf("%v", x)` any-to-error idiom),
+# which are not errors and cannot be wrapped with %w, and test files.
 checks:
   - id: 10.cause-dropped-on-rewrap.go
     category: '10'
@@ -20,10 +25,17 @@ checks:
       condition: |-
         site.callee == "fmt.Errorf" && size(site.args) >= 2 &&
           site.args[0].matches(params.v_verb) && !site.args[0].contains("%w") &&
-          site.args.exists(a, a.matches(params.err_arg))
+          site.args.exists(a, a.matches(params.err_arg)) &&
+          !site.args.exists(a, a.matches(params.panic_arg)) &&
+          !(size(site.args) == 2 && site.args[0].matches(params.bare_verb)) &&
+          !(has(site.fn_defers) && site.fn_defers.exists(d, d.contains("recover()") && d.contains(site.args[0]))) &&
+          !(has(site.function) && (site.function.matches(params.setup_fn) || site.function.matches(params.panic_arg))) && !code.is_test
       params:
         v_verb: '%[vs]'
         err_arg: '^(err|e|\w+Err|\w+Error)(\.Error\(\))?$'
+        panic_arg: '(?i)^\w*(panic|recover)\w*$'
+        bare_verb: '^"%[vs]"$'
+        setup_fn: '^(main|init|Provision|Validate|UnmarshalCaddyfile|[Ss]etup\w*|cmd[A-Z]\w*|[Ll]oad\w*Config\w*|[Nn]ew\w*Config\w*|[Cc]onfigure\w*)$'
     risk: 'The error is formatted into a new one with %v or %s, which keeps only its text. errors.Is and errors.As can no longer see the original (a timeout, sql.ErrNoRows, a context cancellation), so callers that retry, return 404 or stop on cancel take the wrong branch.'
     remediation:
       summary: 'Wrap with %w instead of %v: `fmt.Errorf("load order %s: %w", id, err)`.'

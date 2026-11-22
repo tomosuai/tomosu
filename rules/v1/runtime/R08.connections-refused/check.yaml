@@ -1,5 +1,8 @@
 # Detection logic for one runtime signal. Overlays the catalogue entry with the same id.
 # Thresholds live in params so they can be tuned without code changes.
+# Precision pass (2026-11-22): Redis and Memcached are left to R10.cache-connections-refused
+# (they are db spans too, so both fired), and one refusal in ten calls is no longer enough: at
+# least 3 refused calls.
 checks:
   - id: R08.connections-refused
     category: "R08"
@@ -11,9 +14,11 @@ checks:
       analyzer: cel
       target: call
       condition: |-
-        runtime.is_db && runtime.calls >= params.min_calls && runtime.refused_share >= params.min_refused_share
+        runtime.is_db && !runtime.is_cache && runtime.calls >= params.min_calls &&
+          runtime.refused >= params.min_refused && runtime.refused_share >= params.min_refused_share
       params:
         min_calls: 10
+        min_refused: 3
         min_refused_share: 0.02
       # Refused counts errors such as connection refused, 'too many clients' and 'remaining connection
       # slots are reserved'.

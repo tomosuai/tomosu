@@ -1,0 +1,9 @@
+{
+  "runtime": {
+    "is_error": false,
+    "is_warning": false,
+    "severity": 9,
+    "count": 3,
+    "template": "Starting proxy with max_budget=<num> for team <str>"
+  }
+}

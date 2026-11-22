@@ -3,6 +3,7 @@
     "placeholders": [
       "num",
       "email"
-    ]
+    ],
+    "template": "password reset sent to <email> after <num> tries"
   }
 }

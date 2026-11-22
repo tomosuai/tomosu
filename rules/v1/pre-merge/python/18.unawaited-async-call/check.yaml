@@ -1,5 +1,8 @@
 # Detection logic for one check. Overlays the catalogue entry with the same id.
 # Examples in tests/ are written from scratch for this repository.
+# Precision pass (2026-11-22): all 6 hits judged; one false positive,
+# `await asyncio.ensure_future(...)`, which is awaited (the indexer still
+# marks its value discarded). Awaited calls are now skipped.
 checks:
   - id: 18.unawaited-async-call
     category: "18"
@@ -15,7 +18,7 @@ checks:
       applies: |-
         site.name in ["create_task", "ensure_future"]
       condition: |-
-        site.discarded && site.name in ["create_task", "ensure_future"] &&
+        site.discarded && !site.awaited && site.name in ["create_task", "ensure_future"] &&
           (site.callee in ["asyncio.create_task", "asyncio.ensure_future"] ||
            site.receiver_type.matches(params.loop_receiver) || site.receiver.matches(params.loop_receiver))
       params:

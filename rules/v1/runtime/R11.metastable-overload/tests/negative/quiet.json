@@ -4,6 +4,10 @@
     "base_count": 380,
     "error_rate": 0.25,
     "base_error_rate": 0.4,
-    "repeat_share": 0.3
+    "repeat_share": 0.3,
+    "share_5xx": 0.2,
+    "timeout_share": 0.15,
+    "refused_share": 0.0,
+    "share_429": 0.05
   }
 }

@@ -1,5 +1,8 @@
 # Detection logic for one runtime signal. Overlays the catalogue entry with the same id.
 # Thresholds live in params so they can be tuned without code changes.
+# Precision pass (2026-11-22): the 1 s target is for requests people wait on: only server
+# endpoints, and not streaming, websocket, subscription or long-poll endpoints, which are slow by
+# design. Consumers (background jobs) take as long as their payload needs.
 checks:
   - id: R02.slow-share-over-target
     category: "R02"
@@ -11,9 +14,11 @@ checks:
       analyzer: cel
       target: endpoint
       condition: |-
-        runtime.count >= params.min_count && runtime.slow_share_1000 >= params.max_slow_share
+        runtime.kind == "server" && !runtime.name.matches(params.long_lived) &&
+          runtime.count >= params.min_count && runtime.slow_share_1000 >= params.max_slow_share
       params:
         min_count: 50
         max_slow_share: 0.1
+        long_lived: '(?i)stream|/sse\b|websocket|/ws\b|socket\.io|subscri|long-?poll|/watch\b'
     remediation:
       summary: 'Set a latency target per endpoint and fix what pushes requests past it; slow successes never show up on error dashboards.'

@@ -3,6 +3,8 @@
 # Starts in shadow: findings are counted, not shown, until it proves precise on real code.
 # Examples in tests/ are written from scratch for this repository.
 # Precision pass (2026-11-22): `pool` dropped from db_receiver: sync.Pool and connection pools have a Get that is not a query.
+# Re-check: a loop that steps a server-side cursor (FETCH NEXT ...) or streams a large object in chunks
+# (lo_read/lo_write, loread/lowrite) is one-row-at-a-time by design, not one query per item; it is skipped.
 checks:
   - id: 13.n-plus-one.go
     category: '13'
@@ -21,8 +23,10 @@ checks:
         site.name in params.reads
       condition: |-
         site.loop_depth > 0 && site.name in params.reads && !code.is_test &&
-          (site.callee.matches(params.sql_callee) || site.receiver.matches(params.db_receiver))
+          (site.callee.matches(params.sql_callee) || site.receiver.matches(params.db_receiver)) &&
+          !(size(site.args) > 0 && site.args.exists(a, a.matches(params.stepwise_sql)))
       params:
+        stepwise_sql: '(?i)^[`"]\s*(fetch\s|move\s|select\s+lo_?(read|write)\s*\()'
         reads: ['Query', 'QueryContext', 'QueryRow', 'QueryRowContext', 'Get', 'GetContext', 'Select', 'SelectContext', 'Queryx', 'QueryRowx']
         sql_callee: '^(database/sql\.(DB|Tx|Conn|Stmt)|github\.com/jmoiron/sqlx\.(DB|Tx)|github\.com/jackc/pgx/v\d+(/pgxpool)?\.(Conn|Pool|Tx))\.'
         db_receiver: '(?i)(^|\.)(db|sqldb|database|tx|conn|dbpool|pgpool|store\.db|repo\.db)$'

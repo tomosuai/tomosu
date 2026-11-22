@@ -1,5 +1,7 @@
 # Detection logic for one runtime signal. Overlays the catalogue entry with the same id.
 # Thresholds live in params so they can be tuned without code changes.
+# Precision pass (2026-11-22): also count lines with no severity (0): stdout and file logs
+# collected without a parser carry none, and these phrases only appear when the failure happens.
 checks:
   - id: R06.fd-exhausted
     category: "R06"
@@ -11,7 +13,8 @@ checks:
       analyzer: cel
       target: log
       condition: |-
-        (runtime.is_error || runtime.is_warning) && runtime.template.matches(params.files) && runtime.count >= params.min_count
+        (runtime.is_error || runtime.is_warning || runtime.severity == 0) && runtime.template.matches(params.files) &&
+          runtime.count >= params.min_count
       params:
         files: '(?i)\bemfile\b|\benfile\b|too many open files|file table overflow'
         min_count: 1

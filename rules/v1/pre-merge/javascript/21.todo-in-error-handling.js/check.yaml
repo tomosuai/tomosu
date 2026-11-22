@@ -1,5 +1,8 @@
 # Detection logic for one check. The JavaScript and TypeScript counterpart of
 # 21.todo-in-error-handling. Examples written from scratch.
+# Precision pass (2026-11-22): 3 of 4 hits used the error: returned it in the result
+# (`{ invalid: true, error }`) or showed it (`setFormErrorCode(AppError.parseError(err).code)`)
+# with a TODO for a nicer report. A handler that uses its error is not ignoring it.
 checks:
   - id: 21.todo-in-error-handling.js
     category: "21"
@@ -17,7 +20,7 @@ checks:
       applies: |-
         site.comments.exists(c, c.matches(params.todo))
       condition: |-
-        !site.raises && site.comments.exists(c, c.matches(params.todo)) &&
+        !site.raises && !site.uses_alias && site.comments.exists(c, c.matches(params.todo)) &&
           !site.calls.exists(c, c.matches(params.signal))
       params:
         todo: '\b(todo|fixme|xxx|hack)\b'

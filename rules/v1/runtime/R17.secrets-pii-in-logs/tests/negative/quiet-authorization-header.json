@@ -1,0 +1,8 @@
+{
+  "runtime": {
+    "placeholders": [
+      "secret"
+    ],
+    "template": "Authorization <secret> missing on request"
+  }
+}

@@ -1,6 +1,13 @@
 # Detection logic for one check. The Go counterpart of 01.external-call-timeouts:
 # the same risk, detected over the default http client and the Client struct's
 # Timeout field instead of a keyword argument. Examples written from scratch.
+# Precision pass (2026-11-22): all 17 corpus hits judged; 5 were real. The
+# rest built an http.Client around a transport made elsewhere (a variable or
+# helper such as getMigrationTransport(), usually configured with dial and
+# header timeouts) or an inline http.Transport that sets its own *Timeout
+# fields. A Client without Timeout is now flagged only when it has no
+# Transport, http.DefaultTransport (no response-header limit), or an inline
+# &http.Transport{...} that sets no timeout.
 checks:
   - id: 01.external-call-timeouts.go
     category: "01"
@@ -20,9 +27,14 @@ checks:
         site.callee.matches(params.default_client) || site.callee == "net/http.Client"
       condition: |-
         (!site.is_new && site.callee.matches(params.default_client)) ||
-        (site.is_new && site.callee == "net/http.Client" && !("Timeout" in site.kwargs))
+        (site.is_new && site.callee == "net/http.Client" && !("Timeout" in site.kwargs) &&
+          (!("Transport" in site.kwargs) ||
+            (site.kwarg["Transport"].matches(params.inline_transport) &&
+              !site.kwarg["Transport"].matches(params.transport_timeout))))
       params:
         default_client: '^net/http\.(Get|Post|PostForm|Head)$'
+        inline_transport: '^(&?http\.Transport\{|http\.DefaultTransport$)'
+        transport_timeout: 'Timeout\s*:'
     risk: 'This outbound call can wait forever: the functions on net/http''s default client have no timeout at all, and an http.Client built without a Timeout field never gives up, so a hung dependency holds the goroutine and its connection until the process restarts.'
     remediation:
       summary: 'Build an http.Client with an explicit Timeout and call it instead of http.Get/http.Post, or pass a context deadline with http.NewRequestWithContext and client.Do.'

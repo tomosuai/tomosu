@@ -1,5 +1,8 @@
 # Detection logic for one runtime signal. Overlays the catalogue entry with the same id.
 # Thresholds live in params so they can be tuned without code changes.
+# Precision pass (2026-11-22): 300 error lines a minute is ordinary on a busy service that
+# logs one per failed request (1% of 500 rps). A tight loop starts suddenly, so the peak minute
+# must now also be 5x the baseline rate of that message.
 checks:
   - id: R16.error-tight-loop
     category: "R16"
@@ -11,8 +14,10 @@ checks:
       analyzer: cel
       target: log
       condition: |-
-        runtime.is_error && runtime.peak_per_min >= params.min_per_min
+        runtime.is_error && runtime.peak_per_min >= params.min_per_min &&
+          runtime.peak_per_min >= params.min_jump_x * runtime.base_per_min
       params:
         min_per_min: 300
+        min_jump_x: 5.0
     remediation:
       summary: 'Find the loop that repeats the failing operation without waiting and add backoff or a stop condition.'

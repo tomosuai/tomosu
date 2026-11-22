@@ -1,0 +1,9 @@
+{
+  "runtime": {
+    "is_error": false,
+    "is_warning": false,
+    "severity": 9,
+    "count": 12,
+    "template": "client prematurely closed connection while reading client request body, client: <ip>"
+  }
+}

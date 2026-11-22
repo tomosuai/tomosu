@@ -1,0 +1,6 @@
+{
+  "runtime": {
+    "is_error": true,
+    "template": "giving up on order <num> after <num> attempts"
+  }
+}

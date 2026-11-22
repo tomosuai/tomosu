@@ -1,5 +1,8 @@
 # Detection logic for one check. The JavaScript and TypeScript counterpart of
 # 01.graceful-shutdown. Examples written from scratch.
+# Precision pass (2026-11-22): bare `listen(...)` helpers and client `.listen()` subscriptions,
+# servers on port 0 or bound to loopback (local callback and relay servers), and test and
+# script folders no longer match; ~40% of 49 hits were those.
 checks:
   - id: 01.graceful-shutdown.js
     category: "01"
@@ -19,7 +22,21 @@ checks:
         site.name in ["listen"] && site.nargs > 0
       condition: |-
         site.name in ["listen"] && site.nargs > 0 &&
-          !code.has_shutdown_handler && !code.is_test
+          !code.has_shutdown_handler && !code.is_test &&
+          site.callee != "listen" && !site.callee.matches(params.not_a_server) &&
+          !code.path.matches(params.not_deployed) &&
+          !("0" in site.arg_values && site.arg_values["0"] == 0) &&
+          !("1" in site.arg_values && site.arg_values["1"] in params.loopback) &&
+          !(size(site.args) > 0 && site.args[0].matches(params.local_options))
+      params:
+        # An MCP or messaging client's listen() subscribes; it starts no server.
+        not_a_server: '(?i)client\.listen$'
+        # Test setups and one-shot scripts start throwaway servers that are never deployed.
+        not_deployed: '(^|/)(scripts?|playwright|e2e|tests?|__tests__|fixtures?|reproductions?)/|(^|/)test-[^/]*\.[cm]?[jt]s$|-helpers?\.[cm]?[jt]s$'
+        # A server bound to an ephemeral port or to loopback only is a local helper (an OAuth
+        # callback, a tool relay for a child process), not something a deploy drains.
+        loopback: ['127.0.0.1', 'localhost', '::1']
+        local_options: '(port\s*:\s*0\b|host\s*:\s*[''"](127\.0\.0\.1|localhost|::1)[''"])'
     risk: 'This process starts a server but installs no SIGTERM handler, so on every deploy, scale-down or restart the container is killed with requests still in flight: those callers see a connection reset, and any work the handler had started is lost.'
     remediation:
       summary: 'On SIGTERM, stop accepting new connections (server.close()), wait for in-flight requests with a deadline, close the database pool and other clients, then exit. Make sure the process receives the signal: a container whose PID 1 is a shell will not pass it on.'

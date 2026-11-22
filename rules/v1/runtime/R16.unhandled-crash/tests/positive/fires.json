@@ -2,6 +2,7 @@
   "runtime": {
     "is_error": true,
     "is_fatal": false,
+    "severity": 17,
     "template": "Exception in ASGI application"
   }
 }

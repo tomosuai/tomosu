@@ -9,3 +9,8 @@ def is_token(s):
 
 def words(s):
     return re.findall(r"(\w+)\s", s)
+
+
+SLUG = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
+DOTTED = re.compile(r"^[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*$")
+NUMBERS = re.compile(r"\[\d+(,\s*\d+)*\]")

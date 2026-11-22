@@ -2,6 +2,8 @@
 # Wave 1 of the community rules coverage plan (internal/the design notes).
 # Starts in shadow: findings are counted, not shown, until it proves precise on real code.
 # Examples in tests/ are written from scratch for this repository.
+# Precision pass (2026-11-22): a stream queue (x-queue-type: stream) is skipped: streams keep messages and do
+# not dead-letter. All 29 real hits were in pika/aio-pika examples and tutorials (the pattern, in example code).
 checks:
   - id: 12.dlq-configured
     category: '12'
@@ -27,7 +29,10 @@ checks:
           !(size(site.args) > 0 && site.args[0] in ["''", "\"\""]) &&
           (!("arguments" in site.kwargs) ||
             (site.kwarg["arguments"].startsWith("{") && !site.kwarg["arguments"].endsWith("…") &&
-              !site.kwarg["arguments"].contains("x-dead-letter-exchange")))
+              !site.kwarg["arguments"].contains("x-dead-letter-exchange"))) &&
+          !("arguments" in site.kwarg && site.kwarg["arguments"].matches(params.stream_queue))
+      params:
+        stream_queue: '[''"]x-queue-type[''"]\s*:\s*[''"]stream[''"]'
     risk: 'This queue is declared without a dead-letter exchange. A message that cannot be processed has nowhere to go: it is either lost when rejected, or redelivered forever, and nobody can inspect it afterwards.'
     remediation:
       summary: 'Declare the queue with arguments={"x-dead-letter-exchange": "<name>.dlx"} and bind a dead-letter queue, so failed messages are kept for inspection and replay.'

@@ -1,0 +1,9 @@
+{
+  "runtime": {
+    "is_error": true,
+    "is_warning": false,
+    "severity": 17,
+    "count": 3,
+    "template": "Query exceeded per-node memory limit of <num>GB"
+  }
+}

@@ -1,0 +1,9 @@
+{
+  "runtime": {
+    "is_error": false,
+    "is_warning": true,
+    "severity": 13,
+    "count": 1,
+    "template": "System OOM encountered, victim process: python, pid: <num>"
+  }
+}

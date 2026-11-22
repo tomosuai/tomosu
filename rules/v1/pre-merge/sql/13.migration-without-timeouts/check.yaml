@@ -5,6 +5,8 @@
 # Precision pass (2026-11-22): a table created earlier in the same migration is empty, so it is skipped.
 # The missing timeout is a file-wide omission, so it is reported once: on the first ALTER of a table that
 # existed before the migration.
+# Precision pass (2026-11-22, re-check): lock_timeout is PostgreSQL's; migrations kept in a sqlite/, mysql/
+# or clickhouse/ folder (multi-database projects) are for another engine, so they are skipped (108 of 866 hits).
 checks:
   - id: 13.migration-without-timeouts
     category: '13'
@@ -23,7 +25,10 @@ checks:
       condition: |-
         code.is_migration && !code.sets_lock_timeout && has(site.statement_kind) && site.statement_kind == "alter_table" &&
           !(has(site.table_created_in_file) && site.table_created_in_file) &&
-          has(site.kind_ordinal) && site.kind_ordinal == 1
+          has(site.kind_ordinal) && site.kind_ordinal == 1 &&
+          !code.path.matches(params.other_dialect_dir)
+      params:
+        other_dialect_dir: '(?i)(^|/)(sqlite3?|mysql|mariadb|clickhouse|mssql|sqlserver)(/|$)'
     risk: 'This migration alters a table without setting lock_timeout. If a long query holds the table, the ALTER waits for it, and every other query on the table queues behind the ALTER, so a quick schema change turns into an outage.'
     remediation:
       summary: 'Start the migration with SET lock_timeout = ''5s'' (and a statement_timeout), and retry the migration if it times out.'

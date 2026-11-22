@@ -1,0 +1,6 @@
+{
+  "runtime": {
+    "name": "container.cpu.utilization",
+    "avg": 35.0
+  }
+}

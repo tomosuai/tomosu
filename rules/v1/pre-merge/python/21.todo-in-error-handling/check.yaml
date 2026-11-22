@@ -1,5 +1,9 @@
 # Detection logic for one check. Overlays the catalogue entry with the same id.
 # Examples in tests/ are written from scratch for this repository.
+# Precision pass (2026-11-22): all 4 hits judged, all false positives:
+# `except ImportError:` import fallbacks whose TODO is "drop this once we
+# require Python 3.11". Handlers that only catch ImportError or
+# ModuleNotFoundError are now skipped.
 checks:
   - id: 21.todo-in-error-handling
     category: "21"
@@ -16,8 +20,10 @@ checks:
         site.comments.exists(c, c.matches(params.todo))
       condition: |-
         !site.raises && site.comments.exists(c, c.matches(params.todo)) &&
+          !site.types.all(t, t.matches(params.import_fallback)) &&
           !site.calls.exists(c, c.matches(params.signal))
       params:
+        import_fallback: '^(ImportError|ModuleNotFoundError)$'
         signal: '(?i)((^|\.)(log|logger|logging|_log|_logger|structlog|sentry_sdk|statsd|metrics?)\.|\.(debug|info|warning|warn|error|exception|critical|fatal|inc|increment|observe|capture_exception|capture_message)$|^print$)'
         todo: '\b(todo|fixme|xxx|hack)\b'
     risk: 'An error handler is marked as unfinished and does not re-raise, so the failure it was meant to handle is currently ignored.'

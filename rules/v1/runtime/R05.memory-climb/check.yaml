@@ -1,5 +1,10 @@
 # Detection logic for one runtime signal. Overlays the catalogue entry with the same id.
 # Thresholds live in params so they can be tuned without code changes.
+# Precision pass (2026-11-22): the bare (memory|heap|rss) name pattern matched cumulative
+# counters that always rise (go.memory.allocated, dotnet.gc.heap.total_allocated, page faults),
+# limits, peaks, virtual size, committed heap growing after start, and data stores' own memory
+# (Redis filling its cache). Now only byte-valued usage metrics (unit By, or a Prometheus _bytes
+# name) of the application, without those words.
 checks:
   - id: R05.memory-climb
     category: "R05"
@@ -11,10 +16,13 @@ checks:
       analyzer: cel
       target: metric
       condition: |-
-        runtime.name.matches(params.memory_metric) && runtime.minutes >= params.min_minutes &&
-        runtime.rising_share >= params.min_rising_share && runtime.growth >= params.min_growth
+        runtime.name.matches(params.memory_metric) && !runtime.name.matches(params.not_usage) &&
+          (runtime.unit == "By" || runtime.name.endsWith("_bytes")) &&
+          runtime.minutes >= params.min_minutes &&
+          runtime.rising_share >= params.min_rising_share && runtime.growth >= params.min_growth
       params:
         memory_metric: '(?i)(memory|heap|rss)'
+        not_usage: '(?i)alloc|limit|peak|virtual|vms|availab|free|committed|max|reserved|request|fault|swap|cache|^(redis|memcached|mongodb|postgresql|mysql|elasticsearch|kafka|rabbitmq)[._]'
         min_minutes: 20
         min_rising_share: 0.8
         min_growth: 0.3

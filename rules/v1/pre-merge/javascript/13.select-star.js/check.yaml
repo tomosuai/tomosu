@@ -1,5 +1,8 @@
 # Detection logic for one check. The JavaScript and TypeScript counterpart of
 # 13.select-star. Examples written from scratch.
+# Precision pass (2026-11-22): 21 of 29 hits were example SQL strings (few-shot data for a
+# model), Cube data-model base queries, and `SELECT * FROM t LIMIT n` sampling for table
+# descriptions. Example/test folders, cube schema folders and bare sampling queries are skipped.
 checks:
   - id: 13.select-star.js
     category: "13"
@@ -17,10 +20,16 @@ checks:
       applies: |-
         site.verb == "SELECT"
       condition: |-
-        site.verb == "SELECT" && site.text.matches(params.select_star) && !code.path.matches(params.migrations)
+        site.verb == "SELECT" && site.text.matches(params.select_star) && !code.path.matches(params.migrations) &&
+          !code.path.matches(params.not_app_queries) && !code.is_test && !site.text.matches(params.sample_rows)
       params:
         select_star: '(?i)^\s*select\s+(distinct\s+)?\*\s+from\s'
         migrations: '(^|/)(migrations|migrate|seeds)/'
+        # Example data (few-shot SQL handed to a model, never run) and Cube data-model files, whose
+        # base `sql` is a SELECT * that Cube narrows to the measures a query asks for.
+        not_app_queries: '(^|/)(examples?|fixtures?|__tests__|tests?)/|(^|/)cube(js)?/(schema|model)/'
+        # Reading a few sample rows of a table straight off: every column is the point.
+        sample_rows: '(?i)^\s*select\s+\*\s+from\s+\S+(\.\S+)?\s*(limit\s|where\s+rownum\s*<|fetch\s+first\s)'
     risk: 'SELECT * reads every column, including ones added later, which grows transfer and memory use and breaks code that relies on column order.'
     remediation:
       summary: 'List the columns the code actually uses.'

@@ -1,0 +1,8 @@
+{
+  "runtime": {
+    "is_genai": true,
+    "provider": "gcp.gen_ai",
+    "calls": 40,
+    "share_429": 0.2
+  }
+}

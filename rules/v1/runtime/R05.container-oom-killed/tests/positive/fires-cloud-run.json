@@ -1,0 +1,9 @@
+{
+  "runtime": {
+    "is_error": true,
+    "is_warning": false,
+    "severity": 17,
+    "count": 2,
+    "template": "Memory limit of <num> MiB exceeded with <num> MiB used. Consider increasing the memory limit."
+  }
+}

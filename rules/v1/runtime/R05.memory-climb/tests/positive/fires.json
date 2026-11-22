@@ -1,6 +1,7 @@
 {
   "runtime": {
     "name": "process.memory.usage",
+    "unit": "By",
     "minutes": 30,
     "rising_share": 0.93,
     "growth": 0.6

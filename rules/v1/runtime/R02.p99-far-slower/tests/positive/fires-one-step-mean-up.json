@@ -1,0 +1,10 @@
+{
+  "runtime": {
+    "count": 300,
+    "base_count": 3000,
+    "p99_ms": 1000,
+    "base_p99_ms": 500,
+    "avg_ms": 160.0,
+    "base_avg_ms": 110.0
+  }
+}

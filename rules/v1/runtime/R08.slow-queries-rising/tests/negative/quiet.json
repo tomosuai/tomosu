@@ -1,9 +1,12 @@
 {
   "runtime": {
     "is_db": true,
+    "is_cache": false,
     "calls": 400,
     "base_count": 4000,
-    "p95_ms": 130,
-    "base_p95_ms": 120
+    "p95_ms": 250,
+    "base_p95_ms": 250,
+    "avg_ms": 60.0,
+    "base_avg_ms": 58.0
   }
 }

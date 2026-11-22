@@ -1,0 +1,8 @@
+{
+  "runtime": {
+    "is_error": true,
+    "is_fatal": false,
+    "severity": 17,
+    "template": "refund failed, will retry Traceback (most recent call last): File <str>, line <num>, in refund"
+  }
+}

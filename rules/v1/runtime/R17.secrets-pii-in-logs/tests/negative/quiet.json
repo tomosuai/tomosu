@@ -2,6 +2,7 @@
   "runtime": {
     "placeholders": [
       "num"
-    ]
+    ],
+    "template": "processed <num> rows"
   }
 }

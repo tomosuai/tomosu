@@ -1,0 +1,13 @@
+{
+  "runtime": {
+    "requests": 200,
+    "repeat_share": 0.15,
+    "calls_per_request": 1.2,
+    "base_calls_per_request": 1.2,
+    "fast_retries": 18,
+    "share_5xx": 0.0,
+    "timeout_share": 0.09,
+    "refused_share": 0.0,
+    "share_429": 0.0
+  }
+}

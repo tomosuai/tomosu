@@ -2,6 +2,13 @@
 # Reads the resource fact from exit-path analysis: a connection taken from a
 # pool is given back, but not on every path (an early return or an exception
 # skips it). Examples written from scratch.
+# Precision pass (2026-11-22): all 8 hits judged. Three were
+# `lock.acquire()` with an explicit release (a lock, not a connection), and
+# one kept the connection on `self._conn` for the object's lifetime, so a
+# close in another method is by design. Both shapes are skipped now. Still
+# open: a connection closed in an `except` cleanup and kept on success
+# (kombu pgmq); telling that apart needs the release's location
+# (in an except handler) in the resource fact.
 checks:
   - id: 23.pooled-connection-not-returned
     category: "23"
@@ -19,8 +26,12 @@ checks:
       target: call
       condition: |-
         has(site.resource) && site.name in params.checkout &&
-          site.resource.released && !site.resource.released_on_all_paths
+          site.resource.released && !site.resource.released_on_all_paths &&
+          !site.receiver.matches(params.lock_receiver) &&
+          !site.resource.handle.startsWith("self.")
       params:
+        # A lock is not a pooled connection (the lock checks cover it).
+        lock_receiver: '(?i)(^|[._])(r?lock|mutex|sem|semaphore|cond|condition)$'
         checkout: ['getconn', 'get_connection', 'acquire', 'connect', 'checkout']
     risk: 'The connection taken here is returned to the pool only when everything goes right. A return or exception before that point keeps it checked out, and each failure drains one connection until every request waits for one.'
     remediation:

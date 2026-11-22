@@ -1,0 +1,9 @@
+{
+  "runtime": {
+    "is_db": true,
+    "is_cache": true,
+    "in_request": true,
+    "requests": 60,
+    "calls_per_request": 30.0
+  }
+}

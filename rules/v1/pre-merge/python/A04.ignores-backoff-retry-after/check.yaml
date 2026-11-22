@@ -2,6 +2,14 @@
 # Reads loop sites that call a model through a framework or gateway (direct OpenAI, Anthropic
 # and Gemini SDK loops are the E18 checks).
 # Examples in tests/ are written from scratch for this repository.
+# Precision pass (2026-11-22): all 8 hits judged, all false positives.
+# Six were `for runnable in self.runnables:` / `for request in requests:`
+# fallback chains, which move to a different model or request each pass
+# rather than retrying one; the loop must now be a `while` or a
+# `for _ in range(n)`. Two re-asked the model after an OutputParserException,
+# an error in the answer, not a provider failure; handlers that only catch
+# parse or validation errors (or NotImplementedError/AttributeError and
+# similar code errors) no longer count.
 checks:
   - id: A04.ignores-backoff-retry-after
     category: "A04"
@@ -18,12 +26,20 @@ checks:
         site.calls_model && site.try_exits
       condition: |-
         site.calls_model && site.try_exits &&
-          site.handlers.exists(h, !h.raises && !h.returns && !h.breaks) &&
+          (site.kind == "while" || site.iter_call.matches(params.attempt_counter)) &&
+          site.handlers.exists(h, !h.raises && !h.returns && !h.breaks &&
+            !(size(h.types) > 0 && h.types.all(t, t.matches(params.output_errors)))) &&
           !site.calls.exists(c, c.matches(params.sleep)) &&
           !site.try_calls.exists(c, c.matches(params.direct_sdk)) &&
           !site.fn_names.exists(n, n.matches(params.retry_after)) &&
           !site.fn_strings.exists(s, s.matches(params.retry_after))
       params:
+        # A retry loop repeats the same call: `while ...` or `for _ in range(n)`.
+        # A for over a list of fallbacks moves to a different model each pass.
+        attempt_counter: '(^|\.)range$'
+        # Errors in the model's answer or in the code, not the provider:
+        # backoff would not help them.
+        output_errors: '(?i)(OutputParser|Parse|Parsing|Validation|JSONDecode|Schema)[A-Za-z]*(Error|Exception)$|^(NotImplementedError|AttributeError|TypeError|KeyError)$'
         sleep: '(^|\.)sleep$'
         direct_sdk: '^(openai|anthropic|google\.genai|google\.generativeai)\.'
         retry_after: '(?i)retry.?after'
