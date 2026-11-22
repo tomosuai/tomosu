@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"hash/fnv"
 	"math"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -37,13 +38,17 @@ type WriterConfig struct {
 	SlowMs float64
 	// Cardinality caps per service; beyond them data is aggregated as "other".
 	MaxOps, MaxTemplates, MaxMetrics int
+	// MaxSeriesPerMetric caps the attributed series (telemetry.SeriesAttrs)
+	// one metric of one service may have; points of further series are
+	// dropped and counted as cardinality overflow.
+	MaxSeriesPerMetric int
 	// DedupeEntries bounds the memory used to drop spans exported twice.
 	DedupeEntries int
 }
 
 // DefaultWriterConfig returns defaults.
 func DefaultWriterConfig() WriterConfig {
-	return WriterConfig{SampleOneIn: 20, SlowMs: telemetry.SlowMs, MaxOps: 2000, MaxTemplates: 5000, MaxMetrics: 500, DedupeEntries: 500_000}
+	return WriterConfig{SampleOneIn: 20, SlowMs: telemetry.SlowMs, MaxOps: 2000, MaxTemplates: 5000, MaxMetrics: 500, MaxSeriesPerMetric: 32, DedupeEntries: 500_000}
 }
 
 // Buckets are latency histogram upper bounds in milliseconds (last is +Inf).
@@ -115,10 +120,16 @@ type instAgg struct {
 	first, last int64
 }
 
-type tplAgg struct{ count, withTrace, last int64 }
+type tplAgg struct {
+	count, withTrace, last int64
+	// The most recent exception recorded with the template.
+	excType, excMsg string
+	excAt           int64
+}
 type excAgg struct{ count, first, last int64 }
 type metAgg struct {
 	kind, unit          string
+	monotonic           bool
 	count               int64
 	sum, min, max, last float64
 }
@@ -160,6 +171,7 @@ type Writer struct {
 	tpls                        map[tplKey]int64
 	opsPer, tplsPer, metricsPer map[int64]int
 	metricNames                 map[int64]map[string]bool
+	metricSeries                map[int64]map[string]map[string]bool
 	opMin                       map[minKey]*agg
 	inst                        map[instKey]*instAgg
 	svcSeen                     map[int64]int64
@@ -203,10 +215,14 @@ func NewWriter(st *Store, code CodeResolver, cfg WriterConfig) *Writer {
 	if cfg.DedupeEntries <= 0 {
 		cfg.DedupeEntries = d.DedupeEntries
 	}
+	if cfg.MaxSeriesPerMetric <= 0 {
+		cfg.MaxSeriesPerMetric = d.MaxSeriesPerMetric
+	}
 	w := &Writer{st: st, code: code, cfg: cfg, now: time.Now,
 		svcs: map[svcKey]int64{}, ops: map[opKey]int64{}, tpls: map[tplKey]int64{},
 		opsPer: map[int64]int{}, tplsPer: map[int64]int{}, metricsPer: map[int64]int{}, metricNames: map[int64]map[string]bool{},
-		best: map[linkKey]float64{}, resolve: map[string]resolved{}, hot: map[string]int64{}, avg: map[int64]float64{},
+		metricSeries: map[int64]map[string]map[string]bool{},
+		best:         map[linkKey]float64{}, resolve: map[string]resolved{}, hot: map[string]int64{}, avg: map[int64]float64{},
 		traces: map[string]*traceBuf{}, opLinks: map[int64]opLink{},
 		dedupe: [2]map[[24]byte]struct{}{{}, {}}}
 	w.reset()
@@ -651,6 +667,9 @@ func (w *Writer) addLog(l *telemetry.Log, now time.Time) error {
 		a.withTrace++
 	}
 	a.last = max(a.last, ts.UnixMilli())
+	if e := l.Exception; e != nil && (e.Type != "" || e.Message != "") && ts.UnixMilli() >= a.excAt {
+		a.excType, a.excMsg, a.excAt = truncate(e.Type, 200), truncate(e.Message, 500), ts.UnixMilli()
+	}
 	w.logMin[logMinKey{id, ts.Unix() / 60 * 60, l.Res.Version}]++
 
 	res := w.resolution(l.Res.Service, l.Res.Version)
@@ -698,12 +717,34 @@ func (w *Writer) addPoint(p *telemetry.Point, now time.Time) error {
 		}
 		names[p.Name] = true
 	}
-	k := metKey{svc, p.Res.Instance, p.Name, ts.Unix() / 60 * 60}
+	name := p.Name
+	if len(p.Attrs) > 0 {
+		name = SeriesName(p.Name, p.Attrs)
+		series := w.metricSeries[svc]
+		if series == nil {
+			series = map[string]map[string]bool{}
+			w.metricSeries[svc] = series
+		}
+		seen := series[p.Name]
+		if seen == nil {
+			seen = map[string]bool{}
+			series[p.Name] = seen
+		}
+		if !seen[name] {
+			if len(seen) >= w.cfg.MaxSeriesPerMetric {
+				w.count(func(s *WriterStats) { s.Overflow++ })
+				return nil
+			}
+			seen[name] = true
+		}
+	}
+	k := metKey{svc, p.Res.Instance, name, ts.Unix() / 60 * 60}
 	m := w.met[k]
 	if m == nil {
 		m = &metAgg{kind: p.Kind, unit: p.Unit, min: math.Inf(1), max: math.Inf(-1)}
 		w.met[k] = m
 	}
+	m.monotonic = p.Monotonic
 	v := p.Value
 	if p.Kind == "histogram" || p.Kind == "summary" {
 		if p.Count > 0 {
@@ -791,6 +832,12 @@ func (w *Writer) write() error {
 			a.count, a.withTrace, a.last, id); err != nil {
 			return err
 		}
+		if a.excAt > 0 {
+			if _, err := tx.Exec(`UPDATE log_templates SET exc_type=?, exc_message=?, exc_at=? WHERE id=? AND exc_at <= ?`,
+				a.excType, a.excMsg, a.excAt, id, a.excAt); err != nil {
+				return err
+			}
+		}
 	}
 	if err := w.flushEdges(tx); err != nil {
 		return err
@@ -802,10 +849,10 @@ func (w *Writer) write() error {
 		}
 	}
 	for k, m := range w.met {
-		if _, err := tx.Exec(`INSERT INTO metric_minutes(service_id, instance, name, minute, kind, unit, count, sum, min, max, last) VALUES(?,?,?,?,?,?,?,?,?,?,?)
+		if _, err := tx.Exec(`INSERT INTO metric_minutes(service_id, instance, name, minute, kind, unit, count, sum, min, max, last, monotonic) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)
 			ON CONFLICT(service_id, instance, name, minute) DO UPDATE SET count=count+excluded.count, sum=sum+excluded.sum,
-			min=min(min, excluded.min), max=max(max, excluded.max), last=excluded.last`,
-			k.svc, k.instance, k.name, k.minute, m.kind, m.unit, m.count, m.sum, m.min, m.max, m.last); err != nil {
+			min=min(min, excluded.min), max=max(max, excluded.max), last=excluded.last, monotonic=excluded.monotonic`,
+			k.svc, k.instance, k.name, k.minute, m.kind, m.unit, m.count, m.sum, m.min, m.max, m.last, boolInt(m.monotonic)); err != nil {
 			return err
 		}
 	}
@@ -909,6 +956,62 @@ func (w *Writer) Run(ctx context.Context, src Source, interval time.Duration) {
 			_ = w.Flush()
 		}
 	}
+}
+
+// SeriesName is how an attributed metric series is stored and shown:
+// the metric name followed by its series attributes in key order, as in
+// rabbitmq.message.current{state=unacknowledged}. Characters that would make
+// it ambiguous are replaced. A metric with no attributes keeps its bare name,
+// so its stored series are unchanged.
+func SeriesName(name string, attrs map[string]string) string {
+	if len(attrs) == 0 {
+		return name
+	}
+	keys := make([]string, 0, len(attrs))
+	for k := range attrs {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	var b strings.Builder
+	b.WriteString(name)
+	b.WriteByte('{')
+	for i, k := range keys {
+		if i > 0 {
+			b.WriteByte(',')
+		}
+		b.WriteString(seriesEscape.Replace(k))
+		b.WriteByte('=')
+		b.WriteString(seriesEscape.Replace(attrs[k]))
+	}
+	b.WriteByte('}')
+	return b.String()
+}
+
+var seriesEscape = strings.NewReplacer("{", "_", "}", "_", ",", "_", "=", "_")
+
+// ParseSeries splits a stored metric series name into the metric name and
+// its series attributes (nil when it has none).
+func ParseSeries(series string) (name string, attrs map[string]string) {
+	i := strings.IndexByte(series, '{')
+	if i <= 0 || !strings.HasSuffix(series, "}") {
+		return series, nil
+	}
+	attrs = map[string]string{}
+	for _, kv := range strings.Split(series[i+1:len(series)-1], ",") {
+		k, v, ok := strings.Cut(kv, "=")
+		if !ok {
+			return series, nil
+		}
+		attrs[k] = v
+	}
+	return series[:i], attrs
+}
+
+func truncate(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	return s[:n]
 }
 
 // Hash is a short stable id for display.

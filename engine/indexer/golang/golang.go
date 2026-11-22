@@ -159,7 +159,10 @@ type walker struct {
 	errors   int
 	hasMain  bool
 	loopN    int
-	errN     int // depth inside an `if err != nil` block
+	scopeN   int        // loops between here and the nearest enclosing function or func literal
+	goN      int        // depth inside `go` statements
+	errN     int        // depth inside an `if err != nil` block
+	results  [][]string // declared result types of each enclosing function or func literal
 }
 
 func (w *walker) fn() *fnCtx { return w.fns[len(w.fns)-1] }
@@ -285,6 +288,25 @@ func (w *walker) visit(n *node) {
 	case "for_statement":
 		w.loop(n)
 		return
+	case "go_statement":
+		w.goN++
+		for _, c := range named(n) {
+			w.visit(c)
+		}
+		w.goN--
+		return
+	case "func_literal":
+		// A literal's body runs on its own call: a loop around the literal
+		// does not repeat what the body defers.
+		saved := w.scopeN
+		w.scopeN = 0
+		w.results = append(w.results, w.resultTypes(n))
+		for _, c := range named(n) {
+			w.visit(c)
+		}
+		w.results = w.results[:len(w.results)-1]
+		w.scopeN = saved
+		return
 	case "if_statement":
 		if w.errCheck(n) {
 			return
@@ -356,13 +378,18 @@ func (w *walker) function(n *node) {
 	}
 	ctx.scope = w.scanScope(body, params, false)
 	ex := w.exits(body)
+	results := w.resultTypes(n)
 	w.fns = append(w.fns, ctx)
+	w.results = append(w.results, results)
+	start := len(w.sites)
 	if body != nil {
 		for _, c := range named(body) {
 			w.visit(c)
 		}
 	}
+	w.results = w.results[:len(w.results)-1]
 	w.fns = w.fns[:len(w.fns)-1]
+	assignedMethods(w.sites[start:])
 
 	w.sites = append(w.sites, indexer.Site{
 		Kind: indexer.SiteFunction, Line: int(n.Row()) + 1, EndLine: int(n.EndRow()) + 1,
@@ -372,9 +399,39 @@ func (w *walker) function(n *node) {
 			"decorators": []any{}, "params": orEmpty(params), "param_types": orEmpty(paramTypes),
 			"exits": orEmpty(ex.Exits), "finally": []any{},
 			"calls": orEmpty(ctx.calls), "defers": orEmpty(ctx.defers),
-			"route": route,
+			"route":        route,
+			"result_types": strList(results), "returns_error": returnsError(results),
 		},
 	})
+}
+
+// assignedMethods gives each call whose result is stored in a variable the
+// names of the methods later called on that variable in the same function
+// (`rows, err := db.Query(...)` then `rows.Close()` gives ["Close"]), so a
+// check can see an explicit release, not only a deferred one.
+func assignedMethods(sites []indexer.Site) {
+	byRecv := map[string][]any{}
+	for _, s := range sites {
+		if s.Kind != indexer.SiteCall {
+			continue
+		}
+		if r, _ := s.Facts["receiver"].(string); r != "" {
+			if nm, _ := s.Facts["name"].(string); nm != "" {
+				byRecv[r] = append(byRecv[r], nm)
+			}
+		}
+	}
+	for i := range sites {
+		s := &sites[i]
+		if s.Kind != indexer.SiteCall {
+			continue
+		}
+		v, _ := s.Facts["assigned_to"].(string)
+		if v == "" || v == "_" {
+			continue
+		}
+		s.Facts["assigned_methods"] = orEmpty(byRecv[v])
+	}
 }
 
 // collectDefers returns the resolved callees of every defer in a function
@@ -389,7 +446,15 @@ func (w *walker) collectDefers(body *node) []any {
 			return
 		case "defer_statement":
 			if c := n.NamedChild(0); c != nil {
-				if r, _ := w.resolve(c); r != "" {
+				// Resolve the called function, not the call expression, so the
+				// entry matches a call site's callee (os.Open.Close, not f.Close).
+				target := c
+				if c.Kind() == "call_expression" {
+					if fn := c.ChildByFieldName("function"); fn != nil {
+						target = fn
+					}
+				}
+				if r, _ := w.resolve(target); r != "" {
 					out = append(out, r)
 				} else {
 					out = append(out, w.text(c))
@@ -510,7 +575,7 @@ func (w *walker) call(n *node) {
 	if sel := n.ChildByFieldName("function"); sel != nil && sel.Kind() == "selector_expression" {
 		recv = w.text(sel.ChildByFieldName("operand"))
 	}
-	w.fn().calls = append(w.fn().calls, map[string]any{"callee": callee, "name": name, "receiver": recv})
+	w.fn().calls = append(w.fn().calls, map[string]any{"callee": callee, "name": name, "receiver": recv, "args": argTexts})
 	w.sites = append(w.sites, indexer.Site{
 		Kind: indexer.SiteCall, Line: int(n.Row()) + 1, EndLine: int(n.EndRow()) + 1,
 		Col: int(n.Col()) + 1, Symbol: w.fn().qual,
@@ -523,11 +588,15 @@ func (w *walker) call(n *node) {
 			"has_kwargs_splat": false, "has_args_splat": false,
 			"is_decorator": false, "is_new": false,
 			"in_try": w.errN > 0, "awaited": false,
-			"loop_depth":  int64(w.loopN),
-			"fn_defers":   orEmpty(w.fn().defers),
-			"line":        int64(int(n.Row()) + 1),
-			"assigned_to": w.assignedTo(n),
-			"deferred":    n.Parent() != nil && n.Parent().Kind() == "defer_statement",
+			"loop_depth":       int64(w.loopN),
+			"scope_loop_depth": int64(w.scopeN),
+			"in_goroutine":     w.goN > 0,
+			"fn_defers":        orEmpty(w.fn().defers),
+			"line":             int64(int(n.Row()) + 1),
+			"assigned_to":      w.assignedTo(n),
+			"deferred":         n.Parent() != nil && n.Parent().Kind() == "defer_statement",
+			// A call on its own line throws its results, error included, away.
+			"discarded": n.Parent() != nil && n.Parent().Kind() == "expression_statement",
 		},
 	})
 	if lvl := goLogLevel(callee, name, recv); lvl != "" {
@@ -1278,13 +1347,21 @@ func (w *walker) loop(n *node) {
 			}
 		}
 	}
+	// Calls in the header (`for range time.Tick(d)`, `for rows.Next()`) are
+	// sites too. They are visited at the enclosing depth: a range expression
+	// runs once, before the loop starts.
+	if clause != nil {
+		w.visit(clause)
+	}
 	w.loopN++
+	w.scopeN++
 	start := len(w.sites)
 	if body := n.ChildByFieldName("body"); body != nil {
 		for _, c := range named(body) {
 			w.visit(c)
 		}
 	}
+	w.scopeN--
 	w.loopN--
 
 	var bodyCalls []any
@@ -1321,6 +1398,18 @@ func (w *walker) errCheck(n *node) bool {
 	if body == nil {
 		return false
 	}
+	// The call that produced err (`if err := f(); err != nil`) is an ordinary
+	// site, outside the handler.
+	if init := n.ChildByFieldName("initializer"); init != nil {
+		w.visit(init)
+	}
+	// The handled variable (err, runErr, c.lastErr): what the handler must
+	// use or return to pass the failure on.
+	errVar := ""
+	if l := cond.ChildByFieldName("left"); l != nil {
+		errVar = w.text(l)
+	}
+	alias := regexp.MustCompile(`(^|[^\w.])` + regexp.QuoteMeta(errVar) + `\b`)
 	w.errN++
 	start := len(w.sites)
 	var stmts int
@@ -1333,7 +1422,7 @@ func (w *walker) errCheck(n *node) bool {
 			continue
 		case "return_statement":
 			hasReturn = true
-			if strings.Contains(w.text(c), "err") {
+			if t := w.text(c); alias.MatchString(t) || newErrValue.MatchString(t) {
 				returnsErr = true
 			}
 		case "continue_statement":
@@ -1355,6 +1444,11 @@ func (w *walker) errCheck(n *node) bool {
 			calls = append(calls, s.Facts["callee"])
 		}
 	}
+	var fnResults []string
+	if len(w.results) > 0 {
+		fnResults = w.results[len(w.results)-1]
+	}
+	returnKinds, assignsOuter, hasGoto, zeroValues := w.handlerShape(body, alias, fnResults)
 	// Go reports failure by value, so an error handler cannot select a type
 	// without a type switch: it is always broad, and "raises" means the block
 	// hands the error onward rather than swallowing it.
@@ -1363,13 +1457,19 @@ func (w *walker) errCheck(n *node) bool {
 		Col: int(n.Col()) + 1, Symbol: w.fn().qual,
 		Facts: map[string]any{
 			"types": []any{}, "bare": false, "broad": true,
-			"alias": "err", "uses_alias": strings.Contains(w.text(body), "err"),
+			"alias": errVar, "uses_alias": alias.MatchString(w.text(body)),
 			"only_pass": stmts == 0, "statements": int64(stmts),
 			"raises": returnsErr || hasPanic, "returns": hasReturn,
-			"return_kinds": []any{}, "continues": hasContinue, "breaks": hasBreak,
+			"return_kinds": orEmpty(returnKinds), "continues": hasContinue, "breaks": hasBreak,
 			"calls": orEmpty(calls), "comments": orEmpty(comments),
+			"assigns_outer": assignsOuter, "has_goto": hasGoto, "zero_values": orEmpty(zeroValues),
+			"alias_used_after": w.usedAfter(n, errVar, alias),
 		},
 	})
+	if len(w.results) > 0 {
+		f := w.sites[len(w.sites)-1].Facts
+		f["fn_result_types"], f["fn_returns_error"] = strList(fnResults), returnsError(fnResults)
+	}
 	for _, c := range n.Kids() {
 		if c.Field() == "alternative" {
 			w.visit(c)
@@ -1377,6 +1477,252 @@ func (w *walker) errCheck(n *node) bool {
 	}
 	return true
 }
+
+// resultTypes lists the result types a function, method or func literal
+// declares, as written: `(*api.Issue, error)` gives ["*api.Issue", "error"],
+// `(n, m int)` gives ["int", "int"] and no result gives [].
+func (w *walker) resultTypes(fn *node) []string {
+	out := []string{}
+	r := fn.ChildByFieldName("result")
+	if r == nil {
+		return out
+	}
+	if r.Kind() != "parameter_list" {
+		return append(out, collapse(w.text(r)))
+	}
+	for _, p := range named(r) {
+		if p.Kind() != "parameter_declaration" && p.Kind() != "variadic_parameter_declaration" {
+			continue
+		}
+		t := collapse(w.text(p.ChildByFieldName("type")))
+		n := 0
+		for _, id := range named(p) {
+			if id.Kind() == "identifier" {
+				n++
+			}
+		}
+		for i := 0; i < max(n, 1); i++ {
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
+func returnsError(results []string) bool {
+	return len(results) > 0 && results[len(results)-1] == "error"
+}
+
+func strList(v []string) []any {
+	out := make([]any, 0, len(v))
+	for _, s := range v {
+		out = append(out, s)
+	}
+	return out
+}
+
+// handlerShape describes an `if err != nil` block's way out: one kind per
+// return statement in it (nested blocks included, func literals not), and
+// whether it assigns to a variable declared outside the block, which records
+// the failure in state the rest of the function reads.
+//
+// Return kinds: "bare" (no values), "err" (an error value: the tested
+// variable, a sentinel, a constructed or another error variable),
+// "nil_error" (the function returns error and the error slot is literally
+// nil), "zero_value" (the function has no error result and every value is a
+// zero or empty value: nil, 0, "", false, T{}, &T{}) and "other".
+//
+// It also reports whether the block has a goto, and the distinct values the
+// "zero_value" returns hand back, as written (`nil`, `0`, `""`, `&api.Issue{}`):
+// a nil pointer or an empty string is often the documented "nothing here" a
+// caller checks, while an empty struct or a 0 count reads as a real answer.
+func (w *walker) handlerShape(body *node, alias *regexp.Regexp, results []string) ([]any, bool, bool, []any) {
+	var kinds, zeros []any
+	seenZero := map[string]bool{}
+	hasGoto := false
+	declared := map[string]bool{}
+	var targets []string
+	var walk func(n *node)
+	walk = func(n *node) {
+		switch n.Kind() {
+		case "func_literal":
+			return
+		case "goto_statement":
+			hasGoto = true
+		case "return_statement":
+			k := w.returnKind(n, alias, results)
+			kinds = append(kinds, k)
+			if k == "zero_value" {
+				for _, v := range w.returnValues(n) {
+					if t := collapse(w.text(v)); !seenZero[t] {
+						seenZero[t] = true
+						zeros = append(zeros, t)
+					}
+				}
+			}
+		case "short_var_declaration":
+			if l := n.ChildByFieldName("left"); l != nil {
+				for _, id := range named(l) {
+					declared[w.text(id)] = true
+				}
+			}
+		case "var_spec", "const_spec":
+			for _, id := range named(n) {
+				if id.Kind() == "identifier" {
+					declared[w.text(id)] = true
+				}
+			}
+		case "range_clause":
+			if l := n.ChildByFieldName("left"); l != nil && strings.Contains(w.text(n), ":=") {
+				for _, id := range named(l) {
+					declared[w.text(id)] = true
+				}
+			}
+		case "assignment_statement":
+			if l := n.ChildByFieldName("left"); l != nil {
+				for _, t := range named(l) {
+					targets = append(targets, w.baseName(t))
+				}
+			}
+		case "inc_statement", "dec_statement":
+			for _, t := range named(n) {
+				targets = append(targets, w.baseName(t))
+			}
+		}
+		for _, c := range named(n) {
+			walk(c)
+		}
+	}
+	walk(body)
+	outer := false
+	for _, t := range targets {
+		if t != "" && t != "_" && !declared[t] {
+			outer = true
+		}
+	}
+	return kinds, outer, hasGoto, zeros
+}
+
+// usedAfter reports whether the tested variable is mentioned again after the
+// `if` in the enclosing function, where a later `return err` can still hand
+// the failure on. A variable declared in the `if` itself
+// (`if err := f(); err != nil`) is out of scope there.
+func (w *walker) usedAfter(ifNode *node, errVar string, alias *regexp.Regexp) bool {
+	if init := ifNode.ChildByFieldName("initializer"); init != nil && init.Kind() == "short_var_declaration" {
+		if l := init.ChildByFieldName("left"); l != nil {
+			for _, id := range named(l) {
+				if w.text(id) == errVar {
+					return false
+				}
+			}
+		}
+	}
+	for fn := ifNode.Parent(); fn != nil; fn = fn.Parent() {
+		switch fn.Kind() {
+		case "function_declaration", "method_declaration", "func_literal":
+			return alias.Match(w.src[ifNode.EndByte():fn.EndByte()])
+		}
+	}
+	return alias.Match(w.src[ifNode.EndByte():])
+}
+
+// baseName gives the variable an assignment target writes through:
+// x for x, x.f, x[i] and *x.
+func (w *walker) baseName(n *node) string {
+	for n != nil {
+		switch n.Kind() {
+		case "identifier":
+			return w.text(n)
+		case "selector_expression", "index_expression", "unary_expression":
+			n = n.ChildByFieldName("operand")
+		case "parenthesized_expression":
+			kids := named(n)
+			if len(kids) == 0 {
+				return ""
+			}
+			n = kids[0]
+		default:
+			return ""
+		}
+	}
+	return ""
+}
+
+func (w *walker) returnValues(ret *node) []*node {
+	var vals []*node
+	for _, c := range named(ret) {
+		switch c.Kind() {
+		case "expression_list":
+			vals = append(vals, named(c)...)
+		case "comment":
+		default:
+			vals = append(vals, c)
+		}
+	}
+	return vals
+}
+
+func (w *walker) returnKind(ret *node, alias *regexp.Regexp, results []string) string {
+	vals := w.returnValues(ret)
+	if len(vals) == 0 {
+		return "bare"
+	}
+	if t := w.text(ret); alias.MatchString(t) || newErrValue.MatchString(t) {
+		return "err"
+	}
+	if returnsError(results) {
+		if len(vals) == len(results) && w.text(vals[len(vals)-1]) == "nil" {
+			return "nil_error"
+		}
+		return "other"
+	}
+	for _, v := range vals {
+		if !w.isZero(v) {
+			return "other"
+		}
+	}
+	return "zero_value"
+}
+
+// isZero reports a zero or empty value written out: nil, 0, "", false, T{}
+// or &T{}.
+func (w *walker) isZero(v *node) bool {
+	switch v.Kind() {
+	case "nil", "false":
+		return true
+	case "identifier":
+		t := w.text(v)
+		return t == "nil" || t == "false"
+	case "int_literal", "float_literal":
+		f, err := strconv.ParseFloat(strings.ReplaceAll(w.text(v), "_", ""), 64)
+		return err == nil && f == 0
+	case "interpreted_string_literal", "raw_string_literal":
+		t := w.text(v)
+		return t == `""` || t == "``"
+	case "composite_literal":
+		b := v.ChildByFieldName("body")
+		if b == nil {
+			return false
+		}
+		for _, c := range named(b) {
+			if c.Kind() != "comment" {
+				return false
+			}
+		}
+		return true
+	case "unary_expression":
+		op := v.ChildByFieldName("operator")
+		return op != nil && w.text(op) == "&" && w.isZero(v.ChildByFieldName("operand"))
+	case "parenthesized_expression":
+		kids := named(v)
+		return len(kids) == 1 && w.isZero(kids[0])
+	}
+	return false
+}
+
+// newErrValue matches a return that hands back an error other than the one
+// tested: a sentinel (ErrTampered, io.EOF), a constructed error
+// (errors.New, fmt.Errorf, &MyError{}) or another error variable.
+var newErrValue = regexp.MustCompile(`\b(Err[A-Z_]\w*|io\.EOF|errors\.\w+\(|fmt\.Errorf\(|\w*Error\{|\w*Err\(|[a-z]\w*Err\b|err[A-Z]\w*)`)
 
 // isErrNotNil matches the `err != nil` family, including `e != nil` and
 // `errors.Is(...)`-free simple comparisons.
@@ -1389,6 +1735,10 @@ func isErrNotNil(cond *node, src []byte) bool {
 		return false
 	}
 	if string(src[r.StartByte():r.EndByte()]) != "nil" {
+		return false
+	}
+	// `err == nil` guards the success path, not a failure.
+	if op := cond.ChildByFieldName("operator"); op == nil || string(src[op.StartByte():op.EndByte()]) != "!=" {
 		return false
 	}
 	name := strings.ToLower(string(src[l.StartByte():l.EndByte()]))

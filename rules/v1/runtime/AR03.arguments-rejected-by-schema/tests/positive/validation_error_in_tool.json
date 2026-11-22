@@ -1,0 +1,10 @@
+{
+  "runtime": {
+    "template": "tool search_orders failed",
+    "exception_type": "pydantic_core._pydantic_core.ValidationError",
+    "exception_message": "<num> validation error for search_orders_args",
+    "count": 6,
+    "is_error": true,
+    "is_warning": false
+  }
+}

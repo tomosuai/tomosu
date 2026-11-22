@@ -1,6 +1,7 @@
 {
   "runtime": {
     "is_cache": false,
-    "refused": 9
+    "refused": 9,
+    "refused_share": 0.045
   }
 }

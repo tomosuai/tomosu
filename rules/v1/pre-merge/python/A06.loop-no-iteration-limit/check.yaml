@@ -1,0 +1,33 @@
+# Detection logic for one check. Overlays the catalogue entry with the same id.
+# Wave 1 of the community rules coverage plan (internal/the design notes).
+# Starts in shadow: findings are counted, not shown, until it proves precise on real code.
+# Examples in tests/ are written from scratch for this repository.
+checks:
+  - id: A06.loop-no-iteration-limit
+    category: 'A06'
+    kind: pre-merge
+    tier: community
+    name: 'Agent execution loop has no effective stop or iteration limit'
+    version: 1
+    status: shadow
+    weight: 0.7
+    scope: {languages: [python], frameworks: [langchain, autogen]}
+    detect:
+      analyzer: cel
+      target: call
+      applies: |-
+        site.callee.matches(params.agent)
+      condition: |-
+        (site.callee.matches(params.executor) && "max_iterations" in site.kwarg && site.kwarg["max_iterations"] == "None") ||
+        (site.callee.matches(params.autogen) && "human_input_mode" in site.kwarg_values &&
+          site.kwarg_values["human_input_mode"] == "NEVER" &&
+          !("max_consecutive_auto_reply" in site.kwargs) && !("is_termination_msg" in site.kwargs) &&
+          !site.has_kwargs_splat)
+      params:
+        agent: '(AgentExecutor|ConversableAgent|UserProxyAgent|AssistantAgent)$'
+        executor: '(^|\.)AgentExecutor$'
+        autogen: '^autogen(\.agentchat)?\.(ConversableAgent|UserProxyAgent|AssistantAgent)$'
+    risk: 'This agent has no limit on how many steps it takes: the iteration limit is switched off, or an AutoGen agent replies automatically with no maximum and no termination check. If the model never produces a final answer, the agent keeps calling the model and tools, spending money and time until something outside stops it.'
+    remediation:
+      summary: 'Set a step limit: max_iterations=10 (and max_execution_time) for AgentExecutor, max_consecutive_auto_reply=10 or an is_termination_msg check for AutoGen agents.'
+      behavior_note: 'Runs that would go on indefinitely stop with an explicit limit-reached result.'

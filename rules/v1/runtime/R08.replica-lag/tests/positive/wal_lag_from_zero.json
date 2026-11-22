@@ -1,0 +1,11 @@
+{
+  "runtime": {
+    "name": "postgresql.wal.lag",
+    "unit": "s",
+    "minutes": 30,
+    "rising_share": 0.85,
+    "first": 0.0,
+    "last": 95.0,
+    "growth": 0.0
+  }
+}

@@ -1,0 +1,9 @@
+{
+  "runtime": {
+    "is_error": true,
+    "is_warning": false,
+    "severity": 17,
+    "count": 30,
+    "template": "sync worker stopped: context canceled"
+  }
+}

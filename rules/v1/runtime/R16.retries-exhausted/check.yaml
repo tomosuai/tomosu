@@ -1,5 +1,8 @@
 # Detection logic for one runtime signal. Overlays the catalogue entry with the same id.
 # Thresholds live in params so they can be tuned without code changes.
+# Precision pass (2026-11-22): urllib3/requests print "Max retries exceeded with url" for
+# every connection error even with retries off (the default), so a refused connection read as
+# exhausted retries. That message is now excluded; R11 rules cover the connection failure.
 checks:
   - id: R16.retries-exhausted
     category: "R16"
@@ -11,8 +14,9 @@ checks:
       analyzer: cel
       target: log
       condition: |-
-        runtime.is_error && runtime.template.matches(params.exhausted)
+        runtime.is_error && runtime.template.matches(params.exhausted) && !runtime.template.matches(params.not_retrying)
       params:
         exhausted: '(?i)retr(y|ies) (exhausted|failed)|gave up|giving up|after <num> (attempts|retries|tries)|max(imum)? retries'
+        not_retrying: '(?i)max retries exceeded with url'
     remediation:
       summary: 'When retries run out, return a clear error and record the failed operation for reconciliation; check whether the retries themselves made it worse.'

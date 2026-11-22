@@ -1,6 +1,8 @@
 # Detection logic for one check. The JavaScript and TypeScript counterpart of
 # 11.unbounded-parallel-calls: Promise.all over whatever the caller sent.
 # Examples written from scratch.
+# Precision pass (2026-11-22): `request` is no longer treated as an HTTP client: it matched an
+# incoming request object (`request.state.messages.map(...)`), not an outbound call.
 checks:
   - id: 11.unbounded-parallel-calls.js
     category: "11"
@@ -27,7 +29,7 @@ checks:
           !code.imports.exists(i, i.matches(params.limiter))
       params:
         fan_out: '\.(map|flatMap)$'
-        remote_call: '^(fetch|node-fetch|cross-fetch|undici\.fetch)$|^(axios|got|ky|superagent|request|needle|http|https|pg|mysql2|redis|ioredis|mongodb|mongoose|knex|sequelize|prisma|@prisma/client|openai|@anthropic-ai/sdk|@google/generative-ai|@aws-sdk/[\w-]+)\.'
+        remote_call: '^(fetch|node-fetch|cross-fetch|undici\.fetch)$|^(axios|got|ky|superagent|needle|http|https|pg|mysql2|redis|ioredis|mongodb|mongoose|knex|sequelize|prisma|@prisma/client|openai|@anthropic-ai/sdk|@google/generative-ai|@aws-sdk/[\w-]+)\.'
         limiter: '(?i)(p-limit|p-map|p-queue|bottleneck|async-sema|fastq|promise-pool)'
     risk: 'Every item the caller sent becomes a simultaneous outbound call: a request with ten thousand ids opens ten thousand connections at once, which exhausts the pool or the ports and takes the dependency down with it.'
     remediation:

@@ -1,5 +1,9 @@
 # Detection logic for one runtime signal. Overlays the catalogue entry with the same id.
 # Thresholds live in params so they can be tuned without code changes.
+# Precision pass (2026-11-22): only request endpoints (kind server) that have a route and are not
+# streams: a method-only name ("GET") mixes fast and slow routes, and streaming, websocket,
+# subscription and long-poll endpoints stay open by design. Consumers (background jobs) vary
+# with their payload and have no user waiting on the tail.
 checks:
   - id: R02.extreme-tail
     category: "R02"
@@ -11,11 +15,14 @@ checks:
       analyzer: cel
       target: endpoint
       condition: |-
-        runtime.count >= params.min_count && runtime.p50_ms > 0 &&
-        runtime.p99_ms >= params.min_p99_ms && runtime.p99_ms >= params.factor * runtime.p50_ms
+        runtime.kind == "server" && !runtime.name.matches(params.method_only) && !runtime.name.matches(params.long_lived) &&
+          runtime.count >= params.min_count && runtime.p50_ms > 0 &&
+          runtime.p99_ms >= params.min_p99_ms && runtime.p99_ms >= params.factor * runtime.p50_ms
       params:
         min_count: 50
         min_p99_ms: 1000
         factor: 10.0
+        method_only: '^(?i)(HTTP )?(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)$'
+        long_lived: '(?i)stream|/sse\b|websocket|/ws\b|socket\.io|subscri|long-?poll|/watch\b'
     remediation:
       summary: 'Look at the slowest kept traces for this endpoint: an outbound call without a timeout, a retry loop or a cold path usually explains a tail this long.'

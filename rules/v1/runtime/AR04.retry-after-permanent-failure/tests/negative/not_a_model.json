@@ -1,0 +1,10 @@
+{
+  "runtime": {
+    "is_genai": false,
+    "calls": 40,
+    "permanent": 12,
+    "permanent_share": 0.3,
+    "retries_after_permanent": 8,
+    "repeat_share": 0.4
+  }
+}

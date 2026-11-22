@@ -19,3 +19,21 @@ def load_config(path):
         return open(path).read()
     except FileNotFoundError:
         return None
+
+
+import queue
+
+
+def release(name):
+    try:
+        r.lock(name).release()
+    except redis.exceptions.LockNotOwnedError:
+        # The lock expired first; nothing left to release.
+        pass
+
+
+def next_message(inbox):
+    try:
+        return inbox.get_nowait() or r.lpop("jobs")
+    except queue.Empty:
+        return None

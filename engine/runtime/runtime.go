@@ -234,7 +234,7 @@ var statKeys = map[string][]string{
 	graph.TargetEndpoint: {"count", "rate_per_min", "base_rate_per_min", "error_rate", "base_error_rate", "p50_ms", "p95_ms", "p99_ms",
 		"base_p99_ms", "slow_share_1000", "share_5xx", "share_429", "err_avg_ms", "ok_avg_ms", "second_mode_share", "second_mode_slower_x"},
 	graph.TargetCall: {"requests", "calls", "calls_per_request", "repeat_share", "fast_retries", "error_rate", "timeout_share",
-		"refused", "dns_failures", "share_429", "share_5xx", "p50_ms", "p99_ms", "err_avg_ms", "ok_avg_ms"},
+		"refused", "dns_failures", "share_429", "share_5xx", "share_4xx", "permanent_share", "retries_after_permanent", "p50_ms", "p99_ms", "err_avg_ms", "ok_avg_ms"},
 	graph.TargetLog:     {"severity", "count", "per_min", "base_per_min", "peak_per_min", "trace_share"},
 	graph.TargetService: {"requests", "rate_per_min", "base_rate_per_min", "error_rate", "logs", "base_logs", "error_log_share", "base_error_log_share"},
 	graph.TargetMetric:  {"first", "last", "max", "avg", "growth", "rising_share", "minutes"},

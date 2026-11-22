@@ -660,3 +660,24 @@ func TestPRISwitchIsInTheEssentialSettings(t *testing.T) {
 		t.Error("PRI sending is on by default and shown as On/Off")
 	}
 }
+
+func TestRulesPageFilters(t *testing.T) {
+	e := startConsole(t, "")
+	// By default the page lists every rule, whatever its status.
+	page := e.get(t, "/rules/catalog")
+	if !strings.Contains(page, `<option value="" selected>All statuses</option>`) {
+		t.Error("the default status filter must be All statuses")
+	}
+	if det := e.get(t, "/rules/catalog?status=detecting"); strings.Contains(det, "not implemented") ||
+		!strings.Contains(det, `<option value="detecting" selected>Rules that detect</option>`) {
+		t.Error("Rules that detect must leave out catalogue entries without detection logic")
+	}
+	run := e.get(t, "/rules/catalog?kind=runtime&status=all")
+	if !strings.Contains(run, `<option selected>runtime</option>`) || strings.Contains(run, "<td>pre-merge") {
+		t.Error("kind=runtime must list runtime signals only")
+	}
+	py := e.get(t, "/rules/catalog?lang=python")
+	if !strings.Contains(py, `<option selected>python</option>`) || !strings.Contains(py, "python</div>") {
+		t.Error("lang=python must list Python rules and show their language")
+	}
+}

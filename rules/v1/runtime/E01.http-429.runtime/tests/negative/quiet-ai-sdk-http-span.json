@@ -1,0 +1,9 @@
+{
+  "runtime": {
+    "is_genai": false,
+    "peer": "api.openai.com",
+    "calls": 200,
+    "share_429": 0.2,
+    "fast_retries": 9
+  }
+}

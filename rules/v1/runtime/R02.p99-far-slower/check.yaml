@@ -1,5 +1,8 @@
 # Detection logic for one runtime signal. Overlays the catalogue entry with the same id.
 # Thresholds live in params so they can be tuned without code changes.
+# Precision pass (2026-11-22): p99 is a histogram bucket bound (..., 250, 500, 1000, 2500 ms), so
+# "2x the baseline" is one bucket step and fires when the real p99 moves from 249 to 251 ms.
+# Now a jump of 3x or more fires alone; a 2x jump also needs the exact mean to rise by 25%.
 checks:
   - id: R02.p99-far-slower
     category: "R02"
@@ -12,11 +15,15 @@ checks:
       target: endpoint
       condition: |-
         runtime.count >= params.min_count && runtime.base_count >= params.min_base_count &&
-        runtime.p99_ms >= params.min_p99_ms && runtime.p99_ms >= params.factor * runtime.base_p99_ms
+          runtime.p99_ms >= params.min_p99_ms &&
+          (runtime.p99_ms >= params.big_factor * runtime.base_p99_ms ||
+            (runtime.p99_ms >= params.factor * runtime.base_p99_ms && runtime.avg_ms >= params.min_avg_x * runtime.base_avg_ms))
       params:
         min_count: 50
         min_base_count: 200
         min_p99_ms: 500
         factor: 2.0
+        big_factor: 3.0
+        min_avg_x: 1.25
     remediation:
       summary: 'Find what the slowest requests wait on (a dependency, a lock, a queue) in their kept traces, and bound it with timeouts and capacity.'

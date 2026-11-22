@@ -184,6 +184,7 @@ func (ix *Indexer) Index(p string, src []byte) (indexer.File, error) {
 	w.fns = []*fnCtx{{vars: map[string]string{}, clientOpts: map[string][]any{}}}
 	w.fns[0].scope = w.scanScope(root, nil)
 	w.collectImports(root)
+	w.collectDestructured(root)
 	w.collectRoutes(root)
 	// Before the walk: this marks the exported route handlers, which call
 	// sites inside them report as in_route.
@@ -365,6 +366,76 @@ func (w *walker) collectImports(n *node) {
 	}
 }
 
+// collectDestructured binds names destructured from an imported module
+// binding: `import pg from "pg"; const { Client } = pg` makes Client
+// pg.Client, as `const { Client } = require("pg")` already does. It runs
+// after collectImports because imports are hoisted.
+func (w *walker) collectDestructured(n *node) {
+	if n == nil {
+		return
+	}
+	if n.Kind() == "variable_declarator" {
+		val, nameNode := n.ChildByFieldName("value"), n.ChildByFieldName("name")
+		if val != nil && nameNode != nil && nameNode.Kind() == "object_pattern" {
+			if _, req := w.requireTarget(val); !req {
+				if src, ok := w.importedModule(val); ok {
+					w.bindPattern(nameNode, src)
+				}
+			}
+		}
+	}
+	for _, c := range children(n) {
+		w.collectDestructured(c)
+	}
+}
+
+// importedModule resolves an identifier, or a member of one, bound by an
+// import or require (not a local variable): `pg` or `pg.default`.
+func (w *walker) importedModule(n *node) (string, bool) {
+	switch n.Kind() {
+	case "identifier":
+		t, ok := w.imports[w.text(n)]
+		return t, ok
+	case "parenthesized_expression":
+		if c := n.NamedChild(0); c != nil {
+			return w.importedModule(c)
+		}
+	case "member_expression":
+		base, ok := w.importedModule(n.ChildByFieldName("object"))
+		prop := w.text(n.ChildByFieldName("property"))
+		if !ok || prop == "" {
+			return "", false
+		}
+		if prop == "default" { // the default export of a CommonJS module is the module
+			return base, true
+		}
+		return base + "." + prop, true
+	}
+	return "", false
+}
+
+// bindPattern binds each name of an object pattern to src.key, without
+// replacing a binding an import already made.
+func (w *walker) bindPattern(pat *node, src string) {
+	for _, p := range named(pat) {
+		switch p.Kind() {
+		case "shorthand_property_identifier_pattern", "shorthand_property_identifier":
+			if _, taken := w.imports[w.text(p)]; !taken {
+				w.imports[w.text(p)] = src + "." + w.text(p)
+			}
+		case "pair_pattern":
+			key := w.text(p.ChildByFieldName("key"))
+			v := p.ChildByFieldName("value")
+			if v == nil || v.Kind() != "identifier" || key == "" {
+				continue
+			}
+			if _, taken := w.imports[w.text(v)]; !taken {
+				w.imports[w.text(v)] = src + "." + key
+			}
+		}
+	}
+}
+
 // requireTarget reports the module of a require("x") call, including
 // require("x").y and await import("x").
 func (w *walker) requireTarget(n *node) (string, bool) {
@@ -378,6 +449,11 @@ func (w *walker) requireTarget(n *node) (string, bool) {
 		}
 	case "member_expression":
 		if t, ok := w.requireTarget(n.ChildByFieldName("object")); ok {
+			// require("pg").Pool is pg.Pool; .default is the module itself
+			// (CommonJS interop for a default export).
+			if p := w.text(n.ChildByFieldName("property")); p != "" && p != "default" {
+				return t + "." + p, true
+			}
 			return t, true
 		}
 	case "call_expression":
@@ -583,7 +659,8 @@ func (w *walker) function(n *node) {
 		"params": int64(nparams), "in_class": len(w.classes) > 0,
 		"is_route": w.routeFns[n.StartByte()], "is_test": false,
 		"calls": orEmpty(s.calls), "names": orEmpty(s.names), "strings": orEmpty(s.strings),
-		"raises": s.hasThrow, "returns": s.hasReturn,
+		"call_args": orEmpty(s.callArgs),
+		"raises":    s.hasThrow, "returns": s.hasReturn,
 	})
 	pnode := params
 	if pnode == nil {
@@ -1378,6 +1455,7 @@ func (w *walker) sqlString(n *node) {
 
 type summary struct {
 	calls       []any
+	callArgs    []any // {callee, kwarg_values} for calls passing literal option values
 	strings     []any
 	names       []any
 	comments    []any
@@ -1410,6 +1488,9 @@ func (w *walker) summarize(n *node) summary {
 			info := w.callInfo(x)
 			if len(s.calls) < maxList {
 				s.calls = append(s.calls, info["callee"])
+			}
+			if a := w.args(x.ChildByFieldName("arguments")); len(a.kwargValues) > 0 && len(s.callArgs) < maxList {
+				s.callArgs = append(s.callArgs, map[string]any{"callee": info["callee"], "kwarg_values": a.kwargValues})
 			}
 		case "throw_statement":
 			s.hasThrow = true
@@ -1596,7 +1677,9 @@ func (w *walker) loop(n *node) {
 		cond := collapse(w.text(n.ChildByFieldName("condition")))
 		infinite = cond == "(true)" || cond == "true" || cond == "(1)"
 	case "for_statement":
-		if n.ChildByFieldName("condition") == nil {
+		// The grammar gives an empty condition as a bare ";" node, as in
+		// for (let i = 0; ; i++).
+		if c := n.ChildByFieldName("condition"); c == nil || c.Kind() == "empty_statement" || strings.TrimSpace(w.text(c)) == ";" {
 			infinite = true // for (;;)
 		} else {
 			counted = true // for (let i = 0; i < n; i++): an attempt counter

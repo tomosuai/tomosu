@@ -1,0 +1,15 @@
+{
+  "runtime": {
+    "name": "v8js.memory.heap.used",
+    "series": "v8js.memory.heap.used{v8js.heap.space.name=old_space}",
+    "attrs": {
+      "v8js.heap.space.name": "old_space"
+    },
+    "unit": "By",
+    "kind": "gauge",
+    "monotonic": false,
+    "minutes": 30,
+    "rising_share": 0.87,
+    "growth": 0.8
+  }
+}

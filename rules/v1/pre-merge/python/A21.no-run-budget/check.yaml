@@ -2,6 +2,10 @@
 # Reads model_call sites: a model is called inside a loop that can only end
 # by an exception: no break, no return, no step limit. Examples written from
 # scratch.
+# Precision pass (2026-11-22): the one hit was `context.run(next, iterator)`
+# inside LangChain's own streaming loop: a contextvars Context.run, which the
+# indexer took for a framework `run`. Calls to `.run` on a context are now
+# skipped.
 checks:
   - id: A21.no-run-budget
     category: A21
@@ -21,7 +25,10 @@ checks:
       applies: |-
         site.in_agent_loop
       condition: |-
-        site.in_agent_loop && site.loop_infinite && !site.loop_breaks && !site.loop_returns
+        site.in_agent_loop && site.loop_infinite && !site.loop_breaks && !site.loop_returns &&
+          !(site.callee.endsWith(".run") && site.receiver_type.matches(params.contextvars_run))
+      params:
+        contextvars_run: '(?i)(^|[._])(context|ctx|set_config_context|copy_context)$'
     risk: 'This model call runs in a loop with no exit except an error. If the model never produces the answer the loop waits for, the run keeps calling the model and spending tokens until something outside stops the process.'
     remediation:
       summary: 'Bound the loop by steps and spend (`for step in range(MAX_STEPS)`, stop when a token budget is used), and end the run with a clear "budget exceeded" result.'

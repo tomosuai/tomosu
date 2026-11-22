@@ -2,6 +2,7 @@
   "runtime": {
     "is_error": true,
     "is_warning": false,
+    "severity": 17,
     "count": 4,
     "template": "RuntimeError: dictionary changed size during iteration"
   }

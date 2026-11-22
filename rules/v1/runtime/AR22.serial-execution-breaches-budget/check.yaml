@@ -1,0 +1,23 @@
+# Detection logic for one runtime signal. Overlays the catalogue entry with the same id.
+# Wave 1 of the community rules coverage plan: the production side of the new pre-merge checks.
+# Thresholds live in params so they can be tuned without code changes. Starts in shadow.
+# Precision pass (2026-11-22): a per-call p95 >= 2s missed serial embeddings (100-500 ms each); measure the
+# time spent per request instead: calls_per_request * avg_ms >= 15 s, with 10+ calls per request.
+checks:
+  - id: AR22.serial-execution-breaches-budget
+    category: 'AR22'
+    kind: runtime
+    version: 1
+    status: shadow
+    weight: 0.6
+    detect:
+      analyzer: cel
+      target: call
+      condition: |-
+        runtime.is_genai && runtime.calls_per_request >= params.min_calls_per_request &&
+          runtime.calls_per_request * runtime.avg_ms >= params.min_serial_ms
+      params:
+        min_calls_per_request: 10
+        min_serial_ms: 15000
+    remediation:
+      summary: 'Batch independent model calls (one embeddings request with many inputs) or run them concurrently within the provider''s rate limit.'

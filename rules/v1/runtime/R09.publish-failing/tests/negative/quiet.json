@@ -1,0 +1,7 @@
+{
+  "runtime": {
+    "template": "Message delivery failed: KafkaError <str>",
+    "count": 1,
+    "is_error": true
+  }
+}

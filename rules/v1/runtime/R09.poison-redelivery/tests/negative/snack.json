@@ -1,0 +1,8 @@
+{
+  "runtime": {
+    "template": "error loading snack catalogue for store <num>",
+    "count": 500,
+    "is_error": true,
+    "peak_per_min": 120
+  }
+}

@@ -9,3 +9,8 @@ REPORT = (
     "SELECT * FROM invoices "  # expect-finding
     "WHERE paid = false"
 )
+
+
+def newest_per_kind(cur):
+    cur.execute("SELECT * FROM (SELECT DISTINCT ON (kind) * FROM events ORDER BY kind, at DESC) e")  # expect-finding
+    return cur.fetchall()

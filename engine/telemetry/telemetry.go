@@ -99,6 +99,12 @@ type Point struct {
 	Count      uint64  // histogram/summary count
 	Monotonic  bool
 	Cumulative bool
+	// Attrs are the data point's series attributes: a short allowlist
+	// (SeriesAttrs) that tells apart series of one metric which mean
+	// different things, such as rabbitmq.message.current{state=ready} and
+	// {state=unacknowledged}, or one JVM memory pool from another. Nil when
+	// the point has none, so such metrics keep one series per instance.
+	Attrs map[string]string
 }
 
 // Batch is what one export request carried.

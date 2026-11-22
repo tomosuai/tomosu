@@ -2,6 +2,7 @@
   "runtime": {
     "is_error": true,
     "is_warning": false,
+    "severity": 17,
     "count": 2,
     "template": "BudgetExceededError: Budget has been exceeded! Current cost: <num>, Max budget: <num>"
   }

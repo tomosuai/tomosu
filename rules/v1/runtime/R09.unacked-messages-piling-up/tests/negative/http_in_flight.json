@@ -1,0 +1,10 @@
+{
+  "runtime": {
+    "name": "http.server.requests.in_flight",
+    "minutes": 25,
+    "rising_share": 0.9,
+    "first": 5.0,
+    "last": 40.0,
+    "growth": 7.0
+  }
+}

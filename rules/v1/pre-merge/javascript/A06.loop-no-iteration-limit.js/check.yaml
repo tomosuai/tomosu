@@ -1,0 +1,28 @@
+# Detection logic for one check. Overlays the catalogue entry with the same id.
+# Wave 1 of the community rules coverage plan (internal/the design notes).
+# Starts in shadow: findings are counted, not shown, until it proves precise on real code.
+# Examples in tests/ are written from scratch for this repository.
+checks:
+  - id: A06.loop-no-iteration-limit.js
+    category: 'A06'
+    kind: pre-merge
+    tier: community
+    name: 'Agent execution loop has no effective stop or iteration limit (JavaScript)'
+    version: 1
+    status: shadow
+    weight: 0.7
+    scope: {languages: [javascript, typescript]}
+    pairs_with: [AR06.loop-exceeds-step-bound]
+    detect:
+      analyzer: cel
+      target: call
+      applies: |-
+        "maxIterations" in site.kwargs || "maxTurns" in site.kwargs || "maxSteps" in site.kwargs
+      condition: |-
+        ("maxIterations" in site.kwarg && site.kwarg["maxIterations"] == "Infinity") ||
+        ("maxTurns" in site.kwarg && site.kwarg["maxTurns"] == "Infinity") ||
+        ("maxSteps" in site.kwarg && site.kwarg["maxSteps"] == "Infinity")
+    risk: 'This agent''s step limit is set to Infinity. If the model never produces a final answer, the agent keeps calling the model and tools, spending money and time until something outside stops it.'
+    remediation:
+      summary: 'Set a finite step limit that fits the task, for example maxIterations: 10, and handle the limit-reached result.'
+      behavior_note: 'Runs that would go on indefinitely stop with an explicit limit-reached result.'

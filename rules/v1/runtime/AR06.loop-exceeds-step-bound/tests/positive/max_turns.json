@@ -1,0 +1,7 @@
+{
+  "runtime": {
+    "template": "MaxTurnsExceeded: Max turns (<num>) exceeded",
+    "count": 2,
+    "is_error": true
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "runtime": {
+    "name": "jvm.cpu.recent_utilization",
+    "avg": 0.95
+  }
+}

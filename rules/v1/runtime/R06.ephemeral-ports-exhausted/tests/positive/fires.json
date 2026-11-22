@@ -2,7 +2,8 @@
   "runtime": {
     "is_error": true,
     "is_warning": false,
+    "severity": 17,
     "count": 14,
-    "template": "connect EADDRNOTAVAIL <ip>:<num> - Local (<ip>:<num>)"
+    "template": "connect EADDRNOTAVAIL <ip> - Local (<ip>)"
   }
 }

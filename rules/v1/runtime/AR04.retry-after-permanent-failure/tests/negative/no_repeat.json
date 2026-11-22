@@ -1,0 +1,13 @@
+{
+  "runtime": {
+    "is_genai": true,
+    "provider": "openai",
+    "calls": 40,
+    "share_4xx": 0.2,
+    "share_429": 0.0,
+    "permanent": 8,
+    "permanent_share": 0.2,
+    "retries_after_permanent": 0,
+    "repeat_share": 0.0
+  }
+}

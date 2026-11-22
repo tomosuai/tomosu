@@ -3,6 +3,14 @@
 # thread per core, so a handful of blocked tasks stall every other task on that
 # runtime. Tokio's own documentation calls this out. Examples written from
 # scratch for this repository.
+# Precision pass (2026-11-22): all 12 corpus hits judged; none was a
+# production bug (2 were dev tooling). The 4 tokio blocking_send/_recv/_lock
+# hits all ran inside a closure handed to std::thread::Builder::spawn, which
+# the Rust indexer still reports as in_async; in real async code those methods
+# panic on first use, so they surface in testing anyway. They are no longer
+# flagged. The other FPs (std calls inside spawn_blocking closures, a
+# function-local `use tokio::net::TcpStream` inside cfg_if! resolved as std)
+# need indexer fixes; see the precision report.
 checks:
   - id: 18.blocking-on-event-loop.rs
     category: "18"
@@ -21,13 +29,10 @@ checks:
       applies: |-
         site.in_async
       condition: |-
-        site.in_async && !code.is_test && (
-          site.callee.matches(params.blocking_path) ||
-          site.name in params.blocking_method
-        )
+        site.in_async && !code.is_test &&
+          site.callee.matches(params.blocking_path)
       params:
         blocking_path: '^(std::thread::sleep|std::fs::(read|read_to_string|write|copy|remove_file|File::(open|create))|std::io::(stdin|Read::read_to_string)|std::net::TcpStream::connect|std::process::Command::(output|status|spawn)|reqwest::blocking::.*)$'
-        blocking_method: ['blocking_send', 'blocking_recv', 'blocking_lock', 'blocking_read', 'blocking_write']
     risk: 'This blocks a Tokio worker thread inside an async function. The runtime sizes that pool to the number of cores, so a few concurrent requests on this path occupy every worker and unrelated tasks — including health checks and shutdown — stop running until the blocking calls finish.'
     remediation:
       summary: 'Use the async equivalent (tokio::time::sleep, tokio::fs, the async reqwest client), or move genuinely blocking work off the runtime with tokio::task::spawn_blocking.'

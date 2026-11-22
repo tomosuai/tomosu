@@ -1,0 +1,15 @@
+{
+  "runtime": {
+    "name": "system.memory.usage",
+    "series": "system.memory.usage{state=free}",
+    "attrs": {
+      "state": "free"
+    },
+    "unit": "By",
+    "kind": "sum",
+    "monotonic": false,
+    "minutes": 30,
+    "rising_share": 0.9,
+    "growth": 0.5
+  }
+}

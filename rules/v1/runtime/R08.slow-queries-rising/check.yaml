@@ -1,5 +1,9 @@
 # Detection logic for one runtime signal. Overlays the catalogue entry with the same id.
 # Thresholds live in params so they can be tuned without code changes.
+# Precision pass (2026-11-22): p95 is a histogram bucket bound (50, 100, 250, 500 ms ...), so
+# "2x the baseline" is one bucket step and fires when the real p95 moves from 99 to 101 ms. Now a
+# 3x jump fires alone; a 2x jump also needs the exact mean to rise by 25%. Redis/Memcached are
+# left to the cache rules.
 checks:
   - id: R08.slow-queries-rising
     category: "R08"
@@ -11,12 +15,16 @@ checks:
       analyzer: cel
       target: call
       condition: |-
-        runtime.is_db && runtime.calls >= params.min_calls && runtime.base_count >= params.min_base &&
-        runtime.p95_ms >= params.min_p95_ms && runtime.p95_ms >= params.factor * runtime.base_p95_ms
+        runtime.is_db && !runtime.is_cache && runtime.calls >= params.min_calls && runtime.base_count >= params.min_base &&
+          runtime.p95_ms >= params.min_p95_ms &&
+          (runtime.p95_ms >= params.big_factor * runtime.base_p95_ms ||
+            (runtime.p95_ms >= params.factor * runtime.base_p95_ms && runtime.avg_ms >= params.min_avg_x * runtime.base_avg_ms))
       params:
         min_calls: 50
         min_base: 100
         min_p95_ms: 100
         factor: 2.0
+        big_factor: 3.0
+        min_avg_x: 1.25
     remediation:
       summary: 'Check the query plans of the slowed queries (missing index, table growth, lock waits) and what changed since the baseline.'

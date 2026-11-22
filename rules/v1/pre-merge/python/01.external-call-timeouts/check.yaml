@@ -1,5 +1,8 @@
 # Detection logic for one check. Overlays the catalogue entry with the same id.
 # Examples in tests/ are written from scratch for this repository.
+# Precision pass (2026-11-22): all 14 hits judged; 13 real. The one false
+# positive was `await requests.get()` where `requests` is a parameter (an
+# asyncio.Queue), not the library, so the callee must now resolve to an import.
 checks:
   - id: 01.external-call-timeouts
     category: "01"
@@ -15,7 +18,7 @@ checks:
       applies: |-
         site.callee.matches(params.no_default_timeout) || site.callee == "urllib.request.urlopen" || site.callee.matches(params.none_disables)
       condition: |-
-        !site.has_kwargs_splat && !site.is_decorator && (
+        !site.has_kwargs_splat && !site.is_decorator && site.resolved && (
           (site.callee.matches(params.no_default_timeout) && !("timeout" in site.kwargs)) ||
           (site.callee == "urllib.request.urlopen" && !("timeout" in site.kwargs) && site.nargs < 3) ||
           ("timeout" in site.kwargs && site.kwarg["timeout"] == "None" && site.callee.matches(params.none_disables))

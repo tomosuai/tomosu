@@ -335,9 +335,80 @@ func numberValue(dp *metricspb.NumberDataPoint) float64 {
 	return 0
 }
 
+// SeriesAttrs is the allowlist of metric data-point attributes that become
+// part of a series' identity, each with the metric-name prefix it applies to
+// ("" for any metric). Values are names chosen by operators (pool, queue,
+// database, container), never payloads. Anything else, including `cpu`, is
+// dropped, so per-CPU points of one state fold into one series. The writer
+// caps the series per metric, so cardinality stays bounded.
+var SeriesAttrs = map[string]string{
+	"state":                      "",
+	"jvm.memory.pool.name":       "",
+	"jvm.memory.type":            "",
+	"v8js.heap.space.name":       "",
+	"k8s.container.name":         "",
+	"http.connection.state":      "",
+	"messaging.destination.name": "",
+	"rabbitmq.queue.name":        "",
+	"postgresql.database.name":   "",
+	"replication_client":         "",
+	"wal_operation_lag":          "",
+	"operation":                  "postgresql.", // postgresql.wal.lag{operation=flush|replay|write}
+}
+
+// resourceSeriesAttrs are resource attributes that Collector receivers use
+// to tell apart what one metric measures (a queue, a database, a container
+// of a pod). They join the series identity of metrics with the given name
+// prefix, so two queues or two containers never merge into one series.
+var resourceSeriesAttrs = []struct{ prefix, key string }{
+	{"rabbitmq.", "rabbitmq.queue.name"},
+	{"postgresql.", "postgresql.database.name"},
+	{"k8s.container.", "k8s.container.name"},
+}
+
+// maxSeriesAttrs bounds the attributes one point carries.
+const maxSeriesAttrs = 4
+
+func seriesAttrs(name string, res map[string]string, kvs []*commonpb.KeyValue) map[string]string {
+	var out map[string]string
+	put := func(k, v string) {
+		if v == "" || len(out) >= maxSeriesAttrs {
+			return
+		}
+		if out == nil {
+			out = map[string]string{}
+		}
+		out[k] = truncate(v, 100)
+	}
+	for _, r := range resourceSeriesAttrs {
+		if strings.HasPrefix(name, r.prefix) {
+			put(r.key, res[r.key])
+		}
+	}
+	for _, kv := range kvs {
+		prefix, ok := SeriesAttrs[kv.GetKey()]
+		if !ok || !strings.HasPrefix(name, prefix) {
+			continue
+		}
+		put(kv.GetKey(), anyString(kv.GetValue()))
+	}
+	return out
+}
+
 func convertMetrics(md *metricspb.MetricsData, b *Batch) {
 	for _, rm := range md.GetResourceMetrics() {
 		res := resourceOf(rm.GetResource())
+		var resAttrs map[string]string
+		for _, kv := range rm.GetResource().GetAttributes() {
+			for _, r := range resourceSeriesAttrs {
+				if kv.GetKey() == r.key {
+					if resAttrs == nil {
+						resAttrs = map[string]string{}
+					}
+					resAttrs[r.key] = anyString(kv.GetValue())
+				}
+			}
+		}
 		for _, sm := range rm.GetScopeMetrics() {
 			for _, m := range sm.GetMetrics() {
 				base := Point{Res: res, Name: truncate(m.GetName(), 200), Unit: truncate(m.GetUnit(), 32)}
@@ -346,12 +417,14 @@ func convertMetrics(md *metricspb.MetricsData, b *Batch) {
 					for _, dp := range d.Gauge.GetDataPoints() {
 						p := base
 						p.Kind, p.Time, p.Value = "gauge", ts(dp.GetTimeUnixNano()), numberValue(dp)
+						p.Attrs = seriesAttrs(base.Name, resAttrs, dp.GetAttributes())
 						b.Points = append(b.Points, p)
 					}
 				case *metricspb.Metric_Sum:
 					for _, dp := range d.Sum.GetDataPoints() {
 						p := base
 						p.Kind, p.Time, p.Value = "sum", ts(dp.GetTimeUnixNano()), numberValue(dp)
+						p.Attrs = seriesAttrs(base.Name, resAttrs, dp.GetAttributes())
 						p.Monotonic = d.Sum.GetIsMonotonic()
 						p.Cumulative = d.Sum.GetAggregationTemporality() == metricspb.AggregationTemporality_AGGREGATION_TEMPORALITY_CUMULATIVE
 						b.Points = append(b.Points, p)
@@ -360,6 +433,7 @@ func convertMetrics(md *metricspb.MetricsData, b *Batch) {
 					for _, dp := range d.Histogram.GetDataPoints() {
 						p := base
 						p.Kind, p.Time, p.Value, p.Count = "histogram", ts(dp.GetTimeUnixNano()), dp.GetSum(), dp.GetCount()
+						p.Attrs = seriesAttrs(base.Name, resAttrs, dp.GetAttributes())
 						p.Cumulative = d.Histogram.GetAggregationTemporality() == metricspb.AggregationTemporality_AGGREGATION_TEMPORALITY_CUMULATIVE
 						b.Points = append(b.Points, p)
 					}
@@ -367,6 +441,7 @@ func convertMetrics(md *metricspb.MetricsData, b *Batch) {
 					for _, dp := range d.ExponentialHistogram.GetDataPoints() {
 						p := base
 						p.Kind, p.Time, p.Value, p.Count = "histogram", ts(dp.GetTimeUnixNano()), dp.GetSum(), dp.GetCount()
+						p.Attrs = seriesAttrs(base.Name, resAttrs, dp.GetAttributes())
 						p.Cumulative = d.ExponentialHistogram.GetAggregationTemporality() == metricspb.AggregationTemporality_AGGREGATION_TEMPORALITY_CUMULATIVE
 						b.Points = append(b.Points, p)
 					}
@@ -374,6 +449,7 @@ func convertMetrics(md *metricspb.MetricsData, b *Batch) {
 					for _, dp := range d.Summary.GetDataPoints() {
 						p := base
 						p.Kind, p.Time, p.Value, p.Count, p.Cumulative = "summary", ts(dp.GetTimeUnixNano()), dp.GetSum(), dp.GetCount(), true
+						p.Attrs = seriesAttrs(base.Name, resAttrs, dp.GetAttributes())
 						b.Points = append(b.Points, p)
 					}
 				}

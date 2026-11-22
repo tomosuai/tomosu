@@ -1,0 +1,13 @@
+{
+  "runtime": {
+    "name": "process.runtime.heap.bytes",
+    "series": "process.runtime.heap.bytes",
+    "attrs": {},
+    "unit": "By",
+    "kind": "sum",
+    "monotonic": true,
+    "minutes": 30,
+    "rising_share": 1.0,
+    "growth": 3.0
+  }
+}

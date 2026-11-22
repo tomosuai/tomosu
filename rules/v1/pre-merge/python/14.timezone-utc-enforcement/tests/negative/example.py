@@ -19,3 +19,15 @@ def not_a_clock(order, when):
 
 def other_now(clock):
     return clock.now()
+
+
+def banner():
+    return "Started at " + datetime.datetime.now().strftime("%H:%M")
+
+
+def local_aware():
+    return datetime.datetime.now().astimezone()
+
+
+def epoch_seconds():
+    return datetime.datetime.now().timestamp()

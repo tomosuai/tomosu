@@ -1,0 +1,12 @@
+{
+  "runtime": {
+    "template": "offset commit failed",
+    "exception_type": "org.apache.kafka.common.errors.TimeoutException",
+    "exception_message": "",
+    "count": 6,
+    "per_min": 1.2,
+    "base_per_min": 1.0,
+    "is_error": true,
+    "severity": 17
+  }
+}

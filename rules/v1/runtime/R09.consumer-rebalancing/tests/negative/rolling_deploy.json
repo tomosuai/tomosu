@@ -1,0 +1,10 @@
+{
+  "runtime": {
+    "template": "[Consumer clientId=consumer-my-group<num>, groupId=my-group] Revoke previously assigned partitions orders<num>, orders<num>",
+    "count": 60,
+    "per_min": 2.0,
+    "base_per_min": 1.5,
+    "is_error": false,
+    "severity": 9
+  }
+}

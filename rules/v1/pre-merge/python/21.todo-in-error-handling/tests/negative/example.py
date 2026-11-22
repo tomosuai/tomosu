@@ -12,3 +12,12 @@ def load(path):
     except FileNotFoundError:
         # missing file means empty config
         return ""
+
+
+try:
+    from functools import cache as memoize
+except ImportError:
+    # TODO: drop this fallback once Python 3.8 support ends.
+    from functools import lru_cache as _lru
+
+    memoize = _lru(maxsize=None)

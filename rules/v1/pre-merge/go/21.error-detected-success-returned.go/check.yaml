@@ -1,6 +1,29 @@
 # Detection logic for one check. The most frequent Go reliability defect: the
 # code checks err, then neither returns it, logs it, nor panics — so the caller
 # is told the operation succeeded. Examples written from scratch.
+# Precision pass (2026-11-22): a sample of 20 of the 5216 corpus hits had 0-1
+# true positives. Most blocks passed err to a responder (ctx.ServerError(err),
+# apiError(ctx, 500, err)), stored it for later, called something that names a
+# failure (respondNotFound, os.Exit, printfAndExit) or logged at debug level; a
+# sizeable share sat in _test.go files. The condition now requires that err is
+# not mentioned in the block, that no call in it reports a failure, and that the
+# file is not a test. Still noisy: the Go indexer also emits `if err == nil`
+# blocks as handlers and only sees uses of a variable literally named `err`
+# (fixes needed in engine/indexer/golang/golang.go errCheck/isErrNotNil).
+# Second pass (2026-11-22): a block is reported only when it tells the caller
+# the call worked: a function returning error hands back nil in the error slot
+# (`return x, nil`) or falls out of the block, or a function without an error
+# result returns a zero or empty value (`return &api.Issue{}`). Skipped: an
+# error kept on a struct for later (`if b.err != nil`), a block that records
+# the failure in state outside it (`n = -1`), a bare return from a function
+# with no results, functions whose last result is a bool, which already
+# reports the failure (`return false`, `return nil, false`), `return nil` or
+# `return ""` from a function without an error result (a nil pointer or an
+# empty string is the usual "nothing here" the caller checks, as in a missing
+# cookie or an unparsable header), a block that falls through after calling
+# something (a recovery such as bootstrapping missing state) or to code that
+# still uses err (cleanup, then `return err` below it) or jumps with goto, a block whose comment explains the choice (unless it is a
+# TODO), and fuzz harnesses.
 checks:
   - id: 21.error-detected-success-returned.go
     category: "21"
@@ -19,10 +42,29 @@ checks:
       applies: |-
         true
       condition: |-
-        !site.raises && !site.continues && !site.breaks &&
-          !site.calls.exists(c, c.matches(params.signal))
+        !code.is_test && !code.path.matches(params.fuzz) &&
+          !site.raises && !site.continues && !site.breaks && !site.uses_alias &&
+          !site.alias.contains(".") &&
+          !(has(site.assigns_outer) && site.assigns_outer) &&
+          !site.comments.exists(c, !c.matches(params.todo)) &&
+          !site.calls.exists(c, c.matches(params.signal) || c.matches(params.reports)) &&
+          has(site.fn_returns_error) && has(site.fn_result_types) &&
+          (
+            (site.fn_returns_error && "nil_error" in site.return_kinds) ||
+            (site.fn_returns_error && size(site.return_kinds) == 0 &&
+              size(site.calls) == 0 &&
+              has(site.alias_used_after) && !site.alias_used_after && !site.has_goto) ||
+            (!site.fn_returns_error && "zero_value" in site.return_kinds &&
+              has(site.zero_values) && site.zero_values.exists(v, !(v in params.sentinels)) &&
+              size(site.fn_result_types) > 0 &&
+              site.fn_result_types[size(site.fn_result_types) - 1] != "bool")
+          )
       params:
-        signal: '(?i)(^|/|\.)(log|logger|slog|logrus|zap|zerolog|klog|sentry|statsd|metrics?)(\.|$)|\.(Print|Printf|Println|Error|Errorf|Warn|Warnf|Info|Infof|Fatal|Fatalf|Panic|Panicf|Inc|Add|Observe|Record|CaptureException)$'
+        signal: '(?i)(^|/|\.)(log|logger|slog|logrus|zap|zerolog|klog|sentry|statsd|metrics?)(\.|$)|\.(Print|Printf|Println|Error|Errorf|Warn|Warnf|Info|Infof|Fatal|Fatalf|Panic|Panicf|Inc|Add|Observe|Record|CaptureException|Debug|Debugf|Trace|Tracef|Notice|Noticef|Warning|Warningf)$'
+        todo: '(?i)\b(todo|fixme|xxx|hack)\b|expect-finding'
+        sentinels: ['nil', '""', '``']
+        fuzz: '(^|/)(fuzz|[^/]*_fuzz)\.go$'
+        reports: '(?i)(^|\.)[a-z0-9_]*(error|err|fail|fatal|abort|exit|panic|notfound|badrequest|forbidden|unauthori[sz]ed|writeheader|reject|deny|denied)[a-z0-9_]*$'
     risk: 'This block runs only when the call failed, yet it does not return the error, log it, count it or stop the loop. The failure is detected and then discarded, so the caller receives a success it can act on and the incident surfaces later through support rather than through a dashboard.'
     remediation:
       summary: 'Return the error to the caller (wrapping it with fmt.Errorf("...: %w", err) to keep the cause), or log it with context and count it before continuing deliberately.'

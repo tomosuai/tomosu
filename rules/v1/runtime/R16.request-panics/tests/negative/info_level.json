@@ -1,0 +1,8 @@
+{
+  "runtime": {
+    "template": "panic recovery middleware enabled",
+    "count": 12,
+    "is_error": false,
+    "severity": 0
+  }
+}

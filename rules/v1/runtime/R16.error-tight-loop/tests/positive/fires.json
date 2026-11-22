@@ -1,6 +1,7 @@
 {
   "runtime": {
     "is_error": true,
-    "peak_per_min": 1200
+    "peak_per_min": 1200,
+    "base_per_min": 3.0
   }
 }

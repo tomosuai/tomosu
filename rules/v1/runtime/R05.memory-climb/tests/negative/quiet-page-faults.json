@@ -1,0 +1,9 @@
+{
+  "runtime": {
+    "name": "k8s.pod.memory.page_faults",
+    "unit": "1",
+    "minutes": 30,
+    "rising_share": 0.97,
+    "growth": 0.8
+  }
+}

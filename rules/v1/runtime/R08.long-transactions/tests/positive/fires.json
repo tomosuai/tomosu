@@ -1,0 +1,7 @@
+{
+  "runtime": {
+    "template": "terminating connection due to idle-in-transaction timeout",
+    "count": 6,
+    "is_error": true
+  }
+}

@@ -10,6 +10,8 @@ package python
 
 import (
 	"errors"
+	"path"
+	"path/filepath"
 	"regexp"
 	"sort"
 	"strconv"
@@ -73,7 +75,7 @@ func (ix *Indexer) Index(p string, src []byte) (indexer.File, error) {
 	}
 	root := copyTree(tree, src, ix.kinds)
 	tree.Close()
-	w := &walker{src: src, imports: map[string]string{}}
+	w := &walker{src: src, imports: map[string]string{}, pkg: packageOf(p)}
 	w.fns = []*fnCtx{{vars: map[string]string{}, assigned: map[string]map[string]any{}}}
 	w.fns[0].scope = w.scanScope(root, nil)
 	w.collectImports(root)
@@ -99,6 +101,7 @@ func (ix *Indexer) Index(p string, src []byte) (indexer.File, error) {
 	}
 	f.ParseErrors = w.errors
 	f.Sites = w.sites
+	f.Bindings = w.bindings
 	indexer.AnnotateExitPaths(&f, true, false)
 	indexer.AnnotateService(&f, indexer.PythonService)
 	indexer.AnnotateAgents(&f)
@@ -115,16 +118,22 @@ type fnCtx struct {
 	assigned   map[string]map[string]any // local name -> facts of the call that produced it
 	ctor       map[string]ctorFacts      // local name -> keyword arguments of the call that produced it
 	calls      []any                     // every resolved call in the function (excluding nested defs)
+	callArgs   []any                     // the literal keyword values of those calls, where they pass any
 	strings    []any                     // lowercased string literals in the function
 	names      []any                     // identifiers used in the function
 	scope      *indexer.Scope            // single-assignment literal names
 }
 
 type walker struct {
+	pkg     string // the file's package (a/b/c.py -> a.b), for relative imports
 	src     []byte
 	imports map[string]string // local alias -> dotted import target
-	fns     []*fnCtx
-	classes []string
+	// bindings records each import for the link pass (indexer.ImportBinding);
+	// defDepth counts the def/class bodies collectImports is inside.
+	bindings []indexer.ImportBinding
+	defDepth int
+	fns      []*fnCtx
+	classes  []string
 	// selfAttrs maps a class's dotted name to the attributes assigned on
 	// self from a call (`self.client = httpx.Client()`), so a later method
 	// resolves `self.client.get` to `httpx.Client.get`. Storing a client on
@@ -182,11 +191,14 @@ func (w *walker) collectImports(n *node) {
 			switch c.Kind() {
 			case "dotted_name":
 				full := w.text(c)
-				w.imports[strings.SplitN(full, ".", 2)[0]] = strings.SplitN(full, ".", 2)[0]
+				top := strings.SplitN(full, ".", 2)[0]
+				w.imports[top] = top
 				w.imports[full] = full
+				w.bind(top, top, top)
 			case "aliased_import":
 				if nm, al := c.ChildByFieldName("name"), c.ChildByFieldName("alias"); nm != nil && al != nil {
 					w.imports[w.text(al)] = w.text(nm)
+					w.bind(w.text(al), w.text(nm), w.text(nm))
 				}
 			}
 		}
@@ -196,6 +208,10 @@ func (w *walker) collectImports(n *node) {
 		if m := n.ChildByFieldName("module_name"); m != nil {
 			mod = w.text(m)
 		}
+		// Bindings keep the relative form (fromTarget); resolved names use
+		// the absolute module, so `from .compat import x` in a/b/c.py calls
+		// a.b.compat.x and links to that module's function.
+		absMod := absModule(w.pkg, mod)
 		for _, c := range named(n) {
 			if c == nil || (n.ChildByFieldName("module_name") != nil && c.StartByte() == n.ChildByFieldName("module_name").StartByte()) {
 				continue
@@ -203,18 +219,68 @@ func (w *walker) collectImports(n *node) {
 			switch c.Kind() {
 			case "dotted_name":
 				nm := w.text(c)
-				w.imports[nm] = strings.TrimPrefix(mod+"."+nm, ".")
+				w.imports[nm] = strings.TrimPrefix(absMod+"."+nm, ".")
+				w.bind(nm, fromTarget(mod, nm), w.imports[nm])
 			case "aliased_import":
 				if nm, al := c.ChildByFieldName("name"), c.ChildByFieldName("alias"); nm != nil && al != nil {
-					w.imports[w.text(al)] = strings.TrimPrefix(mod+"."+w.text(nm), ".")
+					w.imports[w.text(al)] = strings.TrimPrefix(absMod+"."+w.text(nm), ".")
+					w.bind(w.text(al), fromTarget(mod, w.text(nm)), w.imports[w.text(al)])
 				}
 			}
 		}
 		return
+	case "function_definition", "class_definition":
+		w.defDepth++
+		defer func() { w.defDepth-- }()
 	}
 	for _, c := range named(n) {
 		w.collectImports(c)
 	}
+}
+
+func (w *walker) bind(name, target, prefix string) {
+	w.bindings = append(w.bindings, indexer.ImportBinding{Name: name, Target: target, Prefix: prefix, TopLevel: w.defDepth == 0})
+}
+
+// packageOf is the dotted package a file lives in: a/b/c.py and
+// a/b/__init__.py are both in a.b.
+func packageOf(p string) string {
+	d := path.Dir(filepath.ToSlash(p))
+	if d == "." || d == "/" {
+		return ""
+	}
+	return strings.ReplaceAll(strings.Trim(d, "/"), "/", ".")
+}
+
+// absModule turns a relative module (".compat", "..util.x") into an absolute
+// one from the importing file's package. Absolute modules, and relative ones
+// that climb above the scanned tree, are returned as written.
+func absModule(pkg, mod string) string {
+	n := len(mod) - len(strings.TrimLeft(mod, "."))
+	if n == 0 {
+		return mod
+	}
+	parts := []string{}
+	if pkg != "" {
+		parts = strings.Split(pkg, ".")
+	}
+	if n-1 > len(parts) {
+		return mod
+	}
+	base := parts[:len(parts)-(n-1)]
+	if rest := mod[n:]; rest != "" {
+		base = append(append([]string{}, base...), rest)
+	}
+	return strings.Join(base, ".")
+}
+
+// fromTarget is the name `from mod import nm` binds, keeping a relative
+// module's leading dots: (".compat", "x") is ".compat.x", ("..", "x") "..x".
+func fromTarget(mod, nm string) string {
+	if strings.Trim(mod, ".") == "" {
+		return mod + nm
+	}
+	return mod + "." + nm
 }
 
 // resolve returns the dotted name an expression refers to, using imports and
@@ -627,12 +693,14 @@ func (w *walker) function(n *node, decs []*node) {
 	if body != nil {
 		sum := w.summarize(body)
 		ctx.calls, ctx.strings, ctx.names = sum.calls, sum.strings, sum.names
+		ctx.callArgs = sum.callArgs
 	}
 	ex := w.exits(body)
 	facts := map[string]any{
 		"name": name, "qualname": qual, "async": async, "is_method": len(w.classes) > 0,
 		"decorators": orEmpty(decFacts), "params": orEmpty(params), "calls": orEmpty(ctx.calls),
-		"exits": orEmpty(ex.Exits), "finally": orEmpty(ex.Finally),
+		"call_args": orEmpty(ctx.callArgs),
+		"exits":     orEmpty(ex.Exits), "finally": orEmpty(ex.Finally),
 	}
 	if route != nil {
 		facts["route"] = route
@@ -1494,6 +1562,7 @@ func (w *walker) sqlString(n *node) {
 
 type summary struct {
 	calls                                      []any
+	callArgs                                   []any // {callee, kwarg_values} for calls passing literal keyword values
 	strings                                    []any
 	names                                      []any
 	hasBreak, hasContinue, hasReturn, hasRaise bool
@@ -1515,6 +1584,9 @@ func (w *walker) summarize(n *node) summary {
 			c, _ := w.resolve(x.ChildByFieldName("function"))
 			if len(s.calls) < maxList {
 				s.calls = append(s.calls, c)
+			}
+			if a := w.args(x.ChildByFieldName("arguments")); len(a.kwargValues) > 0 && len(s.callArgs) < maxList {
+				s.callArgs = append(s.callArgs, map[string]any{"callee": c, "kwarg_values": a.kwargValues})
 			}
 		case "string":
 			if v, ok := w.stringValue(x); ok && len(s.strings) < maxList {

@@ -1,0 +1,9 @@
+{
+  "runtime": {
+    "template": "request failed",
+    "exception_type": "java.lang.IllegalStateException",
+    "exception_message": "<str>",
+    "count": 20,
+    "is_error": true
+  }
+}

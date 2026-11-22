@@ -1,0 +1,20 @@
+# Detection logic for one runtime signal. Overlays the catalogue entry with the same id.
+# Wave 1 of the community rules coverage plan: the production side of the new pre-merge checks.
+# Thresholds live in params so they can be tuned without code changes. Starts in shadow.
+checks:
+  - id: R08.long-transactions
+    category: 'R08'
+    kind: runtime
+    version: 1
+    status: shadow
+    weight: 0.6
+    detect:
+      analyzer: cel
+      target: log
+      condition: |-
+        runtime.template.matches(params.long_tx) && runtime.count >= params.min_count
+      params:
+        long_tx: '(?i)idle.in.transaction|terminating connection due to idle-in-transaction timeout|transaction (has been )?(open|running|active) (for )?(too long|<num>)|long.running transaction|snapshot too old'
+        min_count: 2
+    remediation:
+      summary: 'Close transactions promptly: commit or roll back on every path, keep slow calls (HTTP, model, queues) outside the transaction, and set idle_in_transaction_session_timeout.'

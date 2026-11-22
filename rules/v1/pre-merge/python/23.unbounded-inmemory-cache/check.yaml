@@ -1,5 +1,10 @@
 # Detection logic for one check. Overlays the catalogue entry with the same id.
 # Examples in tests/ are written from scratch for this repository.
+# Precision pass (2026-11-22): both hits judged, both false positives:
+# a cache keyed by the name of a file shipped with the package
+# (`_load_prompt(filename)`, `get_i18n(prompt_file)`), whose key set is the
+# handful of bundled files. Functions whose every argument names such a file,
+# template or locale are now skipped.
 checks:
   - id: 23.unbounded-inmemory-cache
     category: "23"
@@ -20,8 +25,11 @@ checks:
       target: function
       condition: |-
         size(site.params) > (site.is_method ? 1 : 0) &&
+          !site.params.all(p, p == "self" || p == "cls" || p.matches(params.bundled_resource)) &&
           site.decorators.exists(d, d.name == "functools.cache" ||
             (d.name == "functools.lru_cache" && "maxsize" in d.kwargs && d.kwarg["maxsize"] == "None"))
+      params:
+        bundled_resource: '(?i)(^|_)(file|filename|file_name|template|template_name|locale|lang|language)$'
     risk: 'This cache has no size limit, so it keeps one entry per distinct argument for the life of the process and memory grows until the process is killed.'
     remediation:
       summary: 'Give it a bound (functools.lru_cache(maxsize=1024)) or use a cache with expiry such as cachetools.TTLCache.'

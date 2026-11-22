@@ -2,7 +2,8 @@
   "runtime": {
     "is_error": true,
     "is_warning": false,
+    "severity": 17,
     "count": 14,
-    "template": "connect ECONNREFUSED <ip>:<num>"
+    "template": "connect ECONNREFUSED <ip>"
   }
 }

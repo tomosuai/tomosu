@@ -1,5 +1,10 @@
 # Detection logic for one runtime signal. Overlays the catalogue entry with the same id.
 # Thresholds live in params so they can be tuned without code changes.
+# Precision pass (2026-11-22): the engine merges a metric's data points into one series per
+# instance, so a pod with a sidecar (two containers, restart counts 0 and 5) or kube-state-metrics
+# (every pod in one series) gives first and last values from different containers and a
+# "restart" count that never happened. Now the per-minute increases must add up to last - first
+# (a single, monotonic counter); interleaved series add up to far more and are skipped.
 checks:
   - id: R07.crash-restart-loop
     category: "R07"
@@ -12,11 +17,13 @@ checks:
       target: metric
       condition: |-
         runtime.name.matches(params.restarts) && runtime.minutes >= params.min_minutes &&
-          runtime.last - runtime.first >= params.min_restarts
+          runtime.last - runtime.first >= params.min_restarts &&
+          runtime.delta_avg * (double(runtime.minutes) - 1.0) <= runtime.last - runtime.first + params.slack
       params:
         restarts: '(?i)(container[._]restarts?|restart[._]count|restarts[._]total)$'
         min_minutes: 10
         min_restarts: 3.0
+        slack: 1.0
       # Reads the restart counter from the Collector's k8s_cluster receiver (k8s.container.restarts) or
       # kube-state-metrics; set service.name from the workload name so restarts join the right service.
     remediation:

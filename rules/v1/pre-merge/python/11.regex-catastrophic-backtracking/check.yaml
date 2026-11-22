@@ -2,6 +2,12 @@
 # Reads regex sites: nested unbounded quantifiers ((a+)+, (\w+)*x) in a
 # backtracking engine can take exponential time on a crafted input. Examples
 # written from scratch for this repository.
+# Precision pass (2026-11-22): all 13 hits judged, none exponential. Every
+# one was a separated list such as `[a-z0-9]+(?:-[a-z0-9]+)*` or
+# `\d+(?:\.\d+)*`: star height 2, but each repetition must begin with a
+# separator the inner class cannot match, so there is one way to split the
+# input. The check now also needs a repeated group that starts with an
+# unbounded class (the `(a+)+` shape).
 checks:
   - id: 11.regex-catastrophic-backtracking
     category: "11"
@@ -20,8 +26,15 @@ checks:
       analyzer: cel
       target: regex
       condition: |-
-        site.engine == "backtracking" && site.star_height >= params.min_star_height
+        site.engine == "backtracking" && site.star_height >= params.min_star_height &&
+          site.pattern.matches(params.ambiguous_repeat)
       params:
+        # A repeated group whose body itself starts with an unbounded class
+        # (`([a-z]+)*`, `(\w+\s?)+`): the two loops can split the same run of
+        # characters many ways. A group that must start with a literal
+        # separator (`(?:-[a-z0-9]+)*`, `(?:\.\d+)*`, `(,\s*\d+)*`) splits the
+        # input one way only and is left alone.
+        ambiguous_repeat: '\((\?:|\?P<\w+>)?(\[[^\]]*\]|\\[wdsWDS]|\.)[+*][^()]*\)[+*{]'
         min_star_height: 2
     risk: 'This pattern nests unbounded repetition, so on an input that almost matches, the regex engine tries an exponential number of ways before failing. One such request can pin a CPU core for seconds or minutes.'
     remediation:

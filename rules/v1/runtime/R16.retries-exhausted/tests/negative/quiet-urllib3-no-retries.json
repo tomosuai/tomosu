@@ -1,0 +1,6 @@
+{
+  "runtime": {
+    "is_error": true,
+    "template": "HTTPConnectionPool(host=<str>, port=<num>): Max retries exceeded with url: /items (Caused by NewConnectionError(<str>))"
+  }
+}

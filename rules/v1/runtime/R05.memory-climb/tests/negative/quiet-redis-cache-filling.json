@@ -1,0 +1,9 @@
+{
+  "runtime": {
+    "name": "redis.memory.used",
+    "unit": "By",
+    "minutes": 30,
+    "rising_share": 0.9,
+    "growth": 0.7
+  }
+}

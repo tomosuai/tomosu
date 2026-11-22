@@ -1,5 +1,10 @@
 # Detection logic for one runtime signal. Overlays the catalogue entry with the same id.
 # Thresholds live in params so they can be tuned without code changes.
+# Precision pass (2026-11-22): dropped the bare `max_budget` alternative (it matches config and
+# startup lines such as "max_budget=<num>") and skip lines known to be debug or info (severity 1-12);
+# lines with no severity (0) still count. Added "budget has been exceeded" (LiteLLM's wording).
+# The "token limit/budget" phrasings cannot match: the engine's redaction turns "token X" into
+# "token <secret>" before rules see the template.
 checks:
   - id: AR21.run-over-spend
     category: "AR21"
@@ -11,9 +16,10 @@ checks:
       analyzer: cel
       target: log
       condition: |-
-        runtime.template.matches(params.over_budget) && runtime.count >= params.min_count
+        runtime.template.matches(params.over_budget) && runtime.count >= params.min_count &&
+          !(runtime.severity > 0 && runtime.severity < 13)
       params:
-        over_budget: '(?i)budget ?exceeded|budgetexceedederror|over (the |its )?(token |spend |cost )?budget|(spend|cost|token) (limit|ceiling|budget) (reached|exceeded|hit)|exceeded (the )?(max(imum)? )?(token|spend|cost) (limit|budget)|max_budget'
+        over_budget: '(?i)budget (has been |was )?exceeded|budgetexceedederror|over (the |its )?(spend |cost )?budget|(spend|cost) (limit|ceiling|budget) (reached|exceeded|hit)|exceeded (the )?(max(imum)? )?(spend|cost) (limit|budget)'
         min_count: 1
     remediation:
       summary: 'Set a token and spend ceiling per run, check it before every model call (including retries and sub-agents), and stop or degrade the run when it is reached.'

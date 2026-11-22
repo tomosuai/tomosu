@@ -1,0 +1,28 @@
+# Detection logic for one check. Overlays the catalogue entry with the same id.
+# Wave 1 of the community rules coverage plan (internal/the design notes).
+# Starts in shadow: findings are counted, not shown, until it proves precise on real code.
+# Examples in tests/ are written from scratch for this repository.
+checks:
+  - id: 17.periodic-work-synchronized.js
+    category: '17'
+    kind: pre-merge
+    tier: community
+    name: 'Periodic work synchronized across all servers (JavaScript)'
+    version: 1
+    status: shadow
+    weight: 0.5
+    scope: {languages: [javascript, typescript]}
+    pairs_with: [R03.traffic-surge, R10.mass-expiry]
+    detect:
+      analyzer: cel
+      target: call
+      applies: |-
+        site.callee.matches(params.scheduler)
+      condition: |-
+        code.is_server && site.callee.matches(params.scheduler)
+      params:
+        scheduler: '^(node-cron\.schedule|node-schedule\.scheduleJob|cron\.CronJob|cron\.CronJob\.from)$'
+    risk: 'This scheduled job is registered inside a web server process. Every copy of the server runs its own schedule, so the job runs several times at the same moment: duplicate emails or charges, and a load spike every time it fires.'
+    remediation:
+      summary: 'Run scheduled jobs in one dedicated process (a separate worker or a platform cron), or guard each run with a distributed lock.'
+      behavior_note: 'The job runs once per schedule instead of once per server copy.'

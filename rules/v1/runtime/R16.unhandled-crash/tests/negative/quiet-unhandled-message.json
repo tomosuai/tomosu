@@ -1,0 +1,8 @@
+{
+  "runtime": {
+    "is_error": true,
+    "is_fatal": false,
+    "severity": 17,
+    "template": "unhandled message type <str> from queue"
+  }
+}

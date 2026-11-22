@@ -1,0 +1,8 @@
+{
+  "runtime": {
+    "name": "go.goroutine.count",
+    "minutes": 40,
+    "rising_share": 0.9,
+    "growth": 2.0
+  }
+}

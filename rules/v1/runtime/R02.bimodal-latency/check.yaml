@@ -1,5 +1,9 @@
 # Detection logic for one runtime signal. Overlays the catalogue entry with the same id.
 # Thresholds live in params so they can be tuned without code changes.
+# Precision pass (2026-11-22): only request endpoints (kind server) with a route: a span named
+# by method alone ("GET") mixes every route of the service, and fast health checks next to real
+# requests are bimodal by construction. Also skip endpoints whose fast rejections (4xx) or errors
+# are numerous enough to be one of the two groups (a login that answers 401 in 2 ms).
 checks:
   - id: R02.bimodal-latency
     category: "R02"
@@ -11,11 +15,14 @@ checks:
       analyzer: cel
       target: endpoint
       condition: |-
-        runtime.count >= params.min_count && runtime.second_mode_share >= params.min_share &&
-        runtime.second_mode_slower_x >= params.min_slower_x
+        runtime.kind == "server" && !runtime.name.matches(params.method_only) &&
+          runtime.count >= params.min_count && runtime.second_mode_share >= params.min_share &&
+          runtime.second_mode_slower_x >= params.min_slower_x &&
+          runtime.share_4xx + runtime.error_rate < 0.5 * runtime.second_mode_share
       params:
         min_count: 100
         min_share: 0.05
         min_slower_x: 10.0
+        method_only: '^(?i)(HTTP )?(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)$'
     remediation:
       summary: 'Find what separates the slow group (often cache misses or a cold dependency) and size timeouts and capacity for the slow path, not the average.'

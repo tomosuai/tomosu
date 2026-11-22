@@ -1,0 +1,8 @@
+{
+  "runtime": {
+    "template": "http: panic serving <ip>: runtime error: index out of range [<num>] with length <num>",
+    "count": 1,
+    "is_error": true,
+    "severity": 17
+  }
+}

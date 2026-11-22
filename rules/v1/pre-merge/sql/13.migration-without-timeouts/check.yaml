@@ -1,0 +1,35 @@
+# Detection logic for one check. Overlays the catalogue entry with the same id.
+# Wave 1 of the community rules coverage plan (internal/the design notes).
+# Starts in shadow: findings are counted, not shown, until it proves precise on real code.
+# Examples in tests/ are written from scratch for this repository.
+# Precision pass (2026-11-22): a table created earlier in the same migration is empty, so it is skipped.
+# The missing timeout is a file-wide omission, so it is reported once: on the first ALTER of a table that
+# existed before the migration.
+# Precision pass (2026-11-22, re-check): lock_timeout is PostgreSQL's; migrations kept in a sqlite/, mysql/
+# or clickhouse/ folder (multi-database projects) are for another engine, so they are skipped (108 of 866 hits).
+checks:
+  - id: 13.migration-without-timeouts
+    category: '13'
+    kind: pre-merge
+    tier: community
+    name: 'Migration runs without lock or statement timeouts'
+    version: 1
+    status: shadow
+    weight: 0.5
+    scope: {languages: [sql]}
+    detect:
+      analyzer: cel
+      target: sql
+      applies: |-
+        code.is_migration && has(site.statement_kind) && site.statement_kind == "alter_table"
+      condition: |-
+        code.is_migration && !code.sets_lock_timeout && has(site.statement_kind) && site.statement_kind == "alter_table" &&
+          !(has(site.table_created_in_file) && site.table_created_in_file) &&
+          has(site.kind_ordinal) && site.kind_ordinal == 1 &&
+          !code.path.matches(params.other_dialect_dir)
+      params:
+        other_dialect_dir: '(?i)(^|/)(sqlite3?|mysql|mariadb|clickhouse|mssql|sqlserver)(/|$)'
+    risk: 'This migration alters a table without setting lock_timeout. If a long query holds the table, the ALTER waits for it, and every other query on the table queues behind the ALTER, so a quick schema change turns into an outage.'
+    remediation:
+      summary: 'Start the migration with SET lock_timeout = ''5s'' (and a statement_timeout), and retry the migration if it times out.'
+      behavior_note: 'A migration that cannot get its lock quickly fails and can be retried, instead of blocking all traffic to the table.'

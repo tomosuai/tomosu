@@ -1,0 +1,9 @@
+{
+  "runtime": {
+    "is_error": false,
+    "is_warning": false,
+    "severity": 0,
+    "count": 9,
+    "template": "dial tcp <ip>: connect: cannot assign requested address"
+  }
+}

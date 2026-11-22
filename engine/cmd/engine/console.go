@@ -265,7 +265,11 @@ func (c *console) ruleCounts() (shown, accepted, rejected map[string]int) {
 }
 
 func row(ch *rules.Check, origin string, shown, acc, rej map[string]int) ui.RuleRow {
-	return ui.RuleRow{ID: ch.ID, Name: ch.Name, Category: ch.Category, Kind: string(ch.Kind), Status: string(ch.Status), Tier: string(ch.Tier),
+	var langs []string
+	if ch.Tier != rules.TierPro {
+		langs = append(langs, ch.Scope.Languages...)
+	}
+	return ui.RuleRow{Languages: langs, ID: ch.ID, Name: ch.Name, Category: ch.Category, Kind: string(ch.Kind), Status: string(ch.Status), Tier: string(ch.Tier),
 		Origin: origin, Pro: ch.Tier == rules.TierPro, Implemented: ch.Implemented(), Analyzer: analyzerOf(ch), Version: ch.Version, Shown: shown[ch.ID], Accepted: acc[ch.ID], Rejected: rej[ch.ID]}
 }
 

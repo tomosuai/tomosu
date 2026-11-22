@@ -1,6 +1,13 @@
 # Detection logic for one check. The JavaScript and TypeScript counterpart of
 # 01.external-call-timeouts: the same risk, detected over the options object
 # instead of keyword arguments. Examples in tests/ are written from scratch.
+# Precision pass (2026-11-22): the call must resolve (an import or the global fetch), so a
+# parameter or local helper named `request` (`request.headers.get`, a Playwright `request`
+# fixture, a local `request()` wrapper) no longer matches; tests, browser code (`use client`
+# and component/page files, conventional browser folders) and same-origin relative URLs
+# passed to fetch (`fetch("/api/...")`, which only a browser can make; an axios instance with a
+# baseURL still counts) are skipped: a hung browser fetch
+# holds no server worker, which is the risk this rule names.
 checks:
   - id: 01.external-call-timeouts.js
     category: "01"
@@ -19,6 +26,9 @@ checks:
       applies: |-
         site.callee.matches(params.fetch_like) || site.callee.matches(params.client_call)
       condition: |-
+        site.resolved && !code.is_test && !code.is_client &&
+        !code.path.matches(params.browser_paths) &&
+        !(site.callee.matches(params.fetch_like) && has(site.first_string) && site.first_string.startsWith("/")) &&
         !site.has_kwargs_splat && !site.has_args_splat && !site.is_new &&
         !site.callee.matches(params.config_call) &&
         !("timeout" in site.client_kwargs) && !("timeoutMs" in site.client_kwargs) &&
@@ -32,6 +42,8 @@ checks:
         fetch_like: '^(fetch|node-fetch|undici\.fetch|cross-fetch)$'
         client_call: '^(axios|got|superagent|request|needle|phin|ky|http|https|node:http|node:https)(\.[A-Za-z_$][\w$]*)*\.(get|post|put|patch|delete|del|head|options|request|fetch|send)$|^(axios|got|ky|request)$'
         config_call: '\.(create|extend|interceptors|defaults|mergeConfig)$'
+        # Folders that by convention hold code shipped to the browser.
+        browser_paths: '(^|/)(static|public|web_src|wwwroot|client|frontend|webview|chrome-extension)/'
     risk: 'This outbound call can wait forever: fetch and the Node HTTP clients have no default timeout, so a hung dependency holds the request and its socket until the process is restarted.'
     remediation:
       summary: 'Pass an explicit timeout sized to the dependency''s normal response time, for example { signal: AbortSignal.timeout(10_000) } for fetch or { timeout: 10_000 } for axios and got.'

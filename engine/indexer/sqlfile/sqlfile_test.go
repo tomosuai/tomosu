@@ -114,3 +114,36 @@ func TestMigrationPaths(t *testing.T) {
 		}
 	}
 }
+
+func TestTableCreatedInFile(t *testing.T) {
+	src := `ALTER TABLE "Account" ADD COLUMN note text;
+CREATE TABLE "public"."User" (id int);
+CREATE UNIQUE INDEX "User_email_key" ON "User"("email");
+ALTER TABLE "User" ADD CONSTRAINT "User_fk" FOREIGN KEY ("a") REFERENCES "Account"("id");
+ALTER TABLE "Account" ADD CONSTRAINT "Account_fk" FOREIGN KEY ("u") REFERENCES "User"("id");
+CREATE INDEX "Account_u_idx" ON public."Account"("u");
+`
+	f, err := (&Indexer{}).Index("migrations/1/migration.sql", []byte(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		kind    string
+		n       int
+		created bool
+		ordinal int64
+	}{
+		{"alter_table", 0, false, 1}, // Account existed before the file
+		{"create_table", 0, false, 1},
+		{"create_index", 0, true, 0}, // User was created above, in any quoting
+		{"alter_table", 1, true, 0},
+		{"alter_table", 2, false, 2},
+		{"create_index", 1, false, 1},
+	} {
+		s := site(t, f, c.kind, c.n)
+		if s["table_created_in_file"] != c.created || s["kind_ordinal"] != c.ordinal {
+			t.Errorf("%s #%d: table_created_in_file=%v kind_ordinal=%v, want %v %d",
+				c.kind, c.n, s["table_created_in_file"], s["kind_ordinal"], c.created, c.ordinal)
+		}
+	}
+}

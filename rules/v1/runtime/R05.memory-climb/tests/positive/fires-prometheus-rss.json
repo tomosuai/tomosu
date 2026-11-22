@@ -1,0 +1,9 @@
+{
+  "runtime": {
+    "name": "process_resident_memory_bytes",
+    "unit": "",
+    "minutes": 40,
+    "rising_share": 0.9,
+    "growth": 0.45
+  }
+}

@@ -1,0 +1,9 @@
+{
+  "runtime": {
+    "is_error": false,
+    "is_warning": false,
+    "severity": 9,
+    "count": 90,
+    "template": "client <ip> closed keepalive connection while waiting for request"
+  }
+}

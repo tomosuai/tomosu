@@ -8,6 +8,13 @@
 # **kwargs may carry a timeout; and agent runs (crew.kickoff(),
 # agent.run_sync()) are bounded differently from a single model call. Examples written from
 # scratch.
+# Precision pass (2026-11-22): 8 of 18 sampled hits (64 in all) were
+# framework wrappers whose model was built elsewhere: LLMChain(llm=self.llm),
+# model.bind_tools(...), with_structured_output(...), a model returned by a
+# helper, or a retriever's abatch(). Their underlying_provider is empty
+# because no provider client construction was seen, so the timeout question
+# belongs to wherever that model is made. The call now needs a known
+# underlying provider (a direct SDK client or a ChatOpenAI-style class).
 checks:
   - id: 01.model-call-timeouts
     category: "01"
@@ -26,7 +33,7 @@ checks:
         site.client_config_known && site.operation != "agent_run"
       condition: |-
         site.client_config_known && !site.has_timeout && !site.has_kwargs_splat &&
-          site.operation != "agent_run"
+          site.operation != "agent_run" && site.underlying_provider != ""
     risk: 'This model call has no timeout of its own, so it falls back to the SDK default, which for the OpenAI and Anthropic SDKs is ten minutes. A slow or stalled provider holds the request, worker or agent step that long, and a few stalled calls exhaust the workers serving everyone else.'
     remediation:
       summary: 'Set a timeout where the client is built, sized to the longest answer you expect: ChatOpenAI(timeout=60, max_retries=2), OpenAI(timeout=60.0), Anthropic(timeout=60.0), or llama_index OpenAI(timeout=60). Streaming calls can use a longer total with a short connect timeout.'

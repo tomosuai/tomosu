@@ -2,6 +2,7 @@
   "runtime": {
     "is_error": true,
     "is_warning": false,
+    "severity": 17,
     "count": 2,
     "template": "model call failed: <str>"
   }

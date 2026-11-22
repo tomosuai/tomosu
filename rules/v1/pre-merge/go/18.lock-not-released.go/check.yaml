@@ -2,6 +2,13 @@
 # unlocked, and the idiom that survives every early return is
 # `defer mu.Unlock()` on the line after Lock. This finds a Lock whose function
 # never defers the matching Unlock. Examples written from scratch.
+# Precision pass (2026-11-22): a sample of 21 of the 1914 corpus hits had no
+# true positive: each Lock was followed by an explicit Unlock with no return in
+# between, or every early return unlocked first (`mu.Lock(); x := m[k];
+# mu.Unlock()` is the dominant Go idiom). The condition now also needs the
+# indexer's resource verdict: an Unlock exists after the Lock, yet some exit
+# path between them leaves without it. Functions that never unlock (lock
+# handed to the caller) and test files are no longer flagged.
 checks:
   - id: 18.lock-not-released.go
     category: "18"
@@ -21,7 +28,10 @@ checks:
         site.name in params.lock_methods
       condition: |-
         site.name in params.lock_methods &&
-          !site.fn_defers.exists(d, d.matches(params.unlock_defer))
+          !site.fn_defers.exists(d, d.matches(params.unlock_defer)) &&
+          !code.is_test && has(site.resource) && site.resource.released &&
+          !site.resource.released_on_all_paths &&
+          site.resource.release_lines.exists(l, l > site.line)
       params:
         lock_methods: ['Lock', 'RLock']
         unlock_defer: '(?i)(Unlock|RUnlock)$'

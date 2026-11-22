@@ -2,7 +2,9 @@
   "runtime": {
     "count": 300,
     "base_count": 3000,
-    "p99_ms": 450,
-    "base_p99_ms": 400
+    "p99_ms": 500,
+    "base_p99_ms": 500,
+    "avg_ms": 120.0,
+    "base_avg_ms": 118.0
   }
 }

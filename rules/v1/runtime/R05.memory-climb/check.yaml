@@ -1,5 +1,13 @@
 # Detection logic for one runtime signal. Overlays the catalogue entry with the same id.
 # Thresholds live in params so they can be tuned without code changes.
+# Precision pass (2026-11-22): the bare (memory|heap|rss) name pattern matched cumulative
+# counters that always rise (go.memory.allocated, dotnet.gc.heap.total_allocated, page faults),
+# limits, peaks, virtual size, committed heap growing after start, and data stores' own memory
+# (Redis filling its cache). Now only byte-valued usage metrics (unit By, or a Prometheus _bytes
+# name) of the application, without those words.
+# Engine fields (2026-11-22): series of one metric are now told apart by attribute (jvm.memory.used per
+# jvm.memory.pool.name, v8js.memory.heap.used per v8js.heap.space.name, system.memory.usage per state), so a
+# leaking pool is read on its own. Only the `used` state counts, and monotonic counters are skipped.
 checks:
   - id: R05.memory-climb
     category: "R05"
@@ -11,12 +19,18 @@ checks:
       analyzer: cel
       target: metric
       condition: |-
-        runtime.name.matches(params.memory_metric) && runtime.minutes >= params.min_minutes &&
-        runtime.rising_share >= params.min_rising_share && runtime.growth >= params.min_growth
+        runtime.name.matches(params.memory_metric) && !runtime.name.matches(params.not_usage) &&
+          (runtime.unit == "By" || runtime.name.endsWith("_bytes")) &&
+          runtime.minutes >= params.min_minutes &&
+          runtime.rising_share >= params.min_rising_share && runtime.growth >= params.min_growth &&
+          !(has(runtime.monotonic) && runtime.monotonic) &&
+          !(has(runtime.attrs) && has(runtime.attrs.state) && !runtime.attrs.state.matches(params.used_state))
       params:
         memory_metric: '(?i)(memory|heap|rss)'
+        not_usage: '(?i)alloc|limit|peak|virtual|vms|availab|free|committed|max|reserved|request|fault|swap|cache|^(redis|memcached|mongodb|postgresql|mysql|elasticsearch|kafka|rabbitmq)[._]'
         min_minutes: 20
         min_rising_share: 0.8
         min_growth: 0.3
+        used_state: '(?i)^used$'
     remediation:
       summary: 'Look for something that grows per request or per key (unbounded caches, lists, connections) and bound it; set a memory limit with headroom.'
