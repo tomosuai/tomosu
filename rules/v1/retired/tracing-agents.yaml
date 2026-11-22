@@ -132,4 +132,5 @@ checks:
   notes: 'Waiting for an engine capability: the engine keeps all error traces but only a sample of normal ones, and log templates rather than every line, so it cannot yet tell this apart from data it chose
     not to keep. Kept as a candidate.'
 - id: 02.trace-context-dropped-async
-  notes: Waiting for an engine capability: whether work handed to a thread produces spans depends on what the thread runs, which the call does not show. A first version flagged work that records nothing. Kept as a candidate.
+  notes: 'Waiting for an engine capability: whether work handed to a thread produces spans depends on what the thread runs, which the call does not show. A first version flagged work that records nothing.
+    Kept as a candidate.'
