@@ -2,6 +2,7 @@
 # Wave 1 of the community rules coverage plan (internal/the design notes).
 # Starts in shadow: findings are counted, not shown, until it proves precise on real code.
 # Examples in tests/ are written from scratch for this repository.
+# Precision pass (2026-11-22): a table created earlier in the same migration is empty, so it is skipped.
 checks:
   - id: 13.index-blocking-lock
     category: '13'
@@ -19,7 +20,8 @@ checks:
         code.is_migration && has(site.statement_kind) && site.statement_kind in ["create_index", "drop_index"]
       condition: |-
         code.is_migration && has(site.statement_kind) && site.statement_kind in ["create_index", "drop_index"] &&
-          has(site.concurrently) && !site.concurrently
+          has(site.concurrently) && !site.concurrently &&
+          !(has(site.table_created_in_file) && site.table_created_in_file)
     risk: 'This migration creates or drops an index without CONCURRENTLY. PostgreSQL then locks the table against writes for as long as the index takes to build, which on a large table means every insert and update waits, and requests time out.'
     remediation:
       summary: 'Use CREATE INDEX CONCURRENTLY (or DROP INDEX CONCURRENTLY), outside a transaction block. An index on a table created in the same migration does not need it.'

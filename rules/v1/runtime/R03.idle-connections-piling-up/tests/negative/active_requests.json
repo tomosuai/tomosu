@@ -1,0 +1,8 @@
+{
+  "runtime": {
+    "name": "http.server.active_requests",
+    "minutes": 30,
+    "rising_share": 0.9,
+    "growth": 3.0
+  }
+}

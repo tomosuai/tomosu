@@ -17,13 +17,20 @@ checks:
       target: call
       applies: |-
         site.callee.matches(params.sleep) || (site.callee.matches(params.http) && "timeout" in site.kwargs)
+      # Only values that read as milliseconds: a whole multiple of 1000 (1000, 5000, 30000),
+      # or 10000+ that is not a whole number of minutes. 1200, 1800 and 3600 are real
+      # second counts (slow model calls, hourly jobs); so are 43200 and 86400.
       condition: |-
-        (site.callee.matches(params.sleep) && "0" in site.arg_values && site.arg_values["0"] >= 1000) ||
-        (site.callee.matches(params.http) && "timeout" in site.kwarg_values && site.kwarg_values["timeout"] >= 1000)
+        (site.callee.matches(params.sleep) && "0" in site.arg_values &&
+          type(site.arg_values["0"]) == int && site.arg_values["0"] >= 1000 &&
+          (site.arg_values["0"] % 1000 == 0 || (site.arg_values["0"] >= 10000 && site.arg_values["0"] % 60 != 0))) ||
+        (site.callee.matches(params.http) && "timeout" in site.kwarg_values &&
+          type(site.kwarg_values["timeout"]) == int && site.kwarg_values["timeout"] >= 1000 &&
+          (site.kwarg_values["timeout"] % 1000 == 0 || (site.kwarg_values["timeout"] >= 10000 && site.kwarg_values["timeout"] % 60 != 0)))
       params:
         sleep: '^(time\.sleep|asyncio\.sleep|gevent\.sleep)$'
         http: '^(requests|httpx)\.'
-    risk: 'This value is in seconds but looks like milliseconds: a sleep or timeout of 1000 or more seconds (over 16 minutes). A worker meant to pause briefly stalls for a quarter of an hour, and a request meant to give up after a few seconds hangs instead.'
+    risk: 'This value is in seconds but looks like milliseconds: a sleep or timeout of a round thousand seconds or more (5000 is over 80 minutes). A worker meant to pause briefly stalls for a quarter of an hour, and a request meant to give up after a few seconds hangs instead.'
     remediation:
       summary: 'Python''s sleep and the requests/httpx timeout take seconds: write 5 for five seconds, not 5000.'
       behavior_note: 'The wait or timeout is as short as intended.'

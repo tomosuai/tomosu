@@ -1,6 +1,8 @@
 # Detection logic for one runtime signal. Overlays the catalogue entry with the same id.
 # Wave 1 of the community rules coverage plan: the production side of the new pre-merge checks.
 # Thresholds live in params so they can be tuned without code changes. Starts in shadow.
+# Precision pass (2026-11-22): add the OpenAI Agents SDK / MCP wordings (invalid JSON input for tool, invalid
+# arguments for tool, tool validation error) and accept warning severity, which several frameworks log these at.
 checks:
   - id: AR03.arguments-rejected-by-schema
     category: 'AR03'
@@ -12,9 +14,9 @@ checks:
       analyzer: cel
       target: log
       condition: |-
-        runtime.is_error && runtime.template.matches(params.bad_arguments) && runtime.count >= params.min_count
+        (runtime.is_error || runtime.is_warning) && runtime.template.matches(params.bad_arguments) && runtime.count >= params.min_count
       params:
-        bad_arguments: '(?i)(tool|function)[ _]?(call|arguments?|input).*(invalid|malformed|failed to parse|could not parse|validation)|jsondecodeerror.*argument|invalid (tool|function) arguments|outputparserexception|failed to parse (tool|function)'
+        bad_arguments: '(?i)(tool|function)[ _]?(call|arguments?|input).*(invalid|malformed|failed to parse|could not parse|validation)|jsondecodeerror.*argument|invalid (tool|function) arguments|outputparserexception|failed to parse (tool|function)|invalid (json )?input for tool|invalid arguments for tool|tool .*validation (error|failed)'
         min_count: 3
     remediation:
       summary: 'Parse tool arguments inside error handling, validate them against the tool''s schema, and return the validation error to the model as the tool result so it can correct the call.'

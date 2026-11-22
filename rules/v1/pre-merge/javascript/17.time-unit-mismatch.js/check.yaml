@@ -18,11 +18,13 @@ checks:
       target: call
       applies: |-
         (site.callee.matches(params.axios) && "timeout" in site.kwargs) || site.callee == "AbortSignal.timeout"
+      # Test files set tiny timeouts on purpose, to make a call time out; not flagged there.
       condition: |-
+        !code.is_test && (
         (site.callee.matches(params.axios) && "timeout" in site.kwarg_values &&
           site.kwarg_values["timeout"] > 0 && site.kwarg_values["timeout"] < 100) ||
         (site.callee == "AbortSignal.timeout" && "0" in site.arg_values &&
-          site.arg_values["0"] > 0 && site.arg_values["0"] < 100)
+          site.arg_values["0"] > 0 && site.arg_values["0"] < 100))
       params:
         axios: '^axios(\.|$)'
     risk: 'This timeout is in milliseconds but looks like seconds: under 100 ms. Almost every real request takes longer than that, so the call times out nearly every time, even when the service is healthy.'

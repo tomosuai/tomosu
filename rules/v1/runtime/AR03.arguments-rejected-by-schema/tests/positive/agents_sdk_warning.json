@@ -1,0 +1,8 @@
+{
+  "runtime": {
+    "template": "Invalid JSON input for tool get_weather: <str>",
+    "count": 7,
+    "is_error": false,
+    "is_warning": true
+  }
+}

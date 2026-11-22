@@ -1,6 +1,8 @@
 # Detection logic for one runtime signal. Overlays the catalogue entry with the same id.
 # Wave 2 of the community rules coverage plan: the production side of the new pre-merge checks.
 # Thresholds live in params so they can be tuned without code changes. Starts in shadow.
+# Precision pass (2026-11-22): no logic change; added a test for go.goroutine.count, the current OTel Go
+# runtime metric name.
 checks:
   - id: R05.task-count-climb
     category: 'R05'

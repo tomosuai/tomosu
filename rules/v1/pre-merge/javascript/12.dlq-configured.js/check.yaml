@@ -18,9 +18,13 @@ checks:
       target: call
       applies: |-
         site.name == "assertQueue"
+      # exclusive and autoDelete exempt the queue only when set (or not known to be unset):
+      # exclusive: false is still a durable, shared queue.
       condition: |-
         site.name == "assertQueue" && !site.has_kwargs_splat &&
-          !("exclusive" in site.kwargs) && !("autoDelete" in site.kwargs) && !("deadLetterExchange" in site.kwargs) &&
+          ["exclusive", "autoDelete"].all(k, !(k in site.kwargs) ||
+            (k in site.kwarg_values && site.kwarg_values[k] == false)) &&
+          !("deadLetterExchange" in site.kwargs) &&
           !("0" in site.arg_values && site.arg_values["0"] == "") &&
           !(size(site.args) > 1 && !site.args[1].startsWith("{"))
     risk: 'This queue is declared without a dead-letter exchange. A message that cannot be processed has nowhere to go: it is lost when rejected, or redelivered forever, and nobody can inspect it afterwards.'

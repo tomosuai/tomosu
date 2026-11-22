@@ -20,11 +20,14 @@ checks:
         site.calls.exists(c, c.matches(params.channel)) && site.calls.exists(c, c.matches(params.consume))
       condition: |-
         site.calls.exists(c, c.matches(params.channel)) && site.calls.exists(c, c.matches(params.consume)) &&
-          !site.calls.exists(c, c.matches(params.prefetch))
+          !site.calls.exists(c, c.matches(params.prefetch)) &&
+          !(has(site.call_args) && site.call_args.exists(a, a.callee.matches(params.consume) &&
+            "noAck" in a.kwarg_values && a.kwarg_values["noAck"] == true))
+      # With noAck the broker forgets each message on delivery, so a prefetch limit has no effect.
       params:
         channel: '(^|\.)(createChannel|createConfirmChannel)$'
         consume: '(^|\.)consume$'
-        prefetch: '(^|\.)prefetch$'
+        prefetch: '(^|\.)(prefetch|qos)$'
     risk: 'This consumer creates a channel and starts consuming without a prefetch limit, so the broker pushes every waiting message to it at once. One slow consumer holds the whole backlog in memory, starves the others, and loses it all to redelivery if it crashes.'
     remediation:
       summary: 'Call await ch.prefetch(10) (a limit that fits the work) before ch.consume(...).'

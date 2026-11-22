@@ -1,6 +1,8 @@
 # Detection logic for one runtime signal. Overlays the catalogue entry with the same id.
 # Wave 2 of the community rules coverage plan: the production side of the new pre-merge checks.
 # Thresholds live in params so they can be tuned without code changes. Starts in shadow.
+# Precision pass (2026-11-22): Go net/http and Rust panics usually arrive via stderr with no severity (0), so
+# accept severity 0; add Echo's [PANIC RECOVER]; drop the dead thread '...' branch (quotes become <str>).
 checks:
   - id: R16.request-panics
     category: 'R16'
@@ -12,9 +14,9 @@ checks:
       analyzer: cel
       target: log
       condition: |-
-        runtime.is_error && runtime.template.matches(params.request_panic) && runtime.count >= params.min_count
+        (runtime.is_error || runtime.severity == 0) && runtime.template.matches(params.request_panic) && runtime.count >= params.min_count
       params:
-        request_panic: '(?i)http: panic serving|panicked at|recovered from panic|panic recovered|\[recovery\] panic|thread ''.*'' panicked'
+        request_panic: '(?i)http: panic serving|panicked at|recovered from panic|\[panic recover\]|\[recovery\] panic'
         min_count: 3
     remediation:
       summary: 'Handle bad input and missing values without panicking: return 400 for malformed input, check map and slice lookups, and replace unwrap/expect on request data with error handling.'

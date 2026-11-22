@@ -2,6 +2,8 @@
 # Wave 2 of the community rules coverage plan (internal/the design notes).
 # Starts in shadow: findings are counted, not shown, until it proves precise on real code.
 # Examples in tests/ are written from scratch for this repository.
+# Precision pass (2026-11-22): parsing a string literal ("image/png".parse(), Url::parse("https://...")) cannot
+# fail on bad input and is skipped.
 checks:
   - id: 01.panic-on-bad-input.rs
     category: '01'
@@ -20,9 +22,11 @@ checks:
         site.name in params.panicking && site.in_route_path
       condition: |-
         site.name in params.panicking && site.in_route_path && !code.is_test &&
-          site.chain.exists(c, c.matches(params.parse))
+          site.chain.exists(c, c.matches(params.parse)) &&
+          !site.receiver.matches(params.literal)
       params:
         panicking: ['unwrap', 'expect']
+        literal: '^"[^"]*"\.(parse|try_into)\(|::(parse|from_str)\("[^"]*"\)'
         parse: '^(parse|from_str|from_slice|from_value|from_reader|from_utf8|try_into|try_from|decode|from_str_radix)$'
     risk: 'This request handler unwraps the result of parsing input. Any request with a malformed number, date or JSON body panics the task, returning a dropped connection or 500 instead of a 400, and a client that retries the same bad request keeps crashing workers.'
     remediation:

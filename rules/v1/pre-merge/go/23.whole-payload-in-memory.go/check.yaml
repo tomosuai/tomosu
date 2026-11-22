@@ -2,6 +2,8 @@
 # Wave 2 of the community rules coverage plan (internal/the design notes).
 # Starts in shadow: findings are counted, not shown, until it proves precise on real code.
 # Examples in tests/ are written from scratch for this repository.
+# Precision pass (2026-11-22): only reads of a request or response body (r.Body, resp.Body). Decoding bytes that
+# are already in memory, or a reader the caller already capped, is not flagged.
 checks:
   - id: 23.whole-payload-in-memory.go
     category: '23'
@@ -20,9 +22,11 @@ checks:
         site.reachable_from_route
       condition: |-
         site.reachable_from_route && !code.is_test &&
-          site.calls.exists(c, c.callee.matches(params.read_all)) &&
+          site.calls.exists(c, c.callee.matches(params.read_all) &&
+            size(c.args) > 0 && c.args[0].matches(params.stream)) &&
           !site.calls.exists(c, c.callee.matches(params.limit))
       params:
+        stream: '(\.Body$|^(resp|res|response|body)$)'
         read_all: '^(io|io/ioutil)\.ReadAll$|^encoding/json\.NewDecoder$'
         limit: '^(net/http\.MaxBytesReader|io\.LimitReader|io\.CopyN)$|\.LimitReader$'
     risk: 'This request handler reads a body with io.ReadAll or json.NewDecoder and no size limit. One client sending a multi-gigabyte body (by mistake or on purpose) makes the process allocate all of it, and a few at once run the container out of memory.'

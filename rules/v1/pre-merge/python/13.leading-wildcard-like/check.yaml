@@ -17,11 +17,16 @@ checks:
       target: sql
       applies: |-
         site.text.matches(params.like)
+      # The pattern must filter rows: a LIKE after WHERE, ON or HAVING with no CASE in between, so
+      # a CASE WHEN ... LIKE '%x' that only labels rows (in a projection or ORDER BY) is left
+      # alone. One-shot migrations run once, so a scan there costs nothing at request time.
       condition: |-
-        site.text.matches(params.leading_wildcard)
+        site.text.matches(params.filter_wildcard) &&
+          !(has(code.is_migration) && code.is_migration) && !code.path.matches(params.migration_path)
       params:
         like: '(?i)\bi?like\b'
-        leading_wildcard: '(?i)\bi?like\s+(''%|concat\s*\(\s*''%|''%''\s*\|\|)'
+        filter_wildcard: '(?i)\b(where|on|having)\b(?:[^c]|c[^a]|ca[^s]|cas[^e])*?\bi?like\s+(''%|concat\s*\(\s*''%|''%''\s*\|\|)'
+        migration_path: '(?i)(^|/)(migrations?|migrate|alembic/versions)/'
     risk: 'This query searches with a pattern that starts with a wildcard (LIKE ''%...''). A normal index cannot be used for it, so the database scans the whole table on every search, and search traffic grows into full-table scans as the table grows.'
     remediation:
       summary: 'Use full-text search, a trigram index (pg_trgm) or a search engine for substring search, or anchor the pattern at the start (''abc%'') so an index can be used.'

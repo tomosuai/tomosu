@@ -2,6 +2,8 @@
 # Wave 2 of the community rules coverage plan (internal/the design notes).
 # Starts in shadow: findings are counted, not shown, until it proves precise on real code.
 # Examples in tests/ are written from scratch for this repository.
+# Precision pass (2026-11-22): also a non-deferred Commit/Flush/Sync whose error is thrown away (tx.Commit() on its
+# own line), for Commit and Sync. Flush on its own line is skipped: http.Flusher's returns nothing.
 checks:
   - id: 21.final-commit-error-ignored.go
     category: '21'
@@ -20,9 +22,13 @@ checks:
         site.name in params.final_step
       condition: |-
         site.name in params.final_step && !code.is_test &&
-          site.deferred
+          (site.deferred || (has(site.discarded) && site.discarded && site.name in params.returns_error)) &&
+          !site.receiver_type.matches(params.flusher)
       params:
         final_step: ['Commit', 'Flush', 'Sync']
+        # Flush is ambiguous on its own line (http.Flusher.Flush returns nothing), so only these count there.
+        returns_error: ['Commit', 'Sync']
+        flusher: '(?i)(^|\.)(ResponseWriter|Flusher)$'
     risk: 'The commit, flush or sync is deferred, so its error is thrown away. That call is where the write actually succeeds or fails, so a failed commit or a full disk is reported to the caller as success and the data is silently lost.'
     remediation:
       summary: 'Check the error: `if err := tx.Commit(); err != nil { return err }`. Defer only the rollback (`defer tx.Rollback()`), which is harmless after a successful commit.'

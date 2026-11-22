@@ -15,12 +15,21 @@ checks:
     detect:
       analyzer: cel
       target: call
+      # Fires on an async callback, or a plain arrow whose body hands back a promise
+      # it does not wait for (() => void run(), () => run().catch(...)).
+      # Skips a callback that returns early while a previous run is in progress
+      # (if (running) return; if (busyRef.current) return; ...).
       applies: |-
-        site.callee == "setInterval"
+        site.callee.matches(params.set_interval)
       condition: |-
-        site.callee == "setInterval" && size(site.args) > 0 && site.args[0].matches(params.async_fn)
+        site.callee.matches(params.set_interval) && size(site.args) > 0 &&
+          (site.args[0].matches(params.async_fn) || site.args[0].matches(params.fire_and_forget)) &&
+          !site.args[0].matches(params.reentry_guard)
       params:
+        set_interval: '^((window|globalThis|self)\.)?setInterval$'
         async_fn: '^async\b'
+        fire_and_forget: '^\(\s*\)\s*=>\s*(void\s+[\w.$#]+\(|[\w.$#]+\([^()]*\)\s*\.\s*(then|catch|finally)\s*\()'
+        reentry_guard: '(?i)\bif\s*\([^)]*(running|busy|inflight|in_flight|inprogress|in_progress|saving|syncing|polling|processing|pending|locked|ref\.current)[^)]*\)\s*(\{\s*)?return\b'
     risk: 'This interval runs an async function every tick without waiting for the previous run to finish. When a run is slower than the interval (a slow database, a large batch), runs pile up on top of each other, multiplying load and processing the same work twice.'
     remediation:
       summary: 'Schedule the next run when the current one finishes (a loop with await and a sleep, or setTimeout at the end of the run), or skip a tick while a run is still in progress.'

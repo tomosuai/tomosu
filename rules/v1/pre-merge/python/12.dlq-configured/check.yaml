@@ -17,9 +17,12 @@ checks:
       target: call
       applies: |-
         site.name in ["queue_declare", "declare_queue"]
+      # passive, exclusive and auto_delete exempt the queue only when set (or not known to be
+      # unset): exclusive=False is still a durable, shared queue.
       condition: |-
         site.name in ["queue_declare", "declare_queue"] && !site.has_kwargs_splat &&
-          !("passive" in site.kwargs) && !("exclusive" in site.kwargs) && !("auto_delete" in site.kwargs) &&
+          ["passive", "exclusive", "auto_delete"].all(k, !(k in site.kwargs) ||
+            (k in site.kwarg_values && site.kwarg_values[k] == false)) &&
           !("queue" in site.kwarg && site.kwarg["queue"] in ["''", "\"\""]) &&
           !(size(site.args) > 0 && site.args[0] in ["''", "\"\""]) &&
           (!("arguments" in site.kwargs) ||

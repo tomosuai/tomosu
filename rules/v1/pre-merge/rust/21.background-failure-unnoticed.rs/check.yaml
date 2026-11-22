@@ -5,6 +5,8 @@
 # counted; shadow mode measures how often.
 # Starts in shadow: findings are counted, not shown, until it proves precise on real code.
 # Examples in tests/ are written from scratch for this repository.
+# Precision pass (2026-11-22): only a spawn whose JoinHandle is thrown away. A handle returned, stored or passed on
+# is watched by someone else.
 checks:
   - id: 21.background-failure-unnoticed.rs
     category: '21'
@@ -22,7 +24,7 @@ checks:
         site.callee in params.spawn
       condition: |-
         site.callee in params.spawn && !code.is_test &&
-          (site.assigned_to == "" || site.assigned_to == "_") && !site.awaited
+          has(site.discarded) && site.discarded && !site.awaited
       params:
         spawn: ['tokio::spawn', 'tokio::task::spawn', 'tokio::task::spawn_blocking', 'async_std::task::spawn']
     risk: 'The task''s JoinHandle is dropped, so nothing ever learns how it ended. If the task returns an error or panics, the failure disappears: no log, no metric, no retry, and the work it was doing (sending an email, writing an event) is silently lost.'

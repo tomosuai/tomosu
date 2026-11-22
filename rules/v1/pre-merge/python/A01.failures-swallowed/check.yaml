@@ -15,12 +15,19 @@ checks:
     detect:
       analyzer: cel
       target: except
+      # A model call is a provider client's request method (chat.completions.create,
+      # responses.create, messages.create, embeddings.create, generate_content, litellm's
+      # completion...), not any symbol in the package: openai.types.* constructors and
+      # model_validate never reach the provider. Handlers that only catch control-flow
+      # exceptions (end of iteration, cancellation, a closed websocket) are not failures.
       applies: |-
         "model" in site.try_effects || site.try_calls.exists(c, c.matches(params.model))
       condition: |-
-        site.only_pass && ("model" in site.try_effects || site.try_calls.exists(c, c.matches(params.model)))
+        site.only_pass && ("model" in site.try_effects || site.try_calls.exists(c, c.matches(params.model))) &&
+          !(size(site.types) > 0 && site.types.all(t, t.matches(params.control_flow)))
       params:
-        model: '^(openai|anthropic|google\.genai|google\.generativeai|litellm|mistralai|groq|cohere|@anthropic-ai/sdk|@google/generative-ai|@google/genai)\.'
+        model: '^(openai|anthropic|google\.genai|google\.generativeai|litellm|mistralai|groq|cohere)\.(.*\.)?(chat\.completions\.(create|parse|stream)|completions\.create|responses\.(create|parse|stream)|messages\.(create|stream)|embeddings\.create|chat\.(complete|stream)(_async)?|embeddings\.create(_async)?|chat|embed|generate_content(_async|_stream)?|completion|acompletion|embedding|aembedding|text_completion|atext_completion)$'
+        control_flow: '(^|\.)(StopIteration|StopAsyncIteration|GeneratorExit|CancelledError|WebSocketDisconnect)$'
     risk: 'This handler silently swallows any failure of a model call. When the provider errors, times out or rate-limits, the run carries on with a default value and nothing records what happened, so wrong results look like real ones and nobody can trace them.'
     remediation:
       summary: 'Log the failure (with the run or request id) and return or raise an explicit error result, instead of pass.'

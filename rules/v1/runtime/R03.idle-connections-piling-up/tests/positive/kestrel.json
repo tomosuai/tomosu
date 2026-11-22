@@ -1,0 +1,8 @@
+{
+  "runtime": {
+    "name": "kestrel.active_connections",
+    "minutes": 30,
+    "rising_share": 0.9,
+    "growth": 3.0
+  }
+}

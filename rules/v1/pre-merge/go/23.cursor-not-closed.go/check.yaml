@@ -2,6 +2,9 @@
 # Wave 2 of the community rules coverage plan (internal/the design notes).
 # Starts in shadow: findings are counted, not shown, until it proves precise on real code.
 # Examples in tests/ are written from scratch for this repository.
+# Precision pass (2026-11-22): an explicit rows.Close() reached on every way out of the function counts
+# as closing it (resource.released_on_all_paths), not only a deferred one. A Close skipped by an early
+# return still fires. Known noise: rows handed back to the caller.
 checks:
   - id: 23.cursor-not-closed.go
     category: '23'
@@ -22,7 +25,8 @@ checks:
         site.name in params.query && !code.is_test &&
           (site.callee.matches(params.sql_callee) || site.receiver.matches(params.db_receiver)) &&
           site.assigned_to != "" && site.assigned_to != "_" &&
-          !site.fn_defers.exists(d, d.matches(params.close))
+          !site.fn_defers.exists(d, d.matches(params.close)) &&
+          (!has(site.resource) || !site.resource.released_on_all_paths)
       params:
         query: ['Query', 'QueryContext', 'Queryx', 'QueryxContext']
         sql_callee: '^(database/sql\.(DB|Tx|Conn|Stmt)|github\.com/jmoiron/sqlx\.(DB|Tx)|github\.com/jackc/pgx/v\d+(/pgxpool)?\.(Conn|Pool|Tx))\.'

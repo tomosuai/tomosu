@@ -1,0 +1,8 @@
+{
+  "runtime": {
+    "template": "[PANIC RECOVER] runtime error: invalid memory address or nil pointer dereference",
+    "count": 5,
+    "is_error": true,
+    "severity": 17
+  }
+}

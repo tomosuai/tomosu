@@ -1,0 +1,7 @@
+{
+  "runtime": {
+    "template": "java.lang.OutOfMemoryError: Java heap space",
+    "count": 1,
+    "is_error": true
+  }
+}

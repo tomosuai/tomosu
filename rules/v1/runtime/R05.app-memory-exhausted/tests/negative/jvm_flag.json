@@ -1,0 +1,7 @@
+{
+  "runtime": {
+    "template": "JVM arguments [-XX:+HeapDumpOnOutOfMemoryError, -Xmx<num>m]",
+    "count": 1,
+    "is_error": false
+  }
+}

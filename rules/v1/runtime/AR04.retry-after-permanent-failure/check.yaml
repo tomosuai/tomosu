@@ -1,6 +1,8 @@
 # Detection logic for one runtime signal. Overlays the catalogue entry with the same id.
 # Wave 1 of the community rules coverage plan: the production side of the new pre-merge checks.
 # Thresholds live in params so they can be tuned without code changes. Starts in shadow.
+# Precision pass (2026-11-22): cannot fire today. share_4xx is always 0 for call subjects; this needs an engine
+# change (4xx / permanent-error counts on call edges). Condition left as is until then.
 checks:
   - id: AR04.retry-after-permanent-failure
     category: 'AR04'

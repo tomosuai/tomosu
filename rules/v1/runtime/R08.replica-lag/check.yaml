@@ -1,6 +1,8 @@
 # Detection logic for one runtime signal. Overlays the catalogue entry with the same id.
 # Wave 1 of the community rules coverage plan: the production side of the new pre-merge checks.
 # Thresholds live in params so they can be tuned without code changes. Starts in shadow.
+# Precision pass (2026-11-22): require an absolute lag floor (30 s, or 100 MB for byte units) so 50ms->120ms
+# doesn't fire, and fire from a healthy 0 baseline (growth is 0 when first is 0) once the floor is crossed.
 checks:
   - id: R08.replica-lag
     category: 'R08'
@@ -13,11 +15,16 @@ checks:
       target: metric
       condition: |-
         runtime.name.matches(params.lag_metric) && runtime.minutes >= params.min_minutes &&
-          runtime.rising_share >= params.min_rising_share && runtime.growth >= params.min_growth
+          runtime.rising_share >= params.min_rising_share &&
+          runtime.last >= (runtime.unit == 's' ? params.min_lag_s : runtime.unit == 'By' ? params.min_lag_bytes : 0.0) &&
+          (runtime.growth >= params.min_growth ||
+            (runtime.first == 0.0 && runtime.unit in ['s', 'By'] && runtime.last > 0.0))
       params:
         lag_metric: '(?i)(replication|replica|wal|standby).*(lag|delay|behind)|seconds_behind|time_behind'
         min_minutes: 15
         min_rising_share: 0.7
         min_growth: 1.0
+        min_lag_s: 30.0
+        min_lag_bytes: 1.0e8
     remediation:
       summary: 'Find what the replica cannot keep up with (a bulk update or backfill, a long query on the replica, an undersized replica) and spread bulk writes into batches.'

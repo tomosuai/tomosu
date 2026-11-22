@@ -14,15 +14,35 @@ checks:
     scope: {languages: [python], frameworks: [kafka, confluent_kafka]}
     detect:
       analyzer: cel
-      target: call
+      # Fires on the consumption loop, not the constructor: a consumer built only to read
+      # watermarks or metadata never commits anything. The config must be visible in the same
+      # function (a literal dict or keyword arguments), so a config passed in from elsewhere,
+      # which may well disable auto-commit, is left alone.
+      target: loop
       applies: |-
-        site.callee in ["kafka.KafkaConsumer", "confluent_kafka.Consumer"]
+        site.loop_depth == 0 && (
+          (site.fn_names.exists(n, n.matches(params.confluent_ctor)) &&
+            (site.calls.exists(c, c.matches(params.confluent_consume)) || site.iter_call.matches(params.confluent_consume))) ||
+          (site.fn_names.exists(n, n == "KafkaConsumer") &&
+            (site.calls.exists(c, c.matches(params.kafka_consume)) || site.iter_call.matches(params.kafka_consume) ||
+              (site.kind == "for" && site.iter_call == "")))
+        )
       condition: |-
-        (site.callee == "kafka.KafkaConsumer" && !site.has_kwargs_splat &&
-          !("enable_auto_commit" in site.kwarg && site.kwarg["enable_auto_commit"] == "False")) ||
-        (site.callee == "confluent_kafka.Consumer" && size(site.args) > 0 &&
-          site.args[0].startsWith("{") && !site.args[0].endsWith("…") &&
-          !site.args[0].contains("enable.auto.commit"))
+        site.loop_depth == 0 && (
+          (site.fn_names.exists(n, n.matches(params.confluent_ctor)) &&
+            (site.calls.exists(c, c.matches(params.confluent_consume)) || site.iter_call.matches(params.confluent_consume)) &&
+            site.fn_strings.exists(s, s in ["group.id", "bootstrap.servers"]) &&
+            !site.fn_strings.exists(s, s == "enable.auto.commit")) ||
+          (site.fn_names.exists(n, n == "KafkaConsumer") &&
+            (site.calls.exists(c, c.matches(params.kafka_consume)) || site.iter_call.matches(params.kafka_consume) ||
+              (site.kind == "for" && site.iter_call == "")) &&
+            site.fn_names.exists(n, n == "group_id") &&
+            !site.fn_names.exists(n, n == "enable_auto_commit"))
+        )
+      params:
+        confluent_ctor: '^(Consumer|DeserializingConsumer)$'
+        confluent_consume: '^confluent_kafka\.(\w+\.)*(Consumer|DeserializingConsumer)\.(poll|consume)$'
+        kafka_consume: '^kafka\.KafkaConsumer\.(poll|__next__)$'
     risk: 'This Kafka consumer commits offsets automatically in the background, whether or not the messages were processed. If the process crashes or a message fails after the commit, that message is never processed and nothing records it.'
     remediation:
       summary: 'Turn auto-commit off (enable_auto_commit=False, or "enable.auto.commit": False) and commit each offset after the message has been handled.'

@@ -2,6 +2,7 @@
 # Wave 1 of the community rules coverage plan (internal/the design notes).
 # Starts in shadow: findings are counted, not shown, until it proves precise on real code.
 # Examples in tests/ are written from scratch for this repository.
+# Precision pass (2026-11-22): a table created earlier in the same migration is empty, so it is skipped.
 checks:
   - id: 13.constraint-full-validation
     category: '13'
@@ -20,7 +21,8 @@ checks:
       condition: |-
         code.is_migration && has(site.statement_kind) && site.statement_kind == "alter_table" && "add_constraint" in site.actions &&
           has(site.constraint_type) && site.constraint_type in ["foreign_key", "check"] &&
-          has(site.not_valid) && !site.not_valid
+          has(site.not_valid) && !site.not_valid &&
+          !(has(site.table_created_in_file) && site.table_created_in_file)
     risk: 'This migration adds a foreign key or check constraint that PostgreSQL validates against every existing row straight away, while holding a lock that blocks writes to the table (and, for a foreign key, to the referenced table).'
     remediation:
       summary: 'Add the constraint with NOT VALID, then run ALTER TABLE ... VALIDATE CONSTRAINT in a separate statement, which only takes a light lock.'

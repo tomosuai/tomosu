@@ -1,7 +1,8 @@
 {
   "runtime": {
     "is_genai": true,
-    "calls_per_request": 64,
-    "p95_ms": 9000
+    "calls_per_request": 40,
+    "avg_ms": 400,
+    "p95_ms": 550
   }
 }

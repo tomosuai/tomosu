@@ -1,0 +1,10 @@
+{
+  "runtime": {
+    "template": "[Consumer clientId=consumer-my-group<num>, groupId=my-group] consumer poll timeout has expired. This means the time between subsequent calls to poll() was longer than the configured max.poll.interval.ms, which typically implies that the poll loop is spending too much time processing messages.",
+    "count": 8,
+    "per_min": 0.3,
+    "base_per_min": 0.3,
+    "is_error": false,
+    "severity": 13
+  }
+}

@@ -1,6 +1,8 @@
 # Detection logic for one runtime signal. Overlays the catalogue entry with the same id.
 # Wave 1 of the community rules coverage plan: the production side of the new pre-merge checks.
 # Thresholds live in params so they can be tuned without code changes. Starts in shadow.
+# Precision pass (2026-11-22): drop `in.?flight` (matches HTTP in-flight request metrics) and fire from a
+# 0 baseline (growth is 0 when first is 0) once 100+ messages are unacked.
 checks:
   - id: R09.unacked-messages-piling-up
     category: 'R09'
@@ -13,11 +15,15 @@ checks:
       target: metric
       condition: |-
         runtime.name.matches(params.unacked_metric) && runtime.minutes >= params.min_minutes &&
-          runtime.rising_share >= params.min_rising_share && runtime.growth >= params.min_growth
+          runtime.rising_share >= params.min_rising_share &&
+          (runtime.growth >= params.min_growth || (runtime.first == 0.0 && runtime.last >= params.min_unacked))
       params:
-        unacked_metric: '(?i)unack|unacknowledged|in.?flight|not.?visible|messages_delivered_not_acked'
+        # rabbitmqreceiver reports unacked messages as rabbitmq.message.current{state=unacknowledged}; the engine
+        # drops data-point attributes, so that series can't be told apart from ready messages until it keeps them.
+        unacked_metric: '(?i)unack|unacknowledged|not.?visible|messages_delivered_not_acked'
         min_minutes: 15
         min_rising_share: 0.7
         min_growth: 1.0
+        min_unacked: 100
     remediation:
       summary: 'Set a prefetch limit on consumers (basic_qos / prefetch), acknowledge messages when the work is done, and check for a consumer that is stuck or too slow.'

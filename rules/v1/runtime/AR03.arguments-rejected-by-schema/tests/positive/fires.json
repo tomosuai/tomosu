@@ -2,6 +2,7 @@
   "runtime": {
     "template": "Invalid tool arguments for <str>: JSONDecodeError <str>",
     "count": 9,
-    "is_error": true
+    "is_error": true,
+    "is_warning": false
   }
 }

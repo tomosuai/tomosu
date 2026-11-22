@@ -17,8 +17,11 @@ checks:
       target: call
       applies: |-
         site.name == "replace" && "year" in site.kwargs
+      # A replace inside try is taken as handled: the usual shape is
+      # try: d.replace(year=y) / except ValueError: fall back to 28 February.
+      # (The call site cannot see which exception types the handler catches.)
       condition: |-
-        site.name == "replace" && "year" in site.kwargs && !("day" in site.kwargs)
+        site.name == "replace" && "year" in site.kwargs && !("day" in site.kwargs) && !site.in_try
     risk: 'This moves a date to another year with replace(year=...). For 29 February the target year usually has no such day, and replace raises ValueError, so renewals, anniversaries or reports scheduled from a leap day crash once every four years.'
     remediation:
       summary: 'Use dateutil''s relativedelta(years=1), or handle 29 February explicitly (for example fall back to 28 February).'
