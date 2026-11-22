@@ -30,6 +30,12 @@
     "gotify-server": 4,
     "shiori": 29
   },
+  "10.error-log-missing-ids.go": {
+    "shiori": 6
+  },
+  "10.error-log-missing-ids.js": {
+    "openai-agents-js": 1
+  },
   "11.rate-limiting-middleware": {
     "openai-agents-python": 5
   },

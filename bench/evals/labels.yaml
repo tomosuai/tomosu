@@ -103,3 +103,9 @@ labels:
   - {rule: 10.cause-dropped-on-rewrap.go, repo: shiori, file: 'internal/cmd/check.go', line: 92, verdict: real, why: '%v drops the cause'}
   - {rule: 21.error-value-discarded.go, repo: gotify-server, file: 'api/message.go', line: 440, verdict: real, why: 'bad stored extras decode to an empty value with no error'}
   - {rule: 21.error-value-discarded.go, repo: gotify-server, file: 'plugin/example/echo/echo.go', line: 80, verdict: real, why: 'config decode error ignored; the plugin runs with zero values'}
+  - {rule: 10.error-log-missing-ids.go, repo: shiori, file: 'internal/webserver/handler-api-ext.go', line: 110, verdict: real, why: 'bookmark save failure logged without the bookmark or request id'}
+  - {rule: 10.error-log-missing-ids.go, repo: shiori, file: 'internal/webserver/handler-api-ext.go', line: 81, verdict: real, why: 'bookmark save failure logged without the bookmark or request id'}
+  - {rule: 10.error-log-missing-ids.go, repo: shiori, file: 'internal/webserver/handler-api.go', line: 238, verdict: real, why: 'download failure logged without the bookmark id'}
+  - {rule: 10.error-log-missing-ids.go, repo: shiori, file: 'internal/webserver/handler-api.go', line: 242, verdict: real, why: 'save failure logged without the bookmark id'}
+  - {rule: 10.error-log-missing-ids.go, repo: shiori, file: 'internal/webserver/handler-api.go', line: 250, verdict: real, why: 'download failure logged without the bookmark id'}
+  - {rule: 10.error-log-missing-ids.js, repo: openai-agents-js, file: 'examples/nextjs/src/app/api/basic/route.ts', line: 110, verdict: real, why: 'route error logged with no request or run identifier'}

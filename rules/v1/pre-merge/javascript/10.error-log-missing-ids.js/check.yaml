@@ -1,0 +1,36 @@
+# Detection logic for one check. Overlays the catalogue entry with the same id.
+# Wave 4 of the community rules coverage plan (internal/the design notes).
+# Starts in shadow: findings are counted, not shown, until it proves precise on real code.
+# Examples in tests/ are written from scratch for this repository.
+checks:
+  - id: 10.error-log-missing-ids.js
+    category: '10'
+    kind: pre-merge
+    tier: community
+    name: 'Error logged without identifiers'
+    version: 1
+    status: shadow
+    weight: 0.4
+    pairs_with: [R17.errors-missing-request-ref]
+    scope: {languages: [javascript, typescript]}
+    detect:
+      analyzer: cel
+      target: call
+      applies: |-
+        site.in_catch && site.in_route
+      condition: |-
+        site.in_catch && site.in_route && !code.is_test && !code.is_client && !code.has_tracing &&
+          (site.callee == "console.error" || (site.name in params.levels && site.receiver.matches(params.logger))) &&
+          !site.receiver.matches(params.request_logger) &&
+          !code.imports.exists(m, m.matches(params.context_libs)) &&
+          !site.args.exists(a, a.matches(params.ids))
+      params:
+        levels: ['error', 'fatal']
+        logger: '(?i)(^|\.)(log|logger|_log|_logger|pino|winston|bunyan)$'
+        request_logger: '(?i)^(req|request|ctx)\.log$'
+        context_libs: '(?i)^(@opentelemetry/|pino-http|express-pino-logger|cls-rtracer|express-request-id|dd-trace|@sentry/|newrelic|elastic-apm-node|@nestjs/)'
+        ids: '(?i)(\w*id\b|\bids?\b|request|trace|correlation|order|customer|user|account|tenant|reference|txn|transaction)'
+    risk: 'This error is logged without any request, trace or record identifier, so on-call sees many identical lines and cannot tell which customers or records are affected.'
+    remediation:
+      summary: 'Log the identifiers with the error (request id, order or customer id), or use a logger that adds request and trace context to every line.'
+      behavior_note: 'Each error line carries the identifiers needed to find who was affected.'

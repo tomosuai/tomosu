@@ -1,0 +1,7 @@
+{
+  "runtime": {
+    "system": "rpc:grpc",
+    "calls": 300,
+    "timeout_share": 0.08
+  }
+}
