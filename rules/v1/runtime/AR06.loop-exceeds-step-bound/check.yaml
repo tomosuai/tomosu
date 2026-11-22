@@ -3,6 +3,8 @@
 # Thresholds live in params so they can be tuned without code changes. Starts in shadow.
 # Precision pass (2026-11-22): match the OpenAI Agents SDK MaxTurnsExceeded message `Max turns (<num>) exceeded`
 # as redacted by the engine.
+# Engine fields (2026-11-22): the exception recorded with a log line is now a fact (runtime.exception_type),
+# so a class name that is not in the message text still matches.
 checks:
   - id: AR06.loop-exceeds-step-bound
     category: 'AR06'
@@ -14,7 +16,9 @@ checks:
       analyzer: cel
       target: log
       condition: |-
-        runtime.template.matches(params.step_limit) && runtime.count >= params.min_count
+        (runtime.template.matches(params.step_limit) ||
+            (has(runtime.exception_type) && runtime.exception_type.matches(params.step_limit))) &&
+          runtime.count >= params.min_count
       params:
         step_limit: '(?i)agent stopped due to (iteration|time) limit|graphrecursionerror|recursion limit (of <num> )?reached|max(imum)? (iterations|steps|turns)( \(<num>\))? (reached|exceeded)|maxturnsexceeded|exceeded (the )?max(imum)? (number of )?(turns|steps|iterations)|max_consecutive_auto_reply'
         min_count: 1

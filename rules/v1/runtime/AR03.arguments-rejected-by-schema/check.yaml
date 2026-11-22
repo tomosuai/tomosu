@@ -3,6 +3,9 @@
 # Thresholds live in params so they can be tuned without code changes. Starts in shadow.
 # Precision pass (2026-11-22): add the OpenAI Agents SDK / MCP wordings (invalid JSON input for tool, invalid
 # arguments for tool, tool validation error) and accept warning severity, which several frameworks log these at.
+# Engine fields (2026-11-22): the exception recorded with a log line is now a fact (runtime.exception_type),
+# so a class name that is not in the message text still matches.
+# A bare pydantic ValidationError counts only when the line is about a tool call.
 checks:
   - id: AR03.arguments-rejected-by-schema
     category: 'AR03'
@@ -14,9 +17,16 @@ checks:
       analyzer: cel
       target: log
       condition: |-
-        (runtime.is_error || runtime.is_warning) && runtime.template.matches(params.bad_arguments) && runtime.count >= params.min_count
+        (runtime.is_error || runtime.is_warning) && runtime.count >= params.min_count &&
+          (runtime.template.matches(params.bad_arguments) ||
+            (has(runtime.exception_type) &&
+              (runtime.exception_type.matches(params.bad_arguments_exception) ||
+                (runtime.exception_type.matches(params.validation_exception) && runtime.template.matches(params.tool_context)))))
       params:
         bad_arguments: '(?i)(tool|function)[ _]?(call|arguments?|input).*(invalid|malformed|failed to parse|could not parse|validation)|jsondecodeerror.*argument|invalid (tool|function) arguments|outputparserexception|failed to parse (tool|function)|invalid (json )?input for tool|invalid arguments for tool|tool .*validation (error|failed)'
+        bad_arguments_exception: '(?i)outputparserexception|modelbehaviorerror|toolinputvalidationerror|invalidtoolcall'
+        validation_exception: '(?i)validationerror$'
+        tool_context: '(?i)\btool|function[ _]?call|arguments?\b'
         min_count: 3
     remediation:
       summary: 'Parse tool arguments inside error handling, validate them against the tool''s schema, and return the validation error to the model as the tool result so it can correct the call.'

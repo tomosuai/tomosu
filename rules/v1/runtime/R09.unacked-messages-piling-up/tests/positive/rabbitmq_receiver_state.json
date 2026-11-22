@@ -1,0 +1,18 @@
+{
+  "runtime": {
+    "name": "rabbitmq.message.current",
+    "series": "rabbitmq.message.current{rabbitmq.queue.name=orders,state=unacknowledged}",
+    "attrs": {
+      "rabbitmq.queue.name": "orders",
+      "state": "unacknowledged"
+    },
+    "unit": "{messages}",
+    "kind": "sum",
+    "monotonic": false,
+    "minutes": 25,
+    "rising_share": 0.88,
+    "first": 120.0,
+    "last": 2400.0,
+    "growth": 19.0
+  }
+}

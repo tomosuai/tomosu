@@ -1,6 +1,8 @@
 # Detection logic for one runtime signal. Overlays the catalogue entry with the same id.
 # Wave 1 of the community rules coverage plan: the production side of the new pre-merge checks.
 # Thresholds live in params so they can be tuned without code changes. Starts in shadow.
+# Engine fields (2026-11-22): the exception recorded with a log line is now a fact (runtime.exception_type),
+# so a class name that is not in the message text still matches.
 checks:
   - id: R09.publish-failing
     category: 'R09'
@@ -12,9 +14,12 @@ checks:
       analyzer: cel
       target: log
       condition: |-
-        runtime.is_error && runtime.template.matches(params.publish_failure) && runtime.count >= params.min_count
+        runtime.is_error && runtime.count >= params.min_count &&
+          (runtime.template.matches(params.publish_failure) ||
+            (has(runtime.exception_type) && runtime.exception_type.matches(params.publish_exception)))
       params:
         publish_failure: '(?i)fail(ed|ure)? to (publish|produce|send) (message|event|record)|(message|event|record) (delivery|publish|produce) (failed|error)|delivery report.*error|kafkaerror|produce(r)? (error|failed)|publisherror|nack(ed)? by (the )?broker|channel (closed|is closed)|queue full|local: queue full'
+        publish_exception: '(?i)kafkaerror|kafkaexception|publisherror|produce(r)?(error|exception)|deliveryerror|channelclosed|unroutable|nackerror'
         min_count: 3
     remediation:
       summary: 'Check every publish result (await it, use delivery callbacks or publisher confirms), retry with backoff, and alert when the broker rejects or the buffer fills.'

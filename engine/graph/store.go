@@ -84,6 +84,19 @@ var migrations = []string{
 		finding_id TEXT NOT NULL, check_id TEXT NOT NULL, reaction TEXT NOT NULL, reason TEXT NOT NULL DEFAULT '',
 		note TEXT NOT NULL DEFAULT '', source TEXT NOT NULL DEFAULT '', at INTEGER NOT NULL);
 	CREATE INDEX IF NOT EXISTS reactions_finding ON reactions(finding_id, at);`,
+	// 4: client errors and permanent failures on call edges (with the
+	// retries made after them and per-status counts), whether a metric is a
+	// monotonic counter, and the latest exception seen with a log template.
+	// Additive only: existing rows read as zero, empty or false.
+	`ALTER TABLE edge_minutes ADD COLUMN c4xx INTEGER NOT NULL DEFAULT 0;
+	ALTER TABLE edge_minutes ADD COLUMN permanent INTEGER NOT NULL DEFAULT 0;
+	ALTER TABLE edge_minutes ADD COLUMN retries_after_permanent INTEGER NOT NULL DEFAULT 0;
+	ALTER TABLE edge_minutes ADD COLUMN failed INTEGER NOT NULL DEFAULT 0;
+	ALTER TABLE edge_minutes ADD COLUMN codes TEXT NOT NULL DEFAULT '{}';
+	ALTER TABLE metric_minutes ADD COLUMN monotonic INTEGER NOT NULL DEFAULT 0;
+	ALTER TABLE log_templates ADD COLUMN exc_type TEXT NOT NULL DEFAULT '';
+	ALTER TABLE log_templates ADD COLUMN exc_message TEXT NOT NULL DEFAULT '';
+	ALTER TABLE log_templates ADD COLUMN exc_at INTEGER NOT NULL DEFAULT 0;`,
 }
 
 // Store is the context graph database.

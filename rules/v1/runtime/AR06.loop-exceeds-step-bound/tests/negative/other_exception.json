@@ -1,0 +1,9 @@
+{
+  "runtime": {
+    "template": "agent run failed",
+    "exception_type": "openai.APIConnectionError",
+    "exception_message": "Connection error.",
+    "count": 30,
+    "is_error": true
+  }
+}

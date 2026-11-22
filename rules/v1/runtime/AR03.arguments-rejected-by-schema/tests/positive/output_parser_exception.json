@@ -1,0 +1,10 @@
+{
+  "runtime": {
+    "template": "chain step failed",
+    "exception_type": "langchain_core.exceptions.OutputParserException",
+    "exception_message": "",
+    "count": 4,
+    "is_error": true,
+    "is_warning": false
+  }
+}

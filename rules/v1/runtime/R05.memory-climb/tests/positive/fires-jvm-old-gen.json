@@ -1,0 +1,16 @@
+{
+  "runtime": {
+    "name": "jvm.memory.used",
+    "series": "jvm.memory.used{jvm.memory.pool.name=G1 Old Gen,jvm.memory.type=heap}",
+    "attrs": {
+      "jvm.memory.pool.name": "G1 Old Gen",
+      "jvm.memory.type": "heap"
+    },
+    "unit": "By",
+    "kind": "sum",
+    "monotonic": false,
+    "minutes": 30,
+    "rising_share": 0.9,
+    "growth": 1.4
+  }
+}

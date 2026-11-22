@@ -3,6 +3,8 @@
 # Thresholds live in params so they can be tuned without code changes. Starts in shadow.
 # Precision pass (2026-11-22): match every lock mode in PostgreSQL log_lock_waits lines
 # (waiting for \w*lock), not just four, e.g. ShareUpdateExclusiveLock from VACUUM/CREATE INDEX CONCURRENTLY.
+# Engine fields (2026-11-22): the exception recorded with a log line is now a fact (runtime.exception_type),
+# so a class name that is not in the message text still matches.
 checks:
   - id: R08.lock-waits
     category: 'R08'
@@ -14,9 +16,14 @@ checks:
       analyzer: cel
       target: log
       condition: |-
-        runtime.template.matches(params.lock_wait) && runtime.count >= params.min_count
+        (runtime.template.matches(params.lock_wait) ||
+            (has(runtime.exception_type) && runtime.exception_type.matches(params.lock_exception))) &&
+          runtime.count >= params.min_count
       params:
         lock_wait: '(?i)lock timeout|could not obtain lock|lock wait timeout exceeded|deadlock detected|deadlock found|locknotavailable|waiting for \w*lock|canceling statement due to lock'
+        # psycopg LockNotAvailable / DeadlockDetected, asyncpg LockNotAvailableError, Spring CannotAcquireLockException,
+        # Hibernate PessimisticLockException / LockAcquisitionException, JPA LockTimeoutException.
+        lock_exception: '(?i)locknotavailable|deadlockdetected|cannotacquirelock|pessimisticlock|lockacquisition|locktimeout'
         min_count: 3
     remediation:
       summary: 'Find what holds the lock (a long transaction, a migration, an ALTER TABLE without lock_timeout) and keep lock-taking statements short; build indexes CONCURRENTLY and set lock_timeout in migrations.'

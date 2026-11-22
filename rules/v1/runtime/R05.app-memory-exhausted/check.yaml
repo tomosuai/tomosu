@@ -3,6 +3,8 @@
 # Thresholds live in params so they can be tuned without code changes. Starts in shadow.
 # Precision pass (2026-11-22): word-bound outofmemoryerror so the JVM startup flag
 # -XX:+HeapDumpOnOutOfMemoryError doesn't match.
+# Engine fields (2026-11-22): the exception recorded with a log line is now a fact (runtime.exception_type),
+# so a class name that is not in the message text still matches.
 checks:
   - id: R05.app-memory-exhausted
     category: 'R05'
@@ -14,7 +16,9 @@ checks:
       analyzer: cel
       target: log
       condition: |-
-        runtime.template.matches(params.oom) && runtime.count >= params.min_count
+        (runtime.template.matches(params.oom) ||
+            (has(runtime.exception_type) && runtime.exception_type.matches(params.oom))) &&
+          runtime.count >= params.min_count
       params:
         oom: '(?i)fatal error: runtime: out of memory|memory allocation of <num> bytes failed|javascript heap out of memory|\boutofmemoryerror\b|\bmemoryerror\b|cannot allocate memory|allocation failed.*heap'
         min_count: 1

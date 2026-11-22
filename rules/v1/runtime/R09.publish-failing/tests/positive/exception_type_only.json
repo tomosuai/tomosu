@@ -1,0 +1,9 @@
+{
+  "runtime": {
+    "template": "could not emit order event",
+    "exception_type": "confluent_kafka.KafkaException",
+    "exception_message": "KafkaError{code=_MSG_TIMED_OUT,val=<num>,str=<str>}",
+    "count": 12,
+    "is_error": true
+  }
+}

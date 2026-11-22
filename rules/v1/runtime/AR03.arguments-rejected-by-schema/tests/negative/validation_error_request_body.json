@@ -1,0 +1,10 @@
+{
+  "runtime": {
+    "template": "request rejected",
+    "exception_type": "pydantic_core._pydantic_core.ValidationError",
+    "exception_message": "<num> validation error for CreateOrder",
+    "count": 40,
+    "is_error": true,
+    "is_warning": false
+  }
+}

@@ -1,0 +1,12 @@
+{
+  "runtime": {
+    "name": "system.cpu.utilization",
+    "series": "system.cpu.utilization{state=idle}",
+    "attrs": {
+      "state": "idle"
+    },
+    "unit": "1",
+    "kind": "gauge",
+    "avg": 0.97
+  }
+}
