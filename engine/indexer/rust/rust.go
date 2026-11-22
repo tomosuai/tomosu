@@ -28,6 +28,7 @@ package rust
 import (
 	"errors"
 	"github.com/tomosuai/tomosu/engine/indexer/errcheck"
+	"github.com/tomosuai/tomosu/engine/indexer/spans"
 	"regexp"
 	"sort"
 	"strconv"
@@ -134,9 +135,10 @@ func (ix *Indexer) Index(p string, src []byte) (indexer.File, error) {
 	indexer.MarkRoutes(&f, w.handlers)
 	// Rust releases on drop, so every acquisition is released on all paths.
 	indexer.AnnotateExitPaths(&f, false, true)
-	errcheck.Annotate(&f, root, src, Lang)
 	indexer.AnnotateService(&f, indexer.RustService)
 	indexer.AnnotateAgents(&f)
+	errcheck.Annotate(&f, root, src, Lang)
+	spans.Annotate(&f, root, src, Lang)
 	return f, nil
 }
 

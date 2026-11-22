@@ -1,0 +1,135 @@
+# Tracing and agent catalogue entries that are not separate rules (wave 7, 2026-11-22). Retired entries
+# are covered by another rule, need the diff, or are left to Tomosu Agent; entries kept as candidates wait
+# for an engine capability named in their notes. Overlays the catalogue entry with the same id. Data only.
+checks:
+- id: A04.fabricates-missing-data
+  notes: Covered by 21.fallback-hides-failure and A01.failures-swallowed, which finds this case together with others of the same kind.
+  status: retired
+- id: 10.missing-error-context
+  notes: Covered by 10.error-log-missing-ids, which finds this case together with others of the same kind.
+  status: retired
+- id: 27.silent-fallback-no-log
+  notes: Covered by 21.fallback-hides-failure and 27.failure-branch-no-signal, which finds this case together with others of the same kind.
+  status: retired
+- id: AR01.child-detached
+  notes: Covered by AR01.model-call-no-run-id, which finds this case together with others of the same kind.
+  status: retired
+- id: 10.generic-error-messages
+  notes: 'Dropped: a style check whose findings are mostly a matter of taste; noisy rules cost trust (community rules coverage plan).'
+  status: retired
+- id: 27.queue-pool-no-backlog-signal
+  notes: 'Not built as a community rule: it is about what a change adds (a new queue, endpoint or schedule), so it needs the diff and its history. Tomosu Agent reviews it on pull requests.'
+  status: retired
+- id: 27.schedule-no-cadence-signal
+  notes: 'Not built as a community rule: it is about what a change adds (a new queue, endpoint or schedule), so it needs the diff and its history. Tomosu Agent reviews it on pull requests.'
+  status: retired
+- id: 27.endpoint-dependency-no-metrics
+  notes: 'Not built as a community rule: it is about what a change adds (a new queue, endpoint or schedule), so it needs the diff and its history. Tomosu Agent reviews it on pull requests.'
+  status: retired
+- id: A01.run-id-not-propagated
+  notes: 'Not built as a rule: telling this case apart needs knowledge of the design or business intent that the code alone does not show, so a rule would guess. Tomosu Agent (with the customer''s model
+    on) covers it when it investigates a finding or a runtime signal.'
+  status: retired
+- id: A01.step-retry-count-missing
+  notes: 'Not built as a rule: telling this case apart needs knowledge of the design or business intent that the code alone does not show, so a rule would guess. Tomosu Agent (with the customer''s model
+    on) covers it when it investigates a finding or a runtime signal.'
+  status: retired
+- id: A01.export-no-loss-accounting
+  notes: 'Not built as a rule: telling this case apart needs knowledge of the design or business intent that the code alone does not show, so a rule would guess. Tomosu Agent (with the customer''s model
+    on) covers it when it investigates a finding or a runtime signal.'
+  status: retired
+- id: A21.budget-excludes-retries-subagents
+  notes: 'Not built as a rule: telling this case apart needs knowledge of the design or business intent that the code alone does not show, so a rule would guess. Tomosu Agent (with the customer''s model
+    on) covers it when it investigates a finding or a runtime signal.'
+  status: retired
+- id: A21.no-cost-routing-policy
+  notes: 'Not built as a rule: telling this case apart needs knowledge of the design or business intent that the code alone does not show, so a rule would guess. Tomosu Agent (with the customer''s model
+    on) covers it when it investigates a finding or a runtime signal.'
+  status: retired
+- id: A21.no-tenant-limits
+  notes: 'Not built as a rule: telling this case apart needs knowledge of the design or business intent that the code alone does not show, so a rule would guess. Tomosu Agent (with the customer''s model
+    on) covers it when it investigates a finding or a runtime signal.'
+  status: retired
+- id: 10.downstream-request-id-discarded
+  notes: 'Not built as a rule: telling this case apart needs knowledge of the design or business intent that the code alone does not show, so a rule would guess. Tomosu Agent (with the customer''s model
+    on) covers it when it investigates a finding or a runtime signal.'
+  status: retired
+- id: 27.job-no-last-success-signal
+  notes: 'Not built as a rule: telling this case apart needs knowledge of the design or business intent that the code alone does not show, so a rule would guess. Tomosu Agent (with the customer''s model
+    on) covers it when it investigates a finding or a runtime signal.'
+  status: retired
+- id: 27.timeouts-not-distinguished
+  notes: 'Not built as a rule: telling this case apart needs knowledge of the design or business intent that the code alone does not show, so a rule would guess. Tomosu Agent (with the customer''s model
+    on) covers it when it investigates a finding or a runtime signal.'
+  status: retired
+- id: 27.error-counter-no-total
+  notes: 'Not built as a rule: telling this case apart needs knowledge of the design or business intent that the code alone does not show, so a rule would guess. Tomosu Agent (with the customer''s model
+    on) covers it when it investigates a finding or a runtime signal.'
+  status: retired
+- id: 27.state-change-no-audit
+  notes: 'Not built as a rule: telling this case apart needs knowledge of the design or business intent that the code alone does not show, so a rule would guess. Tomosu Agent (with the customer''s model
+    on) covers it when it investigates a finding or a runtime signal.'
+  status: retired
+- id: AR01.tool-call-no-completion
+  notes: 'Not built as a rule: telling this case apart needs knowledge of the design or business intent that the code alone does not show, so a rule would guess. Tomosu Agent (with the customer''s model
+    on) covers it when it investigates a finding or a runtime signal.'
+  status: retired
+- id: AR01.run-no-terminal-status
+  notes: 'Not built as a rule: telling this case apart needs knowledge of the design or business intent that the code alone does not show, so a rule would guess. Tomosu Agent (with the customer''s model
+    on) covers it when it investigates a finding or a runtime signal.'
+  status: retired
+- id: AR01.retries-indistinguishable
+  notes: 'Not built as a rule: telling this case apart needs knowledge of the design or business intent that the code alone does not show, so a rule would guess. Tomosu Agent (with the customer''s model
+    on) covers it when it investigates a finding or a runtime signal.'
+  status: retired
+- id: AR01.trace-loss-over-budget
+  notes: 'Not built as a rule: telling this case apart needs knowledge of the design or business intent that the code alone does not show, so a rule would guess. Tomosu Agent (with the customer''s model
+    on) covers it when it investigates a finding or a runtime signal.'
+  status: retired
+- id: AR04.proceeds-with-invented-values
+  notes: 'Not built as a rule: telling this case apart needs knowledge of the design or business intent that the code alone does not show, so a rule would guess. Tomosu Agent (with the customer''s model
+    on) covers it when it investigates a finding or a runtime signal.'
+  status: retired
+- id: AR21.descendant-spend-breach
+  notes: 'Not built as a rule: telling this case apart needs knowledge of the design or business intent that the code alone does not show, so a rule would guess. Tomosu Agent (with the customer''s model
+    on) covers it when it investigates a finding or a runtime signal.'
+  status: retired
+- id: AR21.disallowed-high-cost-route
+  notes: 'Not built as a rule: telling this case apart needs knowledge of the design or business intent that the code alone does not show, so a rule would guess. Tomosu Agent (with the customer''s model
+    on) covers it when it investigates a finding or a runtime signal.'
+  status: retired
+- id: AR21.tenant-over-capacity
+  notes: 'Not built as a rule: telling this case apart needs knowledge of the design or business intent that the code alone does not show, so a rule would guess. Tomosu Agent (with the customer''s model
+    on) covers it when it investigates a finding or a runtime signal.'
+  status: retired
+- id: 02.structured-logging
+  notes: Waiting for a project-level check (one verdict per repository rather than per line), which the engine does not have yet. Kept as a candidate.
+- id: 02.health-check-endpoint
+  notes: Waiting for a project-level check (one verdict per repository rather than per line), which the engine does not have yet. Kept as a candidate.
+- id: 02.metric-instrumentation
+  notes: Waiting for a project-level check (one verdict per repository rather than per line), which the engine does not have yet. Kept as a candidate.
+- id: 02.trace-context-propagation
+  notes: Waiting for a project-level check (one verdict per repository rather than per line), which the engine does not have yet. Kept as a candidate.
+- id: R17.metric-cardinality-growth
+  notes: 'Waiting for an engine capability: the engine keeps all error traces but only a sample of normal ones, and log templates rather than every line, so it cannot yet tell this apart from data it chose
+    not to keep. Kept as a candidate.'
+- id: R17.traces-truncated
+  notes: 'Waiting for an engine capability: the engine keeps all error traces but only a sample of normal ones, and log templates rather than every line, so it cannot yet tell this apart from data it chose
+    not to keep. Kept as a candidate.'
+- id: R17.timestamps-out-of-order
+  notes: 'Waiting for an engine capability: the engine keeps all error traces but only a sample of normal ones, and log templates rather than every line, so it cannot yet tell this apart from data it chose
+    not to keep. Kept as a candidate.'
+- id: R17.short-collection-window
+  notes: 'Waiting for an engine capability: the engine keeps all error traces but only a sample of normal ones, and log templates rather than every line, so it cannot yet tell this apart from data it chose
+    not to keep. Kept as a candidate.'
+- id: R17.traces-broken-across-services
+  notes: 'Waiting for an engine capability: the engine keeps all error traces but only a sample of normal ones, and log templates rather than every line, so it cannot yet tell this apart from data it chose
+    not to keep. Kept as a candidate.'
+- id: R17.unparseable-logs
+  notes: 'Waiting for an engine capability: the engine keeps all error traces but only a sample of normal ones, and log templates rather than every line, so it cannot yet tell this apart from data it chose
+    not to keep. Kept as a candidate.'
+- id: R17.failed-calls-unreported
+  notes: 'Waiting for an engine capability: the engine keeps all error traces but only a sample of normal ones, and log templates rather than every line, so it cannot yet tell this apart from data it chose
+    not to keep. Kept as a candidate.'
+- id: 02.trace-context-dropped-async
+  notes: Waiting for an engine capability: whether work handed to a thread produces spans depends on what the thread runs, which the call does not show. A first version flagged work that records nothing. Kept as a candidate.

@@ -1,0 +1,33 @@
+# Detection logic for one check. Overlays the catalogue entry with the same id.
+# Wave 7 of the community rules coverage plan (internal/the design notes).
+# Starts in shadow: findings are counted, not shown, until it proves precise on real code.
+# Examples in tests/ are written from scratch for this repository.
+checks:
+  - id: A01.model-call-outside-span.js
+    category: 'A01'
+    kind: pre-merge
+    tier: community
+    name: 'Model call made outside a trace span'
+    version: 1
+    status: shadow
+    weight: 0.5
+    pairs_with: [AR01.model-call-no-run-id]
+    scope: {languages: [javascript, typescript]}
+    detect:
+      analyzer: cel
+      target: model_call
+      applies: |-
+        code.imports.exists(i, i.matches(params.otel))
+      condition: |-
+        !code.is_test && !site.in_span && site.provider in params.sdk_providers && code.imports.exists(i, i.matches(params.otel)) &&
+          !code.imports.exists(i, i.matches(params.genai_tracing_import)) &&
+          !(has(code.deps) && code.deps.exists(d, d.matches(params.genai_tracing)))
+      params:
+        otel: '^(opentelemetry(\.|$)|@opentelemetry/api$|logfire$)'
+        genai_tracing: '(?i)^(opentelemetry-instrumentation-(openai|anthropic|bedrock|vertexai|google-genai|langchain|llamaindex|mistralai|groq|cohere|ollama)\w*|openinference-instrumentation\S*|traceloop-sdk|openllmetry|langfuse|langsmith|logfire|agentops|weave|mlflow|braintrust|openlit|@traceloop/\S+|@arizeai/openinference\S*|@langfuse/\S+|@opentelemetry/instrumentation-(openai|aws-sdk)|openai-agents|@openai/agents)$'
+        genai_tracing_import: '^(openinference|traceloop|langfuse|langsmith|logfire|agentops|weave|openlit|agents|@langfuse/\S+|@traceloop/\S+|@arizeai/\S+|@openai/agents)(\.|$)'
+        sdk_providers: ['openai', 'anthropic', 'gemini', 'google', 'vertexai', 'mistral', 'groq', 'cohere', 'ollama', 'bedrock', 'aws.bedrock', 'azure.ai.openai', 'litellm', 'together', 'deepseek']
+    risk: 'This file traces its work with OpenTelemetry, but this model call runs outside any span and no GenAI instrumentation is installed, so the call (its latency, tokens, errors and the request it belongs to) is missing from the trace. When an answer is wrong or slow, nobody can see which model call caused it.'
+    remediation:
+      summary: 'Wrap the call in a span (tracer.start_as_current_span(''llm.chat'') / startActiveSpan) with the model, token counts and outcome as attributes, or install the GenAI instrumentation for the SDK (opentelemetry-instrumentation-openai and similar).'
+      behavior_note: 'Adds a span per model call; no change to the call itself.'

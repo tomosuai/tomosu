@@ -1,3 +1,4 @@
+# allow-finding: A01.tool-invocation-not-logged (the tool also runs with nothing recorded)
 from agents import function_tool
 from mcp.server.fastmcp import FastMCP
 from mcp.types import ToolAnnotations

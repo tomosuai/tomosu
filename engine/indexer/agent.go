@@ -237,6 +237,13 @@ func AnnotateAgents(f *File) {
 			}
 		case SiteFunction:
 			if t, ok := toolFromFunction(s.Facts); ok {
+				// What the tool's own body calls (logging, metrics), so a rule
+				// can tell whether an invocation leaves a record.
+				if c, ok := s.Facts["calls"].([]any); ok {
+					t["fn_calls"] = c
+				} else {
+					t["fn_calls"] = []any{}
+				}
 				tools++
 				added = append(added, Site{Kind: SiteToolDef, Line: s.Line, EndLine: s.EndLine, Col: s.Col, Symbol: s.Symbol, Facts: t})
 			}
