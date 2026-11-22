@@ -429,7 +429,7 @@ var pageTmpl = template.Must(template.New("page").Funcs(template.FuncMap{
 		b, _ := json.Marshal(v)
 		return string(b)
 	},
-}).Parse(navHTML + pagerHTML + repoPickerHTML + ghStatusHTML + pageHTML + styleHTML + servicesHTML + serviceHTML + findingsHTML + recsHTML + restartingHTML + codeCardsHTML + autofixHTML + bulkReactHTML + whyHTML + priHTML + priBannerHTML + profileHTML + cloudStripHTML + proRulesHTML + forgeHTML + fixSafetyHTML + ctxGraphHTML + teaserHTML))
+}).Parse(navHTML + pagerHTML + repoPickerHTML + ghStatusHTML + pageHTML + styleHTML + servicesHTML + serviceHTML + findingsHTML + recsHTML + restartingHTML + codeCardsHTML + autofixHTML + bulkReactHTML + whyHTML + priHTML + priBannerHTML + profileHTML + cloudStripHTML + proRulesHTML + forgeHTML + fixSafetyHTML + ctxGraphHTML + teaserHTML + glanceHTML))
 
 const pageHTML = `{{define "rules"}}<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">

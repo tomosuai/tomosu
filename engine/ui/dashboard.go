@@ -102,7 +102,7 @@ func (s *server) dashboardData(r *http.Request) (map[string]any, error) {
 		st := fixpr.Summarise(keep, since)
 		prs = st
 	}
-	return map[string]any{"PRICharts": s.dashPRICharts(since, until, f.Repo, f.Service), "PRI": s.priView(), "Flight": s.flight(), "PRs": prs, "GitHubOn": s.app() != nil, "Start": s.recommended(r), "Contrib": s.contribStats(r), "Dashboard": d, "Digest": s.cfg.Console.Digest(until.AddDate(0, 0, -7)), "Range": rng, "Repo": f.Repo, "Service": f.Service, "Env": f.Env,
+	return map[string]any{"Glance": s.dashGlance(r.Context(), f.Repo), "PRICharts": s.dashPRICharts(since, until, f.Repo, f.Service), "PRI": s.priView(), "Flight": s.flight(), "PRs": prs, "GitHubOn": s.app() != nil, "Start": s.recommended(r), "Contrib": s.contribStats(r), "Dashboard": d, "Digest": s.cfg.Console.Digest(until.AddDate(0, 0, -7)), "Range": rng, "Repo": f.Repo, "Service": f.Service, "Env": f.Env,
 		"Repos": repos, "Services": services, "Envs": envs}, nil
 }
 
@@ -261,6 +261,7 @@ var dashTmpl = template.Must(template.Must(pageTmpl.Clone()).Funcs(template.Func
 <div class="tile"><b>{{.Headline.Scans}}</b><span>scans</span></div>
 <div class="tile"><b>{{.Headline.ModelRequests}}</b><span>model requests</span></div>
 </div>{{end}}
+{{with .Glance}}<h2>Open findings at a glance</h2>{{template "glance" .}}{{end}}
 {{with .PRICharts}}<h2>Production Reliability Index</h2>
 {{if .Signed}}<div class="dash pridash">
 <div class="card chart" id="c-pri-time"><h3>PRI over time</h3></div>
