@@ -1396,6 +1396,13 @@ func (w *walker) errCheck(n *node) bool {
 	if init := n.ChildByFieldName("initializer"); init != nil {
 		w.visit(init)
 	}
+	// The handled variable (err, runErr, c.lastErr): what the handler must
+	// use or return to pass the failure on.
+	errVar := ""
+	if l := cond.ChildByFieldName("left"); l != nil {
+		errVar = w.text(l)
+	}
+	alias := regexp.MustCompile(`(^|[^\w.])` + regexp.QuoteMeta(errVar) + `\b`)
 	w.errN++
 	start := len(w.sites)
 	var stmts int
@@ -1408,7 +1415,7 @@ func (w *walker) errCheck(n *node) bool {
 			continue
 		case "return_statement":
 			hasReturn = true
-			if strings.Contains(w.text(c), "err") {
+			if t := w.text(c); alias.MatchString(t) || newErrValue.MatchString(t) {
 				returnsErr = true
 			}
 		case "continue_statement":
@@ -1438,7 +1445,7 @@ func (w *walker) errCheck(n *node) bool {
 		Col: int(n.Col()) + 1, Symbol: w.fn().qual,
 		Facts: map[string]any{
 			"types": []any{}, "bare": false, "broad": true,
-			"alias": "err", "uses_alias": strings.Contains(w.text(body), "err"),
+			"alias": errVar, "uses_alias": alias.MatchString(w.text(body)),
 			"only_pass": stmts == 0, "statements": int64(stmts),
 			"raises": returnsErr || hasPanic, "returns": hasReturn,
 			"return_kinds": []any{}, "continues": hasContinue, "breaks": hasBreak,
@@ -1453,6 +1460,11 @@ func (w *walker) errCheck(n *node) bool {
 	return true
 }
 
+// newErrValue matches a return that hands back an error other than the one
+// tested: a sentinel (ErrTampered, io.EOF), a constructed error
+// (errors.New, fmt.Errorf, &MyError{}) or another error variable.
+var newErrValue = regexp.MustCompile(`\b(Err[A-Z_]\w*|io\.EOF|errors\.\w+\(|fmt\.Errorf\(|\w*Error\{|\w*Err\(|[a-z]\w*Err\b|err[A-Z]\w*)`)
+
 // isErrNotNil matches the `err != nil` family, including `e != nil` and
 // `errors.Is(...)`-free simple comparisons.
 func isErrNotNil(cond *node, src []byte) bool {
@@ -1464,6 +1476,10 @@ func isErrNotNil(cond *node, src []byte) bool {
 		return false
 	}
 	if string(src[r.StartByte():r.EndByte()]) != "nil" {
+		return false
+	}
+	// `err == nil` guards the success path, not a failure.
+	if op := cond.ChildByFieldName("operator"); op == nil || string(src[op.StartByte():op.EndByte()]) != "!=" {
 		return false
 	}
 	name := strings.ToLower(string(src[l.StartByte():l.EndByte()]))

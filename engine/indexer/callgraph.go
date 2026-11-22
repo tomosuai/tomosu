@@ -27,13 +27,13 @@ var effectPatterns = []struct {
 	effect string
 	re     *regexp.Regexp
 }{
-	{"http", regexp.MustCompile(`(?i)(^|[./])(requests|httpx|aiohttp|urllib3?|http\.client|axios|got|node-fetch|undici|superagent|ky|net/http|reqwest|hyper|ureq|surf)([./:]|$)|^fetch$|^globalThis\.fetch$`)},
+	{"http", regexp.MustCompile(`(?i)(^|[./])(requests|httpx|aiohttp|urllib3|urllib\.request|http\.client|axios|got|node-fetch|undici|superagent|ky|net/http|reqwest|hyper|ureq|surf)([./:]|$)|^fetch$|^globalThis\.fetch$`)},
 	{"db", regexp.MustCompile(`(?i)(sqlalchemy|psycopg|asyncpg|pymysql|mysql|sqlite3|django\.db|\.objects\.|peewee|tortoise|database/sql|sqlx|gorm|pgx|diesel|sea_orm|tokio_postgres|prisma|typeorm|sequelize|knex|mongoose|mongodb|pymongo|motor|(^|[./])pg([./]|$))`)},
 	{"cache", regexp.MustCompile(`(?i)(^|[./])(redis|aioredis|memcache|pymemcache|ioredis|go-redis|redis-rs|bb8_redis|deadpool_redis)`)},
 	{"queue", regexp.MustCompile(`(?i)(kafka|confluent_kafka|aiokafka|kafkajs|sarama|rdkafka|pika|aio_pika|amqp|lapin|celery|\.delay$|\.apply_async$|sqs|pubsub|nats|bullmq|rabbit)`)},
 	{"sleep", regexp.MustCompile(`(^|[./:])(sleep|Sleep|setTimeout|delay)$`)},
 	{"subprocess", regexp.MustCompile(`(^|[./:])(subprocess\.(run|call|check_output|Popen)|os\.system|child_process|exec\.Command|Command::new|spawn|execSync)`)},
-	{"file", regexp.MustCompile(`(^|[./:])(open|os\.Open|os\.Create|os\.ReadFile|os\.WriteFile|readFile|writeFile|readFileSync|writeFileSync|File::open|File::create|fs::read|fs::write|read_to_string)$`)},
+	{"file", regexp.MustCompile(`^(open|builtins\.open|io\.open|codecs\.open|gzip\.open|aiofiles\.open)$|(^|[./])Path\.(open|read_text|read_bytes|write_text|write_bytes)$|(^|[./])(tarfile|zipfile|ZipFile|shelve|dbm)\.(open|ZipFile)$|(^|[./])fs(\.promises)?\.(open|readFile|writeFile|appendFile)$|(^|[./:])(os\.Open|os\.Create|os\.ReadFile|os\.WriteFile|readFile|writeFile|readFileSync|writeFileSync|File::open|File::create|fs::read|fs::write|read_to_string)$`)},
 }
 
 type fnRef struct {
@@ -247,13 +247,19 @@ func LinkCalls(idx *Index) {
 				if s.Facts["line"] == nil {
 					s.Facts["line"] = int64(s.Line)
 				}
-				for _, e := range callEffects(s.Facts) {
-					n.effects[e] = true
+				// A call into the repository's own code gets its effects from
+				// that code (the closure below), never from its name:
+				// confluent_kafka's own parse_json is not a queue call.
+				t, ok := resolve(fi, s.Facts)
+				if !ok {
+					for _, e := range callEffects(s.Facts) {
+						n.effects[e] = true
+					}
 				}
 				if acquireOnReceiver.MatchString(str(s.Facts["name"])) && str(s.Facts["assigned_to"]) == "" {
 					n.effects["lock"] = true
 				}
-				if t, ok := resolve(fi, s.Facts); ok && t != enc {
+				if ok && t != enc {
 					links = append(links, link{s, t})
 					n.out = append(n.out, t)
 					get(t).callers++
@@ -369,8 +375,10 @@ func LinkCalls(idx *Index) {
 				case SiteSQL:
 					eff["db"] = true
 				case SiteCall:
-					for _, e := range callEffects(c.Facts) {
-						eff[e] = true
+					if _, local := c.Facts["target"]; !local {
+						for _, e := range callEffects(c.Facts) {
+							eff[e] = true
+						}
 					}
 					if te, ok := c.Facts["target_effects"].([]any); ok {
 						for _, e := range te {

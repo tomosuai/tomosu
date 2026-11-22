@@ -557,3 +557,42 @@ def consume(ch, cb):
 		t.Errorf("call_args[0] = %v", e)
 	}
 }
+
+func TestEffectsComeFromWhatACallDoes(t *testing.T) {
+	f := index(t, `import urllib.parse
+import requests
+
+def build(url):
+    try:
+        return urllib.parse.quote(url)
+    except ValueError:
+        pass
+
+def fetch(url):
+    try:
+        return requests.get(url, timeout=5)
+    except requests.RequestException:
+        pass
+`)
+	one := &indexer.Index{Files: []indexer.File{f}}
+	indexer.LinkCalls(one)
+	ex := sites(one.Files[0], indexer.SiteExcept)
+	if len(ex) != 2 {
+		t.Fatalf("got %d handlers", len(ex))
+	}
+	has := func(s indexer.Site, e string) bool {
+		l, _ := s.Facts["try_effects"].([]any)
+		for _, v := range l {
+			if v == e {
+				return true
+			}
+		}
+		return false
+	}
+	if has(ex[0], "http") {
+		t.Error("urllib.parse.quote is not an http call")
+	}
+	if !has(ex[1], "http") {
+		t.Error("requests.get is an http call")
+	}
+}

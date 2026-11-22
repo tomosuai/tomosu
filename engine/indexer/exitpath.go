@@ -194,7 +194,13 @@ func AnnotateExitPaths(f *File, exceptions, raii bool) {
 		if !exceptions {
 			for i := range f.Sites {
 				g := &f.Sites[i]
-				if g.Kind == SiteExcept && g.Line >= s.Line && g.Line <= s.Line+1 {
+				// The guard follows the call's last line: a query whose SQL
+				// spans several lines ends well after it starts.
+				end := s.EndLine
+				if end < s.Line {
+					end = s.Line
+				}
+				if g.Kind == SiteExcept && g.Line >= s.Line && g.Line <= end+1 {
 					guard = g
 				}
 			}
