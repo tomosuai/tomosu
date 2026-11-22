@@ -20,7 +20,7 @@ checks:
         site.loop_depth > 0 && site.name in params.per_key
       condition: |-
         site.loop_depth > 0 && !(has(site.loop_infinite) && site.loop_infinite) && !code.is_test && !code.is_client &&
-          site.name in params.per_key &&
+          site.name in params.per_key && !site.has_args_splat &&
           site.callee.matches(params.cache_client) &&
           !site.callee.matches(params.batched) && !site.receiver.matches(params.batched) &&
           !site.chain.exists(c, c in ["pipeline", "multi"])

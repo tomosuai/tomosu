@@ -25,11 +25,11 @@ checks:
         !site.broad && !site.raises && (site.only_pass || site.returns) &&
           (site.try_calls.exists(c, c.matches(params.cache_call)) || site.try_effects.exists(e, e == "cache")) &&
           !site.calls.exists(c, c.matches(params.signal)) &&
-          !site.types.all(t, t.matches(params.expected_outcome))
+          !site.types.exists(t, t.matches(params.expected_outcome))
       params:
         # Exceptions that report an ordinary outcome, not a cache failure: an
         # empty queue, a lock someone else holds or that already expired.
-        expected_outcome: '(?i)(^|[.(])(Empty|MutexHeld|LockNotOwnedError|LockError|WatchError|KeyError|StopIteration)\b'
+        expected_outcome: '(?i)(^|[.(])(Empty|MutexHeld|LockNotOwnedError|LockError|WatchError|KeyError|StopIteration|DoesNotExist|ObjectDoesNotExist|NotFound)\b'
         cache_call: '^(redis|aioredis|pymemcache|memcache|pylibmc|django\.core\.cache|aiocache)\.'
         signal: '(?i)((^|\.)(log|logger|logging|_log|_logger|structlog|sentry_sdk|statsd|metrics?)\.|\.(debug|info|warning|warn|error|exception|critical|fatal|inc|increment|observe|capture_exception|capture_message)$)'
     risk: 'A cache error is swallowed and served as a miss or an empty result, so a cache outage silently moves all the load onto the database and nothing shows why.'

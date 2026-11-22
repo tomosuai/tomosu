@@ -24,10 +24,13 @@ checks:
           site.arg_calls.exists(c, c.matches(params.remote_call))
       condition: |-
         site.callee in ["Promise.all", "Promise.allSettled"] &&
+          !site.arg_calls.exists(c, c.matches(params.fixed_list)) &&
           site.arg_calls.exists(c, c.matches(params.fan_out)) &&
           site.arg_calls.exists(c, c.matches(params.remote_call)) &&
           !code.imports.exists(i, i.matches(params.limiter))
       params:
+        # Mapping over a fixed list from configuration (models, providers, a CONSTANT) is bounded.
+        fixed_list: '^(\w*[Mm]odels|\w*[Pp]roviders|\w*[Cc]onfig\w*|[A-Z][A-Z0-9_]+)\.(map|flatMap)$'
         fan_out: '\.(map|flatMap)$'
         remote_call: '^(fetch|node-fetch|cross-fetch|undici\.fetch)$|^(axios|got|ky|superagent|needle|http|https|pg|mysql2|redis|ioredis|mongodb|mongoose|knex|sequelize|prisma|@prisma/client|openai|@anthropic-ai/sdk|@google/generative-ai|@aws-sdk/[\w-]+)\.'
         limiter: '(?i)(p-limit|p-map|p-queue|bottleneck|async-sema|fastq|promise-pool)'

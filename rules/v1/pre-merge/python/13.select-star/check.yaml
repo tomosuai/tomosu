@@ -19,9 +19,12 @@ checks:
       applies: |-
         site.verb == "SELECT"
       condition: |-
-        site.verb == "SELECT" && site.text.matches(params.select_star) && !code.path.matches(params.migrations) &&
+        site.verb == "SELECT" && site.text.matches(params.select_star) && !site.in_collection &&
+          !site.text.matches(params.generic_table) && !code.path.matches(params.migrations) &&
           !site.text.matches(params.schema_probe) && !(site.text.matches(params.explicit_subquery) && !site.text.matches(params.star_subquery))
       params:
+        # A table named at run time (a generic tool or exporter), or a one-column bookkeeping table.
+        generic_table: '(?i)\bfrom\s+(\{|%s|\?|alembic_version\b|schema_migrations\b|sqlite_master\b|information_schema\.)'
         # Reads no rows: a probe for a table's columns or existence.
         schema_probe: '(?i)\blimit\s+0\b|\bwhere\s+(1\s*=\s*0|false)\b'
         # SELECT * over a derived table whose own select list names its columns.

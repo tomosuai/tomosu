@@ -18,10 +18,12 @@ checks:
         site.name in params.levels && (site.callee.startsWith("logging.") || site.receiver.matches(params.logger))
       condition: |-
         site.name in params.levels && (site.callee.startsWith("logging.") || site.receiver.matches(params.logger)) &&
-          site.args.exists(a, !a.matches(params.masked) &&
+          site.args.exists(a, !a.matches(params.masked) && !a.matches(params.not_pii) &&
             ((!a.matches(params.string_literal) && a.matches(params.pii)) ||
              (a.matches(params.fstring) && a.matches(params.pii_in_braces))))
       params:
+        # Where secrets live (a folder, a file, a store), not a secret.
+        not_pii: '(?i)secrets?_(dir|directory|path|file|name|manager|store|backend)'
         levels: ['debug', 'info', 'warning', 'warn', 'error', 'exception', 'critical']
         logger: '(^|[._])(log|logger|logging|_log|_logger|structlog)$'
         pii: '(?i)(password|passwd|secret|api_?key|access_?token|auth_?token|\btoken\b|credit_?card|card_?number|\bcvv\b|\bssn\b|social_security|\bemail\b|phone|date_of_birth|\bdob\b)'

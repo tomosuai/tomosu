@@ -23,8 +23,11 @@ checks:
       condition: |-
         site.name in params.final_step && !code.is_test &&
           (site.deferred || (has(site.discarded) && site.discarded && site.name in params.returns_error)) &&
-          !site.receiver_type.matches(params.flusher)
+          !site.receiver_type.matches(params.flusher) &&
+          !(site.name == "Sync" && !site.callee.matches(params.os_file))
       params:
+        # Sync is a file's only when it resolves to one (a terminal screen has a Sync too).
+        os_file: '^os\.(Create|Open|OpenFile|NewFile|CreateTemp)\.|^os\.File\.'
         final_step: ['Commit', 'Flush', 'Sync']
         # Flush is ambiguous on its own line (http.Flusher.Flush returns nothing), so only these count there.
         returns_error: ['Commit', 'Sync']

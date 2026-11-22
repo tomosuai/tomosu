@@ -35,7 +35,7 @@ checks:
       params:
         # A logger method bound to a bare name (error = logger.error) records
         # the failure; in a command-line script, print is how it is reported.
-        bare_logger: '^(error|warning|warn|exception|critical)$'
+        bare_logger: '^(error|warning|warn|exception|critical|traceback\.print_exc|traceback\.print_exception)$'
         # The exception is written to a store (an error column, a job record).
         records_error: '(?i)\.(execute|executemany|update_one|insert_one|mark_failed|set_error|record_[a-z_]+)$'
         # Calls that do no I/O although the indexer gives them an effect

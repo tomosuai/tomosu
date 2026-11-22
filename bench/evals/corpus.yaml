@@ -56,3 +56,53 @@ repos:
     url: https://github.com/launchbadge/realworld-axum-sqlx
     commit: f1b25654773228297e35c292f357d33b7121a101
     languages: [rust, sql]
+  # Added 2026-11-22: services and agents that exercise caching, queues,
+  # retries, metrics and gRPC, so more rules are measured on real code.
+  - name: mealie
+    url: https://github.com/mealie-recipes/mealie
+    commit: b4cadf77f88757b739b9d094798c305423f9bf56
+    languages: [python, typescript]
+  - name: paperless-ngx
+    url: https://github.com/paperless-ngx/paperless-ngx
+    commit: 245e819cb56e90df4c07a84abb51f09445bba2b6
+    languages: [python, typescript]
+  - name: crewai
+    url: https://github.com/crewAIInc/crewAI
+    commit: 56c26a7fb3ece62c64de52e8b4228d15c9c81492
+    languages: [python]
+  - name: pydantic-ai
+    url: https://github.com/pydantic/pydantic-ai
+    commit: 463a6d519b7e4c8e038d5a2559b0d26281df6937
+    languages: [python]
+  - name: outline
+    url: https://github.com/outline/outline
+    commit: ee3c88bc14a6f1bf91ce5230272d0b6d5062db89
+    languages: [typescript]
+  - name: bullmq
+    url: https://github.com/taskforcesh/bullmq
+    commit: 20e2abb0daa434c3a56ad9b07b8a61d09a16bfe6
+    languages: [typescript, python]
+  - name: ai-chatbot
+    url: https://github.com/vercel/ai-chatbot
+    commit: a8989b522fa3672a2ae52f053105e40993b36ca1
+    languages: [typescript]
+  - name: woodpecker
+    url: https://github.com/woodpecker-ci/woodpecker
+    commit: e1cc4d5890634f2646a52ac11e5369cdc972f066
+    languages: [go, typescript]
+  - name: asynq
+    url: https://github.com/hibiken/asynq
+    commit: b40eda466caf5df82a2a1f89a35fdb4541c92e90
+    languages: [go]
+  - name: pocketbase
+    url: https://github.com/pocketbase/pocketbase
+    commit: 7f2773ec234b62d0b80ca47c508397cb3d0da3ea
+    languages: [go]
+  - name: svix-webhooks
+    url: https://github.com/svix/svix-webhooks
+    commit: c35d595bcb3de3ccecc4d2b49e98669c66c05a72
+    languages: [rust]
+  - name: vaultwarden
+    url: https://github.com/dani-garcia/vaultwarden
+    commit: baff1cabae39f55fd5111d0724d1389d08d00a63
+    languages: [rust]

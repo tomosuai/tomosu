@@ -21,3 +21,10 @@ _PROMPTS = Path(__file__).parent / "prompts"
 def load_prompt(filename):
     # Keyed by the few prompt files shipped beside this module.
     return (_PROMPTS / filename).read_text("utf-8")
+
+
+@cache
+def builtin_doc(doc_id):
+    # Called only from start-up code, never with request data: the
+    # argument space is the program's own fixed set of documents.
+    return DOCS[doc_id]

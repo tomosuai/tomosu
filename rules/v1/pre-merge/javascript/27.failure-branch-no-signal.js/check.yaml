@@ -46,7 +46,7 @@ checks:
         io_calls: '^(fetch|node-fetch|undici\.\w+|axios(\.\w+)?|got(\.\w+)?|ky(\.\w+)?|(node:)?(fs|fs/promises)\.\w+|(node:)?child_process\.\w+)$'
         # Comments that give no reason (lint markers, a bare "ignore"); any other comment is the
         # author explaining why the failure is safe to drop, so the handler is left alone.
-        no_reason: '(?i)^(//|/\*)\s*(expect-finding|eslint-disable\S*(\s+[\w/@-]+)?|noop|no-op|ignore|ignored|empty|nothing)?\s*\.?\s*(\*/)?$'
+        no_reason: '(?i)^(//|/\*)\s*(expect-finding|eslint-disable\S*(\s+[\w/@-]+)?|ignore|ignored|empty|nothing)?\s*\.?\s*(\*/)?$'
         # Repository tooling (CI and maintenance scripts), not deployed code.
         tooling: '(^|/)(scripts|\.github|\.agents)/'
         # Folders that by convention hold code shipped to the browser.

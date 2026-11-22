@@ -26,7 +26,7 @@ LDFLAGS := -s -w \
   -X '$(PKG).DocsURL=$(DOCS_URL)' -X '$(PKG).CloudURL=$(CLOUD_URL)' -X '$(PKG).Version=$(VERSION)' -X '$(PKG).Commit=$(COMMIT)' \
   -X '$(PKG).ContainerRegistry=$(call brand,container_registry)' -X '$(PKG).Org=$(call brand,org)' -X '$(PKG).Repo=$(call brand,repo)'
 
-.PHONY: all build test vet fmt-check deps dev-keys rules-validate rules-test rules-eval evals rules-pro-stage rules-pro-test check-no-pro-in-snapshot bundle-dev snapshot scan-smoke rename-test ci clean eval eval-live
+.PHONY: all build test vet fmt-check deps dev-keys rules-validate rules-test rules-eval evals demo-e2e rules-pro-stage rules-pro-test check-no-pro-in-snapshot bundle-dev snapshot scan-smoke rename-test ci clean eval eval-live
 
 all: build
 
@@ -62,10 +62,16 @@ rules-eval: build
 
 # The same plus the corpus: every rule on pinned open-source repositories,
 # compared with the snapshot and held to 80% labelled precision
-# (bench/evals). Fetches the corpus on first use (about 150 MB).
+# (bench/evals). Fetches the corpus on first use (about 2 GB, 25 repositories).
 evals: build
 	bench/evals/fetch.sh
 	$(NO_MODEL) ./bin/$(BINARY) rules eval --corpus rules
+
+# Production signals end to end: runs the demo services natively with
+# OpenTelemetry, sends traffic for DEMO_MINUTES (default 5), and checks that
+# every planted problem is found as Pre-merge + Runtime (bench/evals/demo-expected.yaml).
+demo-e2e: build
+	bench/evals/demo-e2e.sh
 
 # Pro rules are NOT in this repository (it is open source): they are the YAML files in the Tomosu cloud backend/pro-rules/rules (the
 # private backend repository), which Tomosu cloud sends to signed-in engines encrypted (CLAUDE.md §23). There is no bundle

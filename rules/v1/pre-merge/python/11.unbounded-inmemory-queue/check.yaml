@@ -19,7 +19,8 @@ checks:
       applies: |-
         site.callee in params.queues
       condition: |-
-        site.callee in params.queues && !code.is_test && (code.is_server || code.route_count > 0) &&
+        site.callee in params.queues && !code.is_test &&
+          (!site.in_function || site.function == "__init__") && (code.is_server || code.route_count > 0) &&
           (site.callee == "queue.SimpleQueue" ||
             (site.nargs == 0 && !("maxsize" in site.kwargs)) ||
             ("maxsize" in site.kwarg_values && site.kwarg_values["maxsize"] == 0))

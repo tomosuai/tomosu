@@ -24,11 +24,16 @@ checks:
       analyzer: cel
       target: function
       condition: |-
-        size(site.params) > (site.is_method ? 1 : 0) &&
+        size(site.params) > (site.is_method ? 1 : 0) && !site.nested &&
+          has(site.reachable_from_route) && site.reachable_from_route &&
           !site.params.all(p, p == "self" || p == "cls" || p.matches(params.bundled_resource)) &&
+          site.params.exists(p, p.matches(params.open_ended)) &&
           site.decorators.exists(d, d.name == "functools.cache" ||
             (d.name == "functools.lru_cache" && "maxsize" in d.kwargs && d.kwarg["maxsize"] == "None"))
       params:
+        # Keys that come from users or data (an id, a query, a URL), not from a
+        # fixed set of types, settings or names the program defines.
+        open_ended: '(?i)(^|_)(user|uid|id|ids|key|query|q|text|url|uri|path|email|token|request|prompt|content|message|session|account|tenant|customer|order|address|ip|host|domain|sku|slug|term|word|value|data|payload)$'
         bundled_resource: '(?i)(^|_)(file|filename|file_name|template|template_name|locale|lang|language|namespace)$'
     risk: 'This cache has no size limit, so it keeps one entry per distinct argument for the life of the process and memory grows until the process is killed.'
     remediation:

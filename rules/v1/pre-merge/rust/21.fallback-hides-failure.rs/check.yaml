@@ -31,8 +31,12 @@ checks:
         site.name in params.swallowing &&
           site.chain.exists(c, c.matches(params.remote_call)) &&
           !site.chain.exists(c, c.matches(params.signal)) &&
+          !(site.chain.exists(c, c in params.cleanup) && !site.chain.exists(c, c == "send") && site.loop_depth == 0) &&
           (site.receiver.matches(params.http_send) || site.receiver.matches(params.remote_await))
       params:
+        # One best-effort cleanup (delete, remove) whose result nobody needs; a purge
+        # loop that drops every failure is still reported.
+        cleanup: ['delete', 'remove', 'purge', 'cleanup', 'close']
         swallowing: ['unwrap_or', 'unwrap_or_default', 'unwrap_or_else', 'ok']
         remote_call: '^(send|send_json|get|post|put|patch|delete|query|query_one|fetch_all|fetch_one|execute|execute_batch|recv|publish)$'
         signal: '^(inspect_err|map_err|warn|error|log|tap_err)$'

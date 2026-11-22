@@ -20,7 +20,7 @@ checks:
         site.decorators.exists(d, d.name.matches(params.tenacity))
       condition: |-
         !code.is_test && site.decorators.exists(d, d.name.matches(params.tenacity) &&
-          !d.kwargs.exists(k, k in params.hooks))
+          !d.kwargs.exists(k, k in params.hooks) && !(has(d.kwargs_splat) && d.kwargs_splat))
       params:
         tenacity: '^tenacity\.(retry|asyncio\.retry)$'
         hooks: ['before_sleep', 'after', 'before', 'retry_error_callback']

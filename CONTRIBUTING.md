@@ -40,7 +40,7 @@ in shadow mode, and set the tier when they merge.
 
 ```bash
 make ci      # formatting, vet, tests, every rule's examples, the facts contract, rule evals, bundle and smoke scan
-make evals   # also every rule on pinned open-source repositories (downloads about 150 MB the first time)
+make evals   # also every rule on pinned open-source repositories (downloads about 2 GB the first time)
 ```
 
 For a rule, `make evals` must pass too: its findings on the corpus are labelled real or false

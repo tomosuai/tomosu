@@ -29,9 +29,11 @@ checks:
       applies: |-
         site.in_async
       condition: |-
-        site.in_async && !code.is_test &&
+        site.in_async && !code.is_test && !code.path.matches(params.not_served) &&
           site.callee.matches(params.blocking_path)
       params:
+        # Command-line tools, examples and benchmarks run one task: nothing else waits on the runtime.
+        not_served: '(^|/)([\w-]*-cli|cli|cmds|examples?|benches)/'
         blocking_path: '^(std::thread::sleep|std::fs::(read|read_to_string|write|copy|remove_file|File::(open|create))|std::io::(stdin|Read::read_to_string)|std::net::TcpStream::connect|std::process::Command::(output|status|spawn)|reqwest::blocking::.*)$'
     risk: 'This blocks a Tokio worker thread inside an async function. The runtime sizes that pool to the number of cores, so a few concurrent requests on this path occupy every worker and unrelated tasks — including health checks and shutdown — stop running until the blocking calls finish.'
     remediation:

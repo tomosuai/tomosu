@@ -24,7 +24,7 @@ checks:
           site.try_calls.exists(c, !c.matches(params.task_plumbing))
       params:
         cancelled: '^(asyncio\.(exceptions\.)?CancelledError|CancelledError)$'
-        task_plumbing: '(^|\.)(shield|wait|result|exception|cancel|cancelled|done|gather|as_completed)$'
+        task_plumbing: '(^|\.)(shield|wait|sleep|result|exception|cancel|cancelled|done|gather|as_completed)$'
     risk: 'This loop catches the task''s cancellation and keeps going. Shutdown, a request timeout or task.cancel() can no longer stop it: the task keeps running, holding its connections, and a graceful shutdown hangs until the process is killed.'
     remediation:
       summary: 'Let cancellation through: re-raise CancelledError (or catch Exception instead of BaseException), or break out of the loop.'

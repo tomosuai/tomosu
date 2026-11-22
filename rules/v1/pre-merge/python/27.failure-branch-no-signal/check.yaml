@@ -31,7 +31,7 @@ checks:
       applies: |-
         site.broad
       condition: |-
-        site.broad && !site.raises &&
+        site.broad && !site.raises && !site.comments.exists(c, !c.matches(params.no_reason)) &&
           !site.calls.exists(c, c.matches(params.signal)) &&
           !(site.uses_alias && site.calls.exists(c, c == "print")) &&
           !(size(site.try_calls) > 0 && site.try_calls.all(c, c.matches(params.cleanup) || c.matches(params.telemetry) || c.matches(params.no_io))) &&
@@ -43,6 +43,8 @@ checks:
           !(site.returns && site.return_kinds.all(k, k in params.default_kinds) &&
             site.try_effects.exists(e, e in params.remote_effects))
       params:
+        # Any other comment (a reason, a noqa acknowledging try-except-pass) says the silence is on purpose.
+        no_reason: '(?i)^#\s*(expect-finding|type:\s*ignore\S*)?\s*$'
         cleanup: '(?i)((^|\.)(close|aclose|shutdown|unlink|remove|rmtree|cancel|kill|terminate|disconnect|release|cleanup|flush|stop|join)$|(^|[._])(force_)?a?close_[a-z_]+$)'
         # Errors from recording telemetry are swallowed on purpose: metrics
         # and traces must never break the work they observe.

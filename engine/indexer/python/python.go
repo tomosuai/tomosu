@@ -690,12 +690,14 @@ func (w *walker) function(n *node, decs []*node) {
 		if expr == nil {
 			continue
 		}
-		df := map[string]any{"kwargs": []any{}, "kwarg": map[string]any{}, "nargs": int64(0)}
+		df := map[string]any{"kwargs": []any{}, "kwarg": map[string]any{}, "nargs": int64(0), "kwargs_splat": false}
 		target := expr
 		if expr.Kind() == "call" {
 			target = expr.ChildByFieldName("function")
 			a := w.args(expr.ChildByFieldName("arguments"))
 			df["kwargs"], df["kwarg"], df["nargs"] = a.kwargs, a.kwarg, a.nargs
+			// @retry(**config): settings we cannot see.
+			df["kwargs_splat"] = a.kwSplat
 			if target != nil && target.Kind() == "attribute" {
 				verb := w.text(target.ChildByFieldName("attribute"))
 				if m, ok := routeVerbs[verb]; ok && strings.HasPrefix(a.firstString, "/") {
@@ -735,6 +737,9 @@ func (w *walker) function(n *node, decs []*node) {
 	ex := w.exits(body)
 	facts := map[string]any{
 		"name": name, "qualname": qual, "async": async, "is_method": len(w.classes) > 0,
+		// nested: defined inside another function, so it (and any cache on it)
+		// lives only as long as that call.
+		"nested":     len(w.fns) > 2,
 		"decorators": orEmpty(decFacts), "params": orEmpty(params), "calls": orEmpty(ctx.calls),
 		"call_args": orEmpty(ctx.callArgs),
 		"exits":     orEmpty(ex.Exits), "finally": orEmpty(ex.Finally),
@@ -1579,6 +1584,23 @@ func sqlVerb(s string) string {
 	return ""
 }
 
+// inCollection reports whether a string is an element of a list, set or
+// dict literal (a table of examples or prompts) rather than a query assigned
+// to a name or passed to a call.
+func inCollection(n *node) bool {
+	for p := n.Parent(); p != nil; p = p.Parent() {
+		switch p.Kind() {
+		case "list", "set", "dictionary", "pair":
+			return true
+		case "concatenated_string", "parenthesized_expression":
+			continue
+		default:
+			return false
+		}
+	}
+	return false
+}
+
 func (w *walker) sqlString(n *node) {
 	if p := n.Parent(); p != nil && p.Kind() == "concatenated_string" {
 		return
@@ -1588,7 +1610,7 @@ func (w *walker) sqlString(n *node) {
 	if verb == "" {
 		return
 	}
-	facts := map[string]any{"text": collapse(s), "verb": verb, "loop_depth": int64(w.loopDepth), "in_call": ""}
+	facts := map[string]any{"text": collapse(s), "verb": verb, "loop_depth": int64(w.loopDepth), "in_call": "", "in_collection": inCollection(n)}
 	if p := n.Parent(); p != nil && p.Kind() == "argument_list" && p.Parent() != nil && p.Parent().Kind() == "call" {
 		c, _ := w.resolve(p.Parent().ChildByFieldName("function"))
 		facts["in_call"] = c

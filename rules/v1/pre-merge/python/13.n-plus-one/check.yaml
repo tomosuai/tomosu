@@ -33,7 +33,7 @@ checks:
         # result in windows, it does not query once per row.
         paged: '(?is)\blimit\s+(\?|%s|\$\d+|:[a-z_]+|%\([a-z_]+\)s)'
         sql_methods: ['execute', 'fetch', 'fetchrow', 'fetchval']
-        orm_reads: ['get', 'first', 'last', 'count', 'exists', 'earliest', 'latest', 'aggregate', 'in_bulk']
+        orm_reads: ['get', 'first', 'last', 'count', 'exists', 'earliest', 'latest', 'aggregate']
         django_manager: '\.objects(\.|$)'
         migrations: '(^|/)(migrations|alembic)/|(^|/)migrations?\.py$'
         query_terminals: ['first', 'one', 'one_or_none', 'all', 'scalar']

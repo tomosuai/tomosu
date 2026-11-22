@@ -109,3 +109,152 @@ labels:
   - {rule: 10.error-log-missing-ids.go, repo: shiori, file: 'internal/webserver/handler-api.go', line: 242, verdict: real, why: 'save failure logged without the bookmark id'}
   - {rule: 10.error-log-missing-ids.go, repo: shiori, file: 'internal/webserver/handler-api.go', line: 250, verdict: real, why: 'download failure logged without the bookmark id'}
   - {rule: 10.error-log-missing-ids.js, repo: openai-agents-js, file: 'examples/nextjs/src/app/api/basic/route.ts', line: 110, verdict: real, why: 'route error logged with no request or run identifier'}
+  - {rule: 01.external-call-timeouts.go, repo: woodpecker, file: 'pipeline/backend/docker/docker.go', line: 102, verdict: false, why: 'Docker API client streams logs and events; a client-wide timeout would cut them'}
+  - {rule: 01.external-call-timeouts.go, repo: woodpecker, file: 'server/forge/forgejo/forgejo.go', line: 113, verdict: real, why: 'OAuth client with no timeout'}
+  - {rule: 01.external-call-timeouts.go, repo: woodpecker, file: 'server/forge/forgejo/forgejo.go', line: 610, verdict: real, why: 'forge API client with no timeout'}
+  - {rule: 01.external-call-timeouts.go, repo: woodpecker, file: 'server/forge/gitea/gitea.go', line: 114, verdict: real, why: 'OAuth client with no timeout'}
+  - {rule: 01.external-call-timeouts.go, repo: woodpecker, file: 'server/forge/gitea/gitea.go', line: 610, verdict: real, why: 'forge API client with no timeout'}
+  - {rule: 01.external-call-timeouts.rs, repo: svix-webhooks, file: 'bridge/svix-bridge/src/http_output.rs', line: 46, verdict: real, why: 'webhook output client with no timeout'}
+  - {rule: 01.external-call-timeouts.rs, repo: svix-webhooks, file: 'server/svix-server/src/main.rs', line: 153, verdict: real, why: 'health check request with no timeout'}
+  - {rule: 01.external-call-timeouts.rs, repo: svix-webhooks, file: 'svix-cli/src/cmds/login.rs', line: 157, verdict: real, why: 'login request with no timeout'}
+  - {rule: 01.graceful-shutdown.js, repo: outline, file: 'app/hooks/useLocationSelector.ts', line: 19, verdict: false, why: 'browser history listener, not a server'}
+  - {rule: 01.graceful-shutdown.js, repo: outline, file: 'app/hooks/usePathnameChange.ts', line: 23, verdict: false, why: 'browser history listener, not a server'}
+  - {rule: 01.model-call-timeouts, repo: crewai, file: 'lib/crewai-tools/src/crewai_tools/adapters/lancedb_adapter.py', line: 21, verdict: real, why: 'OpenAI client with the default 10-minute timeout'}
+  - {rule: 01.model-call-timeouts, repo: crewai, file: 'lib/crewai-tools/src/crewai_tools/tools/ai_mind_tool/ai_mind_tool.py', line: 93, verdict: real, why: 'OpenAI client with the default 10-minute timeout'}
+  - {rule: 01.panic-on-bad-input.rs, repo: vaultwarden, file: 'src/api/core/two_factor/yubikey.rs', line: 227, verdict: real, why: 'a malformed stored value panics the request; it should be an error response'}
+  - {rule: 01.server-timeouts-missing.go, repo: asynq, file: 'tools/metrics_exporter/main.go', line: 55, verdict: real, why: 'metrics server with no timeouts'}
+  - {rule: 01.server-timeouts-missing.go, repo: pocketbase, file: 'apis/serve.go', line: 300, verdict: real, why: 'redirect server with no timeouts'}
+  - {rule: 03.pii-masking-in-logs, repo: mealie, file: 'mealie/app.py', line: 75, verdict: real, why: 'logs the whole settings object, secrets included'}
+  - {rule: 03.pii-masking-in-logs, repo: mealie, file: 'mealie/core/settings/settings.py', line: 110, verdict: false, why: 'a folder path, not a secret'}
+  - {rule: 03.pii-masking-in-logs, repo: mealie, file: 'mealie/core/settings/settings.py', line: 115, verdict: false, why: 'a folder path, not a secret'}
+  - {rule: 03.pii-masking-in-logs, repo: mealie, file: 'mealie/services/user_services/password_reset_service.py', line: 26, verdict: real, why: 'logs the user email'}
+  - {rule: 03.pii-masking-in-logs, repo: mealie, file: 'mealie/services/user_services/password_reset_service.py', line: 30, verdict: real, why: 'logs the user email'}
+  - {rule: 10.error-log-missing-ids, repo: mealie, file: 'mealie/routes/admin/admin_backups.py', line: 121, verdict: real, why: 'error logged with no request or record id'}
+  - {rule: 10.error-log-missing-ids, repo: mealie, file: 'mealie/routes/admin/admin_debug.py', line: 52, verdict: real, why: 'error logged with no request id'}
+  - {rule: 10.error-log-missing-ids, repo: mealie, file: 'mealie/routes/auth/auth.py', line: 391, verdict: real, why: 'error logged with no request id'}
+  - {rule: 10.error-log-missing-ids, repo: mealie, file: 'mealie/routes/recipe/bulk_actions.py', line: 76, verdict: real, why: 'error logged with no request or recipe id'}
+  - {rule: 10.error-log-missing-ids, repo: mealie, file: 'mealie/routes/unit_and_foods/foods.py', line: 66, verdict: real, why: 'error logged with no food ids'}
+  - {rule: 10.error-log-missing-ids.js, repo: outline, file: 'plugins/figma/server/api/figma.ts', line: 108, verdict: real, why: 'OAuth callback error logged with no request or team id'}
+  - {rule: 10.error-log-missing-ids.js, repo: outline, file: 'plugins/gitea/server/api/gitea.ts', line: 250, verdict: real, why: 'OAuth callback error logged with no request or team id'}
+  - {rule: 10.error-log-missing-ids.js, repo: outline, file: 'plugins/gitlab/server/api/gitlab.ts', line: 296, verdict: real, why: 'OAuth callback error logged with no request or team id'}
+  - {rule: 10.error-log-missing-ids.js, repo: outline, file: 'plugins/linear/server/api/linear.ts', line: 115, verdict: real, why: 'OAuth callback error logged with no request or team id'}
+  - {rule: 11.unbounded-inmemory-queue, repo: mealie, file: 'mealie/routes/recipe/recipe_crud_routes.py', line: 323, verdict: false, why: 'a per-request progress queue, bounded by the one job'}
+  - {rule: 11.unbounded-parallel-calls.js, repo: ai-chatbot, file: 'lib/ai/models.ts', line: 69, verdict: false, why: 'maps a fixed list of configured models'}
+  - {rule: 13.backfill-one-transaction, repo: vaultwarden, file: 'migrations/mysql/2018-07-11-181453_create_u2f_twofactor/up.sql', line: 15, verdict: real, why: 'whole-table UPDATE in one statement'}
+  - {rule: 13.backfill-one-transaction, repo: vaultwarden, file: 'migrations/mysql/2026-10-07-120000_add_org_policy_revision_date/up.sql', line: 7, verdict: real, why: 'whole-table UPDATE in one statement'}
+  - {rule: 13.backfill-one-transaction, repo: vaultwarden, file: 'migrations/mysql/2026-11-02-120000_reset_user_key_id/up.sql', line: 4, verdict: real, why: 'whole-table UPDATE in one statement'}
+  - {rule: 13.backfill-one-transaction, repo: vaultwarden, file: 'migrations/postgresql/2026-10-07-120000_add_org_policy_revision_date/up.sql', line: 9, verdict: real, why: 'whole-table UPDATE in one statement'}
+  - {rule: 13.backfill-one-transaction, repo: vaultwarden, file: 'migrations/postgresql/2026-11-02-120000_reset_user_key_id/up.sql', line: 4, verdict: real, why: 'whole-table UPDATE in one statement'}
+  - {rule: 13.constraint-full-validation, repo: svix-webhooks, file: 'server/svix-server/migrations/20220125145204_foreign_keys.up.sql', line: 5, verdict: real, why: 'foreign key validated under lock'}
+  - {rule: 13.constraint-full-validation, repo: svix-webhooks, file: 'server/svix-server/migrations/20220125145204_foreign_keys.up.sql', line: 6, verdict: real, why: 'foreign key validated under lock'}
+  - {rule: 13.constraint-full-validation, repo: svix-webhooks, file: 'server/svix-server/migrations/20220125145204_foreign_keys.up.sql', line: 7, verdict: real, why: 'foreign key validated under lock'}
+  - {rule: 13.constraint-full-validation, repo: svix-webhooks, file: 'server/svix-server/migrations/20220125145204_foreign_keys.up.sql', line: 8, verdict: real, why: 'foreign key validated under lock'}
+  - {rule: 13.constraint-full-validation, repo: svix-webhooks, file: 'server/svix-server/migrations/20220125145204_foreign_keys.up.sql', line: 9, verdict: real, why: 'foreign key validated under lock'}
+  - {rule: 13.index-blocking-lock, repo: bullmq, file: 'src/postgres/migrations/0009_obliterate_bounded_dedup_locks.sql', line: 2, verdict: real, why: 'Postgres CREATE INDEX without CONCURRENTLY'}
+  - {rule: 13.index-blocking-lock, repo: svix-webhooks, file: 'server/svix-server/migrations/20220428190104_message_expiration.down.sql', line: 3, verdict: real, why: 'DROP INDEX without CONCURRENTLY takes an exclusive lock'}
+  - {rule: 13.index-blocking-lock, repo: svix-webhooks, file: 'server/svix-server/migrations/20220428190104_message_expiration.up.sql', line: 3, verdict: real, why: 'Postgres CREATE INDEX without CONCURRENTLY'}
+  - {rule: 13.migration-without-timeouts, repo: svix-webhooks, file: 'server/svix-server/migrations/20220125145204_foreign_keys.down.sql', line: 3, verdict: real, why: 'DROP CONSTRAINT with no lock_timeout'}
+  - {rule: 13.migration-without-timeouts, repo: svix-webhooks, file: 'server/svix-server/migrations/20220125145204_foreign_keys.up.sql', line: 5, verdict: real, why: 'ADD CONSTRAINT with no lock_timeout'}
+  - {rule: 13.migration-without-timeouts, repo: svix-webhooks, file: 'server/svix-server/migrations/20220218061228_endpoint_headers.down.sql', line: 1, verdict: real, why: 'DROP COLUMN with no lock_timeout'}
+  - {rule: 13.n-plus-one, repo: mealie, file: 'mealie/db/fixes/fix_migration_data.py', line: 27, verdict: real, why: 'one query per group'}
+  - {rule: 13.n-plus-one, repo: mealie, file: 'mealie/db/fixes/fix_migration_data.py', line: 30, verdict: real, why: 'one query per group'}
+  - {rule: 13.n-plus-one, repo: paperless-ngx, file: 'src/documents/bulk_edit.py', line: 1086, verdict: real, why: 'one query per document'}
+  - {rule: 13.n-plus-one, repo: paperless-ngx, file: 'src/documents/classifier.py', line: 470, verdict: false, why: 'loads each chunk with in_bulk: already batched'}
+  - {rule: 13.n-plus-one, repo: paperless-ngx, file: 'src/documents/consumer.py', line: 937, verdict: real, why: 'one query per tag'}
+  - {rule: 13.required-value-added-unsafely, repo: svix-webhooks, file: 'server/svix-server/migrations/20220428190104_message_expiration.down.sql', line: 2, verdict: real, why: 'SET NOT NULL scans the table under lock'}
+  - {rule: 13.required-value-added-unsafely, repo: svix-webhooks, file: 'server/svix-server/migrations/20250905195339_messageattempt_updates.down.sql', line: 2, verdict: real, why: 'SET NOT NULL scans the table under lock'}
+  - {rule: 13.required-value-added-unsafely, repo: vaultwarden, file: 'migrations/postgresql/2024-01-12-210182_change_attachment_size/up.sql', line: 1, verdict: real, why: 'type change and SET NOT NULL under lock'}
+  - {rule: 13.required-value-added-unsafely, repo: vaultwarden, file: 'migrations/postgresql/2024-02-14-135953_change_time_stamp_data_type/up.sql', line: 1, verdict: real, why: 'type change and SET NOT NULL under lock'}
+  - {rule: 13.select-star, repo: crewai, file: 'lib/crewai-tools/src/crewai_tools/tools/mysql_search_tool/mysql_search_tool.py', line: 57, verdict: false, why: 'a generic tool reading any table by design'}
+  - {rule: 13.select-star, repo: mealie, file: 'mealie/services/backups_v2/alchemy_exporter.py', line: 173, verdict: false, why: 'one-column bookkeeping table'}
+  - {rule: 13.select-star, repo: pydantic-ai, file: 'examples/pydantic_ai_examples/sql_gen.py', line: 57, verdict: false, why: 'example text for a model, never run'}
+  - {rule: 13.select-star, repo: pydantic-ai, file: 'examples/pydantic_ai_examples/sql_gen.py', line: 61, verdict: false, why: 'example text for a model, never run'}
+  - {rule: 13.select-star, repo: pydantic-ai, file: 'examples/pydantic_ai_examples/sql_gen.py', line: 65, verdict: false, why: 'example text for a model, never run'}
+  - {rule: 13.table-rewrite-under-lock, repo: svix-webhooks, file: 'server/svix-server/migrations/20221129215059_correct_collation.up.sql', line: 1, verdict: real, why: 'collation change rewrites the table under lock'}
+  - {rule: 13.table-rewrite-under-lock, repo: svix-webhooks, file: 'server/svix-server/migrations/20221129215059_correct_collation.up.sql', line: 2, verdict: real, why: 'collation change rewrites the table under lock'}
+  - {rule: 13.table-rewrite-under-lock, repo: svix-webhooks, file: 'server/svix-server/migrations/20221129215059_correct_collation.up.sql', line: 3, verdict: real, why: 'collation change rewrites the table under lock'}
+  - {rule: 13.table-rewrite-under-lock, repo: vaultwarden, file: 'migrations/postgresql/2019-09-16-150000_fix_attachments/down.sql', line: 1, verdict: real, why: 'type change rewrites the table under lock'}
+  - {rule: 13.table-rewrite-under-lock, repo: vaultwarden, file: 'migrations/postgresql/2019-09-16-150000_fix_attachments/down.sql', line: 10, verdict: real, why: 'type change rewrites the table under lock'}
+  - {rule: 14.silent-cache-failure-prevention, repo: paperless-ngx, file: 'src/documents/conditionals.py', line: 157, verdict: false, why: 'a missing document is the expected answer'}
+  - {rule: 14.timezone-utc-enforcement, repo: crewai, file: 'lib/cli/src/crewai_cli/checkpoint_tui.py', line: 69, verdict: false, why: 'local calendar arithmetic for a display'}
+  - {rule: 14.timezone-utc-enforcement, repo: crewai, file: 'lib/cli/src/crewai_cli/templates/crew/main.py', line: 18, verdict: false, why: 'the year for a prompt'}
+  - {rule: 14.timezone-utc-enforcement, repo: crewai, file: 'lib/cli/src/crewai_cli/templates/crew/main.py', line: 33, verdict: false, why: 'the year for a prompt'}
+  - {rule: 14.timezone-utc-enforcement, repo: crewai, file: 'lib/cli/src/crewai_cli/templates/crew/main.py', line: 57, verdict: false, why: 'the year for a prompt'}
+  - {rule: 14.timezone-utc-enforcement, repo: crewai, file: 'lib/crewai-core/src/crewai_core/token_manager.py', line: 75, verdict: real, why: 'naive local now compared with a stored expiry'}
+  - {rule: 17.calendar-math-dst-leap.js, repo: paperless-ngx, file: 'src-ui/src/app/components/common/dates-dropdown/dates-dropdown.component.ts', line: 102, verdict: real, why: 'setFullYear on Feb 29 rolls into March'}
+  - {rule: 17.calendar-math-dst-leap.js, repo: paperless-ngx, file: 'src-ui/src/app/components/common/dates-dropdown/dates-dropdown.component.ts', line: 92, verdict: real, why: 'setMonth on the 31st skips a month'}
+  - {rule: 17.calendar-math-dst-leap.js, repo: paperless-ngx, file: 'src-ui/src/app/components/common/dates-dropdown/dates-dropdown.component.ts', line: 97, verdict: real, why: 'setMonth on the 31st skips a month'}
+  - {rule: 17.error-path-skips-wait, repo: pydantic-ai, file: 'src/pydantic_ai_harness/pydantic_ai_harness/_workspace_provider.py', line: 124, verdict: false, why: 'a deliberate shielded wait'}
+  - {rule: 17.periodic-runs-overlap-or-skip.js, repo: bullmq, file: 'src/classes/relay.ts', line: 414, verdict: real, why: 'async heartbeat on setInterval can overlap'}
+  - {rule: 17.periodic-runs-overlap-or-skip.js, repo: bullmq, file: 'src/classes/relay.ts', line: 418, verdict: real, why: 'async sweep on setInterval can overlap'}
+  - {rule: 17.periodic-runs-overlap-or-skip.js, repo: bullmq, file: 'src/classes/relay.ts', line: 534, verdict: real, why: 'async renewal on setInterval can overlap'}
+  - {rule: 17.periodic-runs-overlap-or-skip.js, repo: outline, file: 'server/queues/HealthMonitor.ts', line: 67, verdict: real, why: 'async check on setInterval can overlap'}
+  - {rule: 17.periodic-runs-overlap-or-skip.js, repo: outline, file: 'server/queues/queue.ts', line: 69, verdict: real, why: 'async metrics read on setInterval can overlap'}
+  - {rule: 18.background-worker-unhandled-crash.go, repo: woodpecker, file: 'server/api/hook.go', line: 230, verdict: real, why: 'goroutine from a handler with no recover'}
+  - {rule: 18.background-worker-unhandled-crash.go, repo: woodpecker, file: 'server/api/login.go', line: 327, verdict: real, why: 'goroutine from a handler with no recover'}
+  - {rule: 18.blocking-on-event-loop.js, repo: outline, file: 'build.js', line: 224, verdict: false, why: 'build script'}
+  - {rule: 18.blocking-on-event-loop.js, repo: outline, file: 'build.js', line: 225, verdict: false, why: 'build script'}
+  - {rule: 18.blocking-on-event-loop.js, repo: outline, file: 'build.js', line: 233, verdict: false, why: 'build script'}
+  - {rule: 18.blocking-on-event-loop.js, repo: outline, file: 'build.js', line: 246, verdict: false, why: 'build script'}
+  - {rule: 18.blocking-on-event-loop.js, repo: outline, file: 'build.js', line: 253, verdict: false, why: 'build script'}
+  - {rule: 18.blocking-on-event-loop.rs, repo: svix-webhooks, file: 'svix-cli/src/cmds/login.rs', line: 125, verdict: false, why: 'command-line tool with one task'}
+  - {rule: 18.unawaited-async-call, repo: bullmq, file: 'python/bullmq/worker.py', line: 160, verdict: real, why: 'task reference dropped'}
+  - {rule: 18.unawaited-async-call, repo: crewai, file: 'lib/crewai-tools/src/crewai_tools/aws/bedrock/browser/browser_toolkit.py', line: 572, verdict: real, why: 'task reference dropped'}
+  - {rule: 18.unawaited-async-call, repo: mealie, file: 'mealie/routes/recipe/recipe_crud_routes.py', line: 353, verdict: real, why: 'task reference dropped'}
+  - {rule: 18.unawaited-async-call, repo: mealie, file: 'mealie/services/scheduler/runner.py', line: 80, verdict: real, why: 'task reference dropped'}
+  - {rule: 21.broad-handler-exits-process.rs, repo: svix-webhooks, file: 'server/svix-server/src/db/mod.rs', line: 28, verdict: false, why: 'start-up code failing fast'}
+  - {rule: 21.cancel-signal-swallowed, repo: pydantic-ai, file: 'src/pydantic_ai_harness/pydantic_ai_harness/_workspace_provider.py', line: 127, verdict: false, why: 'a deliberate shielded wait'}
+  - {rule: 21.error-detected-success-returned.go, repo: pocketbase, file: 'cmd/superuser.go', line: 154, verdict: false, why: 'tells the person at the terminal'}
+  - {rule: 21.error-detected-success-returned.go, repo: pocketbase, file: 'core/collection_model.go', line: 506, verdict: real, why: 'marshal error swallowed and nil returned'}
+  - {rule: 21.error-detected-success-returned.go, repo: pocketbase, file: 'tools/filesystem/blob/hex.go', line: 118, verdict: false, why: 'false is the failure answer'}
+  - {rule: 21.fallback-hides-failure, repo: bullmq, file: 'python/bullmq/worker.py', line: 215, verdict: false, why: 'prints the traceback'}
+  - {rule: 21.fallback-hides-failure, repo: mealie, file: 'mealie/core/release_checker.py', line: 30, verdict: real, why: 'any failure reported as a version string, no log'}
+  - {rule: 21.fallback-hides-failure.js, repo: ai-chatbot, file: 'lib/ai/models.ts', line: 147, verdict: real, why: 'model list failure returns an empty list, no log'}
+  - {rule: 21.fallback-hides-failure.js, repo: ai-chatbot, file: 'lib/ai/models.ts', line: 226, verdict: real, why: 'status failure returns unknown, no log'}
+  - {rule: 21.fallback-hides-failure.js, repo: ai-chatbot, file: 'lib/ai/tools/get-weather.ts', line: 27, verdict: real, why: 'weather lookup failure returns null, no log'}
+  - {rule: 21.fallback-hides-failure.rs, repo: vaultwarden, file: 'src/api/core/two_factor/duo_oidc.rs', line: 323, verdict: false, why: 'one best-effort cleanup'}
+  - {rule: 21.fallback-hides-failure.rs, repo: vaultwarden, file: 'src/api/core/two_factor/duo_oidc.rs', line: 336, verdict: false, why: 'one best-effort cleanup'}
+  - {rule: 21.fallback-hides-failure.rs, repo: vaultwarden, file: 'src/db/models/auth_request.rs', line: 202, verdict: real, why: 'purge loop drops every delete failure'}
+  - {rule: 21.fallback-hides-failure.rs, repo: vaultwarden, file: 'src/db/models/cipher.rs', line: 635, verdict: real, why: 'purge loop drops every delete failure'}
+  - {rule: 21.fallback-hides-failure.rs, repo: vaultwarden, file: 'src/db/models/send.rs', line: 294, verdict: real, why: 'purge loop drops every delete failure'}
+  - {rule: 21.final-commit-error-ignored.go, repo: asynq, file: 'tools/asynq/cmd/dash/dash.go', line: 168, verdict: false, why: 'a terminal screen Sync, not a file'}
+  - {rule: 21.final-commit-error-ignored.go, repo: asynq, file: 'tools/asynq/cmd/dash/key_event.go', line: 41, verdict: false, why: 'a terminal screen Sync, not a file'}
+  - {rule: 23.pooled-connection-not-returned, repo: bullmq, file: 'python/benchmark_backends.py', line: 40, verdict: real, why: 'connection closed only on the success path'}
+  - {rule: 23.pooled-connection-not-returned, repo: pydantic-ai, file: 'examples/pydantic_ai_examples/chat_app.py', line: 176, verdict: false, why: 'a factory that returns the connection'}
+  - {rule: 23.unbounded-inmemory-cache, repo: pydantic-ai, file: 'pydantic_ai_slim/pydantic_ai/_event_registry.py', line: 379, verdict: false, why: 'keyed by a type; bounded'}
+  - {rule: 23.unbounded-inmemory-cache, repo: pydantic-ai, file: 'pydantic_ai_slim/pydantic_ai/durable_exec/temporal/_payload_converter.py', line: 20, verdict: false, why: 'keyed by a type and version; bounded'}
+  - {rule: 23.unbounded-inmemory-cache, repo: pydantic-ai, file: 'pydantic_ai_slim/pydantic_ai/toolsets/_tool_search.py', line: 181, verdict: false, why: 'keyed by a configured description; bounded'}
+  - {rule: 23.unbounded-inmemory-cache, repo: pydantic-ai, file: 'pydantic_ai_slim/pydantic_ai/usage.py', line: 44, verdict: false, why: 'keyed by a type; bounded'}
+  - {rule: 23.unbounded-inmemory-cache, repo: pydantic-ai, file: 'src/pydantic_ai_harness/pydantic_ai_harness/_monty_turns.py', line: 402, verdict: false, why: 'keyed by an error type name; bounded'}
+  - {rule: 24.cache-call-per-item, repo: crewai, file: 'lib/crewai-files/src/crewai_files/cache/upload_cache.py', line: 181, verdict: real, why: 'one cache delete per key'}
+  - {rule: 24.cache-call-per-item, repo: crewai, file: 'lib/crewai-files/src/crewai_files/cache/upload_cache.py', line: 340, verdict: real, why: 'one cache get per key'}
+  - {rule: 24.cache-call-per-item, repo: crewai, file: 'lib/crewai-files/src/crewai_files/cache/upload_cache.py', line: 342, verdict: real, why: 'one cache delete per key'}
+  - {rule: 24.cache-call-per-item, repo: crewai, file: 'lib/crewai-files/src/crewai_files/cache/upload_cache.py', line: 357, verdict: real, why: 'one cache get per key'}
+  - {rule: 24.cache-call-per-item, repo: crewai, file: 'lib/crewai-files/src/crewai_files/cache/upload_cache.py', line: 361, verdict: real, why: 'one cache delete per key'}
+  - {rule: 24.cache-call-per-item.js, repo: bullmq, file: 'benchmark/relay-benchmark.ts', line: 200, verdict: false, why: 'one DEL per namespace with all its keys: already batched'}
+  - {rule: 24.expiry-stampede, repo: paperless-ngx, file: 'src/documents/classifier.py', line: 609, verdict: real, why: 'refill with no lock'}
+  - {rule: 24.expiry-stampede, repo: paperless-ngx, file: 'src/documents/views.py', line: 4464, verdict: real, why: 'remote version refill with no lock'}
+  - {rule: 27.failure-branch-no-signal, repo: bullmq, file: 'python/bullmq/backends/postgres_backend.py', line: 497, verdict: real, why: 'metrics collection failure passed silently'}
+  - {rule: 27.failure-branch-no-signal, repo: crewai, file: 'lib/cli/src/crewai_cli/checkpoint_cli.py', line: 256, verdict: real, why: 'an unreadable checkpoint is replaced by a placeholder with nothing recorded'}
+  - {rule: 27.failure-branch-no-signal, repo: crewai, file: 'lib/crewai/src/crewai/events/listeners/tracing/utils.py', line: 266, verdict: false, why: 'best-effort hardware probe, acknowledged'}
+  - {rule: 27.failure-branch-no-signal, repo: crewai, file: 'lib/crewai/src/crewai/events/listeners/tracing/utils.py', line: 292, verdict: false, why: 'best-effort hardware probe, acknowledged'}
+  - {rule: 27.failure-branch-no-signal, repo: crewai, file: 'lib/crewai/src/crewai/events/listeners/tracing/utils.py', line: 299, verdict: false, why: 'best-effort hardware probe, acknowledged'}
+  - {rule: 27.failure-branch-no-signal.js, repo: outline, file: 'server/utils/updates.ts', line: 63, verdict: false, why: 'optional update check, silent on purpose'}
+  - {rule: 27.failure-branch-no-signal.rs, repo: vaultwarden, file: 'src/error.rs', line: 325, verdict: false, why: 'not an Err arm'}
+  - {rule: 27.retries-no-signal, repo: pydantic-ai, file: 'pydantic_ai_slim/pydantic_ai/retries.py', line: 216, verdict: false, why: 'retry settings passed in from configuration'}
+  - {rule: 27.retries-no-signal, repo: pydantic-ai, file: 'pydantic_ai_slim/pydantic_ai/retries.py', line: 330, verdict: false, why: 'retry settings passed in from configuration'}
+  - {rule: 27.retries-no-signal, repo: pydantic-ai, file: 'pydantic_ai_slim/pydantic_ai/retries.py', line: 423, verdict: false, why: 'retry settings passed in from configuration'}
+  - {rule: 27.retries-no-signal, repo: pydantic-ai, file: 'pydantic_ai_slim/pydantic_ai/retries.py', line: 509, verdict: false, why: 'retry settings passed in from configuration'}
+  - {rule: A01.failures-swallowed, repo: pydantic-ai, file: 'src/pydantic_ai_harness/pydantic_ai_harness/ssh_workspace/_backend.py', line: 294, verdict: false, why: 'stopping a workspace: nothing to recover'}
+  - {rule: A03.arguments-without-schema-validation, repo: pydantic-ai, file: 'pydantic_ai_slim/pydantic_ai/models/openai/_native_tools.py', line: 371, verdict: real, why: 'model arguments parsed with no try'}
+  - {rule: 03.pii-masking-in-logs, repo: paperless-ngx, file: 'src/documents/workflows/actions.py', line: 198, verdict: real, why: 'logs the recipient email address'}
+  - {rule: 13.n-plus-one, repo: paperless-ngx, file: 'src/documents/management/commands/document_importer.py', line: 690, verdict: real, why: 'one query per imported record'}
+  - {rule: 14.timezone-utc-enforcement, repo: crewai, file: 'lib/crewai-core/src/crewai_core/version.py', line: 56, verdict: false, why: 'compares two local times'}
+  - {rule: 18.blocking-on-event-loop.js, repo: outline, file: 'server/models/helpers/HTMLHelper.ts', line: 82, verdict: real, why: 'synchronous file read on the event loop in server code'}
+  - {rule: 21.fallback-hides-failure.rs, repo: vaultwarden, file: 'src/db/models/two_factor_duo_context.rs', line: 73, verdict: real, why: 'purge loop drops every delete failure'}
+  - {rule: 23.pooled-connection-not-returned, repo: pydantic-ai, file: 'src/pydantic_ai_harness/pydantic_ai_harness/opensandbox_sandbox/_backend.py', line: 412, verdict: false, why: 'a sandbox handle, not a pooled connection'}
+  - {rule: 14.timezone-utc-enforcement, repo: crewai, file: 'lib/crewai/src/crewai/memory/storage/lancedb_storage.py', line: 193, verdict: real, why: 'naive utcnow stored as a record time'}
+  - {rule: 14.timezone-utc-enforcement, repo: crewai, file: 'lib/crewai/src/crewai/memory/types.py', line: 364, verdict: real, why: 'naive utcnow compared with a stored record time'}
+  - {rule: 14.timezone-utc-enforcement, repo: crewai, file: 'lib/crewai/src/crewai/mcp/client.py', line: 174, verdict: real, why: 'naive local time sent in events read by other hosts'}
+  - {rule: 23.unbounded-inmemory-cache, repo: pydantic-ai, file: 'src/pydantic_ai_harness/pydantic_ai_harness/file_system/_matching.py', line: 203, verdict: false, why: 'a memo inside one call, freed when it returns'}
+  - {rule: 23.unbounded-inmemory-cache, repo: pydantic-ai, file: 'src/pydantic_ai_pax/pydantic_ai_pax/clai_docs.py', line: 137, verdict: false, why: 'keyed by a fixed set of built-in doc ids'}

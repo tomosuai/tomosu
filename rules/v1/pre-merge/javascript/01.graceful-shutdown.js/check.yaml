@@ -30,7 +30,7 @@ checks:
           !(size(site.args) > 0 && site.args[0].matches(params.local_options))
       params:
         # An MCP or messaging client's listen() subscribes; it starts no server.
-        not_a_server: '(?i)client\.listen$'
+        not_a_server: '(?i)(client|history|router)\.listen$'
         # Test setups and one-shot scripts start throwaway servers that are never deployed.
         not_deployed: '(^|/)(scripts?|playwright|e2e|tests?|__tests__|fixtures?|reproductions?)/|(^|/)test-[^/]*\.[cm]?[jt]s$|-helpers?\.[cm]?[jt]s$'
         # A server bound to an ephemeral port or to loopback only is a local helper (an OAuth
