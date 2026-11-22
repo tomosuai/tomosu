@@ -141,6 +141,15 @@ language's own shapes onto those fields:
   - Rust: `info!`/`warn!`/`error!`/`debug!`/`trace!`, plain or from `log::`/`tracing::`; the template is the format string.
 - `if_none` sites (`var`, `check`, `source`, `body_calls`) come from:
   - Go: `if x == nil` and `if !ok` (`check`: `nil`, `not_ok`). Err checks stay `except` sites.
+- Go `function` sites add `result_types` (the declared results as written: `(*api.Issue, error)` gives `["*api.Issue", "error"]`, none gives `[]`) and `returns_error` (the last result is `error`).
+- Go `except` sites (`if err != nil { … }`) add:
+  - `fn_result_types` and `fn_returns_error`: the same for the enclosing function, or for the func literal the block sits in.
+  - `return_kinds`: one entry per `return` in the block (nested blocks included, func literals not): `bare` (no values), `err` (the tested variable or another error value: a sentinel, `errors.New`, `fmt.Errorf`, another error variable), `nil_error` (the function returns `error` and the error slot is literally `nil`), `zero_value` (no error result, and every value is `nil`, `0`, `""`, `false`, `T{}` or `&T{}`) or `other`. A block with no `return` has `[]`.
+  - `zero_values`: the distinct values the `zero_value` returns hand back, as written (`nil`, `0`, `""`, `&api.Issue{}`).
+  - `assigns_outer`: the block assigns to a variable it did not declare (`n = -1`, `s.msg = …`, `count++`), recording the failure in state the function goes on to read.
+  - `alias_used_after`: the tested variable is mentioned again after the `if` in the enclosing function (false when the `if` declares it: `if err := f(); err != nil`).
+  - `has_goto`: the block jumps with `goto`.
+  - `alias` is the tested expression as written, so an error kept on a struct reads `b.err`.
   - Rust: `if x.is_none()`, `if let None = x` and `let Some(v) = x else {...}` (`is_none`, `let_else`).
   - `source` is the call (or map lookup, or type assertion) the value came from.
 

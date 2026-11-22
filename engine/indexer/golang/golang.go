@@ -159,9 +159,10 @@ type walker struct {
 	errors   int
 	hasMain  bool
 	loopN    int
-	scopeN   int // loops between here and the nearest enclosing function or func literal
-	goN      int // depth inside `go` statements
-	errN     int // depth inside an `if err != nil` block
+	scopeN   int        // loops between here and the nearest enclosing function or func literal
+	goN      int        // depth inside `go` statements
+	errN     int        // depth inside an `if err != nil` block
+	results  [][]string // declared result types of each enclosing function or func literal
 }
 
 func (w *walker) fn() *fnCtx { return w.fns[len(w.fns)-1] }
@@ -299,9 +300,11 @@ func (w *walker) visit(n *node) {
 		// does not repeat what the body defers.
 		saved := w.scopeN
 		w.scopeN = 0
+		w.results = append(w.results, w.resultTypes(n))
 		for _, c := range named(n) {
 			w.visit(c)
 		}
+		w.results = w.results[:len(w.results)-1]
 		w.scopeN = saved
 		return
 	case "if_statement":
@@ -375,13 +378,16 @@ func (w *walker) function(n *node) {
 	}
 	ctx.scope = w.scanScope(body, params, false)
 	ex := w.exits(body)
+	results := w.resultTypes(n)
 	w.fns = append(w.fns, ctx)
+	w.results = append(w.results, results)
 	start := len(w.sites)
 	if body != nil {
 		for _, c := range named(body) {
 			w.visit(c)
 		}
 	}
+	w.results = w.results[:len(w.results)-1]
 	w.fns = w.fns[:len(w.fns)-1]
 	assignedMethods(w.sites[start:])
 
@@ -393,7 +399,8 @@ func (w *walker) function(n *node) {
 			"decorators": []any{}, "params": orEmpty(params), "param_types": orEmpty(paramTypes),
 			"exits": orEmpty(ex.Exits), "finally": []any{},
 			"calls": orEmpty(ctx.calls), "defers": orEmpty(ctx.defers),
-			"route": route,
+			"route":        route,
+			"result_types": strList(results), "returns_error": returnsError(results),
 		},
 	})
 }
@@ -1437,6 +1444,11 @@ func (w *walker) errCheck(n *node) bool {
 			calls = append(calls, s.Facts["callee"])
 		}
 	}
+	var fnResults []string
+	if len(w.results) > 0 {
+		fnResults = w.results[len(w.results)-1]
+	}
+	returnKinds, assignsOuter, hasGoto, zeroValues := w.handlerShape(body, alias, fnResults)
 	// Go reports failure by value, so an error handler cannot select a type
 	// without a type switch: it is always broad, and "raises" means the block
 	// hands the error onward rather than swallowing it.
@@ -1448,16 +1460,263 @@ func (w *walker) errCheck(n *node) bool {
 			"alias": errVar, "uses_alias": alias.MatchString(w.text(body)),
 			"only_pass": stmts == 0, "statements": int64(stmts),
 			"raises": returnsErr || hasPanic, "returns": hasReturn,
-			"return_kinds": []any{}, "continues": hasContinue, "breaks": hasBreak,
+			"return_kinds": orEmpty(returnKinds), "continues": hasContinue, "breaks": hasBreak,
 			"calls": orEmpty(calls), "comments": orEmpty(comments),
+			"assigns_outer": assignsOuter, "has_goto": hasGoto, "zero_values": orEmpty(zeroValues),
+			"alias_used_after": w.usedAfter(n, errVar, alias),
 		},
 	})
+	if len(w.results) > 0 {
+		f := w.sites[len(w.sites)-1].Facts
+		f["fn_result_types"], f["fn_returns_error"] = strList(fnResults), returnsError(fnResults)
+	}
 	for _, c := range n.Kids() {
 		if c.Field() == "alternative" {
 			w.visit(c)
 		}
 	}
 	return true
+}
+
+// resultTypes lists the result types a function, method or func literal
+// declares, as written: `(*api.Issue, error)` gives ["*api.Issue", "error"],
+// `(n, m int)` gives ["int", "int"] and no result gives [].
+func (w *walker) resultTypes(fn *node) []string {
+	out := []string{}
+	r := fn.ChildByFieldName("result")
+	if r == nil {
+		return out
+	}
+	if r.Kind() != "parameter_list" {
+		return append(out, collapse(w.text(r)))
+	}
+	for _, p := range named(r) {
+		if p.Kind() != "parameter_declaration" && p.Kind() != "variadic_parameter_declaration" {
+			continue
+		}
+		t := collapse(w.text(p.ChildByFieldName("type")))
+		n := 0
+		for _, id := range named(p) {
+			if id.Kind() == "identifier" {
+				n++
+			}
+		}
+		for i := 0; i < max(n, 1); i++ {
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
+func returnsError(results []string) bool {
+	return len(results) > 0 && results[len(results)-1] == "error"
+}
+
+func strList(v []string) []any {
+	out := make([]any, 0, len(v))
+	for _, s := range v {
+		out = append(out, s)
+	}
+	return out
+}
+
+// handlerShape describes an `if err != nil` block's way out: one kind per
+// return statement in it (nested blocks included, func literals not), and
+// whether it assigns to a variable declared outside the block, which records
+// the failure in state the rest of the function reads.
+//
+// Return kinds: "bare" (no values), "err" (an error value: the tested
+// variable, a sentinel, a constructed or another error variable),
+// "nil_error" (the function returns error and the error slot is literally
+// nil), "zero_value" (the function has no error result and every value is a
+// zero or empty value: nil, 0, "", false, T{}, &T{}) and "other".
+//
+// It also reports whether the block has a goto, and the distinct values the
+// "zero_value" returns hand back, as written (`nil`, `0`, `""`, `&api.Issue{}`):
+// a nil pointer or an empty string is often the documented "nothing here" a
+// caller checks, while an empty struct or a 0 count reads as a real answer.
+func (w *walker) handlerShape(body *node, alias *regexp.Regexp, results []string) ([]any, bool, bool, []any) {
+	var kinds, zeros []any
+	seenZero := map[string]bool{}
+	hasGoto := false
+	declared := map[string]bool{}
+	var targets []string
+	var walk func(n *node)
+	walk = func(n *node) {
+		switch n.Kind() {
+		case "func_literal":
+			return
+		case "goto_statement":
+			hasGoto = true
+		case "return_statement":
+			k := w.returnKind(n, alias, results)
+			kinds = append(kinds, k)
+			if k == "zero_value" {
+				for _, v := range w.returnValues(n) {
+					if t := collapse(w.text(v)); !seenZero[t] {
+						seenZero[t] = true
+						zeros = append(zeros, t)
+					}
+				}
+			}
+		case "short_var_declaration":
+			if l := n.ChildByFieldName("left"); l != nil {
+				for _, id := range named(l) {
+					declared[w.text(id)] = true
+				}
+			}
+		case "var_spec", "const_spec":
+			for _, id := range named(n) {
+				if id.Kind() == "identifier" {
+					declared[w.text(id)] = true
+				}
+			}
+		case "range_clause":
+			if l := n.ChildByFieldName("left"); l != nil && strings.Contains(w.text(n), ":=") {
+				for _, id := range named(l) {
+					declared[w.text(id)] = true
+				}
+			}
+		case "assignment_statement":
+			if l := n.ChildByFieldName("left"); l != nil {
+				for _, t := range named(l) {
+					targets = append(targets, w.baseName(t))
+				}
+			}
+		case "inc_statement", "dec_statement":
+			for _, t := range named(n) {
+				targets = append(targets, w.baseName(t))
+			}
+		}
+		for _, c := range named(n) {
+			walk(c)
+		}
+	}
+	walk(body)
+	outer := false
+	for _, t := range targets {
+		if t != "" && t != "_" && !declared[t] {
+			outer = true
+		}
+	}
+	return kinds, outer, hasGoto, zeros
+}
+
+// usedAfter reports whether the tested variable is mentioned again after the
+// `if` in the enclosing function, where a later `return err` can still hand
+// the failure on. A variable declared in the `if` itself
+// (`if err := f(); err != nil`) is out of scope there.
+func (w *walker) usedAfter(ifNode *node, errVar string, alias *regexp.Regexp) bool {
+	if init := ifNode.ChildByFieldName("initializer"); init != nil && init.Kind() == "short_var_declaration" {
+		if l := init.ChildByFieldName("left"); l != nil {
+			for _, id := range named(l) {
+				if w.text(id) == errVar {
+					return false
+				}
+			}
+		}
+	}
+	for fn := ifNode.Parent(); fn != nil; fn = fn.Parent() {
+		switch fn.Kind() {
+		case "function_declaration", "method_declaration", "func_literal":
+			return alias.Match(w.src[ifNode.EndByte():fn.EndByte()])
+		}
+	}
+	return alias.Match(w.src[ifNode.EndByte():])
+}
+
+// baseName gives the variable an assignment target writes through:
+// x for x, x.f, x[i] and *x.
+func (w *walker) baseName(n *node) string {
+	for n != nil {
+		switch n.Kind() {
+		case "identifier":
+			return w.text(n)
+		case "selector_expression", "index_expression", "unary_expression":
+			n = n.ChildByFieldName("operand")
+		case "parenthesized_expression":
+			kids := named(n)
+			if len(kids) == 0 {
+				return ""
+			}
+			n = kids[0]
+		default:
+			return ""
+		}
+	}
+	return ""
+}
+
+func (w *walker) returnValues(ret *node) []*node {
+	var vals []*node
+	for _, c := range named(ret) {
+		switch c.Kind() {
+		case "expression_list":
+			vals = append(vals, named(c)...)
+		case "comment":
+		default:
+			vals = append(vals, c)
+		}
+	}
+	return vals
+}
+
+func (w *walker) returnKind(ret *node, alias *regexp.Regexp, results []string) string {
+	vals := w.returnValues(ret)
+	if len(vals) == 0 {
+		return "bare"
+	}
+	if t := w.text(ret); alias.MatchString(t) || newErrValue.MatchString(t) {
+		return "err"
+	}
+	if returnsError(results) {
+		if len(vals) == len(results) && w.text(vals[len(vals)-1]) == "nil" {
+			return "nil_error"
+		}
+		return "other"
+	}
+	for _, v := range vals {
+		if !w.isZero(v) {
+			return "other"
+		}
+	}
+	return "zero_value"
+}
+
+// isZero reports a zero or empty value written out: nil, 0, "", false, T{}
+// or &T{}.
+func (w *walker) isZero(v *node) bool {
+	switch v.Kind() {
+	case "nil", "false":
+		return true
+	case "identifier":
+		t := w.text(v)
+		return t == "nil" || t == "false"
+	case "int_literal", "float_literal":
+		f, err := strconv.ParseFloat(strings.ReplaceAll(w.text(v), "_", ""), 64)
+		return err == nil && f == 0
+	case "interpreted_string_literal", "raw_string_literal":
+		t := w.text(v)
+		return t == `""` || t == "``"
+	case "composite_literal":
+		b := v.ChildByFieldName("body")
+		if b == nil {
+			return false
+		}
+		for _, c := range named(b) {
+			if c.Kind() != "comment" {
+				return false
+			}
+		}
+		return true
+	case "unary_expression":
+		op := v.ChildByFieldName("operator")
+		return op != nil && w.text(op) == "&" && w.isZero(v.ChildByFieldName("operand"))
+	case "parenthesized_expression":
+		kids := named(v)
+		return len(kids) == 1 && w.isZero(kids[0])
+	}
+	return false
 }
 
 // newErrValue matches a return that hands back an error other than the one
