@@ -99,6 +99,7 @@ func (ix *Indexer) Index(p string, src []byte) (indexer.File, error) {
 	}
 	f.ParseErrors = w.errors
 	f.Sites = w.sites
+	f.Bindings = w.bindings
 	indexer.AnnotateExitPaths(&f, true, false)
 	indexer.AnnotateService(&f, indexer.PythonService)
 	indexer.AnnotateAgents(&f)
@@ -124,8 +125,12 @@ type fnCtx struct {
 type walker struct {
 	src     []byte
 	imports map[string]string // local alias -> dotted import target
-	fns     []*fnCtx
-	classes []string
+	// bindings records each import for the link pass (indexer.ImportBinding);
+	// defDepth counts the def/class bodies collectImports is inside.
+	bindings []indexer.ImportBinding
+	defDepth int
+	fns      []*fnCtx
+	classes  []string
 	// selfAttrs maps a class's dotted name to the attributes assigned on
 	// self from a call (`self.client = httpx.Client()`), so a later method
 	// resolves `self.client.get` to `httpx.Client.get`. Storing a client on
@@ -183,11 +188,14 @@ func (w *walker) collectImports(n *node) {
 			switch c.Kind() {
 			case "dotted_name":
 				full := w.text(c)
-				w.imports[strings.SplitN(full, ".", 2)[0]] = strings.SplitN(full, ".", 2)[0]
+				top := strings.SplitN(full, ".", 2)[0]
+				w.imports[top] = top
 				w.imports[full] = full
+				w.bind(top, top, top)
 			case "aliased_import":
 				if nm, al := c.ChildByFieldName("name"), c.ChildByFieldName("alias"); nm != nil && al != nil {
 					w.imports[w.text(al)] = w.text(nm)
+					w.bind(w.text(al), w.text(nm), w.text(nm))
 				}
 			}
 		}
@@ -205,17 +213,35 @@ func (w *walker) collectImports(n *node) {
 			case "dotted_name":
 				nm := w.text(c)
 				w.imports[nm] = strings.TrimPrefix(mod+"."+nm, ".")
+				w.bind(nm, fromTarget(mod, nm), w.imports[nm])
 			case "aliased_import":
 				if nm, al := c.ChildByFieldName("name"), c.ChildByFieldName("alias"); nm != nil && al != nil {
 					w.imports[w.text(al)] = strings.TrimPrefix(mod+"."+w.text(nm), ".")
+					w.bind(w.text(al), fromTarget(mod, w.text(nm)), w.imports[w.text(al)])
 				}
 			}
 		}
 		return
+	case "function_definition", "class_definition":
+		w.defDepth++
+		defer func() { w.defDepth-- }()
 	}
 	for _, c := range named(n) {
 		w.collectImports(c)
 	}
+}
+
+func (w *walker) bind(name, target, prefix string) {
+	w.bindings = append(w.bindings, indexer.ImportBinding{Name: name, Target: target, Prefix: prefix, TopLevel: w.defDepth == 0})
+}
+
+// fromTarget is the name `from mod import nm` binds, keeping a relative
+// module's leading dots: (".compat", "x") is ".compat.x", ("..", "x") "..x".
+func fromTarget(mod, nm string) string {
+	if strings.Trim(mod, ".") == "" {
+		return mod + nm
+	}
+	return mod + "." + nm
 }
 
 // resolve returns the dotted name an expression refers to, using imports and

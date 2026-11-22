@@ -81,7 +81,7 @@ A rule applies to a repository when at least one site, in a file the rule's `sco
 
 Rule of thumb: if the rule fires on a site, `applies` must be true for that site. `tomosu rules test` checks this on every positive example.
 
-`detect.target` picks the kind of site the condition runs against. The indexers produce the sites below. Names are resolved through imports and simple assignments: after `import requests as rq` and `s = rq.Session()`, the call `s.post(...)` has callee `requests.Session.post`. Python is dynamic, so resolution is best effort, and `resolved` says whether the base name was found.
+`detect.target` picks the kind of site the condition runs against. The indexers produce the sites below. Names are resolved through imports and simple assignments: after `import requests as rq` and `s = rq.Session()`, the call `s.post(...)` has callee `requests.Session.post`. Python is dynamic, so resolution is best effort, and `resolved` says whether the base name was found. A third-party package imported through one of the repository's own modules resolves to the package: when `compat.py` does `import httpx` (or `try: import httpx2 as httpx` / `except ImportError: import httpx`) and another file does `from .compat import httpx`, its `httpx.Client().get(...)` has callee `httpx.Client.get`, the same as a direct import, and `httpx` is added to that file's `code.imports`. This is done when the repository is scanned as a whole (it needs both files); names that lead to another of the repository's own modules are left as written.
 
 **`code` (every site):** `path`, `language`, `imports` (modules imported, top-level and dotted), `is_test`, `has_main`, `parse_errors`, `third_party` (`vendored` or `generated`; absent for the repository's own code).
 
@@ -121,7 +121,7 @@ language's own shapes onto those fields:
 | Field | In JavaScript and TypeScript |
 |---|---|
 | `kwargs`, `kwarg` | The keys of the **options object** — the last object literal argument — because that is how JavaScript APIs take named settings. `fetch(url, { signal })` has `kwargs: ["signal"]`. A spread in that object sets `has_kwargs_splat`. |
-| `callee` | Resolved through `import`, `require` and simple assignments: `ax.get(...)` after `import ax from "axios"` is `axios.get`; a method on `new Client()` is `pg.Client.query`. `resolved` says whether the base name was found. |
+| `callee` | Resolved through `import`, `require` and simple assignments: `ax.get(...)` after `import ax from "axios"` is `axios.get`; a method on `new Client()` is `pg.Client.query`. Names destructured from an imported binding resolve too: `import pg from "pg"; const { Client } = pg;` (or `const { Client } = require("pg")`) makes `new Client()` `pg.Client`. `resolved` says whether the base name was found. |
 | `broad` (`except`) | Always true: a `catch` cannot select by type. `bare` means it does not bind the error (`catch { }`), and `empty` that its body is empty. |
 | `only_pass` (`except`) | An empty body, or only `continue`/`break` — the equivalent of Python's `pass`. |
 | `return_kinds` | The same vocabulary as Python: `null` and `undefined` are `none`, `[]` is `empty_list`, `{}` is `empty_dictionary`. |

@@ -596,3 +596,115 @@ def fetch(url):
 		t.Error("requests.get is an http call")
 	}
 }
+
+// indexAt indexes src under a path, for tests that link several files.
+func indexAt(t *testing.T, p, src string) indexer.File {
+	t.Helper()
+	ix := New()
+	defer ix.Close()
+	f, err := ix.Index(p, []byte(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return f
+}
+
+func TestResolvesThirdPartyNamesReExportedByLocalModules(t *testing.T) {
+	compat := indexAt(t, "src/shop/common/_compat.py", `try:
+    import httpx2 as httpx
+except ImportError:
+    import httpx
+
+from .helpers import local_fn
+from . import helpers
+`)
+	helpers := indexAt(t, "src/shop/common/helpers.py", `def local_fn():
+    return 1
+`)
+	client := indexAt(t, "src/shop/client.py", `import time
+from shop.common._compat import httpx
+from .common import _compat
+from .common._compat import local_fn, helpers
+
+class Rest:
+    def __init__(self):
+        self.session = httpx.Client(timeout=5)
+
+    def send(self):
+        for i in range(3):
+            try:
+                r = self.session.request("GET", "/x")
+            except httpx.TransportError:
+                time.sleep(1)
+                continue
+            return r
+
+def other():
+    _compat.httpx.post("u")
+    local_fn()
+    helpers.local_fn()
+`)
+	idx := &indexer.Index{Files: []indexer.File{compat, helpers, client}}
+	indexer.LinkCalls(idx)
+	f := idx.Files[2]
+	if got := callAt(t, f, 8, "Client")["callee"]; got != "httpx.Client" {
+		t.Errorf("constructor callee = %v, want httpx.Client", got)
+	}
+	c := callAt(t, f, 13, "request")
+	if c["callee"] != "httpx.Client.request" || c["receiver_type"] != "httpx.Client" || c["receiver"] != "self.session" {
+		t.Errorf("request call = callee %v, receiver_type %v, receiver %v", c["callee"], c["receiver_type"], c["receiver"])
+	}
+	if got := callAt(t, f, 20, "post")["callee"]; got != "httpx.post" {
+		t.Errorf("module attribute callee = %v, want httpx.post", got)
+	}
+	// Names that end inside the repository are left as the indexer wrote them.
+	if got := callAt(t, f, 21, "local_fn")["callee"]; got != "common._compat.local_fn" {
+		t.Errorf("local re-export callee = %v", got)
+	}
+	if got := callAt(t, f, 22, "local_fn")["callee"]; got != "common._compat.helpers.local_fn" {
+		t.Errorf("re-exported local module callee = %v", got)
+	}
+	loop := sites(f, indexer.SiteLoop)[0]
+	tc, _ := loop.Facts["try_calls"].([]any)
+	if len(tc) == 0 || tc[0] != "httpx.Client.request" {
+		t.Errorf("loop try_calls = %v", tc)
+	}
+	h := loop.Facts["handlers"].([]any)[0].(map[string]any)
+	if types, _ := h["types"].([]any); len(types) != 1 || types[0] != "httpx.TransportError" {
+		t.Errorf("handler types = %v", h["types"])
+	}
+	imports, _ := f.Facts["imports"].([]any)
+	found := false
+	for _, im := range imports {
+		found = found || im == "httpx"
+	}
+	if !found {
+		t.Errorf("imports = %v, want httpx added", imports)
+	}
+
+	// Without the module in the index, nothing is rewritten.
+	alone := indexAt(t, "src/shop/client.py", `from shop.common._compat import httpx
+def f():
+    httpx.get("u")
+`)
+	one := &indexer.Index{Files: []indexer.File{alone}}
+	indexer.LinkCalls(one)
+	if got := callAt(t, one.Files[0], 3, "get")["callee"]; got != "shop.common._compat.httpx.get" {
+		t.Errorf("unlinked callee = %v", got)
+	}
+}
+
+func TestReExportIgnoresImportsInsideFunctions(t *testing.T) {
+	mod := indexAt(t, "pkg/util.py", `def helper():
+    import requests
+    return requests.get("u")
+`)
+	user := indexAt(t, "pkg/app.py", `from pkg.util import requests
+requests.post("u")
+`)
+	idx := &indexer.Index{Files: []indexer.File{mod, user}}
+	indexer.LinkCalls(idx)
+	if got := callAt(t, idx.Files[1], 2, "post")["callee"]; got != "pkg.util.requests.post" {
+		t.Errorf("callee = %v; a function-local import is not a module attribute", got)
+	}
+}

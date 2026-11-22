@@ -184,6 +184,7 @@ func (ix *Indexer) Index(p string, src []byte) (indexer.File, error) {
 	w.fns = []*fnCtx{{vars: map[string]string{}, clientOpts: map[string][]any{}}}
 	w.fns[0].scope = w.scanScope(root, nil)
 	w.collectImports(root)
+	w.collectDestructured(root)
 	w.collectRoutes(root)
 	// Before the walk: this marks the exported route handlers, which call
 	// sites inside them report as in_route.
@@ -362,6 +363,76 @@ func (w *walker) collectImports(n *node) {
 	}
 	for _, c := range children(n) {
 		w.collectImports(c)
+	}
+}
+
+// collectDestructured binds names destructured from an imported module
+// binding: `import pg from "pg"; const { Client } = pg` makes Client
+// pg.Client, as `const { Client } = require("pg")` already does. It runs
+// after collectImports because imports are hoisted.
+func (w *walker) collectDestructured(n *node) {
+	if n == nil {
+		return
+	}
+	if n.Kind() == "variable_declarator" {
+		val, nameNode := n.ChildByFieldName("value"), n.ChildByFieldName("name")
+		if val != nil && nameNode != nil && nameNode.Kind() == "object_pattern" {
+			if _, req := w.requireTarget(val); !req {
+				if src, ok := w.importedModule(val); ok {
+					w.bindPattern(nameNode, src)
+				}
+			}
+		}
+	}
+	for _, c := range children(n) {
+		w.collectDestructured(c)
+	}
+}
+
+// importedModule resolves an identifier, or a member of one, bound by an
+// import or require (not a local variable): `pg` or `pg.default`.
+func (w *walker) importedModule(n *node) (string, bool) {
+	switch n.Kind() {
+	case "identifier":
+		t, ok := w.imports[w.text(n)]
+		return t, ok
+	case "parenthesized_expression":
+		if c := n.NamedChild(0); c != nil {
+			return w.importedModule(c)
+		}
+	case "member_expression":
+		base, ok := w.importedModule(n.ChildByFieldName("object"))
+		prop := w.text(n.ChildByFieldName("property"))
+		if !ok || prop == "" {
+			return "", false
+		}
+		if prop == "default" { // the default export of a CommonJS module is the module
+			return base, true
+		}
+		return base + "." + prop, true
+	}
+	return "", false
+}
+
+// bindPattern binds each name of an object pattern to src.key, without
+// replacing a binding an import already made.
+func (w *walker) bindPattern(pat *node, src string) {
+	for _, p := range named(pat) {
+		switch p.Kind() {
+		case "shorthand_property_identifier_pattern", "shorthand_property_identifier":
+			if _, taken := w.imports[w.text(p)]; !taken {
+				w.imports[w.text(p)] = src + "." + w.text(p)
+			}
+		case "pair_pattern":
+			key := w.text(p.ChildByFieldName("key"))
+			v := p.ChildByFieldName("value")
+			if v == nil || v.Kind() != "identifier" || key == "" {
+				continue
+			}
+			if _, taken := w.imports[w.text(v)]; !taken {
+				w.imports[w.text(v)] = src + "." + key
+			}
+		}
 	}
 }
 

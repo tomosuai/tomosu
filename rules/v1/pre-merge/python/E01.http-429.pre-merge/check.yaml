@@ -1,6 +1,8 @@
 # Detection logic for one check. Overlays the catalogue entry with the same id.
 # Reads loop sites: an HTTP retry loop that inspects the response status and sleeps between
-# attempts, but never reads Retry-After.
+# attempts, but never reads Retry-After. Two shapes: retrying from an exception handler
+# (raise_for_status, then sleep in the except), and retrying on the status itself (check the
+# status with a retriable-status helper or list, sleep, go round again).
 # Examples in tests/ are written from scratch for this repository.
 checks:
   - id: E01.http-429.pre-merge
@@ -15,21 +17,38 @@ checks:
       analyzer: cel
       target: loop
       applies: |-
-        (site.infinite || site.iter_call in ["range", "itertools.count"]) && site.try_exits &&
-          site.try_calls.exists(c, c.matches(params.http_call))
+        (site.infinite || site.iter_call in ["range", "itertools.count"]) && (
+          (site.try_exits && site.try_calls.exists(c, c.matches(params.http_call))) ||
+          (site.calls.exists(c, c.matches(params.http_call)) && site.names.exists(n, n in params.response_status) &&
+            (site.calls.exists(c, c.matches(params.retriable_check)) || site.names.exists(n, n.matches(params.retriable_names)))))
       condition: |-
-        (site.infinite || site.iter_call in ["range", "itertools.count"]) && site.try_exits &&
-          site.try_calls.exists(c, c.matches(params.http_call)) &&
-          site.handlers.exists(h, !h.raises && !h.returns && !h.breaks) &&
+        (site.infinite || site.iter_call in ["range", "itertools.count"]) &&
           site.calls.exists(c, c.matches(params.sleep)) &&
-          site.names.exists(n, n in params.status_names) &&
           !site.fn_names.exists(n, n.matches(params.retry_after)) &&
-          !site.fn_strings.exists(s, s.matches(params.retry_after))
+          !site.fn_strings.exists(s, s.matches(params.retry_after)) &&
+          !site.calls.exists(c, c.matches(params.delay_helper)) && (
+            (site.try_exits &&
+              site.try_calls.exists(c, c.matches(params.http_call)) &&
+              site.handlers.exists(h, !h.raises && !h.returns && !h.breaks) &&
+              site.names.exists(n, n in params.status_names)) ||
+            (site.calls.exists(c, c.matches(params.http_call)) &&
+              (site.returns || site.breaks) &&
+              site.names.exists(n, n in params.response_status) &&
+              (site.calls.exists(c, c.matches(params.retriable_check)) || site.names.exists(n, n.matches(params.retriable_names)))))
       params:
         http_call: '^(requests|httpx|aiohttp)(\.[A-Za-z]+)*\.(get|post|put|patch|delete|head|request|send)$'
         sleep: '(^|\.)sleep$'
         status_names: ['status_code', 'status', 'raise_for_status']
+        # The status-driven shape: the loop reads the response status and decides with a
+        # retriable-status helper (is_retriable(resp.status_code), should_retry(...)) or a
+        # named set of retriable codes (status in RETRYABLE_STATUS_CODES, HTTPStatus.TOO_MANY_REQUESTS).
+        response_status: ['status_code', 'status']
+        retriable_check: '(?i)(^|\.)_?(is|should)_?(retri|retry)[a-z_]*$'
+        retriable_names: '(?i)(retr(y|i)a?ble|retry)_?(http_?)?(status|code)|too_many_requests'
         retry_after: '(?i)retry.?after'
+        # A helper that works out the wait from the response usually reads Retry-After itself
+        # (the loop only sees its name): _retry_delay(resp, attempt), retry_after_seconds(resp).
+        delay_helper: '(?i)(^|\.)_?(retry_?after[a-z_]*|retry_?delay|(get_|compute_|calc_)?(wait|delay|backoff)_?(for|from)_?(resp|response)[a-z_]*)$'
     risk: 'This loop retries HTTP errors, 429s included, on its own backoff schedule without reading the server''s Retry-After header, so a throttled client keeps calling sooner than the server asked and stays throttled.'
     remediation:
       summary: 'On a 429 (and 503), wait for the Retry-After delay when the response has one, falling back to capped exponential backoff with jitter; count these waits against an overall deadline.'

@@ -91,6 +91,8 @@ func LinkCalls(idx *Index) {
 		}
 	}
 
+	resolvePyReexports(idx, modKey)
+
 	site := func(r fnRef) *Site { return &idx.Files[r.file].Sites[r.site] }
 	fnsOf := make([][]int, len(idx.Files)) // function site indexes per file
 	for fi := range idx.Files {

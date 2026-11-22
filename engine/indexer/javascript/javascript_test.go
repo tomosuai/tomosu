@@ -822,3 +822,48 @@ func TestFunctionCallArgs(t *testing.T) {
 		t.Errorf("call_args[0] = %v, want noAck true", ca[0])
 	}
 }
+
+func TestResolvesNamesDestructuredFromAnImport(t *testing.T) {
+	f := index(t, "routes.ts", `import pg from "pg";
+import * as redisNs from "redis";
+const { Client, Pool: PgPool } = pg;
+const { createClient } = redisNs;
+const { S3Client } = require("@aws-sdk/client-s3");
+const { Agent } = pg.default;
+
+export async function handler(req: any) {
+  const client = new Client({ connectionString: process.env.DATABASE_URL });
+  await client.query("SELECT 1");
+  const pool = new PgPool();
+  const r = createClient();
+  const s3 = new S3Client({});
+  const a = new Agent();
+  const { rows } = await pool.query("SELECT 2");
+  return rows;
+}
+`)
+	for _, c := range []struct {
+		line int
+		want string
+	}{
+		{9, "pg.Client"},
+		{10, "pg.Client.query"},
+		{11, "pg.Pool"},
+		{12, "redis.createClient"},
+		{13, "@aws-sdk/client-s3.S3Client"},
+		{14, "pg.Agent"},
+	} {
+		s := callAt(t, f, c.line)
+		if str(s, "callee") != c.want || !boolean(s, "resolved") {
+			t.Errorf("line %d: callee %q resolved %v, want %q", c.line, str(s, "callee"), s.Facts["resolved"], c.want)
+		}
+	}
+	// Destructuring a local value is not an import.
+	g := index(t, "local.js", `const cfg = { Client: class {} };
+const { Client } = cfg;
+new Client();
+`)
+	if s := callAt(t, g, 3); boolean(s, "resolved") && str(s, "callee") != "Client" {
+		t.Errorf("local destructure resolved to %q", str(s, "callee"))
+	}
+}
