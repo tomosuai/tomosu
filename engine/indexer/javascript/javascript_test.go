@@ -867,3 +867,29 @@ new Client();
 		t.Errorf("local destructure resolved to %q", str(s, "callee"))
 	}
 }
+
+func TestRequireMemberBindsTheMember(t *testing.T) {
+	f := index(t, "db.js", `const Pool = require("pg").Pool;
+const axios = require("axios").default;
+
+function connect() {
+  const p = new Pool();
+  return axios.get("/x");
+}
+`)
+	var callees []string
+	for _, s := range sites(f, indexer.SiteCall) {
+		callees = append(callees, s.Facts["callee"].(string))
+	}
+	want := map[string]bool{"pg.Pool": false, "axios.get": false}
+	for _, c := range callees {
+		if _, ok := want[c]; ok {
+			want[c] = true
+		}
+	}
+	for c, seen := range want {
+		if !seen {
+			t.Errorf("no call resolved to %s (got %v)", c, callees)
+		}
+	}
+}

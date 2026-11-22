@@ -449,6 +449,11 @@ func (w *walker) requireTarget(n *node) (string, bool) {
 		}
 	case "member_expression":
 		if t, ok := w.requireTarget(n.ChildByFieldName("object")); ok {
+			// require("pg").Pool is pg.Pool; .default is the module itself
+			// (CommonJS interop for a default export).
+			if p := w.text(n.ChildByFieldName("property")); p != "" && p != "default" {
+				return t + "." + p, true
+			}
 			return t, true
 		}
 	case "call_expression":

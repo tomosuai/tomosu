@@ -657,11 +657,12 @@ def other():
 	if got := callAt(t, f, 20, "post")["callee"]; got != "httpx.post" {
 		t.Errorf("module attribute callee = %v, want httpx.post", got)
 	}
-	// Names that end inside the repository are left as the indexer wrote them.
-	if got := callAt(t, f, 21, "local_fn")["callee"]; got != "common._compat.local_fn" {
+	// Names that end inside the repository keep their absolute module (the
+	// relative import resolved from the file's package), not a package name.
+	if got := callAt(t, f, 21, "local_fn")["callee"]; got != "src.shop.common._compat.local_fn" {
 		t.Errorf("local re-export callee = %v", got)
 	}
-	if got := callAt(t, f, 22, "local_fn")["callee"]; got != "common._compat.helpers.local_fn" {
+	if got := callAt(t, f, 22, "local_fn")["callee"]; got != "src.shop.common._compat.helpers.local_fn" {
 		t.Errorf("re-exported local module callee = %v", got)
 	}
 	loop := sites(f, indexer.SiteLoop)[0]
@@ -706,5 +707,22 @@ requests.post("u")
 	indexer.LinkCalls(idx)
 	if got := callAt(t, idx.Files[1], 2, "post")["callee"]; got != "pkg.util.requests.post" {
 		t.Errorf("callee = %v; a function-local import is not a module attribute", got)
+	}
+}
+
+func TestRelativeImportsResolveToTheirModule(t *testing.T) {
+	for _, c := range []struct{ pkg, mod, want string }{
+		{"shop.api", ".compat", "shop.api.compat"},
+		{"shop.api", "..util", "shop.util"},
+		{"shop.api", ".", "shop.api"},
+		{"shop", "...far", "...far"},
+		{"", "requests", "requests"},
+	} {
+		if got := absModule(c.pkg, c.mod); got != c.want {
+			t.Errorf("absModule(%q, %q) = %q, want %q", c.pkg, c.mod, got, c.want)
+		}
+	}
+	if got := packageOf("shop/api/orders.py"); got != "shop.api" {
+		t.Errorf("packageOf = %q", got)
 	}
 }

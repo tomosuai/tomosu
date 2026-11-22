@@ -10,6 +10,8 @@ package python
 
 import (
 	"errors"
+	"path"
+	"path/filepath"
 	"regexp"
 	"sort"
 	"strconv"
@@ -73,7 +75,7 @@ func (ix *Indexer) Index(p string, src []byte) (indexer.File, error) {
 	}
 	root := copyTree(tree, src, ix.kinds)
 	tree.Close()
-	w := &walker{src: src, imports: map[string]string{}}
+	w := &walker{src: src, imports: map[string]string{}, pkg: packageOf(p)}
 	w.fns = []*fnCtx{{vars: map[string]string{}, assigned: map[string]map[string]any{}}}
 	w.fns[0].scope = w.scanScope(root, nil)
 	w.collectImports(root)
@@ -123,6 +125,7 @@ type fnCtx struct {
 }
 
 type walker struct {
+	pkg     string // the file's package (a/b/c.py -> a.b), for relative imports
 	src     []byte
 	imports map[string]string // local alias -> dotted import target
 	// bindings records each import for the link pass (indexer.ImportBinding);
@@ -205,6 +208,10 @@ func (w *walker) collectImports(n *node) {
 		if m := n.ChildByFieldName("module_name"); m != nil {
 			mod = w.text(m)
 		}
+		// Bindings keep the relative form (fromTarget); resolved names use
+		// the absolute module, so `from .compat import x` in a/b/c.py calls
+		// a.b.compat.x and links to that module's function.
+		absMod := absModule(w.pkg, mod)
 		for _, c := range named(n) {
 			if c == nil || (n.ChildByFieldName("module_name") != nil && c.StartByte() == n.ChildByFieldName("module_name").StartByte()) {
 				continue
@@ -212,11 +219,11 @@ func (w *walker) collectImports(n *node) {
 			switch c.Kind() {
 			case "dotted_name":
 				nm := w.text(c)
-				w.imports[nm] = strings.TrimPrefix(mod+"."+nm, ".")
+				w.imports[nm] = strings.TrimPrefix(absMod+"."+nm, ".")
 				w.bind(nm, fromTarget(mod, nm), w.imports[nm])
 			case "aliased_import":
 				if nm, al := c.ChildByFieldName("name"), c.ChildByFieldName("alias"); nm != nil && al != nil {
-					w.imports[w.text(al)] = strings.TrimPrefix(mod+"."+w.text(nm), ".")
+					w.imports[w.text(al)] = strings.TrimPrefix(absMod+"."+w.text(nm), ".")
 					w.bind(w.text(al), fromTarget(mod, w.text(nm)), w.imports[w.text(al)])
 				}
 			}
@@ -233,6 +240,38 @@ func (w *walker) collectImports(n *node) {
 
 func (w *walker) bind(name, target, prefix string) {
 	w.bindings = append(w.bindings, indexer.ImportBinding{Name: name, Target: target, Prefix: prefix, TopLevel: w.defDepth == 0})
+}
+
+// packageOf is the dotted package a file lives in: a/b/c.py and
+// a/b/__init__.py are both in a.b.
+func packageOf(p string) string {
+	d := path.Dir(filepath.ToSlash(p))
+	if d == "." || d == "/" {
+		return ""
+	}
+	return strings.ReplaceAll(strings.Trim(d, "/"), "/", ".")
+}
+
+// absModule turns a relative module (".compat", "..util.x") into an absolute
+// one from the importing file's package. Absolute modules, and relative ones
+// that climb above the scanned tree, are returned as written.
+func absModule(pkg, mod string) string {
+	n := len(mod) - len(strings.TrimLeft(mod, "."))
+	if n == 0 {
+		return mod
+	}
+	parts := []string{}
+	if pkg != "" {
+		parts = strings.Split(pkg, ".")
+	}
+	if n-1 > len(parts) {
+		return mod
+	}
+	base := parts[:len(parts)-(n-1)]
+	if rest := mod[n:]; rest != "" {
+		base = append(append([]string{}, base...), rest)
+	}
+	return strings.Join(base, ".")
 }
 
 // fromTarget is the name `from mod import nm` binds, keeping a relative
