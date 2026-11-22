@@ -411,6 +411,7 @@ var pageTmpl = template.Must(template.New("page").Funcs(template.FuncMap{
 	"agentline":     agentLine,
 	"agentshort":    agentShort,
 	"list":          func(v ...string) []string { return v },
+	"join":          strings.Join,
 	// hasword says a space-separated list holds a word ("s3 gcs" has "s3").
 	"hasword": func(list, w string) bool {
 		for _, x := range strings.Fields(list) {

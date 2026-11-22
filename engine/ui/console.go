@@ -96,6 +96,9 @@ type RuleRow struct {
 	Analyzer                  string
 	Version                   int
 	Shown, Accepted, Rejected int
+	// Languages is the rule's scope (python, go, sql, ...); empty for runtime
+	// signals and for Pro rules.
+	Languages []string `json:",omitempty"`
 }
 
 // RuleDetail is one rule for the editor. YAML is empty for Pro rules: their
