@@ -371,3 +371,24 @@ Write examples from scratch. When a real-world false positive is found, add it t
 tomosu rules new 01.my-check --dir rules/checks   # scaffold
 tomosu rules test rules/v1/pre-merge/python/01.my-check        # run its examples
 ```
+
+### The facts contract
+
+A condition that reads a fact its language never gives fails on every site; the engine counts that as an error and never reports the finding, so the rule is silently dead. `rules test` therefore also checks **every branch** of every condition (and `applies`) against the facts really produced:
+
+- for pre-merge checks, per language and kind of site, learned by indexing every rule example and the samples in [`engine/indexer/factsamples/`](../engine/indexer/factsamples);
+- for runtime signals, per target, from the context graph's declared list (kept equal to what the graph gives by a test).
+
+A fact read without `has()` must exist for **every** language in `scope.languages`; a fact tested with `has()` must exist for at least one. Manifest facts (`project`, `runtime`, `runtime_major`, `runtime_minor`, `deps`, `browser_app`) exist only when the repository has a manifest, so they must be tested with `has()`.
+
+`tomosu rules facts [--lang python] [--target call]` lists what you can use. If a language really gives a fact but no example shows it yet, add a sample file under `engine/indexer/factsamples/<language>/`. If the fact does not exist, add it to the indexer, with a test, in the same change.
+
+### Evals
+
+`tomosu rules eval` (`make rules-eval`, part of `make ci`) measures the rules as a whole:
+
+- **Cross-rule precision.** Every negative example is scanned with every rule of its language. Another rule firing on clean code is a false positive no single rule's tests would see. When the code really has that other problem, say so on the example: `# allow-finding: <id>` (in the file's comment syntax).
+- **Fixes.** Every drop-in fix is applied to its rule's positive examples; the result must parse, compile where a compiler is at hand (`python3`, `node`, `gofmt`), and no longer be flagged.
+- **Runtime examples.** A runtime example may only give facts the graph really gives its target.
+
+`make evals` (`tomosu rules eval --corpus`) adds the **corpus**: every rule, judged as active, on pinned open-source repositories ([`bench/evals`](../bench/evals)). It reports findings per thousand lines of the rule's languages, compares counts per rule and repository with a snapshot, and requires labelled verdicts on up to five findings of every rule that fires, with **at least 80% real**. A change that moves the counts is accepted with `--update` once it is intended.
