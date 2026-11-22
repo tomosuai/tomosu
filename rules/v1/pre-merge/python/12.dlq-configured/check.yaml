@@ -1,0 +1,31 @@
+# Detection logic for one check. Overlays the catalogue entry with the same id.
+# Wave 1 of the community rules coverage plan (internal/the design notes).
+# Starts in shadow: findings are counted, not shown, until it proves precise on real code.
+# Examples in tests/ are written from scratch for this repository.
+checks:
+  - id: 12.dlq-configured
+    category: '12'
+    kind: pre-merge
+    tier: community
+    name: 'Dead letter queue configured'
+    version: 1
+    status: shadow
+    weight: 0.5
+    scope: {languages: [python], frameworks: [pika, aio_pika]}
+    detect:
+      analyzer: cel
+      target: call
+      applies: |-
+        site.name in ["queue_declare", "declare_queue"]
+      condition: |-
+        site.name in ["queue_declare", "declare_queue"] && !site.has_kwargs_splat &&
+          !("passive" in site.kwargs) && !("exclusive" in site.kwargs) && !("auto_delete" in site.kwargs) &&
+          !("queue" in site.kwarg && site.kwarg["queue"] in ["''", "\"\""]) &&
+          !(size(site.args) > 0 && site.args[0] in ["''", "\"\""]) &&
+          (!("arguments" in site.kwargs) ||
+            (site.kwarg["arguments"].startsWith("{") && !site.kwarg["arguments"].endsWith("…") &&
+              !site.kwarg["arguments"].contains("x-dead-letter-exchange")))
+    risk: 'This queue is declared without a dead-letter exchange. A message that cannot be processed has nowhere to go: it is either lost when rejected, or redelivered forever, and nobody can inspect it afterwards.'
+    remediation:
+      summary: 'Declare the queue with arguments={"x-dead-letter-exchange": "<name>.dlx"} and bind a dead-letter queue, so failed messages are kept for inspection and replay.'
+      behavior_note: 'Rejected messages move to the dead-letter queue instead of disappearing or looping.'

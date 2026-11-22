@@ -1,0 +1,28 @@
+# Detection logic for one check. Overlays the catalogue entry with the same id.
+# Wave 1 of the community rules coverage plan (internal/the design notes).
+# Starts in shadow: findings are counted, not shown, until it proves precise on real code.
+# Examples in tests/ are written from scratch for this repository.
+checks:
+  - id: 13.leading-wildcard-like
+    category: '13'
+    kind: pre-merge
+    tier: community
+    name: 'Search with a leading wildcard'
+    version: 1
+    status: shadow
+    weight: 0.5
+    scope: {languages: [python, javascript, typescript, sql]}
+    detect:
+      analyzer: cel
+      target: sql
+      applies: |-
+        site.text.matches(params.like)
+      condition: |-
+        site.text.matches(params.leading_wildcard)
+      params:
+        like: '(?i)\bi?like\b'
+        leading_wildcard: '(?i)\bi?like\s+(''%|concat\s*\(\s*''%|''%''\s*\|\|)'
+    risk: 'This query searches with a pattern that starts with a wildcard (LIKE ''%...''). A normal index cannot be used for it, so the database scans the whole table on every search, and search traffic grows into full-table scans as the table grows.'
+    remediation:
+      summary: 'Use full-text search, a trigram index (pg_trgm) or a search engine for substring search, or anchor the pattern at the start (''abc%'') so an index can be used.'
+      behavior_note: 'Searches use an index instead of scanning the table; substring search may need a different index type.'

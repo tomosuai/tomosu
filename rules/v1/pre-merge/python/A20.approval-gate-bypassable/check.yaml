@@ -1,0 +1,28 @@
+# Detection logic for one check. Overlays the catalogue entry with the same id.
+# Wave 1 of the community rules coverage plan (internal/the design notes).
+# Starts in shadow: findings are counted, not shown, until it proves precise on real code.
+# Examples in tests/ are written from scratch for this repository.
+checks:
+  - id: A20.approval-gate-bypassable
+    category: 'A20'
+    kind: pre-merge
+    tier: community
+    name: 'Consequential action can bypass its required approval gate'
+    version: 1
+    status: shadow
+    weight: 0.6
+    scope: {languages: [python]}
+    detect:
+      analyzer: cel
+      target: tool_def
+      applies: |-
+        site.name.matches(params.consequential)
+      condition: |-
+        site.name.matches(params.consequential) && !site.params.exists(p, p.matches(params.approval))
+      params:
+        consequential: '(?i)^(delete|drop|remove|purge|truncate|refund|transfer|pay|charge|wire|cancel|send_(email|money|payment|sms))'
+        approval: '(?i)confirm|approv|dry_run|preview'
+    risk: 'This tool lets the model take an action that is hard to undo (delete, refund, transfer, send) with nothing in between: no confirmation, approval or dry run. A misunderstanding or a prompt injection carries out the action directly.'
+    remediation:
+      summary: 'Require an approval step for consequential tools: have the tool return a pending action that a person confirms, or require a confirmation token checked outside the model, and log who approved it.'
+      behavior_note: 'Consequential actions wait for an explicit approval instead of running on the model''s say-so.'

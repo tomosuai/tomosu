@@ -1,0 +1,29 @@
+# Detection logic for one check. Overlays the catalogue entry with the same id.
+# Wave 1 of the community rules coverage plan (internal/the design notes).
+# Starts in shadow: findings are counted, not shown, until it proves precise on real code.
+# Examples in tests/ are written from scratch for this repository.
+checks:
+  - id: 12.ack-before-work-done
+    category: '12'
+    kind: pre-merge
+    tier: community
+    name: 'Message acknowledged before work is safely done'
+    version: 1
+    status: shadow
+    weight: 0.6
+    scope: {languages: [python], frameworks: [kafka, confluent_kafka]}
+    detect:
+      analyzer: cel
+      target: call
+      applies: |-
+        site.callee in ["kafka.KafkaConsumer", "confluent_kafka.Consumer"]
+      condition: |-
+        (site.callee == "kafka.KafkaConsumer" && !site.has_kwargs_splat &&
+          !("enable_auto_commit" in site.kwarg && site.kwarg["enable_auto_commit"] == "False")) ||
+        (site.callee == "confluent_kafka.Consumer" && size(site.args) > 0 &&
+          site.args[0].startsWith("{") && !site.args[0].endsWith("…") &&
+          !site.args[0].contains("enable.auto.commit"))
+    risk: 'This Kafka consumer commits offsets automatically in the background, whether or not the messages were processed. If the process crashes or a message fails after the commit, that message is never processed and nothing records it.'
+    remediation:
+      summary: 'Turn auto-commit off (enable_auto_commit=False, or "enable.auto.commit": False) and commit each offset after the message has been handled.'
+      behavior_note: 'A message is marked done only after it was processed; a crash means it is processed again rather than lost, so handlers must tolerate duplicates.'

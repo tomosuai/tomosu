@@ -1,0 +1,34 @@
+# Detection logic for one check. Overlays the catalogue entry with the same id.
+# Wave 1 of the community rules coverage plan (internal/the design notes).
+# Starts in shadow: findings are counted, not shown, until it proves precise on real code.
+# Examples in tests/ are written from scratch for this repository.
+checks:
+  - id: 12.bad-message-redelivered-forever
+    category: '12'
+    kind: pre-merge
+    tier: community
+    name: 'Bad message redelivered forever'
+    version: 1
+    status: shadow
+    weight: 0.7
+    scope: {languages: [python], frameworks: [pika, aio_pika, kombu]}
+    detect:
+      analyzer: cel
+      target: call
+      applies: |-
+        site.name in ["basic_nack", "basic_reject", "nack", "reject", "requeue"]
+      condition: |-
+        site.in_except && (
+          (site.name in ["basic_nack", "nack"] &&
+            !("requeue" in site.kwarg && site.kwarg["requeue"] == "False") &&
+            !(size(site.args) > 2 && site.args[2] == "False")) ||
+          (site.name == "basic_reject" &&
+            !("requeue" in site.kwarg && site.kwarg["requeue"] == "False") &&
+            !(size(site.args) > 1 && site.args[1] == "False")) ||
+          (site.name == "reject" && "requeue" in site.kwarg && site.kwarg["requeue"] == "True") ||
+          (site.name == "requeue" && size(site.args) == 0)
+        )
+    risk: 'When processing fails, this handler puts the message straight back on the queue. A message that always fails (bad data, a bug) is redelivered and fails again forever, burning CPU and blocking the messages behind it.'
+    remediation:
+      summary: 'Reject failed messages without requeueing (requeue=False) so they go to a dead-letter queue, or requeue only a limited number of times by checking the delivery count.'
+      behavior_note: 'A message that keeps failing ends up in the dead-letter queue instead of looping.'

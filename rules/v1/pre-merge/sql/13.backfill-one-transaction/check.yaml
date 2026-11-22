@@ -1,0 +1,25 @@
+# Detection logic for one check. Overlays the catalogue entry with the same id.
+# Wave 1 of the community rules coverage plan (internal/the design notes).
+# Starts in shadow: findings are counted, not shown, until it proves precise on real code.
+# Examples in tests/ are written from scratch for this repository.
+checks:
+  - id: 13.backfill-one-transaction
+    category: '13'
+    kind: pre-merge
+    tier: community
+    name: 'Bulk data backfill run in one transaction'
+    version: 1
+    status: shadow
+    weight: 0.5
+    scope: {languages: [sql]}
+    detect:
+      analyzer: cel
+      target: sql
+      applies: |-
+        code.is_migration && has(site.statement_kind) && site.statement_kind == "update"
+      condition: |-
+        code.is_migration && has(site.statement_kind) && site.statement_kind == "update" && !site.has_where
+    risk: 'This migration updates every row of a table in a single statement. On a large table it holds row locks on the whole table for the duration, bloats it, and can run long enough to block the application and the deploy.'
+    remediation:
+      summary: 'Backfill in batches (for example by primary-key range), committing each batch, ideally from a background job rather than the migration.'
+      behavior_note: 'The backfill takes longer overall but never locks the whole table at once.'

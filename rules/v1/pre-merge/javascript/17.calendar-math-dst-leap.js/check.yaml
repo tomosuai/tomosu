@@ -1,0 +1,27 @@
+# Detection logic for one check. Overlays the catalogue entry with the same id.
+# Wave 1 of the community rules coverage plan (internal/the design notes).
+# Starts in shadow: findings are counted, not shown, until it proves precise on real code.
+# Examples in tests/ are written from scratch for this repository.
+checks:
+  - id: 17.calendar-math-dst-leap.js
+    category: '17'
+    kind: pre-merge
+    tier: community
+    name: 'Calendar math ignores month lengths (JavaScript)'
+    version: 1
+    status: shadow
+    weight: 0.5
+    scope: {languages: [javascript, typescript]}
+    detect:
+      analyzer: cel
+      target: call
+      applies: |-
+        site.name in ["setMonth", "setUTCMonth"]
+      condition: |-
+        site.name in ["setMonth", "setUTCMonth"] && size(site.args) > 0 && site.args[0].matches(params.month_offset)
+      params:
+        month_offset: 'get(UTC)?Month\(\)\s*[+-]'
+    risk: 'This adds months with setMonth(getMonth() + n). When the day does not exist in the target month, JavaScript rolls over: 31 January plus one month becomes 3 March, so billing and due dates silently skip a month.'
+    remediation:
+      summary: 'Use a date library''s month arithmetic (date-fns addMonths, Luxon plus({ months: 1 })), which clamps to the last day of the month.'
+      behavior_note: 'Dates near the end of the month land on the last day of the target month instead of spilling into the next.'

@@ -1,0 +1,29 @@
+# Detection logic for one check. Overlays the catalogue entry with the same id.
+# Wave 1 of the community rules coverage plan (internal/the design notes).
+# Starts in shadow: findings are counted, not shown, until it proves precise on real code.
+# Examples in tests/ are written from scratch for this repository.
+checks:
+  - id: 17.time-unit-mismatch
+    category: '17'
+    kind: pre-merge
+    tier: community
+    name: 'Time unit mismatch between seconds and milliseconds'
+    version: 1
+    status: shadow
+    weight: 0.6
+    scope: {languages: [python]}
+    detect:
+      analyzer: cel
+      target: call
+      applies: |-
+        site.callee.matches(params.sleep) || (site.callee.matches(params.http) && "timeout" in site.kwargs)
+      condition: |-
+        (site.callee.matches(params.sleep) && "0" in site.arg_values && site.arg_values["0"] >= 1000) ||
+        (site.callee.matches(params.http) && "timeout" in site.kwarg_values && site.kwarg_values["timeout"] >= 1000)
+      params:
+        sleep: '^(time\.sleep|asyncio\.sleep|gevent\.sleep)$'
+        http: '^(requests|httpx)\.'
+    risk: 'This value is in seconds but looks like milliseconds: a sleep or timeout of 1000 or more seconds (over 16 minutes). A worker meant to pause briefly stalls for a quarter of an hour, and a request meant to give up after a few seconds hangs instead.'
+    remediation:
+      summary: 'Python''s sleep and the requests/httpx timeout take seconds: write 5 for five seconds, not 5000.'
+      behavior_note: 'The wait or timeout is as short as intended.'

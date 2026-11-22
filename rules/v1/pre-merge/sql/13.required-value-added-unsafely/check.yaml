@@ -1,0 +1,28 @@
+# Detection logic for one check. Overlays the catalogue entry with the same id.
+# Wave 1 of the community rules coverage plan (internal/the design notes).
+# Starts in shadow: findings are counted, not shown, until it proves precise on real code.
+# Examples in tests/ are written from scratch for this repository.
+checks:
+  - id: 13.required-value-added-unsafely
+    category: '13'
+    kind: pre-merge
+    tier: community
+    name: 'Required-value rule added to live table unsafely'
+    version: 1
+    status: shadow
+    weight: 0.7
+    scope: {languages: [sql]}
+    detect:
+      analyzer: cel
+      target: sql
+      applies: |-
+        code.is_migration && has(site.statement_kind) && site.statement_kind == "alter_table"
+      condition: |-
+        code.is_migration && has(site.statement_kind) && site.statement_kind == "alter_table" && (
+          ("add_column" in site.actions && has(site.not_null) && site.not_null && has(site.has_default) && !site.has_default) ||
+          "set_not_null" in site.actions
+        )
+    risk: 'This migration makes a column required on a table that already has rows. Adding a NOT NULL column without a default fails as soon as the table has data, and SET NOT NULL scans the whole table while holding a lock that blocks reads and writes.'
+    remediation:
+      summary: 'Add the column with a constant DEFAULT, or add it nullable, backfill it in batches, add a CHECK (col IS NOT NULL) NOT VALID constraint, validate it, then set NOT NULL.'
+      behavior_note: 'The column becomes required in steps that do not lock the table for a full scan.'
