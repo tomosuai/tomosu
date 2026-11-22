@@ -1,0 +1,30 @@
+# Detection logic for one check. Overlays the catalogue entry with the same id.
+# Wave 3 of the community rules coverage plan (internal/the design notes).
+# Starts in shadow: findings are counted, not shown, until it proves precise on real code.
+# Examples in tests/ are written from scratch for this repository.
+checks:
+  - id: 27.retries-no-signal
+    category: '27'
+    kind: pre-merge
+    tier: community
+    name: 'Retries leave no trace'
+    version: 1
+    status: shadow
+    weight: 0.45
+    pairs_with: [R11.retry-amplification, R16.retries-exhausted]
+    scope: {languages: [python]}
+    detect:
+      analyzer: cel
+      target: function
+      applies: |-
+        site.decorators.exists(d, d.name.matches(params.tenacity))
+      condition: |-
+        !code.is_test && site.decorators.exists(d, d.name.matches(params.tenacity) &&
+          !d.kwargs.exists(k, k in params.hooks))
+      params:
+        tenacity: '^tenacity\.(retry|asyncio\.retry)$'
+        hooks: ['before_sleep', 'after', 'before', 'retry_error_callback']
+    risk: 'Failures are retried with nothing recorded between attempts: no log line, no metric. While a dependency degrades, the retries hide it (requests just get slower) until they run out, and the first sign is an outage instead of a warning.'
+    remediation:
+      summary: 'Record each retry: before_sleep=before_sleep_log(logger, logging.WARNING) (or a callback that counts a metric).'
+      behavior_note: 'Each retry writes a warning; the retry behaviour is unchanged.'

@@ -204,6 +204,29 @@ func orEmpty(v []any) []any {
 // the bound name is the path's last element, which is right for the vast
 // majority of Go packages and wrong only where a package renames itself; such
 // a call simply stays unresolved rather than resolving to the wrong thing.
+// goPackageName is the name a package is used by when imported without an
+// alias: the last path element, skipping a major-version suffix (.../v9 is
+// package redis in github.com/redis/go-redis/v9) and gopkg.in's .vN (yaml.v3
+// is yaml). Packages named differently from their path (go-redis/v9's
+// "redis") still need the call to resolve through a typed variable.
+func goPackageName(p string) string {
+	parts := strings.Split(p, "/")
+	name := parts[len(parts)-1]
+	if len(parts) > 1 && len(name) > 1 && name[0] == 'v' && strings.Trim(name[1:], "0123456789") == "" {
+		name = parts[len(parts)-2]
+	}
+	if i := strings.Index(name, ".v"); i > 0 && strings.Trim(name[i+2:], "0123456789") == "" {
+		name = name[:i]
+	}
+	// A package name cannot contain "-": repositories named go-redis or
+	// retry-go hold packages redis and retry.
+	name = strings.TrimSuffix(strings.TrimPrefix(name, "go-"), "-go")
+	if i := strings.LastIndex(name, "-"); i >= 0 {
+		name = name[i+1:]
+	}
+	return name
+}
+
 func (w *walker) collectImports(n *node) {
 	if n.Kind() == "import_spec" {
 		pathNode := n.ChildByFieldName("path")
@@ -215,10 +238,7 @@ func (w *walker) collectImports(n *node) {
 			return
 		}
 		w.modules[p] = true
-		name := p
-		if i := strings.LastIndex(p, "/"); i >= 0 {
-			name = p[i+1:]
-		}
+		name := goPackageName(p)
 		if a := n.ChildByFieldName("name"); a != nil {
 			alias := w.text(a)
 			if alias == "_" || alias == "." {

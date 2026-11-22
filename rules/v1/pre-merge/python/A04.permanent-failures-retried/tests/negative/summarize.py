@@ -1,3 +1,4 @@
+# allow-finding: 27.retries-no-signal (this example is clean for its own rule; the code also has this other problem)
 import openai
 from openai import OpenAI
 from tenacity import retry, retry_if_exception_type, stop_after_attempt, wait_exponential

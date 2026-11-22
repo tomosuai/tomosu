@@ -1,3 +1,4 @@
+// allow-finding: 22.retrying-permanent-errors.js (this example is clean for its own rule; the code also has this other problem)
 // allow-finding: 01.retry-backoff.js (this example is clean for its own rule; the code also has this other problem)
 import axios from "axios";
 import crypto from "crypto";

@@ -101,3 +101,5 @@ labels:
   - {rule: 27.failure-branch-no-signal, repo: openai-agents-python, file: 'examples/mcp/streamablehttp_example/server.py', line: 36, verdict: real, why: 'weather API failure passed silently; nothing records it'}
   - {rule: 01.external-call-timeouts.js, repo: openai-agents-js, file: 'packages/agents-core/src/sandbox/events.ts', line: 102, verdict: real, why: 'event sink POST with no timeout or signal'}
   - {rule: 10.cause-dropped-on-rewrap.go, repo: shiori, file: 'internal/cmd/check.go', line: 92, verdict: real, why: '%v drops the cause'}
+  - {rule: 21.error-value-discarded.go, repo: gotify-server, file: 'api/message.go', line: 440, verdict: real, why: 'bad stored extras decode to an empty value with no error'}
+  - {rule: 21.error-value-discarded.go, repo: gotify-server, file: 'plugin/example/echo/echo.go', line: 80, verdict: real, why: 'config decode error ignored; the plugin runs with zero values'}

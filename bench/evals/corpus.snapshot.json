@@ -52,6 +52,9 @@
   "21.background-failure-unnoticed.rs": {
     "axum": 5
   },
+  "21.error-value-discarded.go": {
+    "gotify-server": 2
+  },
   "21.fallback-hides-failure": {
     "langgraph": 1,
     "openai-agents-python": 1

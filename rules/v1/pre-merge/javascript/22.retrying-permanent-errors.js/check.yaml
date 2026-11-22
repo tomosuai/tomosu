@@ -1,0 +1,35 @@
+# Detection logic for one check. Overlays the catalogue entry with the same id.
+# Wave 3 of the community rules coverage plan (internal/the design notes).
+# Starts in shadow: findings are counted, not shown, until it proves precise on real code.
+# Examples in tests/ are written from scratch for this repository.
+checks:
+  - id: 22.retrying-permanent-errors.js
+    category: '22'
+    kind: pre-merge
+    tier: community
+    name: 'Retrying errors that will not succeed'
+    version: 1
+    status: shadow
+    weight: 0.55
+    pairs_with: [R11.retry-amplification, R16.error-tight-loop]
+    scope: {languages: [javascript, typescript]}
+    detect:
+      analyzer: cel
+      target: loop
+      applies: |-
+        (site.infinite || site.counted) && site.try_returns
+      condition: |-
+        (site.infinite || site.counted) && site.try_returns && !code.is_test && !code.is_client &&
+          site.try_calls.exists(c, c.matches(params.throwing_client)) &&
+          size(site.handlers) > 0 &&
+          site.handlers.all(h, !h.raises && !h.returns && !h.breaks) &&
+          !site.fn_names.exists(n, n.matches(params.classify)) &&
+          !site.fn_strings.exists(s, s.matches(params.classify_text))
+      params:
+        throwing_client: '^(axios|got|ky|superagent|needle|pg|mysql2|mongodb|mongoose|knex|sequelize|prisma|@prisma/client|openai|@anthropic-ai/sdk|@google/generative-ai|@aws-sdk/[\w-]+)\.'
+        classify: '^(status|statusCode|code|retryable|isRetryable|isTransient|transient|permanent|shouldRetry)$'
+        classify_text: '(?i)retryable|transient|permanent'
+    risk: 'This loop retries every failure the same way, including ones that can never succeed: a 400 or 422 for a bad request, a 401 or 403, a unique-key violation. Each is sent again and again, adding load and delaying the real error for the full retry budget.'
+    remediation:
+      summary: 'Retry only transient failures (network errors, timeouts, 429, 5xx): check err.response?.status (or the error code) and rethrow the rest at once.'
+      behavior_note: 'Permanent errors fail at once instead of after every retry.'

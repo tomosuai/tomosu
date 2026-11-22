@@ -1,0 +1,34 @@
+# Detection logic for one check. Overlays the catalogue entry with the same id.
+# Wave 3 of the community rules coverage plan (internal/the design notes).
+# Starts in shadow: findings are counted, not shown, until it proves precise on real code.
+# Examples in tests/ are written from scratch for this repository.
+checks:
+  - id: 24.cache-call-per-item.js
+    category: '24'
+    kind: pre-merge
+    tier: community
+    name: 'Cache call per item in a loop'
+    version: 1
+    status: shadow
+    weight: 0.5
+    pairs_with: [R10.repeated-cache-call-per-request, R02.p99-far-slower]
+    scope: {languages: [javascript, typescript]}
+    detect:
+      analyzer: cel
+      target: call
+      applies: |-
+        site.loop_depth > 0 && site.name in params.per_key
+      condition: |-
+        site.loop_depth > 0 && !(has(site.loop_infinite) && site.loop_infinite) && !code.is_test && !code.is_client &&
+          site.name in params.per_key &&
+          site.callee.matches(params.cache_client) &&
+          !site.callee.matches(params.batched) && !site.receiver.matches(params.batched) &&
+          !site.chain.exists(c, c in ["pipeline", "multi"])
+      params:
+        per_key: ['get', 'set', 'setex', 'getex', 'hget', 'hset', 'hgetall', 'exists', 'incr', 'del', 'expire', 'sismember', 'zscore']
+        cache_client: '^(ioredis|redis|@redis/client|@upstash/redis|memjs|memcached)(\.|$)'
+        batched: '(?i)pipe(line)?|multi'
+    risk: 'This makes one cache round trip per item inside a loop. Each call waits on the network, so a request that handles a few hundred items spends most of its time waiting on the cache, and the cache sees a burst of tiny commands per request.'
+    remediation:
+      summary: 'Fetch or write all the keys in one round trip: MGET / MSET, or a pipeline that sends every command at once.'
+      behavior_note: 'One round trip replaces one per item; results are the same.'

@@ -1,0 +1,34 @@
+# Detection logic for one check. Overlays the catalogue entry with the same id.
+# Wave 3 of the community rules coverage plan (internal/the design notes).
+# Starts in shadow: findings are counted, not shown, until it proves precise on real code.
+# Examples in tests/ are written from scratch for this repository.
+checks:
+  - id: 24.cache-call-per-item.rs
+    category: '24'
+    kind: pre-merge
+    tier: community
+    name: 'Cache call per item in a loop'
+    version: 1
+    status: shadow
+    weight: 0.5
+    pairs_with: [R10.repeated-cache-call-per-request, R02.p99-far-slower]
+    scope: {languages: [rust]}
+    detect:
+      analyzer: cel
+      target: call
+      applies: |-
+        site.loop_depth > 0 && site.name in params.per_key
+      condition: |-
+        site.loop_depth > 0 && !(has(site.loop_infinite) && site.loop_infinite) && !code.is_test &&
+          site.name in params.per_key && code.imports.exists(i, i.matches(params.cache_import)) &&
+          site.receiver.matches(params.cache_receiver) && !site.receiver_type.matches(params.in_process) &&
+          !site.chain.exists(c, c in ["pipe", "pipeline", "atomic"])
+      params:
+        per_key: ['get', 'set', 'set_ex', 'hget', 'hset', 'hgetall', 'exists', 'incr', 'del', 'expire', 'sismember', 'zscore']
+        cache_import: '^(redis|deadpool_redis|bb8_redis|fred)(::|$)'
+        cache_receiver: '(?i)(^|[._])(redis|cache|con|conn|connection)$'
+        in_process: '(HashMap|BTreeMap|DashMap|moka|lru|LruCache)'
+    risk: 'This makes one cache round trip per item inside a loop. Each call waits on the network, so a request that handles a few hundred items spends most of its time waiting on the cache, and the cache sees a burst of tiny commands per request.'
+    remediation:
+      summary: 'Fetch or write all the keys in one round trip: MGET / MSET, or redis::pipe().'
+      behavior_note: 'One round trip replaces one per item; results are the same.'

@@ -1,0 +1,29 @@
+# Detection logic for one check. Overlays the catalogue entry with the same id.
+# Wave 3 of the community rules coverage plan (internal/the design notes).
+# Starts in shadow: findings are counted, not shown, until it proves precise on real code.
+# Examples in tests/ are written from scratch for this repository.
+checks:
+  - id: 11.unbounded-parallel-calls.rs
+    category: '11'
+    kind: pre-merge
+    tier: community
+    name: 'Unbounded parallel calls'
+    version: 1
+    status: shadow
+    weight: 0.5
+    pairs_with: [R11.dependency-error-share, R06.ephemeral-ports-exhausted]
+    scope: {languages: [rust]}
+    detect:
+      analyzer: cel
+      target: call
+      applies: |-
+        site.callee.matches(params.join)
+      condition: |-
+        site.callee.matches(params.join) && !code.is_test && size(site.args) > 0 && site.args[0].matches(params.fan_out)
+      params:
+        join: '^(futures|futures_util)::(future::)?(join_all|try_join_all)$'
+        fan_out: '\.(map|into_iter|iter|chunks)\('
+    risk: 'This starts one future per item and runs them all at once. With a large input, the service opens hundreds of connections to the dependency at the same moment: it exhausts its own pool and file descriptors, and the dependency sees a spike that looks like an attack.'
+    remediation:
+      summary: 'Cap the concurrency: stream::iter(items).map(...).buffer_unordered(8) (or a Semaphore), so at most N calls run at once.'
+      behavior_note: 'At most N calls run at the same time; the results are the same.'

@@ -513,3 +513,16 @@ func run(a, b func() error) error {
 		t.Errorf("handler facts = alias %v uses_alias %v raises %v, want runErr true true", s["alias"], s["uses_alias"], s["raises"])
 	}
 }
+
+func TestGoPackageName(t *testing.T) {
+	cases := map[string]string{
+		"net/http": "http", "github.com/redis/go-redis/v9": "redis", "github.com/cenkalti/backoff/v4": "backoff",
+		"gopkg.in/yaml.v3": "yaml", "github.com/go-redis/redis/v8": "redis", "github.com/avast/retry-go/v4": "retry",
+		"fmt": "fmt", "github.com/jackc/pgx/v5/pgxpool": "pgxpool",
+	}
+	for p, want := range cases {
+		if got := goPackageName(p); got != want {
+			t.Errorf("goPackageName(%q) = %q, want %q", p, got, want)
+		}
+	}
+}
