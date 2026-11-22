@@ -1,3 +1,4 @@
+// allow-finding: 18.background-worker-unhandled-crash.go (this example is clean for its own rule; the code also has this other problem)
 package shop
 
 import (

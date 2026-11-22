@@ -1,3 +1,4 @@
+// allow-finding: 01.external-call-timeouts.js (this example is clean for its own rule; the code also has this other problem)
 const MAX_ATTEMPTS = 3;
 
 export async function fetchWithRetry(url) {

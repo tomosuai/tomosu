@@ -20,7 +20,7 @@ checks:
       applies: |-
         site.callee.matches(params.request_call)
       condition: |-
-        !site.is_new && site.callee.matches(params.request_call) &&
+        !site.is_new && !site.returned && site.callee.matches(params.request_call) &&
           !site.fn_defers.exists(d, d.matches(params.close_call))
       params:
         request_call: '^net/http\.(Get|Post|PostForm|Head|Client\.(Do|Get|Post|PostForm|Head))$'

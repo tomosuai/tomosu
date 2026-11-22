@@ -1,3 +1,4 @@
+# allow-finding: 13.select-star (this example is clean for its own rule; the code also has this other problem)
 def order_lines(cur, order_ids):
     cur.execute("SELECT * FROM order_lines WHERE order_id = ANY(%s)", (list(order_ids),))
     return cur.fetchall()

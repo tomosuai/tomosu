@@ -59,3 +59,4 @@ engine/go.sum
 
 # A local `go build` inside engine/ writes this binary; never commit it
 /engine/engine
+/.cache/

@@ -1,3 +1,5 @@
+# allow-finding: 27.failure-branch-no-signal (this example is clean for its own rule; the code also has this other problem)
+# allow-finding: A01.failures-swallowed (this example is clean for its own rule; the code also has this other problem)
 import random
 import time
 

@@ -74,6 +74,7 @@ Usage:
   %[1]s rules stats [paths...]           summarize the rules matrix
   %[1]s rules test [dirs...]             run checks against their examples and the facts contract
   %[1]s rules facts [--lang l] [--target t] list the facts each language gives each kind of site
+  %[1]s rules eval [--corpus] [rules]     evals: cross-rule precision, fixes, runtime examples, corpus noise
   %[1]s rules new <id> [flags]           scaffold a new check with test folders
   %[1]s rules try <check-dir> <path>     run a rule on your own code
   %[1]s rules create --name .. --calls .. --when .. --bad file   make a rule from a few answers (the console's New rule)
@@ -327,6 +328,8 @@ func runRules(sub string, args []string, out, errw io.Writer) error {
 		return nil
 	case "facts":
 		return rulesFacts(args, out)
+	case "eval":
+		return rulesEval(args, out)
 	case "create":
 		return rulesCreate(args, out, errw)
 	case "try":

@@ -1,3 +1,4 @@
+// allow-finding: 22.retry-repeats-one-time-action.js (this example is clean for its own rule; the code also has this other problem)
 import axios from "axios";
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));

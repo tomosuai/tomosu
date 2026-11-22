@@ -597,6 +597,9 @@ func (w *walker) call(n *node) {
 			"deferred":         n.Parent() != nil && n.Parent().Kind() == "defer_statement",
 			// A call on its own line throws its results, error included, away.
 			"discarded": n.Parent() != nil && n.Parent().Kind() == "expression_statement",
+			// return f(...): the results go straight to the caller, who then
+			// owns them (a response body to close, an error to check).
+			"returned": returnedCall(n),
 		},
 	})
 	if lvl := goLogLevel(callee, name, recv); lvl != "" {
@@ -1023,6 +1026,16 @@ func (w *walker) goFunctionState(fn *node, pkg map[string]string) int {
 
 // assignedTo returns the variable a call's result is stored in:
 // `f, err := os.Open(p)` gives f.
+// returnedCall reports whether a call's results are returned as they are:
+// return f(x) or return f(x), nil.
+func returnedCall(call *node) bool {
+	p := call.Parent()
+	if p != nil && p.Kind() == "expression_list" {
+		p = p.Parent()
+	}
+	return p != nil && p.Kind() == "return_statement"
+}
+
 func (w *walker) assignedTo(call *node) string {
 	list := call.Parent()
 	if list == nil || list.Kind() != "expression_list" {

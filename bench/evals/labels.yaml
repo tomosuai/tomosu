@@ -1,0 +1,95 @@
+# Verdicts on corpus findings (rules eval --corpus). Each rule needs a verdict on
+# up to 5 of its findings; at least 80% must be real. A verdict says why.
+labels:
+  - {rule: 01.external-call-timeouts, repo: celery, file: 'examples/eventlet/webcrawler.py', line: 54, verdict: false, why: 'eventlet Timeout(5) context bounds the call'}
+  - {rule: 01.external-call-timeouts, repo: celery, file: 'examples/gevent/tasks.py', line: 10, verdict: real, why: 'requests.get with no timeout in a worker task'}
+  - {rule: 01.external-call-timeouts, repo: langgraph, file: 'libs/cli/langgraph_cli/analytics.py', line: 78, verdict: real, why: 'urlopen with no timeout'}
+  - {rule: 01.external-call-timeouts, repo: langgraph, file: 'libs/cli/langgraph_cli/templates.py', line: 104, verdict: real, why: 'urlopen with no timeout'}
+  - {rule: 01.external-call-timeouts, repo: openai-agents-python, file: '.github/scripts/select-release-milestone.py', line: 81, verdict: real, why: 'urlopen with no timeout'}
+  - {rule: 01.external-call-timeouts.js, repo: gotify-server, file: 'ui/src/CurrentUser.ts', line: 127, verdict: false, why: 'browser UI code (React app), not a service'}
+  - {rule: 01.external-call-timeouts.js, repo: gotify-server, file: 'ui/src/CurrentUser.ts', line: 132, verdict: false, why: 'browser UI code'}
+  - {rule: 01.external-call-timeouts.js, repo: gotify-server, file: 'ui/src/CurrentUser.ts', line: 25, verdict: false, why: 'browser UI code'}
+  - {rule: 01.external-call-timeouts.js, repo: gotify-server, file: 'ui/src/CurrentUser.ts', line: 57, verdict: false, why: 'browser UI code'}
+  - {rule: 01.external-call-timeouts.js, repo: gotify-server, file: 'ui/src/CurrentUser.ts', line: 84, verdict: false, why: 'browser UI code'}
+  - {rule: 01.external-call-timeouts.rs, repo: axum, file: 'examples/oauth/src/main.rs', line: 273, verdict: real, why: 'reqwest client with no timeout in a handler'}
+  - {rule: 01.external-call-timeouts.rs, repo: axum, file: 'examples/reqwest-response/src/main.rs', line: 33, verdict: real, why: 'reqwest client with no timeout'}
+  - {rule: 01.graceful-shutdown.js, repo: gotify-server, file: 'ui/src/message/WebSocketStore.ts', line: 41, verdict: false, why: 'browser UI code'}
+  - {rule: 01.graceful-shutdown.js, repo: gotify-server, file: 'ui/src/reactions.ts', line: 22, verdict: false, why: 'browser UI code'}
+  - {rule: 01.graceful-shutdown.js, repo: nestjs-realworld, file: 'src/main.ts', line: 20, verdict: real, why: 'Nest app without shutdown hooks'}
+  - {rule: 01.graceful-shutdown.js, repo: node-express-realworld, file: 'src/main.ts', line: 55, verdict: real, why: 'Express listen with no SIGTERM handling'}
+  - {rule: 01.graceful-shutdown.js, repo: openai-agents-js, file: 'examples/mcp/sse-example.ts', line: 78, verdict: real, why: 'server with no SIGTERM handling'}
+  - {rule: 01.model-call-timeouts, repo: openai-agents-python, file: 'docs/scripts/translate_docs.py', line: 598, verdict: real, why: 'OpenAI client with default 10-minute timeout'}
+  - {rule: 01.model-call-timeouts, repo: openai-agents-python, file: 'docs/scripts/translate_docs.py', line: 606, verdict: real, why: 'OpenAI client with default 10-minute timeout'}
+  - {rule: 01.model-call-timeouts, repo: openai-agents-python, file: 'docs/scripts/translate_docs.py', line: 612, verdict: real, why: 'OpenAI client with default 10-minute timeout'}
+  - {rule: 01.panic-on-bad-input.rs, repo: axum, file: 'examples/reverse-proxy/src/main.rs', line: 50, verdict: real, why: 'unwrap on a URI built from the request path'}
+  - {rule: 01.server-timeouts-missing.go, repo: gotify-server, file: 'runner/runner.go', line: 31, verdict: real, why: 'http.Server with no timeouts'}
+  - {rule: 01.server-timeouts-missing.go, repo: shiori, file: 'e2e/e2eutil/testserver.go', line: 28, verdict: false, why: 'test server in e2e helpers'}
+  - {rule: 01.server-timeouts-missing.go, repo: shiori, file: 'internal/cmd/open.go', line: 193, verdict: real, why: 'http.Serve with no timeouts'}
+  - {rule: 01.server-timeouts-missing.go, repo: shiori, file: 'internal/http/server.go', line: 237, verdict: real, why: 'http.Server with no timeouts'}
+  - {rule: 02.unsampled-hot-path-logging, repo: openai-agents-python, file: 'examples/realtime/app/server.py', line: 517, verdict: false, why: 'image messages are occasional, not a hot path'}
+  - {rule: 02.unsampled-hot-path-logging, repo: openai-agents-python, file: 'examples/realtime/app/server.py', line: 522, verdict: false, why: 'image messages are occasional, not a hot path'}
+  - {rule: 02.unsampled-hot-path-logging, repo: openai-agents-python, file: 'examples/realtime/app/server.py', line: 607, verdict: false, why: 'image messages are occasional, not a hot path'}
+  - {rule: 10.cause-dropped-on-rewrap.go, repo: gotify-server, file: 'api/user.go', line: 197, verdict: real, why: '%s drops the cause'}
+  - {rule: 10.cause-dropped-on-rewrap.go, repo: gotify-server, file: 'api/user.go', line: 400, verdict: real, why: '%s drops the cause'}
+  - {rule: 10.cause-dropped-on-rewrap.go, repo: gotify-server, file: 'api/user.go', line: 481, verdict: real, why: '%s drops the cause'}
+  - {rule: 10.cause-dropped-on-rewrap.go, repo: gotify-server, file: 'plugin/manager.go', line: 218, verdict: real, why: '%s drops the cause'}
+  - {rule: 10.cause-dropped-on-rewrap.go, repo: shiori, file: 'e2e/playwright/reporter.go', line: 138, verdict: real, why: '%v drops the cause'}
+  - {rule: 11.rate-limiting-middleware, repo: openai-agents-python, file: 'examples/live/app/server.py', line: 26, verdict: real, why: 'FastAPI app with no rate limiting'}
+  - {rule: 11.rate-limiting-middleware, repo: openai-agents-python, file: 'examples/mcp/manager_example/app.py', line: 55, verdict: real, why: 'FastAPI app with no rate limiting'}
+  - {rule: 11.rate-limiting-middleware, repo: openai-agents-python, file: 'examples/realtime/app/server.py', line: 485, verdict: real, why: 'FastAPI app with no rate limiting'}
+  - {rule: 11.rate-limiting-middleware, repo: openai-agents-python, file: 'examples/realtime/twilio/server.py', line: 58, verdict: real, why: 'FastAPI app with no rate limiting'}
+  - {rule: 11.rate-limiting-middleware, repo: openai-agents-python, file: 'examples/realtime/twilio_sip/server.py', line: 48, verdict: real, why: 'FastAPI app with no rate limiting'}
+  - {rule: 11.regex-catastrophic-backtracking.js, repo: shiori, file: 'internal/view/assets/js/vue.js', line: 10693, verdict: false, why: 'vendored library; alternatives start with distinct characters, no backtracking blow-up'}
+  - {rule: 13.index-blocking-lock, repo: node-express-realworld, file: 'src/prisma/migrations/20211001143221_implicit_tags/migration.sql', line: 30, verdict: real, why: 'Postgres CREATE UNIQUE INDEX without CONCURRENTLY'}
+  - {rule: 13.index-blocking-lock, repo: shiori, file: 'internal/database/migrations/mysql/0009_index_for_created_at.up.sql', line: 1, verdict: false, why: 'MySQL InnoDB builds indexes online'}
+  - {rule: 13.index-blocking-lock, repo: shiori, file: 'internal/database/migrations/mysql/0010_index_for_modified_at.up.sql', line: 1, verdict: false, why: 'MySQL InnoDB builds indexes online'}
+  - {rule: 13.index-blocking-lock, repo: shiori, file: 'internal/database/migrations/postgres/0002_created_time.up.sql', line: 15, verdict: real, why: 'Postgres CREATE INDEX without CONCURRENTLY'}
+  - {rule: 13.index-blocking-lock, repo: shiori, file: 'internal/database/migrations/postgres/0002_created_time.up.sql', line: 16, verdict: real, why: 'Postgres CREATE INDEX without CONCURRENTLY'}
+  - {rule: 13.migration-without-timeouts, repo: node-express-realworld, file: 'src/prisma/migrations/20211001143221_implicit_tags/migration.sql', line: 9, verdict: real, why: 'DROP CONSTRAINT takes an exclusive lock; no lock_timeout'}
+  - {rule: 13.migration-without-timeouts, repo: node-express-realworld, file: 'src/prisma/migrations/20211105153605_api_url/migration.sql', line: 2, verdict: real, why: 'ALTER COLUMN takes an exclusive lock; no lock_timeout'}
+  - {rule: 13.migration-without-timeouts, repo: shiori, file: 'internal/database/migrations/postgres/0002_created_time.up.sql', line: 2, verdict: real, why: 'RENAME COLUMN takes an exclusive lock; no lock_timeout'}
+  - {rule: 13.n-plus-one, repo: openai-agents-python, file: 'src/agents/extensions/memory/advanced_sqlite_session.py', line: 473, verdict: false, why: 'a widening fetch window, not one query per item'}
+  - {rule: 13.n-plus-one, repo: openai-agents-python, file: 'src/agents/extensions/memory/advanced_sqlite_session.py', line: 559, verdict: false, why: 'a claim loop, not one query per item'}
+  - {rule: 13.n-plus-one, repo: openai-agents-python, file: 'src/agents/extensions/memory/advanced_sqlite_session.py', line: 571, verdict: false, why: 'a claim loop, not one query per item'}
+  - {rule: 14.timezone-utc-enforcement, repo: celery, file: 'celery/apps/beat.py', line: 145, verdict: false, why: 'local time on purpose for a human-readable banner'}
+  - {rule: 14.timezone-utc-enforcement, repo: celery, file: 'celery/apps/worker.py', line: 271, verdict: false, why: 'local time on purpose for a human-readable banner'}
+  - {rule: 14.timezone-utc-enforcement, repo: celery, file: 'celery/loaders/base.py', line: 66, verdict: false, why: 'the local-time branch of now(utc=False), on purpose'}
+  - {rule: 14.timezone-utc-enforcement, repo: openai-agents-python, file: 'examples/run_examples.py', line: 762, verdict: false, why: 'display timestamp in a script log'}
+  - {rule: 18.background-worker-unhandled-crash.go, repo: shiori, file: 'internal/webserver/handler-api.go', line: 235, verdict: real, why: 'goroutine started from a handler with no recover'}
+  - {rule: 18.blocking-on-event-loop.js, repo: openai-agents-js, file: 'integration-tests/node/sandbox-storage-mounts.mjs', line: 160, verdict: false, why: 'integration test script'}
+  - {rule: 18.cancel-does-not-stop-work.go, repo: shiori, file: 'internal/core/download.go', line: 15, verdict: real, why: 'request built without the caller context'}
+  - {rule: 18.shared-map-unsynchronized, repo: openai-agents-python, file: 'examples/realtime/twilio_sip/server.py', line: 181, verdict: false, why: 'asyncio code: no await between read and write, so no race'}
+  - {rule: 18.shared-map-unsynchronized, repo: openai-agents-python, file: 'examples/realtime/twilio_sip/server.py', line: 184, verdict: false, why: 'asyncio code: no await between read and write, so no race'}
+  - {rule: 18.unawaited-async-call, repo: langgraph, file: 'libs/sdk-py/langgraph_sdk/_async/stream.py', line: 1775, verdict: real, why: 'task reference dropped; failures and GC go unnoticed'}
+  - {rule: 21.background-failure-unnoticed.rs, repo: axum, file: 'examples/prometheus-metrics/src/main.rs', line: 94, verdict: real, why: 'spawned task handle dropped'}
+  - {rule: 21.background-failure-unnoticed.rs, repo: axum, file: 'examples/reverse-proxy/src/main.rs', line: 25, verdict: real, why: 'spawned server task handle dropped'}
+  - {rule: 21.background-failure-unnoticed.rs, repo: axum, file: 'examples/tls-graceful-shutdown/src/main.rs', line: 46, verdict: real, why: 'spawned task handle dropped'}
+  - {rule: 21.background-failure-unnoticed.rs, repo: axum, file: 'examples/tls-rustls/src/main.rs', line: 42, verdict: real, why: 'spawned task handle dropped'}
+  - {rule: 21.background-failure-unnoticed.rs, repo: axum, file: 'examples/unix-domain-socket/src/main.rs', line: 50, verdict: real, why: 'spawned task handle dropped'}
+  - {rule: 21.broad-handler-exits-process.rs, repo: axum, file: 'examples/sqlx-postgres/src/main.rs', line: 47, verdict: false, why: 'fail-fast at start-up in main, not a request path'}
+  - {rule: 21.fallback-hides-failure, repo: celery, file: 'celery/worker/request.py', line: 821, verdict: false, why: 'the handler logs the error with exc_info'}
+  - {rule: 21.fallback-hides-failure, repo: langgraph, file: 'libs/checkpoint/langgraph/cache/redis/__init__.py', line: 63, verdict: real, why: 'Redis failure returns an empty result with no signal'}
+  - {rule: 21.fallback-hides-failure, repo: openai-agents-python, file: 'examples/memory/mongodb_session_example.py', line: 37, verdict: false, why: 'prints the failure to the user'}
+  - {rule: 21.fallback-hides-failure, repo: openai-agents-python, file: 'examples/sandbox/extensions/daytona/usaspending_text2sql/setup_db.py', line: 524, verdict: false, why: 'prints a warning'}
+  - {rule: 21.fallback-hides-failure, repo: openai-agents-python, file: 'src/agents/extensions/sandbox/cloudflare/sandbox.py', line: 1442, verdict: real, why: 'any failure reported as not running, no signal'}
+  - {rule: 23.client-per-request, repo: openai-agents-python, file: 'examples/live/app/server.py', line: 264, verdict: real, why: 'OpenAI client created per connection'}
+  - {rule: 23.client-per-request.rs, repo: axum, file: 'examples/oauth/src/main.rs', line: 273, verdict: real, why: 'reqwest client created per request'}
+  - {rule: 23.cursor-not-closed.go, repo: shiori, file: 'internal/database/pg.go', line: 827, verdict: false, why: 'rows.Close is deferred inside the closure'}
+  - {rule: 23.pooled-connection-not-returned, repo: openai-agents-python, file: 'examples/sandbox/extensions/daytona/usaspending_text2sql/setup_db.py', line: 483, verdict: real, why: 'sqlite connection not closed on error paths'}
+  - {rule: 23.pooled-connection-not-returned, repo: openai-agents-python, file: 'examples/sandbox/extensions/daytona/usaspending_text2sql/setup_db.py', line: 597, verdict: real, why: 'connection closed only on the success path'}
+  - {rule: 23.pooled-connection-not-returned, repo: openai-agents-python, file: 'examples/sandbox/extensions/daytona/usaspending_text2sql/setup_db.py', line: 690, verdict: real, why: 'connection closed only on the success path'}
+  - {rule: 23.response-body-not-closed.go, repo: shiori, file: 'internal/cmd/check.go', line: 89, verdict: real, why: 'response discarded; body never closed'}
+  - {rule: 23.unbounded-inmemory-cache, repo: celery, file: 'celery/utils/imports.py', line: 146, verdict: false, why: 'the key space is a handful of namespaces'}
+  - {rule: 23.whole-payload-in-memory.go, repo: gotify-server, file: 'api/plugin.go', line: 368, verdict: real, why: 'io.ReadAll of the request body with no limit'}
+  - {rule: 23.whole-payload-in-memory.go, repo: shiori, file: 'internal/webserver/handler-api-ext.go', line: 121, verdict: real, why: 'request body decoded with no size limit'}
+  - {rule: 23.whole-payload-in-memory.go, repo: shiori, file: 'internal/webserver/handler-api-ext.go', line: 20, verdict: real, why: 'request body decoded with no size limit'}
+  - {rule: 23.whole-payload-in-memory.go, repo: shiori, file: 'internal/webserver/handler-api.go', line: 144, verdict: real, why: 'request body decoded with no size limit'}
+  - {rule: 23.whole-payload-in-memory.go, repo: shiori, file: 'internal/webserver/handler-api.go', line: 186, verdict: real, why: 'request body decoded with no size limit'}
+  - {rule: 27.failure-branch-no-signal, repo: langgraph, file: 'libs/checkpoint/langgraph/cache/redis/__init__.py', line: 106, verdict: real, why: 'Redis failure silently passed'}
+  - {rule: 27.failure-branch-no-signal, repo: langgraph, file: 'libs/checkpoint/langgraph/cache/redis/__init__.py', line: 137, verdict: real, why: 'Redis failure silently passed'}
+  - {rule: 27.failure-branch-no-signal, repo: langgraph, file: 'libs/cli/langgraph_cli/config.py', line: 1325, verdict: false, why: 'CLI detection; None is the expected answer'}
+  - {rule: 27.failure-branch-no-signal, repo: langgraph, file: 'libs/cli/langgraph_cli/docker.py', line: 96, verdict: false, why: 'failure returned to the caller as a value and message'}
+  - {rule: 27.failure-branch-no-signal, repo: openai-agents-python, file: 'docs/scripts/translate_docs.py', line: 706, verdict: false, why: 'script helper; 0 is the documented fallback'}
+  - {rule: 27.failure-branch-no-signal.js, repo: openai-agents-js, file: '.agents/skills/changeset-validation/scripts/changeset-assign-milestone.mjs', line: 83, verdict: false, why: 'a file missing at that commit is expected; skipping it is the intent'}
+  - {rule: A03.arguments-without-schema-validation, repo: openai-agents-python, file: 'examples/sandbox/tutorials/misc.py', line: 305, verdict: false, why: 'arguments parsed only to display them'}
+  - {rule: A20.approval-gate-bypassable, repo: openai-agents-python, file: 'examples/basic/tool_guardrails.py', line: 20, verdict: real, why: 'side-effecting tool with no approval step'}

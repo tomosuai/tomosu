@@ -1,3 +1,4 @@
+# allow-finding: 22.retry-repeats-one-time-action (this example is clean for its own rule; the code also has this other problem)
 import random
 import time
 import requests

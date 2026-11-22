@@ -1,0 +1,58 @@
+# Open-source repositories every rule is measured on (rules eval --corpus).
+# Pinned to a commit so results only change when the rules or the engine
+# change. Chosen for what the rules target: web services, workers and queues,
+# database code and migrations, and AI agent frameworks, in every language the
+# engine reads. Fetch with bench/evals/fetch.sh; nothing here is committed.
+repos:
+  - name: full-stack-fastapi-template
+    url: https://github.com/fastapi/full-stack-fastapi-template
+    commit: 77e550a73bb49dd2967622c5ed11bf7a49603c93
+    languages: [python, typescript]
+  - name: starlette
+    url: https://github.com/encode/starlette
+    commit: 63d868e1b89063fa1059dafe239e41f924c33805
+    languages: [python]
+  - name: celery
+    url: https://github.com/celery/celery
+    commit: 29b14de6d95de5aa9032ca2c364e23b8979e8642
+    languages: [python]
+  - name: langgraph
+    url: https://github.com/langchain-ai/langgraph
+    commit: c6335a4255dc1d8abc25a7677f9c072c7ab27b9c
+    languages: [python]
+  - name: openai-agents-python
+    url: https://github.com/openai/openai-agents-python
+    commit: 6c4e4a29cd08eef454db6980d74da6afc8939d24
+    languages: [python]
+  - name: node-express-realworld
+    url: https://github.com/gothinkster/node-express-realworld-example-app
+    commit: 30b68e1e881462b2f4164ea09ab4c4f5699c7b0b
+    languages: [typescript]
+  - name: nestjs-realworld
+    url: https://github.com/lujakob/nestjs-realworld-example-app
+    commit: c1c2cc4e448b279ff083272df1ac50d20c3304fa
+    languages: [typescript]
+  - name: openai-agents-js
+    url: https://github.com/openai/openai-agents-js
+    commit: d447a78e313f3b48e21cc6b20e7fade4de213d28
+    languages: [typescript]
+  - name: golang-gin-realworld
+    url: https://github.com/gothinkster/golang-gin-realworld-example-app
+    commit: de2be2ab883217c609a22b3872f200d9fad9cfb9
+    languages: [go]
+  - name: gotify-server
+    url: https://github.com/gotify/server
+    commit: 912af9f37414ab08fae0cfcc3941c4fd95c183aa
+    languages: [go]
+  - name: shiori
+    url: https://github.com/go-shiori/shiori
+    commit: aebb4021a56048eed4c8feb325399be5f46e5470
+    languages: [go, sql]
+  - name: axum
+    url: https://github.com/tokio-rs/axum
+    commit: bfa66864176ffc03e508d8a8afd33c2e626ac38d
+    languages: [rust]
+  - name: realworld-axum-sqlx
+    url: https://github.com/launchbadge/realworld-axum-sqlx
+    commit: f1b25654773228297e35c292f357d33b7121a101
+    languages: [rust, sql]

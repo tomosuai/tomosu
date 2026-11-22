@@ -1,3 +1,4 @@
+// allow-finding: 23.response-body-not-closed.go (this example is clean for its own rule; the code also has this other problem)
 package shop
 
 import (
