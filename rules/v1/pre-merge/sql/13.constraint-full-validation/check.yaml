@@ -20,6 +20,7 @@ checks:
       applies: |-
         code.is_migration && has(site.statement_kind) && site.statement_kind == "alter_table" && "add_constraint" in site.actions
       condition: |-
+        code.dialect != "mysql" && code.dialect != "sqlite" &&
         code.is_migration && has(site.statement_kind) && site.statement_kind == "alter_table" && "add_constraint" in site.actions &&
           has(site.constraint_type) && site.constraint_type in ["foreign_key", "check"] &&
           has(site.not_valid) && !site.not_valid &&

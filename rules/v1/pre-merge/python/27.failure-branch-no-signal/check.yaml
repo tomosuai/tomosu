@@ -39,6 +39,7 @@ checks:
           (site.try_effects.exists(e, e in params.io_effects) ||
             site.try_calls.exists(c, c.matches(params.io_calls))) &&
           (site.only_pass || (size(site.calls) == 0 && !site.uses_alias)) &&
+          !(site.returns && !site.return_kinds.all(k, k == "bare")) &&
           !(site.returns && site.return_kinds.all(k, k in params.default_kinds) &&
             site.try_effects.exists(e, e in params.remote_effects))
       params:

@@ -27,11 +27,15 @@ checks:
           site.return_kinds.all(k, k in params.default_kinds) &&
           (site.try_calls.exists(c, c.matches(params.remote_call)) ||
             site.try_effects.exists(e, e in params.remote_effects)) &&
-          !site.calls.exists(c, c.matches(params.signal)) &&
+          !site.calls.exists(c, c.matches(params.signal) || c.matches(params.bare_logger)) &&
+          !(code.has_main && !code.is_server && site.calls.exists(c, c == "print")) &&
           !(site.uses_alias && site.return_kinds.all(k, k == "string")) &&
           !(site.uses_alias && site.calls.exists(c, c.matches(params.records_error))) &&
           !(size(site.try_calls) > 0 && site.try_calls.all(c, c.matches(params.no_io)))
       params:
+        # A logger method bound to a bare name (error = logger.error) records
+        # the failure; in a command-line script, print is how it is reported.
+        bare_logger: '^(error|warning|warn|exception|critical)$'
         # The exception is written to a store (an error column, a job record).
         records_error: '(?i)\.(execute|executemany|update_one|insert_one|mark_failed|set_error|record_[a-z_]+)$'
         # Calls that do no I/O although the indexer gives them an effect

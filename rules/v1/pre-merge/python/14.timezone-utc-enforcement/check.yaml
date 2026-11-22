@@ -25,11 +25,14 @@ checks:
           (site.callee == "datetime.datetime.now" && site.nargs == 0 && !("tz" in site.kwargs) &&
             !site.chain.exists(m, m in params.local_ok))
         ) &&
-        !code.path.matches(params.sphinx_conf)
+        !code.path.matches(params.sphinx_conf) && !site.in_format &&
+        !site.function.matches(params.clock_helper)
       params:
         # now() used straight away for a local display string, converted to an
         # aware local time, or turned into an epoch number: no naive value escapes.
-        local_ok: ['strftime', 'astimezone', 'timestamp']
+        local_ok: ['strftime', 'astimezone', 'timestamp', 'isoformat', 'ctime']
+        # A helper whose job is returning the current time: its callers decide.
+        clock_helper: '(?i)(^|[._])(now|local_?now|localtime|local_time)$'
         sphinx_conf: '(^|/)docs?/(source/)?conf\.py$'
     risk: 'This reads the clock without a timezone, so the result is a naive timestamp interpreted as local time. Stored or compared against UTC values it is wrong by the server''s offset, and the bug appears only for customers or hosts in another timezone.'
     remediation:

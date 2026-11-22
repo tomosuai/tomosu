@@ -27,7 +27,7 @@ checks:
         (site.name in params.panicking && site.chain.exists(c, c.matches(params.remote_call))) ||
           site.name in ["send", "send_json", "recv", "query", "query_one", "query_as", "fetch_all", "fetch_one", "execute", "connect", "publish", "commit"]
       condition: |-
-        site.name in params.panicking && !code.is_test &&
+        site.name in params.panicking && !code.is_test && site.function != "main" &&
           site.chain.exists(c, c.matches(params.remote_call)) &&
           (site.receiver.matches(params.http_send) ||
             site.receiver.matches(params.remote_await) ||

@@ -29,7 +29,7 @@ checks:
           site.decorators.exists(d, d.name == "functools.cache" ||
             (d.name == "functools.lru_cache" && "maxsize" in d.kwargs && d.kwarg["maxsize"] == "None"))
       params:
-        bundled_resource: '(?i)(^|_)(file|filename|file_name|template|template_name|locale|lang|language)$'
+        bundled_resource: '(?i)(^|_)(file|filename|file_name|template|template_name|locale|lang|language|namespace)$'
     risk: 'This cache has no size limit, so it keeps one entry per distinct argument for the life of the process and memory grows until the process is killed.'
     remediation:
       summary: 'Give it a bound (functools.lru_cache(maxsize=1024)) or use a cache with expiry such as cachetools.TTLCache.'

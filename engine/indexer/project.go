@@ -90,7 +90,38 @@ func MinVersion(spec string) (major, minor int, ok bool) {
 // ProjectFacts are the file facts CodeFacts adds from a project's manifest.
 // They are there only when the repository has one (requirements.txt,
 // package.json, go.mod, Cargo.toml…), so a rule must test for them with has().
-var ProjectFacts = []string{"project", "runtime", "runtime_major", "runtime_minor", "deps"}
+var ProjectFacts = []string{"project", "runtime", "runtime_major", "runtime_minor", "deps", "browser_app"}
+
+// A browser app is a Node project built for the browser (a UI library and a
+// browser bundler) with no server framework. Its files run in a browser tab,
+// so server rules (timeouts on outbound calls, graceful shutdown, event-loop
+// blocking) do not apply to them. Next, Nuxt, Remix and SvelteKit mix server
+// and client code and are classified per file instead.
+var (
+	browserUI      = []string{"react", "react-dom", "vue", "svelte", "preact", "solid-js", "@angular/core", "lit"}
+	browserBundler = []string{"vite", "react-scripts", "@vitejs/plugin-react", "@vitejs/plugin-vue", "webpack", "parcel", "@angular/cli", "@angular-devkit/build-angular", "@sveltejs/vite-plugin-svelte"}
+	serverSide     = []string{"next", "nuxt", "@remix-run/node", "@sveltejs/kit", "astro", "express", "fastify", "koa", "@nestjs/core", "hono", "@hapi/hapi"}
+)
+
+// BrowserApp reports whether a project's dependencies make it a browser app.
+func BrowserApp(p *Project) bool {
+	if p == nil || p.Ecosystem != "node" {
+		return false
+	}
+	any := func(names []string) bool {
+		for _, n := range names {
+			if _, ok := p.Dependencies[n]; ok {
+				return true
+			}
+		}
+		return false
+	}
+	// React Native and Expo apps run on a phone, never as a server.
+	if any([]string{"react-native", "expo"}) {
+		return true
+	}
+	return any(browserUI) && any(browserBundler) && !any(serverSide)
+}
 
 // CodeFacts returns the file-level facts checks see for f: its own facts
 // plus its project's (project, runtime, runtime_major, runtime_minor and
@@ -120,6 +151,12 @@ func (ix *Index) CodeFacts(f *File) map[string]any {
 		deps[k] = v
 	}
 	out["deps"] = deps
+	if BrowserApp(p) {
+		out["browser_app"] = true
+		if f.Facts["is_server"] != true {
+			out["is_client"] = true
+		}
+	}
 	return out
 }
 

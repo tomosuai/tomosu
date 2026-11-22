@@ -155,14 +155,16 @@ type walker struct {
 	imports  map[string]string // bound name -> import path
 	modules  map[string]bool
 	fns      []*fnCtx
-	sites    []indexer.Site
-	errors   int
-	hasMain  bool
-	loopN    int
-	scopeN   int        // loops between here and the nearest enclosing function or func literal
-	goN      int        // depth inside `go` statements
-	errN     int        // depth inside an `if err != nil` block
-	results  [][]string // declared result types of each enclosing function or func literal
+	// litDefers holds, per enclosing function literal, what it defers.
+	litDefers [][]any
+	sites     []indexer.Site
+	errors    int
+	hasMain   bool
+	loopN     int
+	scopeN    int        // loops between here and the nearest enclosing function or func literal
+	goN       int        // depth inside `go` statements
+	errN      int        // depth inside an `if err != nil` block
+	results   [][]string // declared result types of each enclosing function or func literal
 }
 
 func (w *walker) fn() *fnCtx { return w.fns[len(w.fns)-1] }
@@ -301,9 +303,18 @@ func (w *walker) visit(n *node) {
 		saved := w.scopeN
 		w.scopeN = 0
 		w.results = append(w.results, w.resultTypes(n))
+		// What the literal defers runs when the literal returns, so a call
+		// inside it counts its defers too (rows.Close in a transaction
+		// callback).
+		var lit []any
+		if body := n.ChildByFieldName("body"); body != nil {
+			lit = w.collectDefers(body)
+		}
+		w.litDefers = append(w.litDefers, lit)
 		for _, c := range named(n) {
 			w.visit(c)
 		}
+		w.litDefers = w.litDefers[:len(w.litDefers)-1]
 		w.results = w.results[:len(w.results)-1]
 		w.scopeN = saved
 		return
@@ -437,6 +448,16 @@ func assignedMethods(sites []indexer.Site) {
 // collectDefers returns the resolved callees of every defer in a function
 // body, without descending into nested function literals, whose defers run on
 // their own exit rather than the enclosing function's.
+// defersHere lists what is deferred around the current position: by the
+// enclosing function and by every function literal the position is inside.
+func (w *walker) defersHere() []any {
+	out := append([]any{}, w.fn().defers...)
+	for _, l := range w.litDefers {
+		out = append(out, l...)
+	}
+	return out
+}
+
 func (w *walker) collectDefers(body *node) []any {
 	var out []any
 	var walk func(*node)
@@ -591,7 +612,7 @@ func (w *walker) call(n *node) {
 			"loop_depth":       int64(w.loopN),
 			"scope_loop_depth": int64(w.scopeN),
 			"in_goroutine":     w.goN > 0,
-			"fn_defers":        orEmpty(w.fn().defers),
+			"fn_defers":        orEmpty(w.defersHere()),
 			"line":             int64(int(n.Row()) + 1),
 			"assigned_to":      w.assignedTo(n),
 			"deferred":         n.Parent() != nil && n.Parent().Kind() == "defer_statement",
@@ -1286,7 +1307,7 @@ func (w *walker) composite(n *node) {
 			"is_decorator": false, "is_new": true,
 			"in_try": w.errN > 0, "awaited": false,
 			"loop_depth": int64(w.loopN),
-			"fn_defers":  orEmpty(w.fn().defers),
+			"fn_defers":  orEmpty(w.defersHere()),
 			"line":       int64(int(n.Row()) + 1),
 		},
 	})

@@ -32,7 +32,8 @@ checks:
           ((has(site.try_effects) && site.try_effects.exists(e, e in params.io_effects)) ||
             site.try_calls.exists(c, c.matches(params.io_calls))) &&
           site.comments.all(c, c.matches(params.no_reason)) &&
-          !code.is_test && !code.is_client && !code.path.matches(params.browser_paths)
+          !code.is_test && !code.is_client && !code.path.matches(params.browser_paths) &&
+          !code.path.matches(params.tooling)
       params:
         cleanup: '(?i)(^|\.)(close|end|destroy|disconnect|release|unref|unlink|rm|rmdir|rmSync|unlinkSync|abort|cancel|kill|terminate|quit|flush|stop|dispose|clearTimeout|clearInterval)$'
         # Existence probes: the error is the answer ("not there"), not a failure.
@@ -46,6 +47,8 @@ checks:
         # Comments that give no reason (lint markers, a bare "ignore"); any other comment is the
         # author explaining why the failure is safe to drop, so the handler is left alone.
         no_reason: '(?i)^(//|/\*)\s*(expect-finding|eslint-disable\S*(\s+[\w/@-]+)?|noop|no-op|ignore|ignored|empty|nothing)?\s*\.?\s*(\*/)?$'
+        # Repository tooling (CI and maintenance scripts), not deployed code.
+        tooling: '(^|/)(scripts|\.github|\.agents)/'
         # Folders that by convention hold code shipped to the browser.
         browser_paths: '(^|/)(static|public|web_src|wwwroot|client|frontend|webview|chrome-extension)/'
     risk: 'Every error in this block is swallowed silently: nothing is logged, counted or rethrown, so failures are invisible in production.'

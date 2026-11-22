@@ -110,6 +110,43 @@ func (ix *Indexer) Index(p string, src []byte) (indexer.File, error) {
 
 func isTestPath(p string) bool { return indexer.IsTestPath(p) }
 
+// inFormat reports whether a call's value goes into text: an f-string, a
+// str.format or %-format, print, or a logging call. Such a value is shown,
+// not stored or compared.
+func (w *walker) inFormat(n *node) bool {
+	for p := n.Parent(); p != nil; p = p.Parent() {
+		switch p.Kind() {
+		case "interpolation":
+			return true
+		case "binary_operator":
+			if op := p.ChildByFieldName("operator"); op != nil && w.text(op) == "%" {
+				if l := p.ChildByFieldName("left"); l != nil && l.Kind() == "string" {
+					return true
+				}
+			}
+		case "call":
+			fn := p.ChildByFieldName("function")
+			if fn == nil {
+				continue
+			}
+			name := w.text(fn)
+			if fn.Kind() == "attribute" {
+				if a := fn.ChildByFieldName("attribute"); a != nil {
+					name = w.text(a)
+				}
+			}
+			switch name {
+			case "format", "format_map", "print", "debug", "info", "warning", "warn", "error", "exception", "critical", "log", "secho", "echo":
+				return true
+			}
+		case "expression_statement", "return_statement", "assignment", "augmented_assignment",
+			"block", "function_definition", "class_definition", "module", "lambda":
+			return false
+		}
+	}
+	return false
+}
+
 type fnCtx struct {
 	name, qual string
 	async      bool
@@ -1322,6 +1359,7 @@ func (w *walker) call(n *node) {
 	f["in_async"] = fc.async
 	f["loop_depth"] = int64(w.loopDepth)
 	f["in_comprehension"] = w.compDepth > 0
+	f["in_format"] = w.inFormat(n)
 	f["in_try"] = w.tryDepth > 0
 	f["in_except"] = w.excDepth > 0
 	f["in_function"] = len(w.fns) > 1

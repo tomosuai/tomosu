@@ -23,6 +23,7 @@ checks:
       applies: |-
         code.is_migration && has(site.statement_kind) && site.statement_kind == "alter_table"
       condition: |-
+        code.dialect != "mysql" && code.dialect != "sqlite" &&
         code.is_migration && !code.sets_lock_timeout && has(site.statement_kind) && site.statement_kind == "alter_table" &&
           !(has(site.table_created_in_file) && site.table_created_in_file) &&
           has(site.kind_ordinal) && site.kind_ordinal == 1 &&

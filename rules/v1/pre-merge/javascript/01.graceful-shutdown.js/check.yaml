@@ -22,7 +22,7 @@ checks:
         site.name in ["listen"] && site.nargs > 0
       condition: |-
         site.name in ["listen"] && site.nargs > 0 &&
-          !code.has_shutdown_handler && !code.is_test &&
+          !code.has_shutdown_handler && !code.is_test && !code.is_client &&
           site.callee != "listen" && !site.callee.matches(params.not_a_server) &&
           !code.path.matches(params.not_deployed) &&
           !("0" in site.arg_values && site.arg_values["0"] == 0) &&

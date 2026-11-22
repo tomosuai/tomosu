@@ -301,27 +301,45 @@ func LinkCalls(idx *Index) {
 		}
 		return eff, reach
 	}
-	// Route reachability.
-	fromRoute := map[fnRef]bool{}
-	for r, n := range nodes {
-		if !n.route {
-			continue
+	// Route reachability, and reachability from a route served by several
+	// threads at once: every route in Go, Rust and Java; a plain (not async)
+	// route in Python, which frameworks run in a thread pool. JavaScript and
+	// async Python routes share one thread, so code reached only from them
+	// cannot race between requests.
+	threaded := func(r fnRef) bool {
+		switch idx.Files[r.file].Language {
+		case "go", "rust", "java":
+			return true
+		case "python":
+			return site(r).Facts["async"] != true
 		}
-		frontier := []fnRef{r}
-		fromRoute[r] = true
-		for depth := 0; depth <= maxCallDepth && len(frontier) > 0; depth++ {
-			var next []fnRef
-			for _, x := range frontier {
-				for _, o := range get(x).out {
-					if !fromRoute[o] {
-						fromRoute[o] = true
-						next = append(next, o)
+		return false
+	}
+	reachFrom := func(only func(fnRef) bool) map[fnRef]bool {
+		from := map[fnRef]bool{}
+		for r, n := range nodes {
+			if !n.route || !only(r) {
+				continue
+			}
+			frontier := []fnRef{r}
+			from[r] = true
+			for depth := 0; depth <= maxCallDepth && len(frontier) > 0; depth++ {
+				var next []fnRef
+				for _, x := range frontier {
+					for _, o := range get(x).out {
+						if !from[o] {
+							from[o] = true
+							next = append(next, o)
+						}
 					}
 				}
+				frontier = next
 			}
-			frontier = next
 		}
+		return from
 	}
+	fromRoute := reachFrom(func(fnRef) bool { return true })
+	fromThreaded := reachFrom(threaded)
 	// Write facts.
 	for r, n := range nodes {
 		s := site(r)
@@ -401,10 +419,13 @@ func LinkCalls(idx *Index) {
 				continue
 			}
 			inRoute := s.Facts["in_route"] == true
-			if enc, ok := enclosing(fi, s.Line); ok && fromRoute[enc] {
-				inRoute = true
+			inThreaded := false
+			if enc, ok := enclosing(fi, s.Line); ok {
+				inRoute = inRoute || fromRoute[enc]
+				inThreaded = fromThreaded[enc]
 			}
 			s.Facts["in_route_path"] = inRoute
+			s.Facts["in_threaded_route_path"] = inThreaded
 		}
 	}
 }
