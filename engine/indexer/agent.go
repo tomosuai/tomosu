@@ -281,6 +281,18 @@ func AnnotateAgents(f *File) {
 		}
 	}
 	f.Sites = append(f.Sites, added...)
+	// Every call inside a loop body says whether that loop can run forever, so
+	// a check on a retry wait can tell `while True` from `for _ in range(5)`.
+	for i := range f.Sites {
+		s := &f.Sites[i]
+		if s.Kind != SiteCall {
+			continue
+		}
+		if loop := innermostLoop(f.Sites, s.Line); loop != nil && s.Line > loop.Line {
+			inf, _ := loop.Facts["infinite"].(bool)
+			s.Facts["loop_infinite"] = inf
+		}
+	}
 	if f.Facts == nil {
 		f.Facts = map[string]any{}
 	}

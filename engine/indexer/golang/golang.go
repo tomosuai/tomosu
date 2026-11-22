@@ -159,6 +159,8 @@ type walker struct {
 	errors   int
 	hasMain  bool
 	loopN    int
+	scopeN   int // loops between here and the nearest enclosing function or func literal
+	goN      int // depth inside `go` statements
 	errN     int // depth inside an `if err != nil` block
 }
 
@@ -285,6 +287,23 @@ func (w *walker) visit(n *node) {
 	case "for_statement":
 		w.loop(n)
 		return
+	case "go_statement":
+		w.goN++
+		for _, c := range named(n) {
+			w.visit(c)
+		}
+		w.goN--
+		return
+	case "func_literal":
+		// A literal's body runs on its own call: a loop around the literal
+		// does not repeat what the body defers.
+		saved := w.scopeN
+		w.scopeN = 0
+		for _, c := range named(n) {
+			w.visit(c)
+		}
+		w.scopeN = saved
+		return
 	case "if_statement":
 		if w.errCheck(n) {
 			return
@@ -357,12 +376,14 @@ func (w *walker) function(n *node) {
 	ctx.scope = w.scanScope(body, params, false)
 	ex := w.exits(body)
 	w.fns = append(w.fns, ctx)
+	start := len(w.sites)
 	if body != nil {
 		for _, c := range named(body) {
 			w.visit(c)
 		}
 	}
 	w.fns = w.fns[:len(w.fns)-1]
+	assignedMethods(w.sites[start:])
 
 	w.sites = append(w.sites, indexer.Site{
 		Kind: indexer.SiteFunction, Line: int(n.Row()) + 1, EndLine: int(n.EndRow()) + 1,
@@ -377,6 +398,35 @@ func (w *walker) function(n *node) {
 	})
 }
 
+// assignedMethods gives each call whose result is stored in a variable the
+// names of the methods later called on that variable in the same function
+// (`rows, err := db.Query(...)` then `rows.Close()` gives ["Close"]), so a
+// check can see an explicit release, not only a deferred one.
+func assignedMethods(sites []indexer.Site) {
+	byRecv := map[string][]any{}
+	for _, s := range sites {
+		if s.Kind != indexer.SiteCall {
+			continue
+		}
+		if r, _ := s.Facts["receiver"].(string); r != "" {
+			if nm, _ := s.Facts["name"].(string); nm != "" {
+				byRecv[r] = append(byRecv[r], nm)
+			}
+		}
+	}
+	for i := range sites {
+		s := &sites[i]
+		if s.Kind != indexer.SiteCall {
+			continue
+		}
+		v, _ := s.Facts["assigned_to"].(string)
+		if v == "" || v == "_" {
+			continue
+		}
+		s.Facts["assigned_methods"] = orEmpty(byRecv[v])
+	}
+}
+
 // collectDefers returns the resolved callees of every defer in a function
 // body, without descending into nested function literals, whose defers run on
 // their own exit rather than the enclosing function's.
@@ -389,7 +439,15 @@ func (w *walker) collectDefers(body *node) []any {
 			return
 		case "defer_statement":
 			if c := n.NamedChild(0); c != nil {
-				if r, _ := w.resolve(c); r != "" {
+				// Resolve the called function, not the call expression, so the
+				// entry matches a call site's callee (os.Open.Close, not f.Close).
+				target := c
+				if c.Kind() == "call_expression" {
+					if fn := c.ChildByFieldName("function"); fn != nil {
+						target = fn
+					}
+				}
+				if r, _ := w.resolve(target); r != "" {
 					out = append(out, r)
 				} else {
 					out = append(out, w.text(c))
@@ -510,7 +568,7 @@ func (w *walker) call(n *node) {
 	if sel := n.ChildByFieldName("function"); sel != nil && sel.Kind() == "selector_expression" {
 		recv = w.text(sel.ChildByFieldName("operand"))
 	}
-	w.fn().calls = append(w.fn().calls, map[string]any{"callee": callee, "name": name, "receiver": recv})
+	w.fn().calls = append(w.fn().calls, map[string]any{"callee": callee, "name": name, "receiver": recv, "args": argTexts})
 	w.sites = append(w.sites, indexer.Site{
 		Kind: indexer.SiteCall, Line: int(n.Row()) + 1, EndLine: int(n.EndRow()) + 1,
 		Col: int(n.Col()) + 1, Symbol: w.fn().qual,
@@ -523,11 +581,15 @@ func (w *walker) call(n *node) {
 			"has_kwargs_splat": false, "has_args_splat": false,
 			"is_decorator": false, "is_new": false,
 			"in_try": w.errN > 0, "awaited": false,
-			"loop_depth":  int64(w.loopN),
-			"fn_defers":   orEmpty(w.fn().defers),
-			"line":        int64(int(n.Row()) + 1),
-			"assigned_to": w.assignedTo(n),
-			"deferred":    n.Parent() != nil && n.Parent().Kind() == "defer_statement",
+			"loop_depth":       int64(w.loopN),
+			"scope_loop_depth": int64(w.scopeN),
+			"in_goroutine":     w.goN > 0,
+			"fn_defers":        orEmpty(w.fn().defers),
+			"line":             int64(int(n.Row()) + 1),
+			"assigned_to":      w.assignedTo(n),
+			"deferred":         n.Parent() != nil && n.Parent().Kind() == "defer_statement",
+			// A call on its own line throws its results, error included, away.
+			"discarded": n.Parent() != nil && n.Parent().Kind() == "expression_statement",
 		},
 	})
 	if lvl := goLogLevel(callee, name, recv); lvl != "" {
@@ -1278,13 +1340,21 @@ func (w *walker) loop(n *node) {
 			}
 		}
 	}
+	// Calls in the header (`for range time.Tick(d)`, `for rows.Next()`) are
+	// sites too. They are visited at the enclosing depth: a range expression
+	// runs once, before the loop starts.
+	if clause != nil {
+		w.visit(clause)
+	}
 	w.loopN++
+	w.scopeN++
 	start := len(w.sites)
 	if body := n.ChildByFieldName("body"); body != nil {
 		for _, c := range named(body) {
 			w.visit(c)
 		}
 	}
+	w.scopeN--
 	w.loopN--
 
 	var bodyCalls []any
@@ -1320,6 +1390,11 @@ func (w *walker) errCheck(n *node) bool {
 	body := n.ChildByFieldName("consequence")
 	if body == nil {
 		return false
+	}
+	// The call that produced err (`if err := f(); err != nil`) is an ordinary
+	// site, outside the handler.
+	if init := n.ChildByFieldName("initializer"); init != nil {
+		w.visit(init)
 	}
 	w.errN++
 	start := len(w.sites)

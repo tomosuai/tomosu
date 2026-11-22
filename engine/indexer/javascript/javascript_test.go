@@ -806,3 +806,19 @@ obj.handler = function () { return fetch("/h"); };
 		}
 	}
 }
+
+func TestFunctionCallArgs(t *testing.T) {
+	f := index(t, "consumer.js", `async function consume(ch) {
+  await ch.consume("jobs", onMessage, { noAck: true });
+}
+`)
+	fn := sites(f, indexer.SiteFunction)[0]
+	ca, _ := fn.Facts["call_args"].([]any)
+	if len(ca) != 1 {
+		t.Fatalf("call_args = %v, want one entry", fn.Facts["call_args"])
+	}
+	kv, _ := ca[0].(map[string]any)["kwarg_values"].(map[string]any)
+	if kv["noAck"] != true {
+		t.Errorf("call_args[0] = %v, want noAck true", ca[0])
+	}
+}

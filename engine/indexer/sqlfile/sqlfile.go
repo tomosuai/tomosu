@@ -53,6 +53,8 @@ func (*Indexer) Index(p string, src []byte) (indexer.File, error) {
 	stmts, unterminated := split(string(src))
 	locks, stmtTimeouts := false, false
 	inTx := false
+	created := map[string]bool{}
+	ordinals := map[string]int64{}
 	for _, s := range stmts {
 		up := upperWords(s.text)
 		switch {
@@ -69,6 +71,25 @@ func (*Indexer) Index(p string, src []byte) (indexer.File, error) {
 		}
 		facts := describe(s.text, up)
 		facts["in_transaction"] = inTx && !hasPrefix(up, "BEGIN") && !hasPrefix(up, "START TRANSACTION")
+		// A table this file created is empty while the rest of the file runs, so
+		// locks, rewrites and validation on it cost nothing. kind_ordinal numbers
+		// the statements of each kind on tables that existed before the file, so
+		// a check can report a file-wide omission once.
+		kind, _ := facts["statement_kind"].(string)
+		key := ""
+		if t, ok := facts["table"].(string); ok {
+			key = tableKey(t)
+		}
+		newTable := key != "" && created[key]
+		facts["table_created_in_file"] = newTable
+		facts["kind_ordinal"] = int64(0)
+		if kind != "" && !newTable {
+			ordinals[kind]++
+			facts["kind_ordinal"] = ordinals[kind]
+		}
+		if kind == "create_table" && key != "" {
+			created[key] = true
+		}
 		f.Sites = append(f.Sites, indexer.Site{Kind: indexer.SiteSQL, Line: s.line, EndLine: s.endLine, Col: s.col, Facts: facts})
 	}
 	f.Facts = map[string]any{
@@ -208,6 +229,15 @@ func describe(text, up string) map[string]any {
 		facts["table"] = strings.Trim(m[1], "\"`[]")
 	}
 	return facts
+}
+
+// tableKey reduces a table reference to its unquoted, lower-case name without
+// schema, so "public"."Survey", public.survey and "Survey" are one table.
+func tableKey(t string) string {
+	if i := strings.LastIndexByte(t, '.'); i >= 0 {
+		t = t[i+1:]
+	}
+	return strings.ToLower(strings.Trim(t, "\"`[]"))
 }
 
 func firstWord(up string) string {

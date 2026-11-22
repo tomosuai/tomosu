@@ -538,3 +538,22 @@ def local_shadow():
 		}
 	}
 }
+
+func TestFunctionCallArgs(t *testing.T) {
+	f := index(t, `import pika
+
+def consume(ch, cb):
+    ch.basic_consume(queue="jobs", on_message_callback=cb, auto_ack=True)
+    ch.start_consuming()
+`)
+	fn := sites(f, indexer.SiteFunction)[0]
+	ca, _ := fn.Facts["call_args"].([]any)
+	if len(ca) != 1 {
+		t.Fatalf("call_args = %v, want one entry", fn.Facts["call_args"])
+	}
+	e := ca[0].(map[string]any)
+	kv, _ := e["kwarg_values"].(map[string]any)
+	if e["callee"] != "ch.basic_consume" || kv["auto_ack"] != true || kv["queue"] != "jobs" {
+		t.Errorf("call_args[0] = %v", e)
+	}
+}

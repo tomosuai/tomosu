@@ -558,6 +558,7 @@ func (w *walker) call(n *node) {
 			"fn_defers":   []any{},
 			"line":        int64(row),
 			"assigned_to": w.assignedTo(n),
+			"discarded":   w.discarded(n),
 		},
 	})
 	if isMacro {
@@ -911,6 +912,31 @@ func (w *walker) assignedTo(call *node) string {
 		return w.text(pat)
 	}
 	return ""
+}
+
+// discarded says the call's value (after any .await or ?) is thrown away: a
+// statement on its own, or `let _ = ...`. A value returned, stored, passed
+// on or matched is not discarded.
+func (w *walker) discarded(call *node) bool {
+	cur := call
+	p := cur.Parent()
+	for p != nil && (p.Kind() == "await_expression" || p.Kind() == "try_expression") {
+		cur, p = p, p.Parent()
+	}
+	if p == nil {
+		return false
+	}
+	switch p.Kind() {
+	case "expression_statement":
+		return true
+	case "let_declaration":
+		if v := p.ChildByFieldName("value"); v == nil || v.StartByte() != cur.StartByte() {
+			return false
+		}
+		pat := p.ChildByFieldName("pattern")
+		return pat != nil && w.text(pat) == "_"
+	}
+	return false
 }
 
 // exits lists a function body's returns, `?` propagations and panics.

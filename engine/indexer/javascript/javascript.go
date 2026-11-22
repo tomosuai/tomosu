@@ -583,7 +583,8 @@ func (w *walker) function(n *node) {
 		"params": int64(nparams), "in_class": len(w.classes) > 0,
 		"is_route": w.routeFns[n.StartByte()], "is_test": false,
 		"calls": orEmpty(s.calls), "names": orEmpty(s.names), "strings": orEmpty(s.strings),
-		"raises": s.hasThrow, "returns": s.hasReturn,
+		"call_args": orEmpty(s.callArgs),
+		"raises":    s.hasThrow, "returns": s.hasReturn,
 	})
 	pnode := params
 	if pnode == nil {
@@ -1378,6 +1379,7 @@ func (w *walker) sqlString(n *node) {
 
 type summary struct {
 	calls       []any
+	callArgs    []any // {callee, kwarg_values} for calls passing literal option values
 	strings     []any
 	names       []any
 	comments    []any
@@ -1410,6 +1412,9 @@ func (w *walker) summarize(n *node) summary {
 			info := w.callInfo(x)
 			if len(s.calls) < maxList {
 				s.calls = append(s.calls, info["callee"])
+			}
+			if a := w.args(x.ChildByFieldName("arguments")); len(a.kwargValues) > 0 && len(s.callArgs) < maxList {
+				s.callArgs = append(s.callArgs, map[string]any{"callee": info["callee"], "kwarg_values": a.kwargValues})
 			}
 		case "throw_statement":
 			s.hasThrow = true
@@ -1596,7 +1601,9 @@ func (w *walker) loop(n *node) {
 		cond := collapse(w.text(n.ChildByFieldName("condition")))
 		infinite = cond == "(true)" || cond == "true" || cond == "(1)"
 	case "for_statement":
-		if n.ChildByFieldName("condition") == nil {
+		// The grammar gives an empty condition as a bare ";" node, as in
+		// for (let i = 0; ; i++).
+		if c := n.ChildByFieldName("condition"); c == nil || c.Kind() == "empty_statement" || strings.TrimSpace(w.text(c)) == ";" {
 			infinite = true // for (;;)
 		} else {
 			counted = true // for (let i = 0; i < n; i++): an attempt counter

@@ -115,6 +115,7 @@ type fnCtx struct {
 	assigned   map[string]map[string]any // local name -> facts of the call that produced it
 	ctor       map[string]ctorFacts      // local name -> keyword arguments of the call that produced it
 	calls      []any                     // every resolved call in the function (excluding nested defs)
+	callArgs   []any                     // the literal keyword values of those calls, where they pass any
 	strings    []any                     // lowercased string literals in the function
 	names      []any                     // identifiers used in the function
 	scope      *indexer.Scope            // single-assignment literal names
@@ -627,12 +628,14 @@ func (w *walker) function(n *node, decs []*node) {
 	if body != nil {
 		sum := w.summarize(body)
 		ctx.calls, ctx.strings, ctx.names = sum.calls, sum.strings, sum.names
+		ctx.callArgs = sum.callArgs
 	}
 	ex := w.exits(body)
 	facts := map[string]any{
 		"name": name, "qualname": qual, "async": async, "is_method": len(w.classes) > 0,
 		"decorators": orEmpty(decFacts), "params": orEmpty(params), "calls": orEmpty(ctx.calls),
-		"exits": orEmpty(ex.Exits), "finally": orEmpty(ex.Finally),
+		"call_args": orEmpty(ctx.callArgs),
+		"exits":     orEmpty(ex.Exits), "finally": orEmpty(ex.Finally),
 	}
 	if route != nil {
 		facts["route"] = route
@@ -1494,6 +1497,7 @@ func (w *walker) sqlString(n *node) {
 
 type summary struct {
 	calls                                      []any
+	callArgs                                   []any // {callee, kwarg_values} for calls passing literal keyword values
 	strings                                    []any
 	names                                      []any
 	hasBreak, hasContinue, hasReturn, hasRaise bool
@@ -1515,6 +1519,9 @@ func (w *walker) summarize(n *node) summary {
 			c, _ := w.resolve(x.ChildByFieldName("function"))
 			if len(s.calls) < maxList {
 				s.calls = append(s.calls, c)
+			}
+			if a := w.args(x.ChildByFieldName("arguments")); len(a.kwargValues) > 0 && len(s.callArgs) < maxList {
+				s.callArgs = append(s.callArgs, map[string]any{"callee": c, "kwarg_values": a.kwargValues})
 			}
 		case "string":
 			if v, ok := w.stringValue(x); ok && len(s.strings) < maxList {
