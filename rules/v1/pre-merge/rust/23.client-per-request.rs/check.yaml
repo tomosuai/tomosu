@@ -1,0 +1,28 @@
+# Detection logic for one check. Overlays the catalogue entry with the same id.
+# Wave 2 of the community rules coverage plan (internal/the design notes).
+# Starts in shadow: findings are counted, not shown, until it proves precise on real code.
+# Examples in tests/ are written from scratch for this repository.
+checks:
+  - id: 23.client-per-request.rs
+    category: '23'
+    kind: pre-merge
+    tier: community
+    name: 'New client or pool created per request'
+    version: 1
+    status: shadow
+    weight: 0.7
+    pairs_with: [R06.ephemeral-ports-exhausted, R06.fd-exhausted, R11.dns-resolution-failing]
+    scope: {languages: [rust]}
+    detect:
+      analyzer: cel
+      target: call
+      applies: |-
+        site.in_route_path
+      condition: |-
+        site.in_route_path && !code.is_test && site.callee.matches(params.pooled)
+      params:
+        pooled: '^(reqwest::Client::(new|builder)|reqwest::ClientBuilder::new|sqlx::(postgres::|mysql::|sqlite::)?(PgPool|MySqlPool|SqlitePool|Pool)::(connect|connect_lazy|connect_with)|sqlx::(postgres::)?PgPoolOptions::new|redis::Client::open|tonic::transport::(Channel|Endpoint)::(from_static|from_shared|connect)|deadpool_postgres::Config::new|bb8::Pool::builder)$'
+    risk: 'This builds a new HTTP client, database pool or Redis client while serving a request. Each one opens its own connections and TLS sessions and throws them away at the end, so under load the service opens a connection per request, exhausts the server''s connection limit and loses the latency benefit of connection reuse.'
+    remediation:
+      summary: 'Build the client or pool once at start-up and share it through the framework''s state (axum State, actix web::Data); reqwest::Client and sqlx pools are cheap to clone and safe to share.'
+      behavior_note: 'Requests share one set of connections instead of opening new ones.'

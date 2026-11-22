@@ -1,0 +1,8 @@
+{
+  "runtime": {
+    "name": "process.runtime.go.goroutines",
+    "minutes": 40,
+    "rising_share": 0.4,
+    "growth": 0.05
+  }
+}

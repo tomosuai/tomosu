@@ -1,0 +1,26 @@
+# Detection logic for one check. Overlays the catalogue entry with the same id.
+# Wave 2 of the community rules coverage plan (internal/the design notes).
+# Starts in shadow: findings are counted, not shown, until it proves precise on real code.
+# Examples in tests/ are written from scratch for this repository.
+checks:
+  - id: 27.failure-branch-no-signal.rs
+    category: '27'
+    kind: pre-merge
+    tier: community
+    name: 'Failure branch emits no log or metric'
+    version: 1
+    status: shadow
+    weight: 0.55
+    pairs_with: [R11.dependency-error-share]
+    scope: {languages: [rust]}
+    detect:
+      analyzer: cel
+      target: except
+      applies: |-
+        site.only_pass
+      condition: |-
+        site.only_pass && !code.is_test
+    risk: 'This error branch is empty: the failure is not logged, counted or returned, so it is invisible in production.'
+    remediation:
+      summary: 'Return the error with `?`, or log and count it (tracing::warn!, a metric) if carrying on is correct.'
+      behavior_note: 'The failure is recorded or returned instead of disappearing.'

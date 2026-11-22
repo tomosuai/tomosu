@@ -1,0 +1,20 @@
+# Detection logic for one runtime signal. Overlays the catalogue entry with the same id.
+# Wave 2 of the community rules coverage plan: the production side of the new pre-merge checks.
+# Thresholds live in params so they can be tuned without code changes. Starts in shadow.
+checks:
+  - id: R05.app-memory-exhausted
+    category: 'R05'
+    kind: runtime
+    version: 1
+    status: shadow
+    weight: 0.6
+    detect:
+      analyzer: cel
+      target: log
+      condition: |-
+        runtime.template.matches(params.oom) && runtime.count >= params.min_count
+      params:
+        oom: '(?i)fatal error: runtime: out of memory|memory allocation of <num> bytes failed|javascript heap out of memory|outofmemoryerror|\bmemoryerror\b|cannot allocate memory|allocation failed.*heap'
+        min_count: 1
+    remediation:
+      summary: 'Find what loads whole payloads or unbounded collections into memory (request bodies without a size cap, full query results, caches with no limit) and bound it.'

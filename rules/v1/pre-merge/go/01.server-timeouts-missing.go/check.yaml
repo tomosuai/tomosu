@@ -1,0 +1,32 @@
+# Detection logic for one check. Overlays the catalogue entry with the same id.
+# Wave 2 of the community rules coverage plan (internal/the design notes).
+# Starts in shadow: findings are counted, not shown, until it proves precise on real code.
+# Examples in tests/ are written from scratch for this repository.
+checks:
+  - id: 01.server-timeouts-missing.go
+    category: '01'
+    kind: pre-merge
+    tier: community
+    name: 'Inbound server has no read, header or idle timeouts'
+    version: 1
+    status: shadow
+    weight: 0.6
+    pairs_with: [R03.idle-connections-piling-up, R06.fd-exhausted, R05.threads-exhausted]
+    scope: {languages: [go]}
+    detect:
+      analyzer: cel
+      target: call
+      applies: |-
+        site.callee in params.default_server || site.callee == "net/http.Server"
+      condition: |-
+        !code.is_test && (
+          (!site.is_new && site.callee in params.default_server) ||
+          (site.is_new && site.callee == "net/http.Server" &&
+            !("ReadHeaderTimeout" in site.kwargs) && !("ReadTimeout" in site.kwargs))
+        )
+      params:
+        default_server: ['net/http.ListenAndServe', 'net/http.ListenAndServeTLS', 'net/http.Serve', 'net/http.ServeTLS']
+    risk: 'This HTTP server has no read or header timeout. A client that opens connections and sends headers slowly (or a misbehaving load balancer) keeps each one open forever, so connections and goroutines accumulate until the server runs out of file descriptors and stops accepting traffic.'
+    remediation:
+      summary: 'Use an http.Server with ReadHeaderTimeout (and ReadTimeout, WriteTimeout, IdleTimeout) set, for example `&http.Server{Addr: addr, Handler: mux, ReadHeaderTimeout: 10 * time.Second}`.'
+      behavior_note: 'Connections that send nothing for the timeout are closed; normal requests are unaffected.'

@@ -1,0 +1,23 @@
+# Detection logic for one runtime signal. Overlays the catalogue entry with the same id.
+# Wave 2 of the community rules coverage plan: the production side of the new pre-merge checks.
+# Thresholds live in params so they can be tuned without code changes. Starts in shadow.
+checks:
+  - id: R03.idle-connections-piling-up
+    category: 'R03'
+    kind: runtime
+    version: 1
+    status: shadow
+    weight: 0.6
+    detect:
+      analyzer: cel
+      target: metric
+      condition: |-
+        runtime.name.matches(params.conn_metric) && runtime.minutes >= params.min_minutes &&
+          runtime.rising_share >= params.min_rising_share && runtime.growth >= params.min_growth
+      params:
+        conn_metric: '(?i)(http\.server\.(active|open)_?(connections|requests)|server.*(open|active|idle)[._]?connections|connections[._](open|active|current))'
+        min_minutes: 20
+        min_rising_share: 0.8
+        min_growth: 1.0
+    remediation:
+      summary: 'Set read-header, read and idle timeouts on the server (and keep-alive longer than the load balancer''s idle timeout) so stalled connections are closed.'

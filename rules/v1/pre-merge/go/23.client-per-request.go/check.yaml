@@ -1,0 +1,28 @@
+# Detection logic for one check. Overlays the catalogue entry with the same id.
+# Wave 2 of the community rules coverage plan (internal/the design notes).
+# Starts in shadow: findings are counted, not shown, until it proves precise on real code.
+# Examples in tests/ are written from scratch for this repository.
+checks:
+  - id: 23.client-per-request.go
+    category: '23'
+    kind: pre-merge
+    tier: community
+    name: 'New client or pool created per request'
+    version: 1
+    status: shadow
+    weight: 0.7
+    pairs_with: [R06.ephemeral-ports-exhausted, R06.fd-exhausted, R11.dns-resolution-failing]
+    scope: {languages: [go]}
+    detect:
+      analyzer: cel
+      target: call
+      applies: |-
+        site.in_route_path
+      condition: |-
+        site.in_route_path && !code.is_test && site.callee.matches(params.pooled)
+      params:
+        pooled: '^(database/sql\.Open|github\.com/jmoiron/sqlx\.(Open|Connect)|github\.com/jackc/pgx/v\d+/pgxpool\.(New|NewWithConfig|Connect)|github\.com/jackc/pgx/v\d+\.Connect|github\.com/redis/go-redis/v\d+\.(NewClient|NewClusterClient|NewUniversalClient)|github\.com/go-redis/redis/v\d+\.(NewClient|NewClusterClient)|google\.golang\.org/grpc\.(Dial|DialContext|NewClient)|net/http\.Transport)$'
+    risk: 'This opens a new database pool, Redis client, gRPC connection or HTTP transport while serving a request. Each one starts its own connections and is never reused, so under load the service opens a connection per request, exhausts the server''s connection limit and leaks sockets until the process restarts.'
+    remediation:
+      summary: 'Create the pool, client or transport once at start-up (in main or a constructor) and pass it to the handler; close it on shutdown.'
+      behavior_note: 'Requests share one pool of connections instead of opening new ones.'

@@ -1,0 +1,20 @@
+# Detection logic for one runtime signal. Overlays the catalogue entry with the same id.
+# Wave 2 of the community rules coverage plan: the production side of the new pre-merge checks.
+# Thresholds live in params so they can be tuned without code changes. Starts in shadow.
+checks:
+  - id: R16.request-panics
+    category: 'R16'
+    kind: runtime
+    version: 1
+    status: shadow
+    weight: 0.6
+    detect:
+      analyzer: cel
+      target: log
+      condition: |-
+        runtime.is_error && runtime.template.matches(params.request_panic) && runtime.count >= params.min_count
+      params:
+        request_panic: '(?i)http: panic serving|panicked at|recovered from panic|panic recovered|\[recovery\] panic|thread ''.*'' panicked'
+        min_count: 3
+    remediation:
+      summary: 'Handle bad input and missing values without panicking: return 400 for malformed input, check map and slice lookups, and replace unwrap/expect on request data with error handling.'

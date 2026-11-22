@@ -1,0 +1,34 @@
+# Detection logic for one check. Overlays the catalogue entry with the same id.
+# Wave 2 of the community rules coverage plan (internal/the design notes).
+# Starts in shadow: findings are counted, not shown, until it proves precise on real code.
+# Examples in tests/ are written from scratch for this repository.
+checks:
+  - id: 23.cursor-not-closed.go
+    category: '23'
+    kind: pre-merge
+    tier: community
+    name: 'Query cursor not closed on early exit'
+    version: 1
+    status: shadow
+    weight: 0.65
+    pairs_with: [R08.connections-refused]
+    scope: {languages: [go]}
+    detect:
+      analyzer: cel
+      target: call
+      applies: |-
+        site.name in params.query
+      condition: |-
+        site.name in params.query && !code.is_test &&
+          (site.callee.matches(params.sql_callee) || site.receiver.matches(params.db_receiver)) &&
+          site.assigned_to != "" && site.assigned_to != "_" &&
+          !site.fn_defers.exists(d, d.matches(params.close))
+      params:
+        query: ['Query', 'QueryContext', 'Queryx', 'QueryxContext']
+        sql_callee: '^(database/sql\.(DB|Tx|Conn|Stmt)|github\.com/jmoiron/sqlx\.(DB|Tx)|github\.com/jackc/pgx/v\d+(/pgxpool)?\.(Conn|Pool|Tx))\.'
+        db_receiver: '(?i)(^|\.)(db|sqldb|database|tx|conn|pool|dbpool|pgpool|store\.db|repo\.db)$'
+        close: '(^|\.)Close$'
+    risk: 'The rows returned by this query are not closed with defer. Until rows.Close runs, the query holds its database connection; any early return, error or panic while reading leaks that connection, and after enough of them the pool is empty and every request waits.'
+    remediation:
+      summary: 'Add `defer rows.Close()` right after checking the query''s error, and check rows.Err() after the loop.'
+      behavior_note: 'The connection returns to the pool on every path out of the function.'

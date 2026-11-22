@@ -1,0 +1,8 @@
+{
+  "runtime": {
+    "name": "http.server.open_connections",
+    "minutes": 30,
+    "rising_share": 0.9,
+    "growth": 3.0
+  }
+}

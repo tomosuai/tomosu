@@ -1,0 +1,26 @@
+# Detection logic for one check. Overlays the catalogue entry with the same id.
+# Wave 2 of the community rules coverage plan (internal/the design notes).
+# Starts in shadow: findings are counted, not shown, until it proves precise on real code.
+# Examples in tests/ are written from scratch for this repository.
+checks:
+  - id: 18.defer-in-loop.go
+    category: '18'
+    kind: pre-merge
+    tier: community
+    name: 'Cleanup deferred inside a loop'
+    version: 1
+    status: shadow
+    weight: 0.65
+    pairs_with: [R06.fd-exhausted, R08.connections-refused]
+    scope: {languages: [go]}
+    detect:
+      analyzer: cel
+      target: call
+      applies: |-
+        site.deferred
+      condition: |-
+        site.deferred && site.loop_depth > 0 && site.callee != "" && site.callee in site.fn_defers
+    risk: 'A defer inside a loop runs only when the whole function returns, not at the end of each iteration. Every file, response body, rows cursor or lock taken in the loop stays open until the loop finishes, so a long list exhausts file descriptors or connections, and a deferred Unlock deadlocks the next iteration.'
+    remediation:
+      summary: 'Release the resource at the end of each iteration: move the loop body into its own function (or a closure called per item) so the defer runs per item, or close it explicitly.'
+      behavior_note: 'Each resource is released when its iteration ends instead of when the function returns.'

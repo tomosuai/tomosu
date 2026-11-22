@@ -1,0 +1,7 @@
+{
+  "runtime": {
+    "template": "connection reset by peer",
+    "count": 30,
+    "is_error": true
+  }
+}

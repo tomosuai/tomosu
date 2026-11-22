@@ -1,0 +1,30 @@
+# Detection logic for one check. Overlays the catalogue entry with the same id.
+# Wave 2 of the community rules coverage plan (internal/the design notes).
+# Starts in shadow: findings are counted, not shown, until it proves precise on real code.
+# Examples in tests/ are written from scratch for this repository.
+checks:
+  - id: 21.todo-in-error-handling.go
+    category: '21'
+    kind: pre-merge
+    tier: community
+    name: 'To-do placeholder left in error handling'
+    version: 1
+    status: shadow
+    weight: 0.5
+    pairs_with: [R11.dependency-error-share]
+    scope: {languages: [go]}
+    detect:
+      analyzer: cel
+      target: except
+      applies: |-
+        site.comments.exists(c, c.matches(params.todo))
+      condition: |-
+        !site.raises && site.comments.exists(c, c.matches(params.todo)) &&
+          !site.calls.exists(c, c.matches(params.signal))
+      params:
+        todo: '(?i)\b(todo|fixme|xxx|hack)\b'
+        signal: '(?i)(^|/|\.)(log|logger|slog|logrus|zap|zerolog|klog|sentry|statsd|metrics?)(\.|$)|\.(Print|Printf|Println|Error|Errorf|Warn|Warnf|Info|Infof|Fatal|Fatalf|Panic|Panicf|Inc|Add|Observe|Record|CaptureException)$'
+    risk: 'An error check is marked as unfinished and does not return the error, so the failure it was meant to handle is currently ignored.'
+    remediation:
+      summary: 'Finish the handler: return the error (wrapped with %w), or log and count it if carrying on is correct.'
+      behavior_note: 'The failure is returned or recorded instead of ignored.'

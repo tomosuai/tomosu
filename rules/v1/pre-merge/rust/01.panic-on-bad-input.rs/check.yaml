@@ -1,0 +1,30 @@
+# Detection logic for one check. Overlays the catalogue entry with the same id.
+# Wave 2 of the community rules coverage plan (internal/the design notes).
+# Starts in shadow: findings are counted, not shown, until it proves precise on real code.
+# Examples in tests/ are written from scratch for this repository.
+checks:
+  - id: 01.panic-on-bad-input.rs
+    category: '01'
+    kind: pre-merge
+    tier: community
+    name: 'Request path panics on unexpected input'
+    version: 1
+    status: shadow
+    weight: 0.6
+    pairs_with: [R16.request-panics, R16.unhandled-crash]
+    scope: {languages: [rust]}
+    detect:
+      analyzer: cel
+      target: call
+      applies: |-
+        site.name in params.panicking && site.in_route_path
+      condition: |-
+        site.name in params.panicking && site.in_route_path && !code.is_test &&
+          site.chain.exists(c, c.matches(params.parse))
+      params:
+        panicking: ['unwrap', 'expect']
+        parse: '^(parse|from_str|from_slice|from_value|from_reader|from_utf8|try_into|try_from|decode|from_str_radix)$'
+    risk: 'This request handler unwraps the result of parsing input. Any request with a malformed number, date or JSON body panics the task, returning a dropped connection or 500 instead of a 400, and a client that retries the same bad request keeps crashing workers.'
+    remediation:
+      summary: 'Handle the parse error and return 400 Bad Request: use `?` with an error type that maps to a 400, `ok_or`, or `match`; let the framework''s typed extractors (Json, Query, Path) reject bad input.'
+      behavior_note: 'Malformed input gets a 400 response instead of a panic.'

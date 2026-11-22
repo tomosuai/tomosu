@@ -1,0 +1,7 @@
+{
+  "runtime": {
+    "template": "write /var/lib/shop/receipts/<id>.json: no space left on device",
+    "count": 3,
+    "is_error": true
+  }
+}

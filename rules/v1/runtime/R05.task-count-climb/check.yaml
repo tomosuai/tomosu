@@ -1,0 +1,23 @@
+# Detection logic for one runtime signal. Overlays the catalogue entry with the same id.
+# Wave 2 of the community rules coverage plan: the production side of the new pre-merge checks.
+# Thresholds live in params so they can be tuned without code changes. Starts in shadow.
+checks:
+  - id: R05.task-count-climb
+    category: 'R05'
+    kind: runtime
+    version: 1
+    status: shadow
+    weight: 0.6
+    detect:
+      analyzer: cel
+      target: metric
+      condition: |-
+        runtime.name.matches(params.task_metric) && runtime.minutes >= params.min_minutes &&
+          runtime.rising_share >= params.min_rising_share && runtime.growth >= params.min_growth
+      params:
+        task_metric: '(?i)goroutine|tokio.*(tasks|alive)|(active|alive|live)[._]tasks|asyncio.*tasks|timers?[._](count|active)|threads?[._](count|live)'
+        min_minutes: 20
+        min_rising_share: 0.8
+        min_growth: 0.5
+    remediation:
+      summary: 'Find what starts tasks or timers without ending them: timers created in loops, goroutines blocked on a channel nobody reads, background tasks with no stop path.'

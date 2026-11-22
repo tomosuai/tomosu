@@ -1,0 +1,36 @@
+# Detection logic for one check. Overlays the catalogue entry with the same id.
+# Wave 2 of the community rules coverage plan (internal/the design notes).
+# Starts in shadow: findings are counted, not shown, until it proves precise on real code.
+# Examples in tests/ are written from scratch for this repository.
+checks:
+  - id: 18.cancel-does-not-stop-work.go
+    category: '18'
+    kind: pre-merge
+    tier: community
+    name: 'Timeout or cancel does not stop the work'
+    version: 1
+    status: shadow
+    weight: 0.55
+    pairs_with: [R03.client-gave-up]
+    scope: {languages: [go]}
+    detect:
+      analyzer: cel
+      target: call
+      applies: |-
+        site.in_route_path
+      condition: |-
+        site.in_route_path && !code.is_test && (
+          site.callee == "net/http.NewRequest" ||
+          (site.name in params.no_ctx_methods &&
+            (site.callee.matches(params.sql_callee) || site.receiver.matches(params.db_receiver)) &&
+            !(size(site.args) > 0 && site.args[0].matches(params.ctx_arg)))
+        )
+      params:
+        no_ctx_methods: ['Query', 'QueryRow', 'Exec', 'Prepare', 'Begin']
+        sql_callee: '^(database/sql\.(DB|Tx|Conn|Stmt)|github\.com/jmoiron/sqlx\.(DB|Tx)|github\.com/jackc/pgx/v\d+(/pgxpool)?\.(Conn|Pool|Tx))\.'
+        db_receiver: '(?i)(^|\.)(db|sqldb|database|tx|conn|pool|dbpool|pgpool|store\.db|repo\.db)$'
+        ctx_arg: '(?i)^(ctx|c|context\.\w+\(.*\)|r\.Context\(\)|req\.Context\(\)|\w+\.Context\(\))$'
+    risk: 'This call runs on behalf of a request without the request''s context. When the client disconnects or the request times out, the outbound call or query keeps running to the end, holding a connection and a goroutine; under a slow dependency these abandoned calls pile up and exhaust the pool.'
+    remediation:
+      summary: 'Pass the request context: http.NewRequestWithContext(r.Context(), ...), db.QueryContext(ctx, ...), db.ExecContext(ctx, ...), db.BeginTx(ctx, nil).'
+      behavior_note: 'The call stops when the request is cancelled or times out.'

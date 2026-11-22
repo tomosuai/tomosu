@@ -1,0 +1,31 @@
+# Detection logic for one check. Overlays the catalogue entry with the same id.
+# Wave 2 of the community rules coverage plan (internal/the design notes).
+# Known gap: a handle passed straight into a call
+# (handles.push(tokio::spawn(...))) also has no assigned variable and is
+# counted; shadow mode measures how often.
+# Starts in shadow: findings are counted, not shown, until it proves precise on real code.
+# Examples in tests/ are written from scratch for this repository.
+checks:
+  - id: 21.background-failure-unnoticed.rs
+    category: '21'
+    kind: pre-merge
+    tier: community
+    name: 'Background task failure goes unnoticed'
+    version: 1
+    status: shadow
+    weight: 0.5
+    scope: {languages: [rust]}
+    detect:
+      analyzer: cel
+      target: call
+      applies: |-
+        site.callee in params.spawn
+      condition: |-
+        site.callee in params.spawn && !code.is_test &&
+          (site.assigned_to == "" || site.assigned_to == "_") && !site.awaited
+      params:
+        spawn: ['tokio::spawn', 'tokio::task::spawn', 'tokio::task::spawn_blocking', 'async_std::task::spawn']
+    risk: 'The task''s JoinHandle is dropped, so nothing ever learns how it ended. If the task returns an error or panics, the failure disappears: no log, no metric, no retry, and the work it was doing (sending an email, writing an event) is silently lost.'
+    remediation:
+      summary: 'Keep the JoinHandle and await it, or put tasks in a JoinSet and check each result; inside the task, log and count errors before returning.'
+      behavior_note: 'Task failures are observed and recorded instead of disappearing.'
