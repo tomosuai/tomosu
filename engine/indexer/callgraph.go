@@ -5,6 +5,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 )
 
 // Cross-function analysis. LinkCalls resolves calls to functions defined in
@@ -433,15 +434,44 @@ func LinkCalls(idx *Index) {
 func callEffects(f map[string]any) []string {
 	callee := str(f["callee"])
 	rtype := str(f["receiver_type"])
+	out := effectsByName(callee, rtype)
+	if v, _ := f["sql_verb"].(string); v != "" {
+		out = append(out[:len(out):len(out)], "db")
+	}
+	return out
+}
+
+// effectCache remembers effectsByName: the same callee names come up again
+// and again (once per site, and once per try block around it), and matching
+// them against every effect pattern was a large share of indexing time.
+var (
+	effectMu    sync.Mutex
+	effectCache = map[string][]string{}
+)
+
+// effectCacheMax bounds the cache for long-running engines.
+const effectCacheMax = 100_000
+
+func effectsByName(callee, rtype string) []string {
+	key := callee + "\x00" + rtype
+	effectMu.Lock()
+	if v, ok := effectCache[key]; ok {
+		effectMu.Unlock()
+		return v
+	}
+	effectMu.Unlock()
 	var out []string
 	for _, p := range effectPatterns {
 		if p.re.MatchString(callee) || p.re.MatchString(normCallee(callee)) || (rtype != "" && p.effect != "sleep" && p.re.MatchString(rtype)) {
 			out = append(out, p.effect)
 		}
 	}
-	if v, _ := f["sql_verb"].(string); v != "" {
-		out = append(out, "db")
+	effectMu.Lock()
+	if len(effectCache) >= effectCacheMax {
+		effectCache = map[string][]string{}
 	}
+	effectCache[key] = out
+	effectMu.Unlock()
 	return out
 }
 

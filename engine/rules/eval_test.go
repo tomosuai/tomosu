@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 )
 
 func check(cond string) *Check {
@@ -43,7 +44,7 @@ func TestCompileRejectsBadConditions(t *testing.T) {
 }
 
 func TestBudgetIsEnforced(t *testing.T) {
-	ev, _ := NewEvaluator(Limits{CostLimit: 1000, Timeout: DefaultLimits.Timeout, MaxConditionLen: 4096})
+	ev, _ := NewEvaluator(Limits{CostLimit: 1000, TrackCost: true, Timeout: DefaultLimits.Timeout, MaxConditionLen: 4096})
 	c := check(`site.items.all(a, site.items.all(b, a + b >= 0))`)
 	items := make([]any, 500)
 	for i := range items {
@@ -52,6 +53,23 @@ func TestBudgetIsEnforced(t *testing.T) {
 	_, err := ev.Eval(context.Background(), c, Facts{Site: map[string]any{"items": items}})
 	if !errors.Is(err, ErrBudget) {
 		t.Fatalf("want ErrBudget, got %v", err)
+	}
+}
+
+func TestTimeBudgetIsEnforcedWithoutCostTracking(t *testing.T) {
+	ev, _ := NewEvaluator(Limits{Timeout: 5 * time.Millisecond, MaxConditionLen: 4096})
+	c := check(`site.items.all(a, site.items.all(b, site.items.all(d, a + b + d >= 0)))`)
+	items := make([]any, 400)
+	for i := range items {
+		items[i] = i
+	}
+	start := time.Now()
+	_, err := ev.Eval(context.Background(), c, Facts{Site: map[string]any{"items": items}})
+	if !errors.Is(err, ErrBudget) {
+		t.Fatalf("want ErrBudget, got %v", err)
+	}
+	if d := time.Since(start); d > 500*time.Millisecond {
+		t.Fatalf("evaluation ran %v past a 5ms budget", d)
 	}
 }
 

@@ -6,8 +6,10 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
+	"time"
 
 	"gopkg.in/yaml.v3"
 
@@ -96,6 +98,10 @@ type CorpusReport struct {
 	Drift []string `json:"drift,omitempty"`
 	// Missing lists corpus repositories not fetched yet.
 	Missing []string `json:"missing,omitempty"`
+	// Perf is this run's speed and memory; SlowerThan lists the measures more
+	// than PerfTolerance worse than the stored baseline.
+	Perf       Perf     `json:"performance"`
+	SlowerThan []string `json:"slower_than_baseline,omitempty"`
 }
 
 // Imprecise lists rules whose labelled precision is under MinPrecision.
@@ -124,7 +130,7 @@ func (r *CorpusReport) NeedLabels() []RuleNoise {
 // snapshot, a rule is under the precision bar, or sample findings are not
 // labelled.
 func (r *CorpusReport) Failed() bool {
-	return len(r.Drift) > 0 || len(r.Imprecise()) > 0 || len(r.NeedLabels()) > 0
+	return len(r.Drift) > 0 || len(r.Imprecise()) > 0 || len(r.NeedLabels()) > 0 || len(r.SlowerThan) > 0
 }
 
 // CorpusOptions configure RunCorpus.
@@ -135,6 +141,8 @@ type CorpusOptions struct {
 	Snapshot, Labels string
 	// Update rewrites the snapshot instead of comparing with it.
 	Update bool
+	// Perf is the performance baseline file ("" skips the performance check).
+	Perf string
 }
 
 // RunCorpus runs every implemented pre-merge rule, as active, on the corpus.
@@ -169,14 +177,24 @@ func RunCorpus(ctx context.Context, ev *rules.Evaluator, set *rules.Set, o Corpu
 			continue
 		}
 		rep.Repos++
+		runtime.GC()
+		heap := watchHeap()
+		t0 := time.Now()
 		idx, err := premerge.IndexRepo(ctx, root, premerge.IndexOptions{Repo: r.Name, Commit: r.Commit, SkipTests: true})
 		if err != nil {
+			heap.Stop()
 			return nil, fmt.Errorf("%s: %w", r.Name, err)
 		}
+		rep.Perf.IndexSeconds += time.Since(t0).Seconds()
 		for _, f := range idx.Files {
 			lines[f.Language] += f.Lines
 		}
+		t1 := time.Now()
 		res, err := premerge.Evaluate(ctx, ev, checks, idx, premerge.Options{NoFixes: true})
+		rep.Perf.EvalSeconds += time.Since(t1).Seconds()
+		if peak := heap.Stop(); peak > rep.Perf.PeakHeapMB {
+			rep.Perf.PeakHeapMB = float64(int(peak + 0.5))
+		}
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", r.Name, err)
 		}
@@ -195,9 +213,12 @@ func RunCorpus(ctx context.Context, ev *rules.Evaluator, set *rules.Set, o Corpu
 				Line: fd.Location.StartLine, Code: lineAt(src[fd.Location.File], fd.Location.StartLine)})
 		}
 	}
+	total := 0
 	for l, n := range lines {
 		rep.KLOC[l] = (n + 500) / 1000
+		total += n
 	}
+	rep.Perf.KLOC = (total + 500) / 1000
 	sort.Slice(rep.Findings, func(i, j int) bool { return rep.Findings[i].key() < rep.Findings[j].key() })
 
 	labels, err := readLabels(o.Labels)
@@ -247,8 +268,29 @@ func RunCorpus(ctx context.Context, ev *rules.Evaluator, set *rules.Set, o Corpu
 			counts[n.Rule] = n.ByRepo
 		}
 	}
+	if o.Perf != "" {
+		cal, err := calibrate()
+		if err != nil {
+			return nil, err
+		}
+		rep.Perf.finish(cal)
+	}
 	if o.Update {
+		if o.Perf != "" {
+			if err := writeJSON(o.Perf, rep.Perf); err != nil {
+				return nil, err
+			}
+		}
 		return rep, writeJSON(o.Snapshot, counts)
+	}
+	if o.Perf != "" {
+		old, err := readPerf(o.Perf)
+		if err != nil {
+			return nil, err
+		}
+		if old != nil {
+			rep.SlowerThan = rep.Perf.regressions(*old)
+		}
 	}
 	var old map[string]map[string]int
 	if b, err := os.ReadFile(o.Snapshot); err == nil {

@@ -18,6 +18,7 @@ package javascript
 
 import (
 	"errors"
+	"github.com/tomosuai/tomosu/engine/indexer/errcheck"
 	"path"
 	"regexp"
 	"sort"
@@ -213,6 +214,7 @@ func (ix *Indexer) Index(p string, src []byte) (indexer.File, error) {
 	f.ParseErrors = w.errors
 	f.Sites = w.sites
 	indexer.AnnotateExitPaths(&f, true, false)
+	errcheck.Annotate(&f, root, src, ix.lang)
 	indexer.FillCallContext(&f)
 	indexer.AnnotateAgents(&f)
 	return f, nil

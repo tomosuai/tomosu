@@ -22,7 +22,7 @@ func rulesEval(args []string, out io.Writer) error {
 	corpus := fs.Bool("corpus", false, "also run the corpus layer (fetch it first with bench/evals/fetch.sh)")
 	bench := fs.String("bench", filepath.Join("bench", "evals"), "folder holding corpus.yaml, the snapshot and the labels")
 	cache := fs.String("cache", filepath.Join(".cache", "evals", "corpus"), "folder the corpus was fetched into")
-	update := fs.Bool("update", false, "with --corpus: rewrite the snapshot of counts instead of comparing with it")
+	update := fs.Bool("update", false, "with --corpus: rewrite the snapshot of counts and the performance baseline instead of comparing with them")
 	jsonOut := fs.String("json", "", "also write the full report as JSON to this file")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -59,7 +59,8 @@ func rulesEval(args []string, out io.Writer) error {
 		}
 		cr, err = evals.RunCorpus(ctx, ev, set, evals.CorpusOptions{
 			Manifest: filepath.Join(*bench, "corpus.yaml"), Cache: *cache,
-			Snapshot: filepath.Join(*bench, "corpus.snapshot.json"), Labels: filepath.Join(*bench, "labels.yaml"), Update: *update})
+			Snapshot: filepath.Join(*bench, "corpus.snapshot.json"), Labels: filepath.Join(*bench, "labels.yaml"), Update: *update,
+			Perf: filepath.Join(*bench, "performance.json")})
 		if err != nil {
 			return err
 		}
@@ -76,6 +77,12 @@ func rulesEval(args []string, out io.Writer) error {
 			fmt.Fprintf(out, "  %-48s %4d findings  %5.2f/kloc  precision %3.0f%% of %d labelled\n", n.Rule, n.Findings, n.PerKLOC, 100*n.Precision(), n.Labelled)
 		}
 		fmt.Fprintf(out, "  %d rules fire on the corpus, %d do not\n", withFindings, len(cr.Rules)-withFindings)
+		p := cr.Perf
+		fmt.Fprintf(out, "  performance: indexing %.1fs, rule checking %.1fs for %d thousand lines; peak heap %.0f MB (calibrated %.4g / %.4g)\n",
+			p.IndexSeconds, p.EvalSeconds, p.KLOC, p.PeakHeapMB, p.IndexRatio, p.EvalRatio)
+		for _, d := range cr.SlowerThan {
+			fmt.Fprintf(out, "FAIL performance %s (rerun with --update once the change is intended)\n", d)
+		}
 		for _, d := range cr.Drift {
 			fmt.Fprintf(out, "FAIL snapshot    %s (rerun with --update once the change is intended)\n", d)
 		}

@@ -523,6 +523,9 @@ func (w *Writer) addSpan(s *telemetry.Span, now time.Time) error {
 	for _, c := range statusClass(s) {
 		a.codes[c]++
 	}
+	for _, k := range errorKeys(s) {
+		addKey(a.codes, k, 1)
+	}
 
 	// Keep detail: errors, slow spans, the rest of their traces, and a
 	// deterministic sample of whole traces.

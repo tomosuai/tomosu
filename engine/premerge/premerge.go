@@ -283,75 +283,79 @@ func Evaluate(ctx context.Context, ev *rules.Evaluator, checks []*rules.Check, i
 	res := &Result{Findings: []finding.Finding{}, Stats: Stats{ShadowMatches: map[string]int{}, CheckErrors: map[string]int{}, SkippedFiles: len(idx.Skipped)}}
 	res.Stats.ChecksRun = len(report)
 	now := o.Now().UTC()
-	for fi := range idx.Files {
-		// Checks see the file's own facts plus its project's (versions).
-		f := idx.WithCodeFacts(&idx.Files[fi])
-		if is, _ := f.Facts["is_test"].(bool); is && !o.IncludeTests {
-			res.Stats.TestFiles++
-			continue
-		}
-		if tp, _ := f.Facts["third_party"].(string); tp != "" && o.ExcludeThirdParty {
-			res.Stats.ThirdParty++
-			continue
-		}
-		if o.Changed != nil && !o.Changed.HasFile(f.Path) {
-			continue
-		}
-		res.Stats.Files++
-		res.Stats.Sites += len(f.Sites)
-		var lines []string
-		var src []byte
-		occ := map[string]int{}
-		for _, group := range []struct {
-			checks []*rules.Check
-			shadow bool
-		}{{report, false}, {shadow, true}} {
-			for _, c := range group.checks {
-				if !applies(c, f) {
+	// Files are checked in parallel; each file's results are kept in its own
+	// slot and merged in file order, so the output does not depend on timing.
+	type fileResult struct {
+		findings             []finding.Finding
+		shadow, errs         map[string]int
+		counted, test, third bool
+		sites                int
+	}
+	out := make([]fileResult, len(idx.Files))
+	workers := runtime.GOMAXPROCS(0)
+	if workers > len(idx.Files) {
+		workers = len(idx.Files)
+	}
+	next := make(chan int)
+	var wg sync.WaitGroup
+	var evalErr error
+	var errOnce sync.Once
+	for w := 0; w < workers; w++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for fi := range next {
+				r := &out[fi]
+				// Checks see the file's own facts plus its project's (versions).
+				f := idx.WithCodeFacts(&idx.Files[fi])
+				if is, _ := f.Facts["is_test"].(bool); is && !o.IncludeTests {
+					r.test = true
 					continue
 				}
-				// One time budget per check per file (§14 per-check budgets).
-				cctx, cancel := context.WithTimeout(ctx, rules.DefaultLimits.Timeout*time.Duration(1+len(f.Sites)/50))
-				for si := range f.Sites {
-					s := &f.Sites[si]
-					if c.Detect.Target != "" && c.Detect.Target != s.Kind {
-						continue
-					}
-					if err := ctx.Err(); err != nil {
-						cancel()
-						return nil, err
-					}
-					m, err := ev.Eval(cctx, c, rules.Facts{Site: s.Facts, Code: f.Facts})
-					if err != nil {
-						if !errors.Is(err, rules.ErrNotImplemented) {
-							res.Stats.CheckErrors[c.ID]++
-						}
-						continue
-					}
-					if !m.Matched {
-						continue
-					}
-					if group.shadow {
-						res.Stats.ShadowMatches[c.ID]++
-						continue
-					}
-					if o.Changed != nil && !o.Changed.Touches(f.Path, siteSpan(s)) {
-						continue
-					}
-					if lines == nil && o.SourceRoot != "" {
-						if b, err := os.ReadFile(filepath.Join(o.SourceRoot, filepath.FromSlash(f.Path))); err == nil {
-							src, lines = b, strings.Split(string(b), "\n")
-						}
-					}
-					key := fmt.Sprintf("%s|%s|%s|%s|%s", c.ID, f.Path, s.Symbol, s.Kind, siteKey(s))
-					occ[key]++
-					fd := build(c, f, s, m, idx, o, now, key, occ[key], lines)
-					if !o.NoFixes {
-						attachFix(ctx, ev, c, f, src, s, &fd)
-					}
-					res.Findings = append(res.Findings, fd)
+				if tp, _ := f.Facts["third_party"].(string); tp != "" && o.ExcludeThirdParty {
+					r.third = true
+					continue
 				}
-				cancel()
+				if o.Changed != nil && !o.Changed.HasFile(f.Path) {
+					continue
+				}
+				r.counted, r.sites = true, len(f.Sites)
+				r.shadow, r.errs = map[string]int{}, map[string]int{}
+				if err := evalFile(ctx, ev, f, idx, o, now, report, shadow, r.shadow, r.errs, &r.findings); err != nil {
+					errOnce.Do(func() { evalErr = err })
+				}
+			}
+		}()
+	}
+	for fi := range idx.Files {
+		if ctx.Err() != nil {
+			break
+		}
+		next <- fi
+	}
+	close(next)
+	wg.Wait()
+	if evalErr != nil {
+		return nil, evalErr
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	for _, r := range out {
+		switch {
+		case r.test:
+			res.Stats.TestFiles++
+		case r.third:
+			res.Stats.ThirdParty++
+		case r.counted:
+			res.Stats.Files++
+			res.Stats.Sites += r.sites
+			res.Findings = append(res.Findings, r.findings...)
+			for id, n := range r.shadow {
+				res.Stats.ShadowMatches[id] += n
+			}
+			for id, n := range r.errs {
+				res.Stats.CheckErrors[id] += n
 			}
 		}
 	}
@@ -363,6 +367,67 @@ func Evaluate(ctx context.Context, ev *rules.Evaluator, checks []*rules.Check, i
 	}
 	Sort(res.Findings)
 	return res, nil
+}
+
+// evalFile runs the report and shadow checks over one file's sites.
+func evalFile(ctx context.Context, ev *rules.Evaluator, f *indexer.File, idx *indexer.Index, o Options, now time.Time,
+	report, shadow []*rules.Check, shadowMatches, checkErrors map[string]int, findings *[]finding.Finding) error {
+	var lines []string
+	var src []byte
+	occ := map[string]int{}
+	for _, group := range []struct {
+		checks []*rules.Check
+		shadow bool
+	}{{report, false}, {shadow, true}} {
+		for _, c := range group.checks {
+			if !applies(c, f) {
+				continue
+			}
+			// One time budget per check per file (§14 per-check budgets).
+			cctx, cancel := context.WithTimeout(ctx, rules.DefaultLimits.Timeout*time.Duration(1+len(f.Sites)/50))
+			for si := range f.Sites {
+				s := &f.Sites[si]
+				if c.Detect.Target != "" && c.Detect.Target != s.Kind {
+					continue
+				}
+				if err := ctx.Err(); err != nil {
+					cancel()
+					return err
+				}
+				m, err := ev.Eval(cctx, c, rules.Facts{Site: s.Facts, Code: f.Facts})
+				if err != nil {
+					if !errors.Is(err, rules.ErrNotImplemented) {
+						checkErrors[c.ID]++
+					}
+					continue
+				}
+				if !m.Matched {
+					continue
+				}
+				if group.shadow {
+					shadowMatches[c.ID]++
+					continue
+				}
+				if o.Changed != nil && !o.Changed.Touches(f.Path, siteSpan(s)) {
+					continue
+				}
+				if lines == nil && o.SourceRoot != "" {
+					if b, err := os.ReadFile(filepath.Join(o.SourceRoot, filepath.FromSlash(f.Path))); err == nil {
+						src, lines = b, strings.Split(string(b), "\n")
+					}
+				}
+				key := fmt.Sprintf("%s|%s|%s|%s|%s", c.ID, f.Path, s.Symbol, s.Kind, siteKey(s))
+				occ[key]++
+				fd := build(c, f, s, m, idx, o, now, key, occ[key], lines)
+				if !o.NoFixes {
+					attachFix(ctx, ev, c, f, src, s, &fd)
+				}
+				*findings = append(*findings, fd)
+			}
+			cancel()
+		}
+	}
+	return nil
 }
 
 // Applicability says, for each check that runs on this index and says what it

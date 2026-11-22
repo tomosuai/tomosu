@@ -24,6 +24,7 @@ package golang
 
 import (
 	"errors"
+	"github.com/tomosuai/tomosu/engine/indexer/errcheck"
 	"regexp"
 	"sort"
 	"strconv"
@@ -130,6 +131,7 @@ func (ix *Indexer) Index(p string, src []byte) (indexer.File, error) {
 	f.Sites = w.sites
 	indexer.MarkRoutes(&f, w.handlers)
 	indexer.AnnotateExitPaths(&f, false, false)
+	errcheck.Annotate(&f, root, src, Lang)
 	indexer.AnnotateService(&f, indexer.GoService)
 	indexer.AnnotateAgents(&f)
 	return f, nil

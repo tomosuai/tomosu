@@ -10,6 +10,7 @@ package python
 
 import (
 	"errors"
+	"github.com/tomosuai/tomosu/engine/indexer/errcheck"
 	"path"
 	"path/filepath"
 	"regexp"
@@ -103,6 +104,7 @@ func (ix *Indexer) Index(p string, src []byte) (indexer.File, error) {
 	f.Sites = w.sites
 	f.Bindings = w.bindings
 	indexer.AnnotateExitPaths(&f, true, false)
+	errcheck.Annotate(&f, root, src, "python")
 	indexer.AnnotateService(&f, indexer.PythonService)
 	indexer.AnnotateAgents(&f)
 	return f, nil
