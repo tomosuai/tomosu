@@ -1,0 +1,20 @@
+# Detection logic for one runtime signal. Overlays the catalogue entry with the same id.
+# Wave 6 of the community rules coverage plan: the production side of the new pre-merge checks.
+# Thresholds live in params so they can be tuned without code changes. Starts in shadow.
+checks:
+  - id: E08.redis-oom.runtime
+    category: 'E08'
+    kind: runtime
+    version: 1
+    status: shadow
+    weight: 0.6
+    detect:
+      analyzer: cel
+      target: call
+      condition: |-
+        (params.codes.exists(c, c in runtime.db_codes && runtime.db_codes[c] >= params.min_count))
+      params:
+        codes: ['OOM']
+        min_count: 3
+    remediation:
+      summary: 'Redis refuses writes for lack of memory: set expiries and an eviction policy, or add memory; retrying the write does not help.'

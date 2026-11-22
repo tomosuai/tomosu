@@ -1,0 +1,20 @@
+# Detection logic for one runtime signal. Overlays the catalogue entry with the same id.
+# Wave 6 of the community rules coverage plan: the production side of the new pre-merge checks.
+# Thresholds live in params so they can be tuned without code changes. Starts in shadow.
+checks:
+  - id: E05.grpc-internal.runtime
+    category: 'E05'
+    kind: runtime
+    version: 1
+    status: shadow
+    weight: 0.6
+    detect:
+      analyzer: cel
+      target: call
+      condition: |-
+        (params.codes.exists(c, c in runtime.grpc_counts && runtime.grpc_counts[c] >= params.min_count))
+      params:
+        codes: ['INTERNAL', 'UNKNOWN', 'DATA_LOSS']
+        min_count: 3
+    remediation:
+      summary: 'The server reports internal errors, unknown statuses or data loss: these are bugs or corruption on the server; report them and do not retry them blindly.'

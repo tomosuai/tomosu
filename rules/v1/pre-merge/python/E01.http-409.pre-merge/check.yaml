@@ -1,0 +1,32 @@
+# Detection logic for one check. Overlays the catalogue entry with the same id.
+# Wave 6 of the community rules coverage plan (internal/the design notes).
+# Starts in shadow: findings are counted, not shown, until it proves precise on real code.
+# Examples in tests/ are written from scratch for this repository.
+checks:
+  - id: E01.http-409.pre-merge
+    category: 'E01'
+    kind: pre-merge
+    tier: community
+    name: 'HTTP 409/412: conflicting write replayed without re-reading'
+    version: 1
+    status: shadow
+    weight: 0.5
+    scope: {languages: [python]}
+    detect:
+      analyzer: cel
+      target: loop
+      applies: |-
+        site.fn_error_checks.exists(t, t in params.conflict)
+      condition: |-
+        (site.infinite || site.iter_call in ["range", "itertools.count"]) && !code.is_test &&
+          site.fn_error_checks.exists(t, t in params.conflict) &&
+          site.calls.exists(c, c.matches(params.write)) &&
+          !site.calls.exists(c, c.matches(params.read))
+      params:
+        conflict: ['http:409', 'http:412', 'type:ConflictError', 'type:PreconditionFailed']
+        write: '(?i)(^|\.)(put|post|patch|request)$'
+        read: '(?i)(^|\.)_?(get|head|fetch\w*|read\w*|load\w*|refresh\w*|reload\w*|retrieve\w*)$'
+    risk: 'This loop answers a 409 Conflict (or 412 Precondition Failed) by sending the same write again without reading the current state first. The server rejected the write because someone changed the resource; replaying it either fails the same way every time or, with the precondition dropped, overwrites the newer data.'
+    remediation:
+      summary: 'On 409/412, read the resource again, re-apply the change to the current version (with its new ETag or version), then retry the recomputed write; give up after a few attempts.'
+      behavior_note: 'Conflicting writes are recomputed from the latest state instead of replayed.'

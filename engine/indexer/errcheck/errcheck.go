@@ -6,6 +6,7 @@
 //
 // Facts, on every site:
 //
+//	file:           error_checks     every token checked anywhere in the file
 //	function sites: error_checks     the tokens checked in that function
 //	other sites:    fn_error_checks  the tokens checked in the enclosing
 //	                                 function ([] at module level)
@@ -91,6 +92,11 @@ var (
 	reqCodes    = regexp.MustCompile(`\bcodes\.([a-z_]+)\b`)
 	rsStatus    = regexp.MustCompile(`\bStatusCode::([A-Z_]+)\b`)
 	raiseStatus = regexp.MustCompile(`\.raise_for_status\(`)
+	// Retry policies name the errors they retry: tenacity's
+	// retry_if_exception_type(...), backoff.on_exception(...).
+	retryOn = regexp.MustCompile(`^(?:[\w.]+\.)?(retry_if_exception_type|retry_if_not_exception_type|on_exception|retry_on_exception)\(`)
+	// Rust http status classes: resp.status().is_success() and friends.
+	rsStatusClass = regexp.MustCompile(`\.(is_success|is_client_error|is_server_error)\(\)`)
 
 	grpcPy   = regexp.MustCompile(`\bStatusCode\.([A-Z_]+)\b`)
 	grpcGo   = regexp.MustCompile(`\bcodes\.([A-Z][A-Za-z]+)\b`)
@@ -105,7 +111,7 @@ var (
 	sqlNames  = regexp.MustCompile(`\b(?:errorcodes|pgerrcode|pgcode)\.([A-Za-z_]+)\b`)
 	redisResp = regexp.MustCompile(`['"](MOVED|ASK|LOADING|BUSY|TRYAGAIN|CLUSTERDOWN|READONLY|NOSCRIPT|OOM|WRONGTYPE|EXECABORT)\b`)
 
-	typeName = regexp.MustCompile(`\b([A-Z][A-Za-z0-9]*(?:Error|Exception|Exceeded|Timeout|Failure|Violation|Detected|Unavailable|Refused|Reset|Canceled|Cancelled|NotFound|Conflict))\b`)
+	typeName = regexp.MustCompile(`\b([A-Z][A-Za-z0-9]*(?:Error|Exception|Exceeded|Timeout|Failure|Violation|Detected|Unavailable|NotAvailable|Refused|Reset|Canceled|Cancelled|NotFound|Conflict|Denied|Exhausted))\b`)
 	goErrVar = regexp.MustCompile(`\b(?:[a-z][a-z0-9]*\.)?(Err[A-Z][A-Za-z0-9]*)\b`)
 )
 
@@ -121,14 +127,27 @@ func Annotate(f *indexer.File, root *tsnode.Node, src []byte, lang string) {
 		tokens []string
 	}
 	var all []found
+	// A decorator's checks (a retry policy naming the errors it retries)
+	// belong to the function it decorates, which starts below it.
+	decorated := 0
 	add := func(n *tsnode.Node, text string, tokens []string) {
 		if len(tokens) > 0 {
-			all = append(all, found{int(n.Row()) + 1, tokens})
+			line := int(n.Row()) + 1
+			if decorated > 0 {
+				line = decorated
+			}
+			all = append(all, found{line, tokens})
 		}
 	}
 	var walk func(n *tsnode.Node)
 	walk = func(n *tsnode.Node) {
 		k := n.Kind()
+		if k == "decorator" && decorated == 0 && n.Parent() != nil {
+			if def := n.Parent().ChildByFieldName("definition"); def != nil {
+				decorated = int(def.Row()) + 1
+				defer func() { decorated = 0 }()
+			}
+		}
 		switch {
 		case g.compare[k]:
 			if g.operators == nil || g.operators[operator(n, src)] {
@@ -137,7 +156,7 @@ func Annotate(f *indexer.File, root *tsnode.Node, src []byte, lang string) {
 			}
 		case g.catches[k]:
 			t := header(n, src, g)
-			add(n, t, tokensOf(t, false, lang))
+			add(n, t, append(tokensOf(t, false, lang), caughtTypes(t, lang)...))
 		case g.calls[k]:
 			t := n.Utf8Text(src)
 			if callChecks(t) {
@@ -202,6 +221,16 @@ func Annotate(f *indexer.File, root *tsnode.Node, src []byte, lang string) {
 			}
 		}
 	}
+	file := map[string]bool{}
+	for _, fd := range all {
+		for _, t := range fd.tokens {
+			file[t] = true
+		}
+	}
+	if f.Facts == nil {
+		f.Facts = map[string]any{}
+	}
+	f.Facts["error_checks"] = sorted(file)
 	lists := map[*indexer.Site][]any{}
 	for _, sp := range fns {
 		lists[sp.site] = sorted(sp.tokens)
@@ -226,7 +255,8 @@ func Annotate(f *indexer.File, root *tsnode.Node, src []byte, lang string) {
 func callChecks(t string) bool {
 	return strings.HasPrefix(t, "errors.Is(") || strings.HasPrefix(t, "errors.As(") ||
 		strings.HasPrefix(t, "isinstance(") || raiseStatus.MatchString(t) ||
-		strings.Contains(t, ".is_status(") || strings.Contains(t, ".error_for_status(")
+		strings.Contains(t, ".is_status(") || strings.Contains(t, ".error_for_status(") ||
+		retryOn.MatchString(t) || rsStatusClass.MatchString(t)
 }
 
 // operator is the text of a binary expression's operator.
@@ -329,6 +359,9 @@ func tokensOf(t string, comparison bool, lang string) []string {
 	if raiseStatus.MatchString(t) || strings.Contains(t, ".error_for_status(") {
 		set["http:raise_for_status"] = true
 	}
+	for _, m := range rsStatusClass.FindAllStringSubmatch(t, -1) {
+		set[map[string]string{"is_success": "http:2xx", "is_client_error": "http:4xx", "is_server_error": "http:5xx"}[m[1]]] = true
+	}
 	grpc := func(re *regexp.Regexp, camel bool) {
 		for _, m := range re.FindAllStringSubmatch(t, -1) {
 			name := m[1]
@@ -394,6 +427,27 @@ func tokensOf(t string, comparison bool, lang string) []string {
 	out := make([]string, 0, len(set))
 	for k := range set {
 		out = append(out, k)
+	}
+	return out
+}
+
+// caughtTypes are the type names an except clause lists: anything it names
+// is an error type, whatever the name ends with (LockNotAvailable).
+var capName = regexp.MustCompile(`\b([A-Z][A-Za-z0-9_]*)\b`)
+
+func caughtTypes(t, lang string) []string {
+	if lang != "python" {
+		return nil
+	}
+	var out []string
+	for _, m := range capName.FindAllStringSubmatch(t, -1) {
+		out = append(out, "type:"+m[1])
+		if e, ok := errnoByException[m[1]]; ok {
+			out = append(out, "errno:"+e)
+		}
+		if c, ok := sqlByName[strings.ToLower(m[1])]; ok {
+			out = append(out, "sqlstate:"+c)
+		}
 	}
 	return out
 }

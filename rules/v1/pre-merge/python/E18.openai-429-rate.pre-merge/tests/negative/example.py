@@ -1,4 +1,5 @@
 # allow-finding: 01.model-call-timeouts (this example is clean for its own rule; the code also has this other problem)
+# allow-finding: E18.openai-429-billing.pre-merge (it also retries quota errors like rate limits)
 import random
 import time
 import openai

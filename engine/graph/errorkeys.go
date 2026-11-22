@@ -32,6 +32,8 @@ func errorKeys(s *telemetry.Span) []string {
 	var out []string
 	if c := cleanKey(s.Attr("db.response.status_code"), 12); c != "" {
 		out = append(out, "db:"+c)
+	} else if c := redisReply(s); c != "" {
+		out = append(out, "db:"+c)
 	}
 	isErr := s.Error || len(s.Exceptions) > 0
 	seen := map[string]bool{}
@@ -51,6 +53,29 @@ func errorKeys(s *telemetry.Span) []string {
 		addType(e.Type)
 	}
 	return out
+}
+
+// redisReplies are the error replies Redis starts its message with. Client
+// instrumentations often record only a generic error type (ResponseError),
+// so the reply prefix of the status or exception message is the code.
+var redisReplies = map[string]bool{"MOVED": true, "ASK": true, "CROSSSLOT": true, "TRYAGAIN": true, "CLUSTERDOWN": true,
+	"OOM": true, "EXECABORT": true, "LOADING": true, "READONLY": true, "BUSY": true, "NOSCRIPT": true, "WRONGTYPE": true, "NOAUTH": true}
+
+func redisReply(s *telemetry.Span) string {
+	if s.Attr("db.system.name", "db.system") != "redis" {
+		return ""
+	}
+	msgs := []string{s.StatusMsg}
+	for _, e := range s.Exceptions {
+		msgs = append(msgs, e.Message)
+	}
+	for _, m := range msgs {
+		first, _, _ := strings.Cut(strings.TrimSpace(m), " ")
+		if redisReplies[first] {
+			return first
+		}
+	}
+	return ""
 }
 
 // addKey counts k in codes unless the row is full of other keys.

@@ -258,3 +258,4 @@ labels:
   - {rule: 14.timezone-utc-enforcement, repo: crewai, file: 'lib/crewai/src/crewai/mcp/client.py', line: 174, verdict: real, why: 'naive local time sent in events read by other hosts'}
   - {rule: 23.unbounded-inmemory-cache, repo: pydantic-ai, file: 'src/pydantic_ai_harness/pydantic_ai_harness/file_system/_matching.py', line: 203, verdict: false, why: 'a memo inside one call, freed when it returns'}
   - {rule: 23.unbounded-inmemory-cache, repo: pydantic-ai, file: 'src/pydantic_ai_pax/pydantic_ai_pax/clai_docs.py', line: 137, verdict: false, why: 'keyed by a fixed set of built-in doc ids'}
+  - {rule: E06.pg-40001-40P01.pre-merge.go, repo: gotify-server, file: 'database/application.go', line: 40, verdict: real, why: 'serializable transaction on Postgres with no retry: concurrent creates fail with 40001'}

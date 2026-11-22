@@ -94,3 +94,12 @@ func TestErrorKeysAreBounded(t *testing.T) {
 		t.Fatalf("keys %v: free text must not become a key", k)
 	}
 }
+
+func TestRedisReplyFromMessage(t *testing.T) {
+	s := telemetry.Span{Error: true, Attrs: map[string]string{"db.system": "redis", "error.type": "ResponseError"},
+		Exceptions: []telemetry.Exception{{Type: "redis.exceptions.ResponseError", Message: "CROSSSLOT Keys in request don't hash to the same slot"}}}
+	k := errorKeys(&s)
+	if len(k) != 2 || k[0] != "db:CROSSSLOT" || k[1] != "type:ResponseError" {
+		t.Fatalf("keys %v", k)
+	}
+}

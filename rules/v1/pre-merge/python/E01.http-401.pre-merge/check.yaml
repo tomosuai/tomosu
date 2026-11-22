@@ -1,0 +1,30 @@
+# Detection logic for one check. Overlays the catalogue entry with the same id.
+# Wave 6 of the community rules coverage plan (internal/the design notes).
+# Starts in shadow: findings are counted, not shown, until it proves precise on real code.
+# Examples in tests/ are written from scratch for this repository.
+checks:
+  - id: E01.http-401.pre-merge
+    category: 'E01'
+    kind: pre-merge
+    tier: community
+    name: 'HTTP 401: credential refresh retried without a limit'
+    version: 1
+    status: shadow
+    weight: 0.5
+    scope: {languages: [python]}
+    detect:
+      analyzer: cel
+      target: loop
+      applies: |-
+        site.infinite && "http:401" in site.fn_error_checks
+      condition: |-
+        site.infinite && !code.is_test && "http:401" in site.fn_error_checks &&
+          site.calls.exists(c, c.matches(params.refresh)) &&
+          !site.fn_names.exists(n, n.matches(params.guard))
+      params:
+        refresh: '(?i)(^|\.)_?(refresh\w*|re_?auth\w*|login|log_in|authenticate|get_?token|fetch_?token|renew\w*)$'
+        guard: '(?i)^(attempts?|retries|retry_count|tries|refreshed|retried|already_refreshed|max_\w+)$'
+    risk: 'On a 401 this loop refreshes the credentials and tries again with no limit. When the credentials are really wrong (revoked, expired refresh token, wrong client), it refreshes and calls forever, hammering the identity provider and never returning an error.'
+    remediation:
+      summary: 'Refresh once per request; if the retried call is still 401, stop and report the credential problem to its owner.'
+      behavior_note: 'A second 401 in a row returns an authentication error instead of looping.'

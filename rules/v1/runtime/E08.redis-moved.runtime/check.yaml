@@ -1,0 +1,24 @@
+# Detection logic for one runtime signal. Overlays the catalogue entry with the same id.
+# Wave 6 of the community rules coverage plan: the production side of the new pre-merge checks.
+# Thresholds live in params so they can be tuned without code changes. Starts in shadow.
+checks:
+  - id: E08.redis-moved.runtime
+    category: 'E08'
+    kind: runtime
+    version: 1
+    status: shadow
+    weight: 0.6
+    detect:
+      analyzer: cel
+      target: call
+      condition: |-
+        runtime.calls >= params.min_calls &&
+          (params.codes.exists(c, c in runtime.db_shares && runtime.db_shares[c] >= params.min_share) ||
+            runtime.error_type_shares.exists(t, t.matches(params.types) && runtime.error_type_shares[t] >= params.min_share))
+      params:
+        codes: ['MOVED', 'ASK']
+        min_share: 0.01
+        min_calls: 50
+        types: '^(MovedError|AskError)$'
+    remediation:
+      summary: 'Many commands are redirected (MOVED/ASK): use a cluster-aware client that refreshes its slot map, and keep ASK redirects temporary.'

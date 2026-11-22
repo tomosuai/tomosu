@@ -1,0 +1,11 @@
+{
+  "runtime": {
+    "calls": 100,
+    "status_shares": {
+      "499": 50
+    },
+    "error_type_shares": {},
+    "is_genai": false,
+    "fast_retries": 8
+  }
+}

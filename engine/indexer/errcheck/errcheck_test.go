@@ -200,3 +200,36 @@ fn read(path: &str) -> std::io::Result<String> {
 	want(t, checks(t, "rust", "src/lib.rs", src, "get"), "http:429", "http:503")
 	want(t, checks(t, "rust", "src/lib.rs", src, "read"), "errno:ENOENT")
 }
+
+func TestRetryPoliciesAndStatusClasses(t *testing.T) {
+	py := `
+from tenacity import retry, retry_if_exception_type
+from psycopg import errors
+
+
+@retry(retry=retry_if_exception_type(errors.SerializationFailure))
+def transfer(conn):
+    conn.execute("UPDATE accounts SET balance = balance - 1")
+`
+	want(t, checks(t, "python", "svc/tx.py", py, "transfer"), "sqlstate:40001", "type:SerializationFailure")
+	rs := `
+async fn get(client: &reqwest::Client, url: &str) -> bool {
+    let resp = client.get(url).send().await.unwrap();
+    resp.status().is_success() || resp.status().is_server_error()
+}
+`
+	want(t, checks(t, "rust", "src/get.rs", rs, "get"), "http:2xx", "http:5xx")
+}
+
+func TestFileLevelUnion(t *testing.T) {
+	ix, _ := indexer.New("python")
+	defer ix.Close()
+	f, err := ix.Index("a.py", []byte("def a(r):\n    return r.status_code == 404\n\n\ndef b(e):\n    return isinstance(e, TimeoutError)\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := f.Facts["error_checks"].([]any)
+	if len(got) != 3 || got[0] != "errno:ETIMEDOUT" || got[1] != "http:404" || got[2] != "type:TimeoutError" {
+		t.Fatalf("file error_checks %v", got)
+	}
+}

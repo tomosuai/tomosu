@@ -1,0 +1,8 @@
+{
+  "runtime": {
+    "status_counts": {
+      "EACCES": 2
+    },
+    "error_types": {}
+  }
+}

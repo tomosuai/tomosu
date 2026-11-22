@@ -1,0 +1,22 @@
+# Detection logic for one runtime signal. Overlays the catalogue entry with the same id.
+# Wave 6 of the community rules coverage plan: the production side of the new pre-merge checks.
+# Thresholds live in params so they can be tuned without code changes. Starts in shadow.
+checks:
+  - id: E05.grpc-failed-precondition.runtime
+    category: 'E05'
+    kind: runtime
+    version: 1
+    status: shadow
+    weight: 0.6
+    detect:
+      analyzer: cel
+      target: call
+      condition: |-
+        (params.codes.exists(c, c in runtime.grpc_counts && runtime.grpc_counts[c] >= params.min_count)) &&
+          runtime.repeat_share >= params.min_repeat
+      params:
+        codes: ['FAILED_PRECONDITION', 'OUT_OF_RANGE', 'UNIMPLEMENTED']
+        min_count: 3
+        min_repeat: 0.1
+    remediation:
+      summary: 'Calls fail on state, range or capability that a retry cannot change: fix the precondition (or the client version) before calling again.'

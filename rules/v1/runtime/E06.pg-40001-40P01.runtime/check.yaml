@@ -1,0 +1,24 @@
+# Detection logic for one runtime signal. Overlays the catalogue entry with the same id.
+# Wave 6 of the community rules coverage plan: the production side of the new pre-merge checks.
+# Thresholds live in params so they can be tuned without code changes. Starts in shadow.
+checks:
+  - id: E06.pg-40001-40P01.runtime
+    category: 'E06'
+    kind: runtime
+    version: 1
+    status: shadow
+    weight: 0.6
+    detect:
+      analyzer: cel
+      target: call
+      condition: |-
+        runtime.calls >= params.min_calls &&
+          (params.codes.exists(c, c in runtime.db_shares && runtime.db_shares[c] >= params.min_share) ||
+            runtime.error_type_shares.exists(t, t.matches(params.types) && runtime.error_type_shares[t] >= params.min_share))
+      params:
+        codes: ['40001', '40P01']
+        min_share: 0.01
+        min_calls: 50
+        types: '^(SerializationFailure|SerializationError|TransactionRollbackError|DeadlockDetected|DeadlockDetectedError)$'
+    remediation:
+      summary: 'Transactions abort on serialization failures or deadlocks: retry the whole transaction from the start with backoff, and keep transactions short.'

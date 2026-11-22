@@ -186,5 +186,8 @@
   },
   "A20.approval-gate-bypassable": {
     "openai-agents-python": 1
+  },
+  "E06.pg-40001-40P01.pre-merge.go": {
+    "gotify-server": 1
   }
 }
