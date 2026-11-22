@@ -1,0 +1,23 @@
+# Detection logic for one runtime signal. Overlays the catalogue entry with the same id.
+# Wave 1 of the community rules coverage plan: the production side of the new pre-merge checks.
+# Thresholds live in params so they can be tuned without code changes. Starts in shadow.
+checks:
+  - id: R09.unacked-messages-piling-up
+    category: 'R09'
+    kind: runtime
+    version: 1
+    status: shadow
+    weight: 0.6
+    detect:
+      analyzer: cel
+      target: metric
+      condition: |-
+        runtime.name.matches(params.unacked_metric) && runtime.minutes >= params.min_minutes &&
+          runtime.rising_share >= params.min_rising_share && runtime.growth >= params.min_growth
+      params:
+        unacked_metric: '(?i)unack|unacknowledged|in.?flight|not.?visible|messages_delivered_not_acked'
+        min_minutes: 15
+        min_rising_share: 0.7
+        min_growth: 1.0
+    remediation:
+      summary: 'Set a prefetch limit on consumers (basic_qos / prefetch), acknowledge messages when the work is done, and check for a consumer that is stuck or too slow.'

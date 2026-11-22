@@ -12,6 +12,7 @@ checks:
     status: shadow
     weight: 0.5
     scope: {languages: [javascript, typescript], frameworks: [amqplib]}
+    pairs_with: [R09.unacked-messages-piling-up, R09.consumer-rebalancing, R05.memory-climb]
     detect:
       analyzer: cel
       target: function

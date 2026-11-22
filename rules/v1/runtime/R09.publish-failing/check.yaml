@@ -1,0 +1,20 @@
+# Detection logic for one runtime signal. Overlays the catalogue entry with the same id.
+# Wave 1 of the community rules coverage plan: the production side of the new pre-merge checks.
+# Thresholds live in params so they can be tuned without code changes. Starts in shadow.
+checks:
+  - id: R09.publish-failing
+    category: 'R09'
+    kind: runtime
+    version: 1
+    status: shadow
+    weight: 0.6
+    detect:
+      analyzer: cel
+      target: log
+      condition: |-
+        runtime.is_error && runtime.template.matches(params.publish_failure) && runtime.count >= params.min_count
+      params:
+        publish_failure: '(?i)fail(ed|ure)? to (publish|produce|send) (message|event|record)|(message|event|record) (delivery|publish|produce) (failed|error)|delivery report.*error|kafkaerror|produce(r)? (error|failed)|publisherror|nack(ed)? by (the )?broker|channel (closed|is closed)|queue full|local: queue full'
+        min_count: 3
+    remediation:
+      summary: 'Check every publish result (await it, use delivery callbacks or publisher confirms), retry with backoff, and alert when the broker rejects or the buffer fills.'

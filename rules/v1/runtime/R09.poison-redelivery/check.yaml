@@ -1,0 +1,21 @@
+# Detection logic for one runtime signal. Overlays the catalogue entry with the same id.
+# Wave 1 of the community rules coverage plan: the production side of the new pre-merge checks.
+# Thresholds live in params so they can be tuned without code changes. Starts in shadow.
+checks:
+  - id: R09.poison-redelivery
+    category: 'R09'
+    kind: runtime
+    version: 1
+    status: shadow
+    weight: 0.6
+    detect:
+      analyzer: cel
+      target: log
+      condition: |-
+        runtime.is_error && runtime.template.matches(params.message_failure) &&
+          runtime.peak_per_min >= params.min_per_min
+      params:
+        message_failure: '(?i)(redeliver|requeue|nack|delivery (count|attempt)|poison|dead.?letter|message .*(failed|error)|failed to (process|handle) (the )?message|consumer .*error)'
+        min_per_min: 30
+    remediation:
+      summary: 'Stop requeueing messages that always fail: reject them without requeue so they reach a dead-letter queue, cap redeliveries by checking the delivery count, and alert on the dead-letter queue.'

@@ -12,6 +12,7 @@ checks:
     status: shadow
     weight: 0.6
     scope: {languages: [javascript, typescript]}
+    pairs_with: [AR03.arguments-rejected-by-schema]
     detect:
       analyzer: cel
       target: call

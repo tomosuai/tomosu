@@ -12,6 +12,7 @@ checks:
     status: shadow
     weight: 0.5
     scope: {languages: [javascript, typescript]}
+    pairs_with: [AR22.serial-execution-breaches-budget]
     detect:
       analyzer: cel
       target: model_call

@@ -1,0 +1,7 @@
+{
+  "runtime": {
+    "template": "tool call completed",
+    "count": 400,
+    "is_error": false
+  }
+}

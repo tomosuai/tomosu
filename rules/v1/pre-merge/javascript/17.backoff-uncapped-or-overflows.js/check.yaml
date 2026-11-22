@@ -12,6 +12,7 @@ checks:
     status: shadow
     weight: 0.6
     scope: {languages: [javascript, typescript]}
+    pairs_with: [R11.retry-amplification]
     detect:
       analyzer: cel
       target: call

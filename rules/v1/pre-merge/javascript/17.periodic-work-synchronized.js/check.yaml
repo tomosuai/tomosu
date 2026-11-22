@@ -12,6 +12,7 @@ checks:
     status: shadow
     weight: 0.5
     scope: {languages: [javascript, typescript]}
+    pairs_with: [R03.traffic-surge, R10.mass-expiry]
     detect:
       analyzer: cel
       target: call

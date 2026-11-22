@@ -1,0 +1,8 @@
+{
+  "runtime": {
+    "is_genai": true,
+    "share_4xx": 0.2,
+    "share_429": 0.19,
+    "repeat_share": 0.4
+  }
+}

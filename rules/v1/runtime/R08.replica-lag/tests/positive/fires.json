@@ -1,0 +1,8 @@
+{
+  "runtime": {
+    "name": "postgresql.replication.data_delay",
+    "minutes": 30,
+    "rising_share": 0.9,
+    "growth": 3.5
+  }
+}

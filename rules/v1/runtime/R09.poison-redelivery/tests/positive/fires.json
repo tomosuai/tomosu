@@ -1,0 +1,8 @@
+{
+  "runtime": {
+    "template": "failed to process message <id>: KeyError <str>",
+    "count": 900,
+    "is_error": true,
+    "peak_per_min": 240
+  }
+}

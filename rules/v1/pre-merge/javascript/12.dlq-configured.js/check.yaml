@@ -12,6 +12,7 @@ checks:
     status: shadow
     weight: 0.5
     scope: {languages: [javascript, typescript], frameworks: [amqplib]}
+    pairs_with: [R09.poison-redelivery]
     detect:
       analyzer: cel
       target: call

@@ -1,0 +1,7 @@
+{
+  "runtime": {
+    "template": "Revoking previously assigned partitions <list> for group <str>",
+    "count": 2,
+    "is_error": false
+  }
+}

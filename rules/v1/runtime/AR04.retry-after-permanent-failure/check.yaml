@@ -1,0 +1,21 @@
+# Detection logic for one runtime signal. Overlays the catalogue entry with the same id.
+# Wave 1 of the community rules coverage plan: the production side of the new pre-merge checks.
+# Thresholds live in params so they can be tuned without code changes. Starts in shadow.
+checks:
+  - id: AR04.retry-after-permanent-failure
+    category: 'AR04'
+    kind: runtime
+    version: 1
+    status: shadow
+    weight: 0.6
+    detect:
+      analyzer: cel
+      target: call
+      condition: |-
+        runtime.is_genai && runtime.share_4xx - runtime.share_429 >= params.min_permanent_share &&
+          runtime.repeat_share >= params.min_repeat_share
+      params:
+        min_permanent_share: 0.05
+        min_repeat_share: 0.1
+    remediation:
+      summary: 'Retry only transient model errors (rate limits, timeouts, 5xx); raise invalid-request, authentication and permission errors at once.'

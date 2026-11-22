@@ -1,0 +1,20 @@
+# Detection logic for one runtime signal. Overlays the catalogue entry with the same id.
+# Wave 1 of the community rules coverage plan: the production side of the new pre-merge checks.
+# Thresholds live in params so they can be tuned without code changes. Starts in shadow.
+checks:
+  - id: AR06.loop-exceeds-step-bound
+    category: 'AR06'
+    kind: runtime
+    version: 1
+    status: shadow
+    weight: 0.6
+    detect:
+      analyzer: cel
+      target: log
+      condition: |-
+        runtime.template.matches(params.step_limit) && runtime.count >= params.min_count
+      params:
+        step_limit: '(?i)agent stopped due to (iteration|time) limit|graphrecursionerror|recursion limit (of <num> )?reached|max(imum)? (iterations|steps|turns) (reached|exceeded)|maxturnsexceeded|exceeded (the )?max(imum)? (number of )?(turns|steps|iterations)|max_consecutive_auto_reply'
+        min_count: 1
+    remediation:
+      summary: 'Find why runs do not finish (a tool that keeps failing, an unclear goal, no termination condition), give the agent a clear stop condition, and return an explicit limit-reached result.'
