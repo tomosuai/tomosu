@@ -87,6 +87,11 @@ func MinVersion(spec string) (major, minor int, ok bool) {
 	return major, minor, true
 }
 
+// ProjectFacts are the file facts CodeFacts adds from a project's manifest.
+// They are there only when the repository has one (requirements.txt,
+// package.json, go.mod, Cargo.toml…), so a rule must test for them with has().
+var ProjectFacts = []string{"project", "runtime", "runtime_major", "runtime_minor", "deps"}
+
 // CodeFacts returns the file-level facts checks see for f: its own facts
 // plus its project's (project, runtime, runtime_major, runtime_minor and
 // deps). f.Facts itself is not changed.

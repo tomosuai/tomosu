@@ -72,7 +72,8 @@ Usage:
   %[1]s version
   %[1]s rules validate [paths...]        validate checks (default: rules dir)
   %[1]s rules stats [paths...]           summarize the rules matrix
-  %[1]s rules test [dirs...]             run checks against their examples
+  %[1]s rules test [dirs...]             run checks against their examples and the facts contract
+  %[1]s rules facts [--lang l] [--target t] list the facts each language gives each kind of site
   %[1]s rules new <id> [flags]           scaffold a new check with test folders
   %[1]s rules try <check-dir> <path>     run a rule on your own code
   %[1]s rules create --name .. --calls .. --when .. --bad file   make a rule from a few answers (the console's New rule)
@@ -307,10 +308,25 @@ func runRules(sub string, args []string, out, errw io.Writer) error {
 			}
 		}
 		fmt.Fprintf(out, "%d checks, %d examples, %d failed\n", len(dirs), len(res), failed)
+		// The facts contract: no rule may read a fact its languages never
+		// give its target, on any branch of its condition.
+		problems, refs, err := rulesContract(pathsOrDefault(args), dirs)
+		if err != nil {
+			return err
+		}
+		for _, p := range problems {
+			fmt.Fprintln(out, "FAIL facts", p)
+		}
+		fmt.Fprintf(out, "facts contract: %d fact references, %d never given\n", refs, len(problems))
 		if failed > 0 {
 			return errors.New("rule tests failed")
 		}
+		if len(problems) > 0 {
+			return errors.New("rules read facts the indexer never gives")
+		}
 		return nil
+	case "facts":
+		return rulesFacts(args, out)
 	case "create":
 		return rulesCreate(args, out, errw)
 	case "try":
