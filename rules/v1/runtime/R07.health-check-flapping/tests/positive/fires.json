@@ -1,0 +1,6 @@
+{
+  "runtime": {
+    "template": "Readiness probe failed: Get http://<ip>:8080/health: context deadline exceeded",
+    "count": 40
+  }
+}

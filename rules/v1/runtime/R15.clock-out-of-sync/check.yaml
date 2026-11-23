@@ -1,0 +1,21 @@
+# Detection logic for one runtime signal. Overlays the catalogue entry with the same id.
+# Wave 10 of the community rules coverage plan: the production side of the new pre-merge checks.
+# Thresholds live in params so they can be tuned without code changes. Starts in shadow.
+checks:
+  - id: R15.clock-out-of-sync
+    category: 'R15'
+    kind: runtime
+    version: 1
+    status: shadow
+    weight: 0.6
+    detect:
+      analyzer: cel
+      target: metric
+      condition: |-
+        runtime.name.matches(params.offset) && runtime.minutes >= params.min_minutes && (runtime.last >= params.max_offset || runtime.last <= -params.max_offset)
+      params:
+        offset: '^(ntp\.offset|system\.clock\.offset|node_timex_offset_seconds)$'
+        min_minutes: 5
+        max_offset: 0.5
+    remediation:
+      summary: 'The server''s clock is off by more than half a second: tokens and signatures start failing and incident timelines become wrong. Fix time synchronisation (NTP/chrony) on the host.'

@@ -1,0 +1,19 @@
+# Detection logic for one runtime signal. Overlays the catalogue entry with the same id.
+# Wave 10 of the community rules coverage plan: the production side of the new pre-merge checks.
+# Thresholds live in params so they can be tuned without code changes. Starts in shadow.
+checks:
+  - id: R09.consumer-stalled
+    category: 'R09'
+    kind: runtime
+    version: 1
+    status: shadow
+    weight: 0.6
+    detect:
+      analyzer: cel
+      target: metric
+      condition: |-
+        runtime.name == "rabbitmq.consumer.count" && runtime.minutes >= params.min_minutes && runtime.max == 0.0
+      params:
+        min_minutes: 10
+    remediation:
+      summary: 'A queue has had no consumer at all for a while: processing has stopped and the backlog grows at the full arrival rate. Restart or fix the consumer and alert on consumer count.'

@@ -1,0 +1,21 @@
+# Detection logic for one runtime signal. Overlays the catalogue entry with the same id.
+# Wave 10 of the community rules coverage plan: the production side of the new pre-merge checks.
+# Thresholds live in params so they can be tuned without code changes. Starts in shadow.
+checks:
+  - id: R04.one-server-failing
+    category: 'R04'
+    kind: runtime
+    version: 1
+    status: shadow
+    weight: 0.6
+    detect:
+      analyzer: cel
+      target: endpoint
+      condition: |-
+        runtime.service_instances >= 2 && runtime.errors >= params.min_errors &&
+          runtime.error_instances == 1 && runtime.top_instance_error_share >= params.min_share
+      params:
+        min_errors: 10
+        min_share: 0.9
+    remediation:
+      summary: 'All of this endpoint''s errors come from one instance while the others are healthy: take that instance out of rotation and look at what differs (its node, disk, configuration or a stuck dependency connection).'

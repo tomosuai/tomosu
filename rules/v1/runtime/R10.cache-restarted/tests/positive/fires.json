@@ -1,0 +1,8 @@
+{
+  "runtime": {
+    "name": "redis.uptime",
+    "minutes": 20,
+    "first": 864000.0,
+    "last": 300.0
+  }
+}

@@ -1,0 +1,10 @@
+{
+  "runtime": {
+    "name": "system.paging.operations",
+    "attrs": {
+      "state": "in"
+    },
+    "minutes": 30,
+    "delta_avg": 10.0
+  }
+}

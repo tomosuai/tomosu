@@ -1,0 +1,21 @@
+# Detection logic for one runtime signal. Overlays the catalogue entry with the same id.
+# Wave 10 of the community rules coverage plan: the production side of the new pre-merge checks.
+# Thresholds live in params so they can be tuned without code changes. Starts in shadow.
+checks:
+  - id: R06.network-link-errors
+    category: 'R06'
+    kind: runtime
+    version: 1
+    status: shadow
+    weight: 0.6
+    detect:
+      analyzer: cel
+      target: metric
+      condition: |-
+        runtime.name.matches(params.errors) && runtime.minutes >= params.min_minutes && runtime.delta_avg >= params.min_per_minute
+      params:
+        errors: '^system\.network\.(errors|dropped)$'
+        min_minutes: 10
+        min_per_minute: 10.0
+    remediation:
+      summary: 'The network interface keeps reporting errors or dropped packets: an infrastructure fault (link, driver, saturated NIC). Check the host''s network before debugging the application.'

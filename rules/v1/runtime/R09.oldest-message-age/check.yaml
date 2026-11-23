@@ -1,0 +1,21 @@
+# Detection logic for one runtime signal. Overlays the catalogue entry with the same id.
+# Wave 10 of the community rules coverage plan: the production side of the new pre-merge checks.
+# Thresholds live in params so they can be tuned without code changes. Starts in shadow.
+checks:
+  - id: R09.oldest-message-age
+    category: 'R09'
+    kind: runtime
+    version: 1
+    status: shadow
+    weight: 0.6
+    detect:
+      analyzer: cel
+      target: metric
+      condition: |-
+        runtime.name.matches(params.age) && runtime.minutes >= params.min_minutes && runtime.last >= params.max_age_seconds
+      params:
+        age: '^aws\.sqs\.approximate_age_of_oldest_message$'
+        min_minutes: 10
+        max_age_seconds: 900.0
+    remediation:
+      summary: 'The oldest waiting message is over 15 minutes old: work is done too late to be useful. Add consumers or find the poison message holding the queue back.'

@@ -1,0 +1,20 @@
+# Detection logic for one runtime signal. Overlays the catalogue entry with the same id.
+# Wave 10 of the community rules coverage plan: the production side of the new pre-merge checks.
+# Thresholds live in params so they can be tuned without code changes. Starts in shadow.
+checks:
+  - id: R07.health-check-flapping
+    category: 'R07'
+    kind: runtime
+    version: 1
+    status: shadow
+    weight: 0.6
+    detect:
+      analyzer: cel
+      target: log
+      condition: |-
+        runtime.template.matches(params.pattern) && runtime.count >= params.min_count
+      params:
+        pattern: '(?i)(readiness|liveness|startup) probe failed'
+        min_count: 10
+    remediation:
+      summary: 'Health checks keep failing, so instances drop in and out of service. Make the probe check only the instance itself (not its dependencies), give it a realistic timeout, and find why it is slow.'

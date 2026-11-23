@@ -1,0 +1,20 @@
+# Detection logic for one runtime signal. Overlays the catalogue entry with the same id.
+# Wave 10 of the community rules coverage plan: the production side of the new pre-merge checks.
+# Thresholds live in params so they can be tuned without code changes. Starts in shadow.
+checks:
+  - id: R15.certificate-expiring
+    category: 'R15'
+    kind: runtime
+    version: 1
+    status: shadow
+    weight: 0.6
+    detect:
+      analyzer: cel
+      target: metric
+      condition: |-
+        runtime.name.matches(params.time_left) && runtime.last <= params.min_seconds
+      params:
+        time_left: '^(tlscheck\.time_left|httpcheck\.tls\.cert_remaining|ssl_cert_not_after_seconds)$'
+        min_seconds: 1209600.0
+    remediation:
+      summary: 'A TLS certificate expires within 14 days and has not been renewed: every connection will fail at expiry. Renew it now and fix the automatic renewal.'

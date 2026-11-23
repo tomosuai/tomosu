@@ -1,0 +1,21 @@
+# Detection logic for one runtime signal. Overlays the catalogue entry with the same id.
+# Wave 10 of the community rules coverage plan: the production side of the new pre-merge checks.
+# Thresholds live in params so they can be tuned without code changes. Starts in shadow.
+checks:
+  - id: R05.container-memory-near-limit
+    category: 'R05'
+    kind: runtime
+    version: 1
+    status: shadow
+    weight: 0.6
+    detect:
+      analyzer: cel
+      target: metric
+      condition: |-
+        runtime.name.matches(params.utilization) && runtime.minutes >= params.min_minutes && runtime.avg >= params.near && runtime.max >= params.near
+      params:
+        utilization: '^(k8s\.container\.memory_limit_utilization|k8s\.pod\.memory_limit_utilization|container\.memory\.utilization)$'
+        min_minutes: 10
+        near: 0.9
+    remediation:
+      summary: 'The container uses over 90% of its memory limit for a sustained period: the next spike gets it OOM-killed. Raise the limit or find what holds the memory.'

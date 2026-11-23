@@ -1,0 +1,20 @@
+# Detection logic for one runtime signal. Overlays the catalogue entry with the same id.
+# Wave 10 of the community rules coverage plan: the production side of the new pre-merge checks.
+# Thresholds live in params so they can be tuned without code changes. Starts in shadow.
+checks:
+  - id: R10.cache-restarted
+    category: 'R10'
+    kind: runtime
+    version: 1
+    status: shadow
+    weight: 0.6
+    detect:
+      analyzer: cel
+      target: metric
+      condition: |-
+        runtime.name == "redis.uptime" && runtime.minutes >= params.min_minutes && runtime.first > runtime.last && runtime.last < params.recent_seconds
+      params:
+        min_minutes: 5
+        recent_seconds: 3600.0
+    remediation:
+      summary: 'The cache restarted and came back empty: expect a wave of misses on the database. Warm the hottest keys, protect the database with request coalescing, and find why it restarted.'

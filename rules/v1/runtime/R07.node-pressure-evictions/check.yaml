@@ -1,0 +1,20 @@
+# Detection logic for one runtime signal. Overlays the catalogue entry with the same id.
+# Wave 10 of the community rules coverage plan: the production side of the new pre-merge checks.
+# Thresholds live in params so they can be tuned without code changes. Starts in shadow.
+checks:
+  - id: R07.node-pressure-evictions
+    category: 'R07'
+    kind: runtime
+    version: 1
+    status: shadow
+    weight: 0.6
+    detect:
+      analyzer: cel
+      target: log
+      condition: |-
+        runtime.template.matches(params.pattern) && runtime.count >= params.min_count
+      params:
+        pattern: '(?i)\bevict(ed|ing)\b.*(pressure|memory|disk|ephemeral)|The node was low on resource'
+        min_count: 1
+    remediation:
+      summary: 'Pods are evicted because their node runs out of memory or disk, sometimes because of a neighbour. Set memory requests close to real use and cap ephemeral storage.'

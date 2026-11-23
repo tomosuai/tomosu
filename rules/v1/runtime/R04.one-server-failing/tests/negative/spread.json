@@ -1,0 +1,8 @@
+{
+  "runtime": {
+    "service_instances": 4,
+    "errors": 40,
+    "error_instances": 4,
+    "top_instance_error_share": 0.3
+  }
+}

@@ -1,0 +1,22 @@
+# Detection logic for one runtime signal. Overlays the catalogue entry with the same id.
+# Wave 10 of the community rules coverage plan: the production side of the new pre-merge checks.
+# Thresholds live in params so they can be tuned without code changes. Starts in shadow.
+checks:
+  - id: R09.dlq-growing
+    category: 'R09'
+    kind: runtime
+    version: 1
+    status: shadow
+    weight: 0.6
+    detect:
+      analyzer: cel
+      target: metric
+      condition: |-
+        runtime.name == "rabbitmq.message.current" && has(runtime.attrs) && runtime.attrs.exists(k, k.matches(params.queue_attr) && runtime.attrs[k].matches(params.dlq)) && runtime.minutes >= params.min_minutes && runtime.growth > 0.0 && runtime.last >= params.min_messages
+      params:
+        queue_attr: 'queue'
+        dlq: '(?i)(dlq|dead|\.error$|_error$|parking|failed)'
+        min_minutes: 15
+        min_messages: 10.0
+    remediation:
+      summary: 'Messages keep landing in the dead-letter queue: business events are being set aside. Find why they fail (the first error of each), fix it, and replay them before they expire.'

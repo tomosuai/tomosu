@@ -1,0 +1,22 @@
+# Detection logic for one runtime signal. Overlays the catalogue entry with the same id.
+# Wave 10 of the community rules coverage plan: the production side of the new pre-merge checks.
+# Thresholds live in params so they can be tuned without code changes. Starts in shadow.
+checks:
+  - id: R04.one-version-failing
+    category: 'R04'
+    kind: runtime
+    version: 1
+    status: shadow
+    weight: 0.6
+    detect:
+      analyzer: cel
+      target: endpoint
+      condition: |-
+        runtime.versions_seen >= 2 && runtime.count >= params.min_count &&
+          runtime.worst_version_error_rate >= params.min_bad && runtime.best_version_error_rate <= params.max_good
+      params:
+        min_count: 50
+        min_bad: 0.1
+        max_good: 0.02
+    remediation:
+      summary: 'One deployed version fails while the others are fine: roll that version back (or stop its rollout) and compare its change with the healthy version.'

@@ -1,0 +1,21 @@
+# Detection logic for one runtime signal. Overlays the catalogue entry with the same id.
+# Wave 10 of the community rules coverage plan: the production side of the new pre-merge checks.
+# Thresholds live in params so they can be tuned without code changes. Starts in shadow.
+checks:
+  - id: R08.table-bloat
+    category: 'R08'
+    kind: runtime
+    version: 1
+    status: shadow
+    weight: 0.6
+    detect:
+      analyzer: cel
+      target: metric
+      condition: |-
+        runtime.name == "postgresql.rows" && has(runtime.attrs.state) && runtime.attrs.state == "dead" && runtime.minutes >= params.min_minutes && runtime.rising_share >= params.min_rising && runtime.last >= params.min_dead
+      params:
+        min_minutes: 30
+        min_rising: 0.8
+        min_dead: 1000000.0
+    remediation:
+      summary: 'Dead rows keep piling up because autovacuum is not keeping up: queries slow down and storage grows. Tune autovacuum for the hot tables and look for long transactions that block cleanup.'
