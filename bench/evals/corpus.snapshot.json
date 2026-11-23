@@ -156,6 +156,9 @@
   "23.client-per-request.rs": {
     "axum": 1
   },
+  "23.http-client-low-idle-conns": {
+    "pocketbase": 1
+  },
   "23.pooled-connection-not-returned": {
     "bullmq": 1,
     "openai-agents-python": 3,
@@ -163,6 +166,9 @@
   },
   "23.response-body-not-closed.go": {
     "shiori": 1
+  },
+  "23.transaction-open-on-early-exit.go": {
+    "shiori": 2
   },
   "23.whole-payload-in-memory.go": {
     "gotify-server": 1,

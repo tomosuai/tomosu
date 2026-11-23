@@ -1,0 +1,27 @@
+# Detection logic for one check. Overlays the catalogue entry with the same id.
+# Wave 8 of the community rules coverage plan (internal/the design notes).
+# Starts in shadow: findings are counted, not shown, until it proves precise on real code.
+# Examples in tests/ are written from scratch for this repository.
+checks:
+  - id: 23.http-client-low-idle-conns
+    category: '23'
+    kind: pre-merge
+    tier: community
+    name: 'HTTP client keeps too few idle connections per host'
+    version: 1
+    status: shadow
+    weight: 0.5
+    pairs_with: [R06.connection-churn, R06.ephemeral-ports-exhausted]
+    scope: {languages: [go]}
+    detect:
+      analyzer: cel
+      target: call
+      applies: |-
+        site.callee == "net/http.Transport"
+      condition: |-
+        site.callee == "net/http.Transport" && !code.is_test &&
+          "MaxIdleConns" in site.kwargs && !("MaxIdleConnsPerHost" in site.kwargs)
+    risk: 'This transport raises MaxIdleConns but leaves MaxIdleConnsPerHost at Go''s default of 2. Under concurrent load to one host, all but two connections are closed after each request and reopened for the next, so the service spends its time on TCP and TLS handshakes and runs out of ephemeral ports.'
+    remediation:
+      summary: 'Set MaxIdleConnsPerHost to about the concurrency you expect per host (often the same as MaxIdleConns).'
+      behavior_note: 'More idle connections are kept open per host.'

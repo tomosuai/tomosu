@@ -1,0 +1,30 @@
+# Detection logic for one check. Overlays the catalogue entry with the same id.
+# Wave 8 of the community rules coverage plan (internal/the design notes).
+# Starts in shadow: findings are counted, not shown, until it proves precise on real code.
+# Examples in tests/ are written from scratch for this repository.
+checks:
+  - id: 18.blocking-under-lock
+    category: '18'
+    kind: pre-merge
+    tier: community
+    name: 'Blocking call made while holding a lock'
+    version: 1
+    status: shadow
+    weight: 0.6
+    pairs_with: [R02.p99-far-slower]
+    scope: {languages: [python]}
+    detect:
+      analyzer: cel
+      target: call
+      applies: |-
+        site.in_lock
+      condition: |-
+        site.in_lock && !code.is_test && site.effects.exists(e, e in params.blocking) &&
+          !site.name.matches(params.not_io)
+      params:
+        blocking: ['http', 'model']
+        not_io: '^([A-Z]\w*|[Nn]ew\w*|build\w*|prepare\w*)$'
+    risk: 'This makes a network, database or sleeping call while holding a lock. Every other thread that needs the lock waits for that call; when the dependency slows down, the lock turns one slow call into a stall of the whole service.'
+    remediation:
+      summary: 'Do the slow call outside the lock: read what you need under the lock, release it, call, then take the lock again to store the result.'
+      behavior_note: 'The lock is held only around the shared-state change, not the I/O.'

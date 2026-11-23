@@ -1,9 +1,9 @@
 {
   "kloc": 2177,
-  "index_seconds": 54.146,
-  "eval_seconds": 10.095,
-  "calibration_ms": 438.308,
-  "index_ratio": 0.05674,
-  "eval_ratio": 0.01058,
-  "peak_heap_mb": 1104
+  "index_seconds": 53.131,
+  "eval_seconds": 10.253,
+  "calibration_ms": 416.543,
+  "index_ratio": 0.05859,
+  "eval_ratio": 0.01131,
+  "peak_heap_mb": 1101
 }

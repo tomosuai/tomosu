@@ -1,0 +1,30 @@
+# Detection logic for one check. Overlays the catalogue entry with the same id.
+# Wave 8 of the community rules coverage plan (internal/the design notes).
+# Starts in shadow: findings are counted, not shown, until it proves precise on real code.
+# Examples in tests/ are written from scratch for this repository.
+checks:
+  - id: 22.retry-inside-db-transaction
+    category: '22'
+    kind: pre-merge
+    tier: community
+    name: 'Retry loop inside a database transaction'
+    version: 1
+    status: shadow
+    weight: 0.6
+    pairs_with: [R08.long-transactions, R08.lock-waits]
+    scope: {languages: [python]}
+    detect:
+      analyzer: cel
+      target: loop
+      applies: |-
+        site.in_transaction
+      condition: |-
+        site.in_transaction && (site.infinite || site.iter_call in ["range", "itertools.count"]) && !code.is_test &&
+          site.try_calls.exists(c, c.matches(params.db_call)) &&
+          site.handlers.exists(h, !h.raises && !h.returns && !h.breaks)
+      params:
+        db_call: '(?i)(^|\.)(execute|executemany|save|create|update|delete|bulk_create|get_or_create|update_or_create|flush|commit|add|merge)$'
+    risk: 'This retry loop runs inside an open database transaction. Once a statement fails, PostgreSQL aborts the whole transaction, so every retry fails with ''current transaction is aborted'', and the earlier statements of the transaction are lost anyway. The retry only adds load and hides the first error.'
+    remediation:
+      summary: 'Retry the whole transaction from the outside (begin, work, commit inside the loop), not a statement inside it.'
+      behavior_note: 'A conflicting transaction is rerun from the start instead of retried statement by statement.'

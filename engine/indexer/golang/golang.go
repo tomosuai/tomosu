@@ -639,7 +639,9 @@ func (w *walker) call(n *node) {
 			"fn_defers":        orEmpty(w.defersHere()),
 			"line":             int64(int(n.Row()) + 1),
 			"assigned_to":      w.assignedTo(n),
-			"deferred":         n.Parent() != nil && n.Parent().Kind() == "defer_statement",
+			// value_blank: the call's value is assigned to _ (out, err := f() written as _, err := f()).
+			"value_blank": w.valueBlank(n),
+			"deferred":    n.Parent() != nil && n.Parent().Kind() == "defer_statement",
 			// A call on its own line throws its results, error included, away.
 			"discarded": n.Parent() != nil && n.Parent().Kind() == "expression_statement",
 			// return f(...): the results go straight to the caller, who then
@@ -1827,3 +1829,22 @@ func (w *walker) stringLit(n *node) {
 }
 
 func collapse(s string) string { return strings.Join(strings.Fields(s), " ") }
+
+// valueBlank reports `_, err := f()` and `_ = f()`: the call's value (its
+// first result) is assigned to the blank identifier.
+func (w *walker) valueBlank(call *node) bool {
+	list := call.Parent()
+	if list == nil || list.Kind() != "expression_list" || len(named(list)) != 1 {
+		return false
+	}
+	stmt := list.Parent()
+	if stmt == nil || (stmt.Kind() != "short_var_declaration" && stmt.Kind() != "assignment_statement") {
+		return false
+	}
+	left := stmt.ChildByFieldName("left")
+	if left == nil {
+		return false
+	}
+	ls := named(left)
+	return len(ls) > 0 && w.text(ls[0]) == "_"
+}

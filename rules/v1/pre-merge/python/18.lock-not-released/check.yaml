@@ -1,0 +1,27 @@
+# Detection logic for one check. Overlays the catalogue entry with the same id.
+# Wave 8 of the community rules coverage plan (internal/the design notes).
+# Starts in shadow: findings are counted, not shown, until it proves precise on real code.
+# Examples in tests/ are written from scratch for this repository.
+checks:
+  - id: 18.lock-not-released
+    category: '18'
+    kind: pre-merge
+    tier: community
+    name: 'Lock not released on every exit path'
+    version: 1
+    status: shadow
+    weight: 0.7
+    pairs_with: [R05.threads-exhausted, R02.p99-far-slower, R17.logging-stopped]
+    scope: {languages: [python]}
+    detect:
+      analyzer: cel
+      target: call
+      applies: |-
+        site.name == "acquire" && has(site.resource)
+      condition: |-
+        site.name == "acquire" && !code.is_test && has(site.resource) && site.resource.released &&
+          !site.resource.released_on_all_paths && site.resource.release_via == "explicit"
+    risk: 'This acquires a lock or semaphore and releases it with a plain call later on, so an exception (or an early return) in between leaves it held. Every other thread waiting for it blocks forever; with a semaphore, each leak permanently removes one permit until nothing can run.'
+    remediation:
+      summary: 'Use `with lock:` (or try/finally around the work) so the release runs on every path.'
+      behavior_note: 'The lock is released even when the work fails.'

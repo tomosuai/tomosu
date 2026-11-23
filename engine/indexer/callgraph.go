@@ -53,6 +53,17 @@ func LinkCalls(idx *Index) {
 			goModules[p.Module] = p.Path
 		}
 	}
+	// effects: what an outbound call does, by the callee's name (http, db,
+	// cache, queue, sleep, lock, file, subprocess). Calls into the
+	// repository's own code get [] here and their real effects as
+	// target_effects below.
+	for fi := range idx.Files {
+		for si := range idx.Files[fi].Sites {
+			if s := &idx.Files[fi].Sites[si]; s.Kind == SiteCall {
+				s.Facts["effects"] = []any{}
+			}
+		}
+	}
 	// Function table: by file and name/qualname; by module key.
 	byFile := map[int]map[string]fnRef{}
 	byDir := map[string]map[string][]fnRef{} // Go package folder -> name -> functions
@@ -255,9 +266,15 @@ func LinkCalls(idx *Index) {
 				// confluent_kafka's own parse_json is not a queue call.
 				t, ok := resolve(fi, s.Facts)
 				if !ok {
-					for _, e := range callEffects(s.Facts) {
+					eff := callEffects(s.Facts)
+					for _, e := range eff {
 						n.effects[e] = true
 					}
+					l := make([]any, len(eff))
+					for i, e := range eff {
+						l[i] = e
+					}
+					s.Facts["effects"] = l
 				}
 				if acquireOnReceiver.MatchString(str(s.Facts["name"])) && str(s.Facts["assigned_to"]) == "" {
 					n.effects["lock"] = true
@@ -449,6 +466,8 @@ var (
 	effectCache = map[string][]string{}
 )
 
+var servedRequest = regexp.MustCompile(`^net/http\.(Request|ResponseWriter|Header)\.`)
+
 // effectCacheMax bounds the cache for long-running engines.
 const effectCacheMax = 100_000
 
@@ -461,7 +480,13 @@ func effectsByName(callee, rtype string) []string {
 	}
 	effectMu.Unlock()
 	var out []string
+	// Methods of the request being served (r.URL.Query().Get, r.Header.Get,
+	// w.Write) live in net/http too, but they are not outbound calls.
+	inbound := servedRequest.MatchString(callee)
 	for _, p := range effectPatterns {
+		if inbound && p.effect == "http" {
+			continue
+		}
 		if p.re.MatchString(callee) || p.re.MatchString(normCallee(callee)) || (rtype != "" && p.effect != "sleep" && p.re.MatchString(rtype)) {
 			out = append(out, p.effect)
 		}

@@ -1,0 +1,31 @@
+# Detection logic for one check. Overlays the catalogue entry with the same id.
+# Wave 8 of the community rules coverage plan (internal/the design notes).
+# Starts in shadow: findings are counted, not shown, until it proves precise on real code.
+# Examples in tests/ are written from scratch for this repository.
+checks:
+  - id: 23.listener-per-request.js
+    category: '23'
+    kind: pre-merge
+    tier: community
+    name: 'Process listener or interval added per request'
+    version: 1
+    status: shadow
+    weight: 0.6
+    pairs_with: [R05.memory-climb]
+    scope: {languages: [javascript, typescript]}
+    detect:
+      analyzer: cel
+      target: call
+      applies: |-
+        site.name in params.listen
+      condition: |-
+        site.in_route_path && !code.is_test && !code.is_client &&
+          ((site.name in params.listen && site.receiver.matches(params.global_emitter)) ||
+            (site.name == "setInterval" && site.assigned_to == ""))
+      params:
+        listen: ['on', 'once', 'addListener', 'prependListener', 'setInterval']
+        global_emitter: '^(process|globalThis|global)$'
+    risk: 'This adds a process-wide listener (or an interval nobody can clear) while handling a request. Each request adds another, none is removed, so memory and CPU grow with traffic and Node warns about a listener leak; old listeners keep running against finished requests.'
+    remediation:
+      summary: 'Register process listeners and intervals once at start-up, or keep the handle and remove it when the request ends.'
+      behavior_note: 'One listener per process instead of one per request.'

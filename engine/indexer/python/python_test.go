@@ -745,3 +745,17 @@ class C:
 		}
 	}
 }
+
+func TestMutableDefaults(t *testing.T) {
+	f := index(t, `
+def add(item, items=[], seen=set(), *, opts={}, name="x", n=None):
+    items.append(item)
+    return items
+`)
+	for _, s := range sites(f, indexer.SiteFunction) {
+		got := s.Facts["mutable_defaults"].([]any)
+		if len(got) != 3 || got[0] != "items" || got[1] != "seen" || got[2] != "opts" {
+			t.Fatalf("mutable_defaults %v", got)
+		}
+	}
+}

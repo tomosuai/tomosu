@@ -714,6 +714,7 @@ func (w *walker) function(n *node, decs []*node) {
 		decFacts = append(decFacts, df)
 	}
 	var params []any
+	mutableDefaults := []any{}
 	if ps := n.ChildByFieldName("parameters"); ps != nil {
 		for _, p := range named(ps) {
 			id := p
@@ -725,6 +726,10 @@ func (w *walker) function(n *node, decs []*node) {
 				}
 			}
 			params = append(params, w.text(id))
+			// def f(items=[]): one list shared by every call.
+			if v := p.ChildByFieldName("value"); v != nil && isMutableLiteral(w, v) {
+				mutableDefaults = append(mutableDefaults, w.text(id))
+			}
 		}
 	}
 
@@ -746,7 +751,10 @@ func (w *walker) function(n *node, decs []*node) {
 		"nested":     len(w.fns) > 2,
 		"decorators": orEmpty(decFacts), "params": orEmpty(params), "calls": orEmpty(ctx.calls),
 		"call_args": orEmpty(ctx.callArgs),
-		"exits":     orEmpty(ex.Exits), "finally": orEmpty(ex.Finally),
+		// mutable_defaults: parameters whose default is a list, dict or set
+		// literal (or list(), dict(), set()), created once and shared.
+		"mutable_defaults": mutableDefaults,
+		"exits":            orEmpty(ex.Exits), "finally": orEmpty(ex.Finally),
 	}
 	if route != nil {
 		facts["route"] = route
@@ -1921,4 +1929,19 @@ func sortedKeys(m map[string]bool) []any {
 		out[i] = k
 	}
 	return out
+}
+
+// isMutableLiteral reports a list, dict or set display, a comprehension of
+// one, or a call to list(), dict(), set(), defaultdict(...) or deque(...).
+func isMutableLiteral(w *walker, v *node) bool {
+	switch v.Kind() {
+	case "list", "dictionary", "set", "list_comprehension", "dictionary_comprehension", "set_comprehension":
+		return true
+	case "call":
+		switch w.text(v.ChildByFieldName("function")) {
+		case "list", "dict", "set", "defaultdict", "collections.defaultdict", "deque", "collections.deque", "OrderedDict", "collections.OrderedDict":
+			return true
+		}
+	}
+	return false
 }

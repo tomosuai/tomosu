@@ -109,3 +109,64 @@ async fn plain(client: &Client) {
 		t.Errorf("rust: calls %v fns %v", calls, fns)
 	}
 }
+
+func facts(t *testing.T, lang, path, src string) map[string]map[string]any {
+	t.Helper()
+	ix, _ := indexer.New(lang)
+	defer ix.Close()
+	f, err := ix.Index(path, []byte(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := map[string]map[string]any{}
+	for _, s := range f.Sites {
+		if s.Kind == indexer.SiteCall {
+			out[s.Facts["name"].(string)] = s.Facts
+		}
+	}
+	return out
+}
+
+func TestLocksAndTransactions(t *testing.T) {
+	py := facts(t, "python", "svc/a.py", `
+import threading
+from django.db import transaction
+
+lock = threading.Lock()
+
+
+async def handle(client):
+    with lock:
+        held(client)
+    free(client)
+    with transaction.atomic():
+        intx(client)
+    async with alock:
+        asynclocked(client)
+`)
+	if py["held"]["in_lock"] != true || py["free"]["in_lock"] != false || py["asynclocked"]["in_lock"] != false {
+		t.Errorf("python in_lock: held %v free %v async %v", py["held"]["in_lock"], py["free"]["in_lock"], py["asynclocked"]["in_lock"])
+	}
+	if py["intx"]["in_transaction"] != true || py["intx"]["in_lock"] != false || py["held"]["in_transaction"] != false {
+		t.Errorf("python in_transaction: %v %v", py["intx"], py["held"]["in_transaction"])
+	}
+	g := facts(t, "go", "svc/a.go", `package svc
+
+func (s *Store) Put(k string) {
+	before()
+	s.mu.Lock()
+	held()
+	s.mu.Unlock()
+	after()
+}
+
+func (s *Store) Get(k string) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	deferred()
+}
+`)
+	if g["before"]["in_lock"] != false || g["held"]["in_lock"] != true || g["after"]["in_lock"] != false || g["deferred"]["in_lock"] != true {
+		t.Errorf("go in_lock: before %v held %v after %v deferred %v", g["before"]["in_lock"], g["held"]["in_lock"], g["after"]["in_lock"], g["deferred"]["in_lock"])
+	}
+}

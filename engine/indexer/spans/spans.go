@@ -5,8 +5,17 @@
 // rest of a Go function after tracer.Start. Tracing rules read it to know
 // whether a call (a model call, a tool) is recorded in a trace.
 //
-// Facts: every site except functions gets in_span (bool); function sites get
-// traced (the whole function runs in a span it opens or is decorated with).
+// The same pass records two other regions:
+//
+//	in_lock         inside `with lock:` (a thread lock, not `async with`) in
+//	                Python, or between mu.Lock() and mu.Unlock() (or after a
+//	                deferred Unlock) in Go
+//	in_transaction  inside `with transaction.atomic():`, `with conn.transaction():`,
+//	                `with session.begin():` and the like (Python)
+//
+// Facts: every site except functions gets in_span, in_lock and
+// in_transaction (bools); function sites get traced (the whole function runs
+// in a span it opens or is decorated with).
 package spans
 
 import (
@@ -21,6 +30,15 @@ var (
 	spanCall = regexp.MustCompile(`(?i)(^|[.\s(])(start_as_current_span|start_span|use_span|startActiveSpan|startSpan|withSpan|start_active_span|in_span|span|trace|observe|traceable|wrapTraced|instrument|start_transaction)\s*\(`)
 	// Decorators and attributes that trace a whole function.
 	spanDecorator = regexp.MustCompile(`(?i)^[@#]!?\[?\s*[\w.:]*(start_as_current_span|traceable|observe|trace|traced|instrument|span)\b`)
+	// A thread lock is used as `with lock:` / `with self._lock:` (a name, not
+	// a call); a call counts only when it builds a threading primitive.
+	// `with cache.lock("key", timeout=10):` is a distributed lock, whose
+	// purpose is to guard I/O.
+	lockItem     = regexp.MustCompile(`(?i)^\s*[\w.]*(lock|mutex|semaphore)\w*\s*(as\s+\w+\s*)?$`)
+	lockCallItem = regexp.MustCompile(`^\s*(threading|multiprocessing)\.(R?Lock|Semaphore|BoundedSemaphore|Condition)\(`)
+	txItem       = regexp.MustCompile(`(?i)(^|[\s.])(atomic|transaction|begin|begin_nested|transaction_scope)\s*\(`)
+	goLock       = regexp.MustCompile(`^(.+)\.(Lock|RLock)$`)
+	goUnlock     = regexp.MustCompile(`^(.+)\.(Unlock|RUnlock)$`)
 	// Go: ctx, span := tracer.Start(ctx, "name") traces the rest of the function.
 	goStart = regexp.MustCompile(`(^|\.)Start\($`)
 )
@@ -53,7 +71,14 @@ func Annotate(f *indexer.File, root *tsnode.Node, src []byte, lang string) {
 		}
 		return best, ok
 	}
-	var covered []rng
+	var covered, locked, inTx []rng
+	type goLockAt struct {
+		recv     string
+		line     int
+		deferred bool
+		unlock   bool
+	}
+	var goLocks []goLockAt
 	traced := map[int]bool{} // function start lines traced as a whole
 	line := func(n *tsnode.Node) int { return int(n.Row()) + 1 }
 	end := func(n *tsnode.Node) int { return int(n.EndRow()) + 1 }
@@ -63,11 +88,29 @@ func Annotate(f *indexer.File, root *tsnode.Node, src []byte, lang string) {
 		case "python":
 			switch n.Kind() {
 			case "with_statement":
+				async := false
 				for _, c := range n.Kids() {
-					if c.Kind() == "with_clause" && spanCall.MatchString(c.Utf8Text(src)) {
-						if body := n.ChildByFieldName("body"); body != nil {
-							covered = append(covered, rng{line(body), end(body)})
-						}
+					if c.Kind() == "async" {
+						async = true
+					}
+				}
+				for _, c := range n.Kids() {
+					if c.Kind() != "with_clause" {
+						continue
+					}
+					body := n.ChildByFieldName("body")
+					if body == nil {
+						continue
+					}
+					t := c.Utf8Text(src)
+					if spanCall.MatchString(t) {
+						covered = append(covered, rng{line(body), end(body)})
+					}
+					if !async && (lockItem.MatchString(t) || lockCallItem.MatchString(t)) {
+						locked = append(locked, rng{line(body), end(body)})
+					}
+					if txItem.MatchString(t) {
+						inTx = append(inTx, rng{line(body), end(body)})
 					}
 				}
 			case "decorated_definition":
@@ -88,6 +131,17 @@ func Annotate(f *indexer.File, root *tsnode.Node, src []byte, lang string) {
 				}
 			}
 		case "go":
+			if n.Kind() == "call_expression" {
+				if fn := n.ChildByFieldName("function"); fn != nil {
+					t := fn.Utf8Text(src)
+					deferred := n.Parent() != nil && n.Parent().Kind() == "defer_statement"
+					if m := goLock.FindStringSubmatch(t); m != nil {
+						goLocks = append(goLocks, goLockAt{recv: m[1], line: line(n)})
+					} else if m := goUnlock.FindStringSubmatch(t); m != nil {
+						goLocks = append(goLocks, goLockAt{recv: m[1], line: line(n), deferred: deferred, unlock: true})
+					}
+				}
+			}
 			if n.Kind() == "call_expression" {
 				if fn := n.ChildByFieldName("function"); fn != nil && goStart.MatchString(fn.Utf8Text(src)+"(") && isTracer(fn.Utf8Text(src)) {
 					if r, ok := enclosing(line(n)); ok {
@@ -116,14 +170,37 @@ func Annotate(f *indexer.File, root *tsnode.Node, src []byte, lang string) {
 		}
 	}
 	walk(root)
-	inSpan := func(l int) bool {
-		for _, r := range covered {
+	// Go locks: from Lock() to the next Unlock() of the same receiver in the
+	// same function, or to the function's end when that Unlock is deferred
+	// (or missing).
+	for i, l := range goLocks {
+		if l.unlock {
+			continue
+		}
+		fn, ok := enclosing(l.line)
+		if !ok {
+			continue
+		}
+		to := fn.to
+		for _, u := range goLocks[i+1:] {
+			if u.unlock && u.recv == l.recv && u.line >= l.line && u.line <= fn.to {
+				if !u.deferred {
+					to = u.line
+				}
+				break
+			}
+		}
+		locked = append(locked, rng{l.line + 1, to})
+	}
+	within := func(rs []rng, l int) bool {
+		for _, r := range rs {
 			if l >= r.from && l <= r.to {
 				return true
 			}
 		}
 		return false
 	}
+	inSpan := func(l int) bool { return within(covered, l) }
 	for i := range f.Sites {
 		s := &f.Sites[i]
 		if s.Kind == indexer.SiteFunction {
@@ -131,6 +208,8 @@ func Annotate(f *indexer.File, root *tsnode.Node, src []byte, lang string) {
 			continue
 		}
 		s.Facts["in_span"] = inSpan(s.Line)
+		s.Facts["in_lock"] = within(locked, s.Line)
+		s.Facts["in_transaction"] = within(inTx, s.Line)
 	}
 }
 
