@@ -69,9 +69,9 @@ For findings a template cannot fix safely, `fix draft` asks a model **you** conf
 
 | Setting | Environment variable | Flag |
 |---|---|---|
-| Provider: `openai`, `anthropic`, `gemini`, or `openai-compatible` (self-hosted models and gateways in your network) | `TOMOSU_MODELS_PROVIDER` | `--provider` |
+| Provider: `openai`, `anthropic`, `gemini`, `deepseek`, `ollama`, `openai-compatible` and the others in [model-providers.md](model-providers.md) | `TOMOSU_MODELS_PROVIDER` | `--provider` |
 | Model name | `TOMOSU_MODELS_MODEL` | `--model` |
-| Endpoint (required for `openai-compatible`; optional otherwise, e.g. a regional or private endpoint) | `TOMOSU_MODELS_BASE_URL` | `--base-url` |
+| Endpoint (required for `openai-compatible`, `anthropic-compatible` and `azure-openai`; optional otherwise, e.g. a regional or private endpoint) | `TOMOSU_MODELS_BASE_URL` | `--base-url` |
 | API key (or the provider's usual `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`) | `TOMOSU_MODELS_API_KEY` | — |
 
 ```bash
@@ -130,7 +130,7 @@ If there is no path and no config, `scan` stops with a message saying how to cre
 
 The full description of model assist (the three cases, budget, memory, digest, `rules propose` and every setting) is in [model-assist.md](model-assist.md). In short:
 
-Off by default. With `llm.enabled: false`, no model is ever called and nothing is sent anywhere, whatever else the file says. With `llm.enabled: true`, a model **you** configure (OpenAI, Anthropic, Gemini or any OpenAI-compatible endpoint) helps in two cases only:
+Off by default. With `llm.enabled: false`, no model is ever called and nothing is sent anywhere, whatever else the file says. With `llm.enabled: true`, a model **you** configure (any provider in [model-providers.md](model-providers.md)) helps in two cases only:
 
 | The rules found | What the model is asked |
 |---|---|

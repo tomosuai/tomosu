@@ -47,14 +47,58 @@ func redirectOr(w http.ResponseWriter, r *http.Request, to string, code int, msg
 
 // --- settings ---
 
-// hiddenSettings are not offered on the Settings page for now (still
-// settable in config.yaml or the environment): only Anthropic and OpenAI
-// are offered as providers, so the endpoint for OpenAI-compatible servers
-// is not shown.
-var hiddenSettings = map[string]bool{"llm.base_url": true, "llm.api_key": true}
+// hiddenSettings are not offered on the Settings page (still settable in
+// config.yaml or the environment).
+var hiddenSettings = map[string]bool{}
 
-// settingsProviders are the providers offered on the Settings page.
-var settingsProviders = []string{models.Anthropic, models.OpenAI}
+// settingsProvider is one choice of llm.provider on the Settings page.
+type settingsProvider struct{ ID, Label string }
+
+// settingsProviders are the providers offered on the Settings page: every
+// provider the engine can send to (models.Catalogue).
+func settingsProviders() []settingsProvider {
+	out := make([]settingsProvider, 0, len(models.Catalogue))
+	for _, p := range models.Catalogue {
+		out = append(out, settingsProvider{p.ID, p.Label})
+	}
+	return out
+}
+
+// providerFields says which providers each per-provider field is shown
+// for: each provider's own key field, the shared key for the rest, and the
+// endpoint for every provider but the Tomosu account.
+func providerFields() map[string]string {
+	var shared, endpoint []string
+	for _, p := range models.Catalogue {
+		if p.ID != models.Tomosu {
+			endpoint = append(endpoint, p.ID)
+		}
+		if p.ID != models.Tomosu && p.ID != models.Anthropic && p.ID != models.OpenAI {
+			shared = append(shared, p.ID)
+		}
+	}
+	return map[string]string{
+		"llm.anthropic_api_key": models.Anthropic,
+		"llm.openai_api_key":    models.OpenAI,
+		"llm.api_key":           strings.Join(shared, " "),
+		"llm.base_url":          strings.Join(endpoint, " "),
+	}
+}
+
+// providerInfoJSON is, per provider, the note, endpoint and endpoint hint
+// the Settings page shows when it is chosen.
+func providerInfoJSON() string {
+	type info struct {
+		Note string `json:"note,omitempty"`
+		Base string `json:"base,omitempty"`
+	}
+	out := map[string]info{}
+	for _, p := range models.Catalogue {
+		out[p.ID] = info{Note: p.Note, Base: firstNonEmptyStr(p.Base, p.BaseHint)}
+	}
+	b, _ := json.Marshal(out)
+	return string(b)
+}
 
 func (s *server) settingsPage(w http.ResponseWriter, r *http.Request) {
 	if s.consoleOff(w, "settings", "Settings") {
@@ -75,6 +119,7 @@ func (s *server) settingsPage(w http.ResponseWriter, r *http.Request) {
 			st.Group, st.About = e.group, e.about
 		}
 		st.Stores = indexFieldStores[st.Key]
+		st.Providers = providerFields()[st.Key]
 		if _, ok := groups[st.Group]; !ok {
 			order = append(order, st.Group)
 		}
@@ -100,7 +145,8 @@ func (s *server) settingsPage(w http.ResponseWriter, r *http.Request) {
 	}
 	recordedAs, person, canName := s.auditIdentity(r)
 	_ = pagesTmpl.ExecuteTemplate(w, "settings", map[string]any{"Groups": gs, "All": all, "Done": r.URL.Query().Get("done"), "Problem": r.URL.Query().Get("problem"),
-		"RecordedAs": recordedAs, "Person": person, "CanName": canName, "ModelSuggestions": modelSuggestionsJSON(), "ModelLists": settingsModels(), "Providers": settingsProviders, "CurrentProvider": s.currentProvider(),
+		"RecordedAs": recordedAs, "Person": person, "CanName": canName, "ModelSuggestions": modelSuggestionsJSON(), "ModelLists": settingsModels(), "Providers": settingsProviders(), "CurrentProvider": s.currentProvider(),
+		"ProviderInfo": providerInfoJSON(), "CurrentNote": currentNote(s.currentProvider()), "CurrentBase": currentBase(s.currentProvider()), "CanListModels": s.modelLister() != nil,
 		"LegacyKey": s.settingValue("llm.api_key") != "", "LegacyFor": "llm." + s.currentProvider() + "_api_key",
 		"IndexGroup": indexGroup, "IndexStore": firstNonEmptyStr(s.settingValue("run.index_store"), "local"), "IndexStores": indexStoreChoices,
 		"CanTestIndex": s.indexTester() != nil})
@@ -114,10 +160,12 @@ var essentialSettings = map[string]struct {
 	order        int
 }{
 	"llm.enabled":             {agentGroup, "Turn " + finding.Agent() + " on with your own model.", 1},
-	"llm.provider":            {agentGroup, "anthropic or openai.", 2},
-	"llm.model":               {agentGroup, "The model to use.", 3},
+	"llm.provider":            {agentGroup, "Who runs the model: your Tomosu free account, a model provider with your own key, or a server on your machine.", 2},
+	"llm.model":               {agentGroup, "The model to use: pick one, or type any name the provider accepts.", 3},
 	"llm.anthropic_api_key":   {agentGroup, "Your Anthropic API key.", 4},
 	"llm.openai_api_key":      {agentGroup, "Your OpenAI API key.", 5},
+	"llm.api_key":             {agentGroup, "Your API key for the chosen provider. Optional for servers on your machine.", 6},
+	"llm.base_url":            {agentGroup, "The provider's endpoint. Leave empty for the usual one; set it for a region, a gateway or your own server.", 7},
 	"run.listen":              {otelGroup, "127.0.0.1 for this computer only, 0.0.0.0 to receive from other machines.", 1},
 	"run.otlp_grpc_port":      {otelGroup, "OTLP gRPC port. Empty turns it off.", 2},
 	"run.otlp_http_port":      {otelGroup, "OTLP HTTP port. Empty turns it off.", 3},
@@ -192,10 +240,49 @@ func modelSuggestionsJSON() string {
 // settingsModels are the models offered per provider on the Settings page.
 func settingsModels() map[string][]string {
 	out := map[string][]string{}
-	for _, p := range settingsProviders {
-		out[p] = models.Suggested[p]
+	for _, p := range models.Catalogue {
+		out[p.ID] = p.Models
 	}
 	return out
+}
+
+func currentNote(provider string) string {
+	p, _ := models.Lookup(provider)
+	return p.Note
+}
+
+func currentBase(provider string) string {
+	p, _ := models.Lookup(provider)
+	return firstNonEmptyStr(p.Base, p.BaseHint)
+}
+
+func (s *server) modelLister() ModelLister {
+	if s.cfg.Console == nil {
+		return nil
+	}
+	l, _ := s.cfg.Console.(ModelLister)
+	return l
+}
+
+// listModels asks the provider in the Settings form for its models, without
+// saving: Settings' Load models. Only the key goes to the provider.
+func (s *server) listModels(w http.ResponseWriter, r *http.Request) {
+	l := s.modelLister()
+	if l == nil {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "needs the running engine"})
+		return
+	}
+	if _, msg, ok := s.allow(r, scopeAdmin, ""); !ok {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": msg})
+		return
+	}
+	_ = r.ParseForm()
+	ms, err := l.ListModels(settingsChanges(r))
+	if err != nil {
+		writeJSON(w, http.StatusBadGateway, map[string]string{"error": "Could not load the models: " + err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"models": ms})
 }
 
 // settingValue is a setting's current value as the Settings page shows it.
@@ -237,6 +324,13 @@ func (s *server) saveSettings(w http.ResponseWriter, r *http.Request) {
 	// A model that belongs to another provider (a Claude model with
 	// OpenAI) would only fail at the first request: refuse it now.
 	if p, ok := changes["llm.provider"]; ok {
+		// An endpoint belongs to its provider: switching provider without
+		// giving a new one goes back to the new provider's usual endpoint.
+		if !strings.EqualFold(strings.TrimSpace(p), s.currentProvider()) {
+			if b, given := changes["llm.base_url"]; !given || b == s.settingValue("llm.base_url") {
+				changes["llm.base_url"] = ""
+			}
+		}
 		if msg := models.ModelMismatch(p, changes["llm.model"]); msg != "" {
 			redirectOr(w, r, "/settings", http.StatusBadRequest, "Nothing saved: "+msg+".", nil)
 			return
@@ -1002,7 +1096,7 @@ var pagesTmpl = template.Must(template.Must(pageTmpl.Clone()).Parse(`
 <div class="seg" role="radiogroup" aria-label="Theme"><button type="button" role="radio" data-theme-choice="system">System default</button><button type="button" role="radio" data-theme-choice="light">Light</button><button type="button" role="radio" data-theme-choice="dark">Dark</button></div></div>
 <form method="post" action="/api/settings"><input type="hidden" name="format" value="html">
 {{range .Groups}}{{$isIdx := eq .Name $.IndexGroup}}<h2{{if $isIdx}} id="code-indexes"{{end}}>{{.Name}}</h2><div class="card table"><table><tr><th>Setting</th><th>Value</th>{{if $.All}}<th>From</th>{{end}}</tr>
-{{range .Settings}}<tr{{if and .Stores (not $.All)}} data-store="{{.Stores}}"{{if not (hasword .Stores $.IndexStore)}} hidden{{end}}{{end}}><td><strong>{{.Key}}</strong><div class="muted" style="font-size:12px">{{.About}}</div>{{if $.All}}<div class="code muted">{{.Variable}}</div>{{end}}</td>
+{{range .Settings}}<tr{{if and .Stores (not $.All)}} data-store="{{.Stores}}"{{if not (hasword .Stores $.IndexStore)}} hidden{{end}}{{end}}{{if and .Providers (not $.All)}} data-providers="{{.Providers}}"{{if not (hasword .Providers $.CurrentProvider)}} hidden{{end}}{{end}}><td><strong>{{.Key}}</strong><div class="muted" style="font-size:12px">{{.About}}</div>{{if $.All}}<div class="code muted">{{.Variable}}</div>{{end}}</td>
 <td>{{if .FromEnv}}<span class="code">{{.Value}}</span><div class="chip" title="Set by an environment variable; change it where the engine is started">environment override</div>
 {{else if .Secret}}<input type="password" name="set.{{.Key}}" placeholder="{{if .Value}}{{.Value}} (leave empty to keep){{else if and $.LegacyKey (eq .Key $.LegacyFor)}}using the key saved before (leave empty to keep){{else}}not set{{end}}" autocomplete="off"><input type="hidden" name="secret.{{.Key}}" value="1">
 {{else if eq .Key "llm.enabled"}}<select name="set.{{.Key}}" id="agent" data-was="{{.Value}}" data-off-warn="Turn {{product}} Intelligence off? Scans will use rules only: you won't get {{product}} Intelligence for broader reliability categories, checked findings or drafted fixes."><option value="false"{{if ne .Value "true"}} selected{{end}}>Off</option><option value="true"{{if eq .Value "true"}} selected{{end}}>On</option></select>{{if ne .Value "true"}}<div class="offwarn">Off: scans use rules only. You won't get {{product}} Intelligence for broader reliability categories.</div>{{end}}
@@ -1010,8 +1104,9 @@ var pagesTmpl = template.Must(template.Must(pageTmpl.Clone()).Parse(`
 {{else if or (eq .Key "cloud.channels.pri") (eq .Key "cloud.channels.signals") (eq .Key "cloud.channels.identity")}}<select name="set.{{.Key}}"><option value="true"{{if ne .Value "false"}} selected{{end}}>On</option><option value="false"{{if eq .Value "false"}} selected{{end}}>Off</option></select>
 {{else if and (eq .Key "run.index_store") (not $.All)}}<select name="set.{{.Key}}" id="index-store" class="fixedsel">{{$v := $.IndexStore}}{{$known := false}}{{range $.IndexStores}}<option value="{{.Value}}"{{if eq .Value $v}} selected{{$known = true}}{{end}}>{{.Label}}</option>{{end}}{{if not $known}}<option value="{{$v}}" selected>{{$v}}</option>{{end}}</select>
 {{else if and (eq .Key "run.index_pull_interval") (not $.All)}}<select name="set.{{.Key}}">{{$v := or .Value "1m0s"}}{{$known := false}}{{range $o := list "30s" "1m0s" "5m0s" "15m0s" "1h0m0s"}}<option value="{{$o}}"{{if eq $o $v}} selected{{$known = true}}{{end}}>{{if eq $o "30s"}}Every 30 seconds{{else if eq $o "1m0s"}}Every minute{{else if eq $o "5m0s"}}Every 5 minutes{{else if eq $o "15m0s"}}Every 15 minutes{{else}}Every hour{{end}}</option>{{end}}{{if not $known}}<option value="{{$v}}" selected>Every {{$v}}</option>{{end}}</select>
-{{else if eq .Key "llm.provider"}}<select name="set.{{.Key}}" id="llm-provider" class="fixedsel" data-models="{{$.ModelSuggestions}}">{{$v := $.CurrentProvider}}{{$known := false}}{{range $p := $.Providers}}<option{{if eq $p $v}} selected{{$known = true}}{{end}}>{{$p}}</option>{{end}}{{if and $v (not $known)}}<option selected>{{$v}}</option>{{end}}</select>
-{{else if eq .Key "llm.model"}}<select name="set.{{.Key}}" id="llm-model" class="fixedsel">{{$v := .Value}}{{$known := false}}{{range index $.ModelLists $.CurrentProvider}}<option{{if eq . $v}} selected{{$known = true}}{{end}}>{{.}}</option>{{end}}{{if and $v (not $known)}}<option selected>{{$v}}</option>{{end}}</select>
+{{else if eq .Key "llm.provider"}}<select name="set.{{.Key}}" id="llm-provider" class="fixedsel" data-models="{{$.ModelSuggestions}}" data-info="{{$.ProviderInfo}}">{{$v := $.CurrentProvider}}{{$known := false}}{{range $p := $.Providers}}<option value="{{$p.ID}}"{{if eq $p.ID $v}} selected{{$known = true}}{{end}}>{{$p.Label}}</option>{{end}}{{if and $v (not $known)}}<option selected>{{$v}}</option>{{end}}</select><div class="muted" id="llm-provider-note" style="font-size:12px;margin-top:4px;max-width:520px">{{$.CurrentNote}}</div>
+{{else if eq .Key "llm.model"}}<input type="text" name="set.{{.Key}}" id="llm-model" style="width:260px;max-width:100%" list="llm-model-list" value="{{.Value}}" autocomplete="off" spellcheck="false"><datalist id="llm-model-list">{{range index $.ModelLists $.CurrentProvider}}<option value="{{.}}">{{end}}</datalist>{{if $.CanListModels}} <button class="secondary compact" type="button" id="llm-load-models" data-busy="Loading…">Load models</button><div class="muted" id="llm-models-msg" style="font-size:12px;margin-top:4px">Pick a suggestion or type any model name. Load models asks the provider for its full list (only your key is sent).</div>{{end}}
+{{else if eq .Key "llm.base_url"}}<input type="text" name="set.{{.Key}}" id="llm-base" value="{{.Value}}" placeholder="{{$.CurrentBase}}" autocomplete="off" spellcheck="false">
 {{else}}<input type="text" name="set.{{.Key}}" value="{{.Value}}">{{end}}</td>
 {{if $.All}}<td class="muted">{{.Source}}</td>{{end}}</tr>{{end}}</table>
 {{if and $isIdx $.CanTestIndex (not $.All)}}<div class="idxtest"><button class="secondary compact" type="submit" formaction="/settings/index-store/test" data-busy="Testing…">Test connection</button><span class="muted">Checks these values without saving: lists the bucket (or folder) and counts the code indexes. CI uploads them with <span class="code">{{product}} index push --to &lt;location&gt; &lt;folder&gt;</span>.</span></div>{{end}}</div>{{end}}

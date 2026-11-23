@@ -116,19 +116,52 @@
       });
     });
     // Settings: the model follows the provider. Choosing a provider lists
-    // its models and selects the recommended one (the first), keeping the
-    // current model if it is one of them. Both are fixed-width selects, so
-    // nothing on the page moves.
+    // its suggested models (the field also takes any name), fills in the
+    // recommended one unless the current one is among them, shows the
+    // provider's note and endpoint, and shows only its key and endpoint
+    // fields. An endpoint belongs to its provider, so it is cleared.
     var prov = document.getElementById("llm-provider"), model = document.getElementById("llm-model");
-    if (prov && model && model.tagName === "SELECT") {
-      var sugg = {};
+    if (prov && model) {
+      var sugg = {}, info = {};
       try { sugg = JSON.parse(prov.getAttribute("data-models") || "{}"); } catch (e) {}
+      try { info = JSON.parse(prov.getAttribute("data-info") || "{}"); } catch (e) {}
+      var list = document.getElementById("llm-model-list"), note = document.getElementById("llm-provider-note"),
+        base = document.getElementById("llm-base"), msg = document.getElementById("llm-models-msg");
+      var fill = function (ms) {
+        if (!list) return;
+        list.innerHTML = "";
+        ms.forEach(function (m) { var o = document.createElement("option"); o.value = m; list.appendChild(o); });
+      };
       prov.addEventListener("change", function () {
-        var ms = sugg[prov.value] || [], cur = model.value;
-        if (!ms.length) return;
-        model.innerHTML = "";
-        ms.forEach(function (m) { var o = document.createElement("option"); o.textContent = m; o.value = m; model.appendChild(o); });
-        model.value = ms.indexOf(cur) >= 0 ? cur : ms[0];
+        var ms = sugg[prov.value] || [], it = info[prov.value] || {};
+        fill(ms);
+        if (ms.indexOf(model.value) < 0) model.value = ms.length ? ms[0] : "";
+        if (note) note.textContent = it.note || "";
+        if (base) { base.value = ""; base.placeholder = it.base || ""; }
+        document.querySelectorAll("tr[data-providers]").forEach(function (tr) {
+          tr.hidden = (" " + tr.getAttribute("data-providers") + " ").indexOf(" " + prov.value + " ") < 0;
+        });
+      });
+      var load = document.getElementById("llm-load-models");
+      if (load) load.addEventListener("click", function () {
+        var f = load.form, was = load.textContent;
+        load.disabled = true; load.textContent = load.getAttribute("data-busy") || "Loading…";
+        var fd = new URLSearchParams();
+        ["llm.provider", "llm.base_url", "llm.api_key", "llm.anthropic_api_key", "llm.openai_api_key"].forEach(function (k) {
+          var el = f.elements["set." + k];
+          if (el) { fd.set("set." + k, el.value); if (el.type === "password") fd.set("secret." + k, "1"); }
+        });
+        fetch("/api/settings/models", { method: "POST", body: fd, credentials: "same-origin", headers: { "Accept": "application/json", "X-CSRF-Token": decodeURIComponent(csrf || "") } })
+          .then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j }; }); })
+          .then(function (res) {
+            if (!res.ok) { if (msg) msg.textContent = res.j.error || "Could not load the models."; return; }
+            var ms = res.j.models || [];
+            sugg[prov.value] = ms.length ? ms : sugg[prov.value];
+            fill(sugg[prov.value] || []);
+            if (msg) msg.textContent = ms.length ? ms.length + " model" + (ms.length === 1 ? "" : "s") + " from the provider: click the model field to choose, or type to filter." : "The provider listed no models; type the name.";
+          })
+          .catch(function () { if (msg) msg.textContent = "Could not reach the engine."; })
+          .then(function () { load.disabled = false; load.textContent = was; });
       });
     }
     // Code indexes: show only the fields of the storage chosen (Local

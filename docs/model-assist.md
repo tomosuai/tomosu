@@ -2,7 +2,7 @@
 
 Model assist lets a model **you** choose help with the findings. It is **off by default**. While it is off, no model is ever called and nothing is sent anywhere. The rules' findings and their template fixes are the same whether it is on or off: a model can add notes, rank a finding lower and offer drafted fixes, but it never changes or removes what a rule found (unless you turn on `llm.hide_doubted`).
 
-Providers: OpenAI, Anthropic, Google Gemini, or any OpenAI-compatible endpoint (a gateway or a model you host). The engine never hosts or proxies the model. Your code goes only to the provider you configure.
+Providers: your free Tomosu account, OpenAI, Anthropic, Google Gemini, hosts of cheaper and open models (DeepSeek, Mistral, Groq, xAI, Kimi, Qwen, GLM, OpenRouter, Together, Fireworks, Cerebras), your cloud account (Bedrock, Azure), a model on your own machine (Ollama, LM Studio), or any OpenAI- or Anthropic-compatible endpoint: see [model-providers.md](model-providers.md). Your code goes only to the provider you configure; only the Tomosu free account, if you choose it, goes to Tomosu cloud, which runs the model and keeps nothing.
 
 ## Turning it on
 
@@ -83,12 +83,12 @@ Every setting can also be an environment variable; `engine/.env.example` lists t
 | Key (`config.yaml`) | Variable | Default | What it does |
 |---|---|---|---|
 | `llm.enabled` | `TOMOSU_LLM_ENABLED` | `false` | Turns model assist on |
-| `llm.provider` | `TOMOSU_LLM_PROVIDER` | `openai` | `openai`, `anthropic`, `gemini` or `openai-compatible` |
-| `llm.model` | `TOMOSU_LLM_MODEL` | (required) | Model name, matching the provider. Settings offers Anthropic and OpenAI for now: choosing one lists its models and selects the recommended one (`claude-opus-5-5` or `gpt-5.6-sol`). Gemini, OpenAI-compatible endpoints and `llm.base_url` still work from `config.yaml` or the environment. A model that clearly belongs to another provider (a Claude model with `openai`) is refused when saving. |
+| `llm.provider` | `TOMOSU_LLM_PROVIDER` | `openai` | `tomosu` (free account), `anthropic`, `openai`, `gemini`, `deepseek`, `mistral`, `groq`, `xai`, `moonshot`, `qwen`, `zai`, `openrouter`, `together`, `fireworks`, `cerebras`, `azure-openai`, `bedrock`, `ollama`, `lmstudio`, `openai-compatible` or `anthropic-compatible` ([model-providers.md](model-providers.md)) |
+| `llm.model` | `TOMOSU_LLM_MODEL` | (required) | Model name. Settings offers every provider: choosing one suggests its models and fills in the recommended one; the field also takes any name, and **Load models** asks the provider for its current list (only the key is sent). A model that clearly belongs to another provider (a Claude model with `openai`) is refused when saving. |
 | `llm.anthropic_api_key` | `TOMOSU_LLM_ANTHROPIC_API_KEY` | | Anthropic's key, used when the provider is `anthropic` |
 | `llm.openai_api_key` | `TOMOSU_LLM_OPENAI_API_KEY` | | OpenAI's key, used when the provider is `openai` |
-| `llm.api_key` | `TOMOSU_LLM_API_KEY` | the provider's usual variable | A key for any provider, used when the chosen provider has no key of its own (write `${VAR}` in `config.yaml`) |
-| `llm.base_url` | `TOMOSU_LLM_BASE_URL` | the provider's | Gateway or self-hosted endpoint |
+| `llm.api_key` | `TOMOSU_LLM_API_KEY` | the provider's usual variable (for example `DEEPSEEK_API_KEY`) | The key for every provider other than Anthropic and OpenAI (write `${VAR}` in `config.yaml`); not needed for the Tomosu free account or a model on your machine |
+| `llm.base_url` | `TOMOSU_LLM_BASE_URL` | the provider's | The provider's endpoint when it is not the usual one: a region, a gateway, your own server. Required for `azure-openai` and the `*-compatible` providers. Switching provider in Settings clears it |
 | `llm.validate` | `TOMOSU_LLM_VALIDATE` | `true` | Case 1 |
 | `llm.draft` | `TOMOSU_LLM_DRAFT` | `true` | Drafted fixes (cases 2 and 3) |
 | `llm.review` | `TOMOSU_LLM_REVIEW` | `true` | Case 3 |

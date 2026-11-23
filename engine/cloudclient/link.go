@@ -150,6 +150,17 @@ func (l *Link) session() *Session {
 	return se
 }
 
+// ModelAccess is the Tomosu cloud model endpoint (OpenAI chat completions
+// format) and the sign-in token, for the "Tomosu free account" model
+// provider. It fails when nobody is signed in to this cloud address.
+func (l *Link) ModelAccess() (base, token string, err error) {
+	se := l.session()
+	if se == nil || se.Token == "" {
+		return "", "", errors.New("the Tomosu free account needs a Tomosu cloud sign-in: sign up or sign in on the Profile page, or choose another provider")
+	}
+	return l.CloudURL() + "/api/v1/llm", se.Token, nil
+}
+
 // Start begins a sign-up. provider is "google" or "github"; returnURL is this
 // engine's /pri/callback as the browser reaches it. It returns the cloud
 // address to send the browser to. The PKCE verifier stays here, in memory.
