@@ -242,7 +242,7 @@ What each function does is then propagated along those calls, up to 6 hops.
 |---|---|
 | `call` | `target` (`file`, `function`, `line`) when it calls a function in the repository; `target_effects` (what the target does, directly or through its own calls); `target_reaches` (external callees reached that way, up to 100). |
 | `function` | `effects` (its own), `reaches_effects` (own plus through calls), `calls_local`, `callers`, `reachable_from_route` (a request handler reaches it). |
-| every other site | `in_route_path`: inside a request handler, or inside a function a handler reaches. |
+| every other site | `in_route_path`: inside a request handler, or inside a function a handler reaches. `in_threaded_route_path`: the same, but only through handlers that serve requests on several threads at once (every route in Go and Rust, plain `def` routes in Python, which frameworks run in a thread pool); JavaScript and async Python routes share one thread, so code reached only from them cannot race between requests. |
 
 Effects: `http`, `db`, `cache`, `queue`, `model`, `sleep`, `lock`, `file`, `subprocess`.
 
