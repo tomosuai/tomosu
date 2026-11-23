@@ -9,7 +9,7 @@ checks:
     tier: community
     name: 'Consequential action can bypass its required approval gate'
     version: 1
-    status: shadow
+    status: active
     weight: 0.6
     scope: {languages: [python]}
     detect:

@@ -9,7 +9,7 @@ checks:
     tier: community
     name: 'Retry loop inside a database transaction'
     version: 1
-    status: shadow
+    status: active
     weight: 0.6
     pairs_with: [R08.long-transactions, R08.lock-waits]
     scope: {languages: [python]}

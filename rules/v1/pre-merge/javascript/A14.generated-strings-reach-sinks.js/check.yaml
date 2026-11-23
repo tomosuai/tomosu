@@ -9,7 +9,7 @@ checks:
     tier: community
     name: 'Generated strings flow into evaluation or shell sinks (JavaScript)'
     version: 1
-    status: shadow
+    status: active
     weight: 0.8
     scope: {languages: [javascript, typescript]}
     pairs_with: [AR14.generated-input-reaches-sink]

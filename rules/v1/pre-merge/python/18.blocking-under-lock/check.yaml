@@ -9,7 +9,7 @@ checks:
     tier: community
     name: 'Blocking call made while holding a lock'
     version: 1
-    status: shadow
+    status: active
     weight: 0.6
     pairs_with: [R02.p99-far-slower]
     scope: {languages: [python]}

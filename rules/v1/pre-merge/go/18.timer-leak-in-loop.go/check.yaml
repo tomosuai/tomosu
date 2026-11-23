@@ -9,7 +9,7 @@ checks:
     tier: community
     name: 'Timers created repeatedly and never stopped'
     version: 1
-    status: shadow
+    status: active
     weight: 0.55
     pairs_with: [R05.memory-climb, R05.task-count-climb]
     scope: {languages: [go]}

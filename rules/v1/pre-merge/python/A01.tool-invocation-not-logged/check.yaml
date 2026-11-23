@@ -9,7 +9,7 @@ checks:
     tier: community
     name: 'MCP tool invocation not logged'
     version: 1
-    status: shadow
+    status: active
     weight: 0.4
     pairs_with: [AR01.tool-call-no-completion]
     scope: {languages: [python]}

@@ -9,7 +9,7 @@ checks:
     tier: community
     name: 'Independent safe calls forced into avoidable serial execution (JavaScript)'
     version: 1
-    status: shadow
+    status: active
     weight: 0.5
     scope: {languages: [javascript, typescript]}
     pairs_with: [AR22.serial-execution-breaches-budget]

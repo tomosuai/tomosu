@@ -9,7 +9,7 @@ checks:
     tier: community
     name: 'Model call made outside a trace span'
     version: 1
-    status: shadow
+    status: active
     weight: 0.5
     pairs_with: [AR01.model-call-no-run-id]
     scope: {languages: [python]}

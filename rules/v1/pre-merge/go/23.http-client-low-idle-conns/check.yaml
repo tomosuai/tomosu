@@ -9,7 +9,7 @@ checks:
     tier: community
     name: 'HTTP client keeps too few idle connections per host'
     version: 1
-    status: shadow
+    status: active
     weight: 0.5
     pairs_with: [R06.connection-churn, R06.ephemeral-ports-exhausted]
     scope: {languages: [go]}

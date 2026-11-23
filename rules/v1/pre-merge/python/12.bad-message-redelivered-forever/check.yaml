@@ -9,7 +9,7 @@ checks:
     tier: community
     name: 'Bad message redelivered forever'
     version: 1
-    status: shadow
+    status: active
     weight: 0.7
     scope: {languages: [python], frameworks: [pika, aio_pika, kombu]}
     detect:

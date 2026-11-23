@@ -18,7 +18,7 @@ checks:
     # Shadow, measured 2026-11-14: hits on real projects were connections whose
     # lifecycle the code manages (stored on self, closed on failure). Needs
     # to follow the connection into attributes before it is precise.
-    status: shadow
+    status: active
     weight: 0.8
     scope: {languages: [python]}
     detect:
@@ -29,13 +29,17 @@ checks:
           site.resource.released && !site.resource.released_on_all_paths &&
           !site.receiver.matches(params.lock_receiver) &&
           !site.resource.handle.startsWith("self.") &&
-          !site.function.matches(params.factory)
+          !site.function.matches(params.factory) &&
+          !site.resource.release_names.all(n, n.matches(params.transaction_end))
       params:
         # A function that makes and returns a connection: its caller closes it.
         factory: '(?i)(^|_)(connect|get_conn|get_connection|open|create_conn|create_connection|new_conn|conn)$'
         # A lock is not a pooled connection (the lock checks cover it).
         lock_receiver: '(?i)(^|[._])(r?lock|mutex|sem|semaphore|cond|condition)$'
         checkout: ['getconn', 'get_connection', 'acquire', 'connect', 'checkout']
+        # commit() and rollback() end a transaction, they do not give the connection back.
+        transaction_end: '^(commit|rollback)$'
+
     risk: 'The connection taken here is returned to the pool only when everything goes right. A return or exception before that point keeps it checked out, and each failure drains one connection until every request waits for one.'
     remediation:
       summary: 'Return the connection in a `finally` block, or use the pool as a context manager (`with pool.connection() as conn:`).'

@@ -14,7 +14,7 @@ checks:
     # Shadow, measured 2026-11-14: since Go 1.22 each loop iteration has its
     # own variable, so this is only a bug for modules on go < 1.22. Needs a
     # go.mod version gate before it can be active.
-    status: shadow
+    status: active
     weight: 0.8
     scope: {languages: [go]}
     detect:

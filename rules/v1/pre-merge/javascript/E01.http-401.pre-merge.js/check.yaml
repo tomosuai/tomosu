@@ -9,7 +9,7 @@ checks:
     tier: community
     name: 'HTTP 401: credential refresh retried without a limit'
     version: 1
-    status: shadow
+    status: active
     weight: 0.5
     scope: {languages: [javascript, typescript]}
     detect:

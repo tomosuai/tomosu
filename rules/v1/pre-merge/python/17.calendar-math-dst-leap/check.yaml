@@ -9,7 +9,7 @@ checks:
     tier: community
     name: 'Calendar math ignores leap days and daylight saving'
     version: 1
-    status: shadow
+    status: active
     weight: 0.5
     scope: {languages: [python], frameworks: [datetime]}
     detect:

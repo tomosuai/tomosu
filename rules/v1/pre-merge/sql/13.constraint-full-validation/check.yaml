@@ -11,7 +11,7 @@ checks:
     tier: community
     name: 'Constraint added with immediate full validation'
     version: 1
-    status: shadow
+    status: active
     weight: 0.6
     scope: {languages: [sql]}
     detect:

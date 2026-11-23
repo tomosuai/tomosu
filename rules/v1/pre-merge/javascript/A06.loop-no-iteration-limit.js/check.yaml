@@ -9,7 +9,7 @@ checks:
     tier: community
     name: 'Agent execution loop has no effective stop or iteration limit (JavaScript)'
     version: 1
-    status: shadow
+    status: active
     weight: 0.7
     scope: {languages: [javascript, typescript]}
     pairs_with: [AR06.loop-exceeds-step-bound]

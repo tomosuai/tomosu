@@ -11,7 +11,7 @@ checks:
     tier: community
     name: 'Timeout or cancel does not stop the work'
     version: 1
-    status: shadow
+    status: active
     weight: 0.55
     pairs_with: [R03.client-gave-up]
     scope: {languages: [go]}

@@ -12,7 +12,7 @@ checks:
     tier: community
     name: 'Schema change rewrites entire table under lock'
     version: 1
-    status: shadow
+    status: active
     weight: 0.6
     scope: {languages: [sql]}
     detect:

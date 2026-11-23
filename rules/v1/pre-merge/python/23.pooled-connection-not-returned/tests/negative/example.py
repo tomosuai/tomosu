@@ -39,3 +39,12 @@ def add_listener(listeners, fn):
     lock.acquire()
     listeners.append(fn)
     lock.release()
+
+
+def open_db(path):
+    # Makes the connection and hands it to the caller; commit() only ends the
+    # set-up transaction, it does not give the connection back.
+    conn = sqlite3.connect(path)
+    conn.execute("CREATE TABLE IF NOT EXISTS t (id INTEGER)")
+    conn.commit()
+    return conn

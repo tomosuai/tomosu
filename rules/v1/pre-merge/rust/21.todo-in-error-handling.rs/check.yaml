@@ -9,7 +9,7 @@ checks:
     tier: community
     name: 'To-do placeholder left in error handling'
     version: 1
-    status: shadow
+    status: active
     weight: 0.5
     pairs_with: [R11.dependency-error-share]
     scope: {languages: [rust]}

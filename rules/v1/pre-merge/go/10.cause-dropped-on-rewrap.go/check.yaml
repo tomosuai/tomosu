@@ -14,7 +14,7 @@ checks:
     tier: community
     name: 'Original cause dropped when rewrapping errors'
     version: 1
-    status: shadow
+    status: active
     weight: 0.5
     scope: {languages: [go]}
     detect:

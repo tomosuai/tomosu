@@ -12,7 +12,7 @@ checks:
     tier: community
     name: 'Required-value rule added to live table unsafely'
     version: 1
-    status: shadow
+    status: active
     weight: 0.7
     scope: {languages: [sql]}
     detect:

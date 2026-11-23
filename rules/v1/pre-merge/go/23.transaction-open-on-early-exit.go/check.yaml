@@ -9,7 +9,7 @@ checks:
     tier: community
     name: 'Transaction left open on early exit'
     version: 1
-    status: shadow
+    status: active
     weight: 0.7
     pairs_with: [R08.long-transactions, R08.lock-waits]
     scope: {languages: [go]}

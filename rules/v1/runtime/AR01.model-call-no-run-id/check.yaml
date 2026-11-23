@@ -7,7 +7,7 @@ checks:
     category: 'AR01'
     kind: runtime
     version: 1
-    status: shadow
+    status: active
     weight: 0.6
     detect:
       analyzer: cel

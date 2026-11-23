@@ -9,7 +9,7 @@ checks:
     tier: community
     name: 'Inbound server has no read, header or idle timeouts'
     version: 1
-    status: shadow
+    status: active
     weight: 0.6
     pairs_with: [R03.idle-connections-piling-up, R06.fd-exhausted, R05.threads-exhausted]
     scope: {languages: [go]}

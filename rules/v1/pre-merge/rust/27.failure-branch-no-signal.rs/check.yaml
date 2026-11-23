@@ -10,7 +10,7 @@ checks:
     tier: community
     name: 'Failure branch emits no log or metric'
     version: 1
-    status: shadow
+    status: active
     weight: 0.55
     pairs_with: [R11.dependency-error-share]
     scope: {languages: [rust]}

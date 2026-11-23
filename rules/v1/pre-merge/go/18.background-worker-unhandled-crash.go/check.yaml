@@ -11,7 +11,7 @@ checks:
     tier: community
     name: 'Unhandled crash in a background worker'
     version: 1
-    status: shadow
+    status: active
     weight: 0.6
     pairs_with: [R16.unhandled-crash, R16.error-across-instances]
     scope: {languages: [go]}

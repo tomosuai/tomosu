@@ -9,7 +9,7 @@ checks:
     tier: community
     name: 'Timeout does not stop the work in a thread'
     version: 1
-    status: shadow
+    status: active
     weight: 0.5
     pairs_with: [R03.client-gave-up]
     scope: {languages: [python]}

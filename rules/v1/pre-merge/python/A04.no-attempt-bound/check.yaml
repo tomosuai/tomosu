@@ -9,7 +9,7 @@ checks:
     tier: community
     name: 'Tool or model retries have no effective attempt bound'
     version: 1
-    status: shadow
+    status: active
     weight: 0.7
     scope: {languages: [python], frameworks: [tenacity]}
     detect:
