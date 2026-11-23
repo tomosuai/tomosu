@@ -335,7 +335,7 @@ func complete(ctx context.Context, cfg Config, client *http.Client, system, user
 		cfg.BaseURL, cfg.APIKey = base, token
 		out, err := callOpenAI(ctx, client, cfg, system, user)
 		if err != nil && strings.Contains(err.Error(), " 402") {
-			return "", errors.New("the free model credit of your Tomosu account is used up for now; choose another provider in Settings, or wait for it to renew")
+			return "", errors.New("the free model credit of your Tomosu account is used up or its free period has ended; choose another provider in Settings (your own key, or a model on your machine)")
 		}
 		if err != nil && strings.Contains(err.Error(), " 401") {
 			return "", ErrNoTomosuAccount

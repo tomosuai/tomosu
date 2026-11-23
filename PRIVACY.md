@@ -91,8 +91,9 @@ to the provider **you** configure only the functions involved, the file's import
 public text and, when checking a template fix, its diff. Credential-looking values are hidden
 first. Tomosu never sees these requests, with one exception you choose yourself: the **Tomosu free
 account** provider (`llm.provider: tomosu`), which sends the same requests to Tomosu cloud with your
-cloud sign-in. Tomosu cloud passes them to the model, answers, and keeps neither the request nor the
-answer; it records only how much credit was used. Providers on your own machine (Ollama, LM Studio)
+cloud sign-in. Tomosu cloud passes them to a model on Tomosu's own Amazon Bedrock or Azure AI Foundry
+account, answers, and keeps neither the request nor the answer; it records only how much credit was
+used. Providers on your own machine (Ollama, LM Studio)
 send nothing anywhere. The agent's memory stays on your machine.
 
 ## Evidence and pull requests

@@ -72,11 +72,14 @@ From Docker, a model on the host computer is at `http://host.docker.internal:114
 
 ## The Tomosu free account
 
-Sign up or sign in to Tomosu cloud on **Profile**, then choose **Tomosu free account**: no key and
-no other account. The engine sends the same requests it would send to any provider (the functions
-involved, the file's imports and the rule's public text, credential-looking values hidden first) to
-Tomosu cloud with your sign-in; Tomosu cloud runs the model, answers and keeps neither. When the free
-credit is used up, the engine says so and the rules' findings are unchanged. Setup health shows when
+Free model credit for a limited time. Sign up or sign in to Tomosu cloud on **Profile**, then
+choose **Tomosu free account**: no key and no other account. The engine sends the same requests it
+would send to any provider (the functions involved, the file's imports and the rule's public text,
+credential-looking values hidden first) to Tomosu cloud with your sign-in. Tomosu cloud runs the
+model on Tomosu's own Amazon Bedrock and Azure AI Foundry accounts, answers, and keeps neither; the
+engine never talks to those accounts directly. When the credit is used up or the free period ends,
+the engine says so, the rules' findings are unchanged, and you can switch to your own key (including
+your own Bedrock or Azure account, listed separately) or a model on your machine. Setup health shows when
 the account is chosen but nobody is signed in.
 
 ## What never changes
