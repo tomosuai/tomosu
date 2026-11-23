@@ -125,6 +125,24 @@
       var sugg = {}, info = {};
       try { sugg = JSON.parse(prov.getAttribute("data-models") || "{}"); } catch (e) {}
       try { info = JSON.parse(prov.getAttribute("data-info") || "{}"); } catch (e) {}
+      var fixedSel = document.getElementById("llm-model-fixed"), freeBox = document.getElementById("llm-model-free"), fixed = {};
+      try { fixed = JSON.parse((fixedSel && fixedSel.getAttribute("data-fixed")) || "{}"); } catch (e) {}
+      // A provider with a fixed list (the Tomosu free account) shows only
+      // its choices; every other provider shows the free model field.
+      var showFixed = function () {
+        var fs = fixed[prov.value];
+        if (!fixedSel) return !!fs;
+        fixedSel.hidden = fixedSel.disabled = !fs;
+        if (freeBox) freeBox.hidden = !!fs;
+        model.disabled = !!fs;
+        if (fs) {
+          var cur = fixedSel.value;
+          fixedSel.innerHTML = "";
+          fs.forEach(function (c) { var o = document.createElement("option"); o.value = c.value; o.textContent = c.label; fixedSel.appendChild(o); });
+          fixedSel.value = fs.some(function (c) { return c.value === cur; }) ? cur : fs[0].value;
+        }
+        return !!fs;
+      };
       var list = document.getElementById("llm-model-list"), note = document.getElementById("llm-provider-note"),
         base = document.getElementById("llm-base"), msg = document.getElementById("llm-models-msg");
       var fill = function (ms) {
@@ -135,7 +153,7 @@
       prov.addEventListener("change", function () {
         var ms = sugg[prov.value] || [], it = info[prov.value] || {};
         fill(ms);
-        if (ms.indexOf(model.value) < 0) model.value = ms.length ? ms[0] : "";
+        if (!showFixed() && ms.indexOf(model.value) < 0) model.value = ms.length ? ms[0] : "";
         if (note) note.textContent = it.note || "";
         if (base) { base.value = ""; base.placeholder = it.base || ""; }
         document.querySelectorAll("tr[data-providers]").forEach(function (tr) {

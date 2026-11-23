@@ -36,6 +36,13 @@ const (
 	LMStudio            = "lmstudio"
 )
 
+// Where the Tomosu free account runs a request: the llm.model values of the
+// tomosu provider. Tomosu cloud picks the model on that platform.
+const (
+	TomosuBedrock = "bedrock"
+	TomosuAzure   = "azure-ai-foundry"
+)
+
 // Wire formats.
 const (
 	wireOpenAI    = "openai"
@@ -68,6 +75,19 @@ type ProviderInfo struct {
 	// Families are model-name prefixes that belong to this provider only
 	// (a Claude model sent to OpenAI is refused before any request).
 	Families []string
+	// Fixed providers accept only the models listed, shown by their
+	// ModelLabels (the Tomosu free account: the platform the request runs
+	// on, not a model; Tomosu cloud picks the model within it).
+	Fixed       bool
+	ModelLabels map[string]string
+}
+
+// ModelLabel is how the Settings page names a model of this provider.
+func (p ProviderInfo) ModelLabel(model string) string {
+	if l := p.ModelLabels[model]; l != "" {
+		return l
+	}
+	return model
 }
 
 // NeedsBase reports whether the person must give the endpoint.
@@ -79,8 +99,9 @@ func (p ProviderInfo) NeedsBase() bool { return p.Base == "" && p.ID != Tomosu }
 // also takes any name and can load the provider's live list.
 var Catalogue = []ProviderInfo{
 	{ID: Tomosu, Label: "Tomosu free account", Wire: wireOpenAI, Keyless: true,
-		Models: []string{"tomosu-standard", "tomosu-fast"},
-		Note:   "Free model credit for a limited time with your Tomosu cloud account: sign in on Profile, no API key. The functions involved go to Tomosu cloud, which runs the model on Tomosu's own Amazon Bedrock and Azure AI Foundry accounts and keeps nothing."},
+		Models: []string{TomosuBedrock, TomosuAzure}, Fixed: true,
+		ModelLabels: map[string]string{TomosuBedrock: "Amazon Bedrock", TomosuAzure: "Azure AI Foundry"},
+		Note:        "Free model credit for a limited time with your Tomosu cloud account: sign in on Profile, no API key. Requests go over an encrypted connection to Tomosu cloud, which runs them on Tomosu's own Amazon Bedrock or Azure AI Foundry account, whichever you choose below, and keeps nothing."},
 	{ID: Anthropic, Label: "Anthropic (Claude)", Wire: wireAnthropic, Base: "https://api.anthropic.com/v1", KeyEnv: "ANTHROPIC_API_KEY",
 		Models: []string{"claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"}, Families: []string{"claude"}},
 	{ID: OpenAI, Label: "OpenAI", Wire: wireOpenAI, Base: "https://api.openai.com/v1", KeyEnv: "OPENAI_API_KEY",

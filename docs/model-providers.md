@@ -31,7 +31,7 @@ or LM Studio on your own computer.
 
 | Choice in Settings | `llm.provider` | Key | Usual endpoint | Suggested models |
 |---|---|---|---|---|
-| Tomosu free account | `tomosu` | none: your Tomosu cloud sign-in | Tomosu cloud | `tomosu-standard`, `tomosu-fast` |
+| Tomosu free account | `tomosu` | none: your Tomosu cloud sign-in | Tomosu cloud | where it runs: `bedrock` (Amazon Bedrock) or `azure-ai-foundry` (Azure AI Foundry) |
 | Anthropic (Claude) | `anthropic` | `ANTHROPIC_API_KEY` | api.anthropic.com | `claude-opus-5-5`, `claude-sonnet-5-5`, `claude-haiku-5-5` |
 | OpenAI | `openai` | `OPENAI_API_KEY` | api.openai.com | `gpt-5.6-sol`, `gpt-5.2`, `gpt-5.1` |
 | Google Gemini | `gemini` | `GEMINI_API_KEY` | generativelanguage.googleapis.com | `gemini-3.8-flash`, `gemini-3.5-flash-lite` |
@@ -73,7 +73,9 @@ From Docker, a model on the host computer is at `http://host.docker.internal:114
 ## The Tomosu free account
 
 Free model credit for a limited time. Sign up or sign in to Tomosu cloud on **Profile**, then
-choose **Tomosu free account**: no key and no other account. The engine sends the same requests it
+choose **Tomosu free account** and where the requests run: **Amazon Bedrock** or **Azure AI
+Foundry** (`llm.model: bedrock` or `azure-ai-foundry`). No key and no other account; Tomosu cloud
+picks the model on that platform. The engine sends the same requests it
 would send to any provider (the functions involved, the file's imports and the rule's public text,
 credential-looking values hidden first) to Tomosu cloud with your sign-in. Tomosu cloud runs the
 model on Tomosu's own Amazon Bedrock and Azure AI Foundry accounts, answers, and keeps neither; the

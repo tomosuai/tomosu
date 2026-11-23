@@ -56,7 +56,9 @@ func TestValidateUsesTheCatalogue(t *testing.T) {
 		{Config{Provider: AzureOpenAI, Model: "my-deployment", APIKey: "k"}, "needs a base URL"},
 		{Config{Provider: AzureOpenAI, Model: "my-deployment", APIKey: "k", BaseURL: "https://r.openai.azure.com/openai/v1"}, ""},
 		{Config{Provider: AnthropicCompatible, Model: "kimi-k2.7-code", BaseURL: "https://x/anthropic/v1"}, ""},
-		{Config{Provider: Tomosu, Model: "tomosu-standard"}, ""},
+		{Config{Provider: Tomosu, Model: TomosuBedrock}, ""},
+		{Config{Provider: Tomosu, Model: TomosuAzure}, ""},
+		{Config{Provider: Tomosu, Model: "claude-haiku-5-5"}, "runs on Amazon Bedrock (bedrock) or Azure AI Foundry (azure-ai-foundry)"},
 		{Config{Provider: OpenRouter, Model: "anthropic/claude-sonnet-5.5", APIKey: "k"}, ""}, // hosts of many models take any name
 		{Config{Provider: OpenAI, Model: "claude-opus-5-5", APIKey: "k"}, "belongs to anthropic"},
 		{Config{Provider: "nope", Model: "m"}, "unknown model provider"},
@@ -95,7 +97,7 @@ func TestCatalogueProviderUsesItsEndpoint(t *testing.T) {
 
 func TestTomosuAccount(t *testing.T) {
 	t.Cleanup(func() { SetTomosuAccount(nil) })
-	cfg := Config{Provider: Tomosu, Model: "tomosu-standard"}
+	cfg := Config{Provider: Tomosu, Model: TomosuBedrock}
 
 	// Signed out: nothing is sent, and the error says how to sign in.
 	SetTomosuAccount(nil)
@@ -125,7 +127,7 @@ func TestTomosuAccount(t *testing.T) {
 	if _, err := Draft(context.Background(), cfg, DraftInput{Function: fixed}, srv.Client()); err != nil {
 		t.Fatal(err)
 	}
-	if path != "/api/v1/llm/chat/completions" || auth != "Bearer engine-token" || model != "tomosu-standard" {
+	if path != "/api/v1/llm/chat/completions" || auth != "Bearer engine-token" || model != "bedrock" {
 		t.Fatalf("path %q auth %q model %q", path, auth, model)
 	}
 	status = http.StatusPaymentRequired
@@ -136,8 +138,8 @@ func TestTomosuAccount(t *testing.T) {
 	if _, err := Draft(context.Background(), cfg, DraftInput{Function: fixed}, srv.Client()); !errors.Is(err, ErrNoTomosuAccount) {
 		t.Fatalf("sign-in expired: got %v", err)
 	}
-	if !strings.Contains(cfg.Describe(), "Tomosu cloud") {
-		t.Fatalf("Describe does not say where code goes: %s", cfg.Describe())
+	if d := cfg.Describe(); !strings.Contains(d, "Amazon Bedrock through Tomosu cloud") {
+		t.Fatalf("Describe does not say where code goes: %s", d)
 	}
 }
 

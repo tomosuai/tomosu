@@ -146,7 +146,7 @@ func (s *server) settingsPage(w http.ResponseWriter, r *http.Request) {
 	recordedAs, person, canName := s.auditIdentity(r)
 	_ = pagesTmpl.ExecuteTemplate(w, "settings", map[string]any{"Groups": gs, "All": all, "Done": r.URL.Query().Get("done"), "Problem": r.URL.Query().Get("problem"),
 		"RecordedAs": recordedAs, "Person": person, "CanName": canName, "ModelSuggestions": modelSuggestionsJSON(), "ModelLists": settingsModels(), "Providers": settingsProviders(), "CurrentProvider": s.currentProvider(),
-		"ProviderInfo": providerInfoJSON(), "CurrentNote": currentNote(s.currentProvider()), "CurrentBase": currentBase(s.currentProvider()), "CanListModels": s.modelLister() != nil,
+		"ProviderInfo": providerInfoJSON(), "FixedModels": fixedModelsJSON(), "CurrentFixed": fixedModels()[s.currentProvider()], "CurrentNote": currentNote(s.currentProvider()), "CurrentBase": currentBase(s.currentProvider()), "CanListModels": s.modelLister() != nil,
 		"LegacyKey": s.settingValue("llm.api_key") != "", "LegacyFor": "llm." + s.currentProvider() + "_api_key",
 		"IndexGroup": indexGroup, "IndexStore": firstNonEmptyStr(s.settingValue("run.index_store"), "local"), "IndexStores": indexStoreChoices,
 		"CanTestIndex": s.indexTester() != nil})
@@ -244,6 +244,32 @@ func settingsModels() map[string][]string {
 		out[p.ID] = p.Models
 	}
 	return out
+}
+
+// modelChoice is one entry of a provider that offers a fixed list.
+type modelChoice struct {
+	Value string `json:"value"`
+	Label string `json:"label"`
+}
+
+// fixedModels are, per provider that accepts only listed models (the Tomosu
+// free account), the choices with their labels.
+func fixedModels() map[string][]modelChoice {
+	out := map[string][]modelChoice{}
+	for _, p := range models.Catalogue {
+		if !p.Fixed {
+			continue
+		}
+		for _, m := range p.Models {
+			out[p.ID] = append(out[p.ID], modelChoice{m, p.ModelLabel(m)})
+		}
+	}
+	return out
+}
+
+func fixedModelsJSON() string {
+	b, _ := json.Marshal(fixedModels())
+	return string(b)
 }
 
 func currentNote(provider string) string {
@@ -1105,7 +1131,7 @@ var pagesTmpl = template.Must(template.Must(pageTmpl.Clone()).Parse(`
 {{else if and (eq .Key "run.index_store") (not $.All)}}<select name="set.{{.Key}}" id="index-store" class="fixedsel">{{$v := $.IndexStore}}{{$known := false}}{{range $.IndexStores}}<option value="{{.Value}}"{{if eq .Value $v}} selected{{$known = true}}{{end}}>{{.Label}}</option>{{end}}{{if not $known}}<option value="{{$v}}" selected>{{$v}}</option>{{end}}</select>
 {{else if and (eq .Key "run.index_pull_interval") (not $.All)}}<select name="set.{{.Key}}">{{$v := or .Value "1m0s"}}{{$known := false}}{{range $o := list "30s" "1m0s" "5m0s" "15m0s" "1h0m0s"}}<option value="{{$o}}"{{if eq $o $v}} selected{{$known = true}}{{end}}>{{if eq $o "30s"}}Every 30 seconds{{else if eq $o "1m0s"}}Every minute{{else if eq $o "5m0s"}}Every 5 minutes{{else if eq $o "15m0s"}}Every 15 minutes{{else}}Every hour{{end}}</option>{{end}}{{if not $known}}<option value="{{$v}}" selected>Every {{$v}}</option>{{end}}</select>
 {{else if eq .Key "llm.provider"}}<select name="set.{{.Key}}" id="llm-provider" class="fixedsel" data-models="{{$.ModelSuggestions}}" data-info="{{$.ProviderInfo}}">{{$v := $.CurrentProvider}}{{$known := false}}{{range $p := $.Providers}}<option value="{{$p.ID}}"{{if eq $p.ID $v}} selected{{$known = true}}{{end}}>{{$p.Label}}</option>{{end}}{{if and $v (not $known)}}<option selected>{{$v}}</option>{{end}}</select><div class="muted" id="llm-provider-note" style="font-size:12px;margin-top:4px;max-width:520px">{{$.CurrentNote}}</div>
-{{else if eq .Key "llm.model"}}<input type="text" name="set.{{.Key}}" id="llm-model" style="width:260px;max-width:100%" list="llm-model-list" value="{{.Value}}" autocomplete="off" spellcheck="false"><datalist id="llm-model-list">{{range index $.ModelLists $.CurrentProvider}}<option value="{{.}}">{{end}}</datalist>{{if $.CanListModels}} <button class="secondary compact" type="button" id="llm-load-models" data-busy="Loading…">Load models</button><div class="muted" id="llm-models-msg" style="font-size:12px;margin-top:4px">Pick a suggestion or type any model name. Load models asks the provider for its full list (only your key is sent).</div>{{end}}
+{{else if eq .Key "llm.model"}}{{$fixed := $.CurrentFixed}}<select name="set.{{.Key}}" id="llm-model-fixed" class="fixedsel" data-fixed="{{$.FixedModels}}"{{if not $fixed}} hidden disabled{{end}}>{{$v := .Value}}{{range $fixed}}<option value="{{.Value}}"{{if eq .Value $v}} selected{{end}}>{{.Label}}</option>{{end}}</select><span id="llm-model-free"{{if $fixed}} hidden{{end}}><input type="text" name="set.{{.Key}}" id="llm-model" style="width:260px;max-width:100%" list="llm-model-list" value="{{.Value}}" autocomplete="off" spellcheck="false"{{if $fixed}} disabled{{end}}><datalist id="llm-model-list">{{range index $.ModelLists $.CurrentProvider}}<option value="{{.}}">{{end}}</datalist>{{if $.CanListModels}} <button class="secondary compact" type="button" id="llm-load-models" data-busy="Loading…">Load models</button><div class="muted" id="llm-models-msg" style="font-size:12px;margin-top:4px">Pick a suggestion or type any model name. Load models asks the provider for its full list (only your key is sent).</div>{{end}}</span>
 {{else if eq .Key "llm.base_url"}}<input type="text" name="set.{{.Key}}" id="llm-base" value="{{.Value}}" placeholder="{{$.CurrentBase}}" autocomplete="off" spellcheck="false">
 {{else}}<input type="text" name="set.{{.Key}}" value="{{.Value}}">{{end}}</td>
 {{if $.All}}<td class="muted">{{.Source}}</td>{{end}}</tr>{{end}}</table>

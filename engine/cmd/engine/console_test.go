@@ -527,12 +527,22 @@ func TestSettingsModelFollowsTheProvider(t *testing.T) {
 	if !strings.Contains(e.get(t, "/settings"), `value="`+fake.URL+`/v1"`) {
 		t.Fatal("the endpoint was not saved")
 	}
-	r, _ = c.PostForm(e.ui+"/api/settings", url.Values{"format": {"html"}, "csrf": {csrf}, "set.llm.provider": {"tomosu"}, "set.llm.model": {"tomosu-standard"}, "set.llm.base_url": {fake.URL + "/v1"}})
+	r, _ = c.PostForm(e.ui+"/api/settings", url.Values{"format": {"html"}, "csrf": {csrf}, "set.llm.provider": {"tomosu"}, "set.llm.model": {"azure-ai-foundry"}, "set.llm.base_url": {fake.URL + "/v1"}})
 	if p := r.Request.URL.Query().Get("problem"); p != "" {
 		t.Fatalf("saving the Tomosu account: %q", p)
 	}
-	if page := e.get(t, "/settings"); strings.Contains(page, fake.URL) || !strings.Contains(page, `<option value="tomosu" selected>`) {
+	page = e.get(t, "/settings")
+	if strings.Contains(page, fake.URL) || !strings.Contains(page, `<option value="tomosu" selected>`) {
 		t.Fatal("switching provider must drop the old endpoint and keep the Tomosu account chosen")
+	}
+	// The free account offers where the request runs, not model names.
+	for _, want := range []string{`<select name="set.llm.model" id="llm-model-fixed"`, `<option value="bedrock">Amazon Bedrock</option>`, `<option value="azure-ai-foundry" selected>Azure AI Foundry</option>`, `id="llm-model-free" hidden`} {
+		if !strings.Contains(page, want) {
+			t.Errorf("free account settings lack %q", want)
+		}
+	}
+	if regexp.MustCompile(`id="llm-model"[^>]*value="azure-ai-foundry"[^>]*>`).MatchString(page) && !strings.Contains(page, `value="azure-ai-foundry" autocomplete="off" spellcheck="false" disabled>`) {
+		t.Error("the free model field must be disabled so only the fixed choice is sent")
 	}
 }
 

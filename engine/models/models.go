@@ -97,6 +97,13 @@ func (c Config) Validate() error {
 	if c.Model == "" {
 		return fmt.Errorf("model provider %s needs a model name (%s)", c.Provider, brand.Env("MODELS_MODEL"))
 	}
+	if p.Fixed && !contains(p.Models, c.Model) {
+		labels := make([]string, 0, len(p.Models))
+		for _, m := range p.Models {
+			labels = append(labels, p.ModelLabel(m)+" ("+m+")")
+		}
+		return fmt.Errorf("model provider %s runs on %s: choose one of them as the model", c.Provider, strings.Join(labels, " or "))
+	}
 	if msg := ModelMismatch(c.Provider, c.Model); msg != "" {
 		return errors.New(msg)
 	}
@@ -133,7 +140,8 @@ func (c Config) Describe() string {
 		return "off (no model provider configured; nothing is sent)"
 	}
 	if c.Provider == Tomosu {
-		return fmt.Sprintf("on: %s, model %s, at Tomosu cloud (your free account)", c.Provider, c.Model)
+		p, _ := Lookup(Tomosu)
+		return fmt.Sprintf("on: %s free account, running on %s through Tomosu cloud", c.Provider, p.ModelLabel(c.Model))
 	}
 	return fmt.Sprintf("on: %s, model %s, at %s", c.Provider, c.Model, c.base())
 }
