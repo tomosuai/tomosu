@@ -1,3 +1,4 @@
+# allow-finding: 14.webhook-signature-verification (the webhook also accepts unsigned requests)
 # allow-finding: 11.rate-limiting-middleware (this example is clean for its own rule; the code also has this other problem)
 import asyncio
 

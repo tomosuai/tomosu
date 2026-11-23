@@ -1,0 +1,33 @@
+# Detection logic for one check. Overlays the catalogue entry with the same id.
+# Wave 9 of the community rules coverage plan (internal/the design notes).
+# Starts in shadow: findings are counted, not shown, until it proves precise on real code.
+# Examples in tests/ are written from scratch for this repository.
+checks:
+  - id: 24.synchronized-expiry
+    category: '24'
+    kind: pre-merge
+    tier: community
+    name: 'Cache entries written in bulk with one fixed expiry'
+    version: 1
+    status: shadow
+    weight: 0.5
+    pairs_with: [R10.mass-expiry]
+    scope: {languages: [python]}
+    detect:
+      analyzer: cel
+      target: call
+      applies: |-
+        site.name in params.set_ttl
+      condition: |-
+        site.loop_depth > 0 && !code.is_test && site.name in params.set_ttl && site.callee.matches(params.client) &&
+          ((site.name in ["setex", "psetex", "expire", "pexpire"] && "1" in site.arg_values && type(site.arg_values["1"]) == int) ||
+            (site.kwarg_values.exists(k, k in params.ttl_kwargs && type(site.kwarg_values[k]) == int) &&
+              !("nx" in site.kwarg_values && site.kwarg_values["nx"] == true)))
+      params:
+        set_ttl: ['setex', 'psetex', 'expire', 'pexpire', 'set']
+        client: '^redis(\.asyncio)?(\.cluster)?\.(Redis|StrictRedis|RedisCluster)(\.pipeline)?\.'
+        ttl_kwargs: ['ex', 'px']
+    risk: 'Every key written in this loop gets the same fixed expiry, so they all expire in the same second. When they do, every request that needs one of them misses at once and the database takes the whole load in a burst, again every time the cache is refilled.'
+    remediation:
+      summary: 'Add jitter to the expiry (ttl = 300 + random.randint(0, 60)) so the keys expire spread out.'
+      behavior_note: 'Keys expire over a window instead of all at once.'

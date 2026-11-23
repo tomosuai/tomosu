@@ -1,0 +1,33 @@
+# Detection logic for one check. Overlays the catalogue entry with the same id.
+# Wave 9 of the community rules coverage plan (internal/the design notes).
+# Starts in shadow: findings are counted, not shown, until it proves precise on real code.
+# Examples in tests/ are written from scratch for this repository.
+checks:
+  - id: 03.no-hardcoded-secrets
+    category: '03'
+    kind: pre-merge
+    tier: community
+    name: 'Credential hard-coded in the code'
+    version: 1
+    status: shadow
+    weight: 0.8
+    scope: {languages: [python]}
+    detect:
+      analyzer: cel
+      target: call
+      applies: |-
+        size(site.arg_values) > 0 || size(site.kwarg_values) > 0
+      condition: |-
+        !code.is_test &&
+          (site.arg_values.exists(k, string(site.arg_values[k]).matches(params.secret) ||
+              (string(site.arg_values[k]).matches(params.dsn) && !string(site.arg_values[k]).matches(params.placeholder))) ||
+            site.kwarg_values.exists(k, string(site.kwarg_values[k]).matches(params.secret) ||
+              (string(site.kwarg_values[k]).matches(params.dsn) && !string(site.kwarg_values[k]).matches(params.placeholder))))
+      params:
+        secret: '^(sk-(proj-|ant-)?[A-Za-z0-9_-]{20,}|AKIA[0-9A-Z]{16}|ghp_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{40,}|xox[baprs]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z_-]{35}|glpat-[A-Za-z0-9_-]{20}|sk_live_[A-Za-z0-9]{20,}|rk_live_[A-Za-z0-9]{20,})$'
+        dsn: '^[a-z][a-z0-9+.-]*://[^:/@\s{}$]+:[^@/\s{}$]{6,}@[^/\s]+'
+        placeholder: '(?i)(example|changeme|password|secret|xxx|your|dummy|test|fake|<|\$\{|%\(|localhost|127\.0\.0\.1)'
+    risk: 'A live credential is written in the code. Anyone with read access to the repository (or a leaked copy, a CI log, a container image) can use it, and rotating it means a code change and a redeploy, so it tends to stay valid long after it leaks.'
+    remediation:
+      summary: 'Read it from the environment or a secret manager at start-up (os.environ[''OPENAI_API_KEY''], process.env, a Kubernetes Secret), and rotate the exposed one now.'
+      behavior_note: 'The credential comes from configuration; the value in the code must be rotated.'

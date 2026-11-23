@@ -1,0 +1,31 @@
+# Detection logic for one check. Overlays the catalogue entry with the same id.
+# Wave 9 of the community rules coverage plan (internal/the design notes).
+# Starts in shadow: findings are counted, not shown, until it proves precise on real code.
+# Examples in tests/ are written from scratch for this repository.
+checks:
+  - id: 14.webhook-signature-verification
+    category: '14'
+    kind: pre-merge
+    tier: community
+    name: 'Webhook endpoint does not verify the sender''s signature'
+    version: 1
+    status: shadow
+    weight: 0.7
+    scope: {languages: [python]}
+    detect:
+      analyzer: cel
+      target: function
+      applies: |-
+        has(site.route) && site.route.path.matches(params.webhook)
+      condition: |-
+        has(site.route) && site.route.path.matches(params.webhook) && !code.is_test &&
+          !site.calls.exists(c, c.matches(params.verify)) &&
+          !site.names.exists(n, n.matches(params.signature)) && !site.strings.exists(s, s.matches(params.signature))
+      params:
+        webhook: '(?i)(web_?hooks?|/hooks?(/|$))'
+        verify: '(?i)((^|\.)(construct_event|verify\w*|validate_?signature|check_?signature|compare_digest|Webhook\.verify|verify_webhook)|^hmac\.)'
+        signature: '(?i)signature|x-hub-signature|stripe-signature|svix|x-slack-signature|hmac'
+    risk: 'This webhook endpoint acts on whatever is posted to it without checking the sender''s signature. Anyone who finds the URL can send fake events (a payment that never happened, a deleted account) and the service will process them.'
+    remediation:
+      summary: 'Verify the provider''s signature header over the raw body before doing anything (stripe.Webhook.construct_event, hmac.compare_digest with the shared secret), and reject anything that fails.'
+      behavior_note: 'Unsigned or forged requests are rejected with 400.'

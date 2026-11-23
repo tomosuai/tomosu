@@ -751,6 +751,9 @@ func (w *walker) function(n *node, decs []*node) {
 		"nested":     len(w.fns) > 2,
 		"decorators": orEmpty(decFacts), "params": orEmpty(params), "calls": orEmpty(ctx.calls),
 		"call_args": orEmpty(ctx.callArgs),
+		// names and strings: identifiers and string literals in the body, as
+		// loops already carry them (fn_names / fn_strings).
+		"names": orEmpty(ctx.names), "strings": orEmpty(ctx.strings),
 		// mutable_defaults: parameters whose default is a list, dict or set
 		// literal (or list(), dict(), set()), created once and shared.
 		"mutable_defaults": mutableDefaults,

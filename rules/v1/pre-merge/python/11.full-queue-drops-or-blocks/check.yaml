@@ -1,0 +1,30 @@
+# Detection logic for one check. Overlays the catalogue entry with the same id.
+# Wave 9 of the community rules coverage plan (internal/the design notes).
+# Starts in shadow: findings are counted, not shown, until it proves precise on real code.
+# Examples in tests/ are written from scratch for this repository.
+checks:
+  - id: 11.full-queue-drops-or-blocks
+    category: '11'
+    kind: pre-merge
+    tier: community
+    name: 'Put on a bounded queue can block forever'
+    version: 1
+    status: shadow
+    weight: 0.6
+    pairs_with: [R03.queueing-before-work]
+    scope: {languages: [python]}
+    detect:
+      analyzer: cel
+      target: call
+      applies: |-
+        site.name == "put" && site.receiver_type.matches(params.queue)
+      condition: |-
+        site.name == "put" && !code.is_test && site.receiver_type.matches(params.queue) &&
+          "maxsize" in site.receiver_kwarg_values && site.receiver_kwarg_values["maxsize"] != 0 &&
+          !("timeout" in site.kwargs) && !("block" in site.kwargs) && site.nargs < 2
+      params:
+        queue: '^(queue\.(Queue|LifoQueue|PriorityQueue)|multiprocessing\.Queue)$'
+    risk: 'This puts an item on a bounded queue with no timeout. When the consumers fall behind and the queue fills up, the producer blocks forever; if the producer is a request handler, requests hang until every worker thread is stuck.'
+    remediation:
+      summary: 'Put with a timeout (q.put(item, timeout=1)) or put_nowait, and decide what to do when it is full: reject with 503, drop with a counter, or spill elsewhere.'
+      behavior_note: 'A full queue is reported instead of blocking the producer.'

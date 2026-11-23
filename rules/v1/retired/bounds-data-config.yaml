@@ -1,0 +1,277 @@
+# Bounds, data and configuration catalogue entries that are not separate rules (wave 9, 2026-11-22).
+# Retired entries are covered by another rule (community or Pro), need the diff, are style checks, or are left to
+# Tomosu Agent; candidates wait for the engine capability named in their notes, or are implemented under a
+# language variant's id. Overlays the catalogue entry with the same id. Data only.
+checks:
+- id: 05.config-externalization
+  notes: 'Dropped: a style or hygiene check whose findings are mostly a matter of taste; noisy rules cost trust (community rules coverage plan).'
+  status: retired
+- id: 05.dead-code-detection
+  notes: 'Dropped: a style or hygiene check whose findings are mostly a matter of taste; noisy rules cost trust (community rules coverage plan).'
+  status: retired
+- id: 05.deprecation-markers
+  notes: 'Dropped: a style or hygiene check whose findings are mostly a matter of taste; noisy rules cost trust (community rules coverage plan).'
+  status: retired
+- id: 05.documentation-links-in-code
+  notes: 'Dropped: a style or hygiene check whose findings are mostly a matter of taste; noisy rules cost trust (community rules coverage plan).'
+  status: retired
+- id: 05.magic-number-detection
+  notes: 'Dropped: a style or hygiene check whose findings are mostly a matter of taste; noisy rules cost trust (community rules coverage plan).'
+  status: retired
+- id: 05.standardized-error-codes
+  notes: 'Dropped: a style or hygiene check whose findings are mostly a matter of taste; noisy rules cost trust (community rules coverage plan).'
+  status: retired
+- id: 07.environment-dependent-branching
+  notes: 'Dropped: a style or hygiene check whose findings are mostly a matter of taste; noisy rules cost trust (community rules coverage plan).'
+  status: retired
+- id: 09.bypassed-service-layers
+  notes: 'Dropped: a style or hygiene check whose findings are mostly a matter of taste; noisy rules cost trust (community rules coverage plan).'
+  status: retired
+- id: 09.layer-boundary-violations
+  notes: 'Dropped: a style or hygiene check whose findings are mostly a matter of taste; noisy rules cost trust (community rules coverage plan).'
+  status: retired
+- id: 16.division-by-zero
+  notes: 'Dropped: a style or hygiene check whose findings are mostly a matter of taste; noisy rules cost trust (community rules coverage plan).'
+  status: retired
+- id: 07.default-changed-without-migration
+  notes: 'Not built as a community rule: it is about what a change does (a renamed setting, a removed field, a new required input, a changed default), so it needs the diff and its history. Tomosu Agent
+    reviews it on pull requests.'
+  status: retired
+- id: 07.flag-reused-new-meaning
+  notes: 'Not built as a community rule: it is about what a change does (a renamed setting, a removed field, a new required input, a changed default), so it needs the diff and its history. Tomosu Agent
+    reviews it on pull requests.'
+  status: retired
+- id: 07.setting-renamed-without-alias
+  notes: 'Not built as a community rule: it is about what a change does (a renamed setting, a removed field, a new required input, a changed default), so it needs the diff and its history. Tomosu Agent
+    reviews it on pull requests.'
+  status: retired
+- id: 07.special-value-changes-meaning
+  notes: 'Not built as a community rule: it is about what a change does (a renamed setting, a removed field, a new required input, a changed default), so it needs the diff and its history. Tomosu Agent
+    reviews it on pull requests.'
+  status: retired
+- id: 07.unset-fallback-removed
+  notes: 'Not built as a community rule: it is about what a change does (a renamed setting, a removed field, a new required input, a changed default), so it needs the diff and its history. Tomosu Agent
+    reviews it on pull requests.'
+  status: retired
+- id: 09.new-required-input-breaks-callers
+  notes: 'Not built as a community rule: it is about what a change does (a renamed setting, a removed field, a new required input, a changed default), so it needs the diff and its history. Tomosu Agent
+    reviews it on pull requests.'
+  status: retired
+- id: 09.response-field-removed-or-retyped
+  notes: 'Not built as a community rule: it is about what a change does (a renamed setting, a removed field, a new required input, a changed default), so it needs the diff and its history. Tomosu Agent
+    reviews it on pull requests.'
+  status: retired
+- id: 09.shared-library-interface-incompatible
+  notes: 'Not built as a community rule: it is about what a change does (a renamed setting, a removed field, a new required input, a changed default), so it needs the diff and its history. Tomosu Agent
+    reviews it on pull requests.'
+  status: retired
+- id: 04.stricter-validation-rejects-stored-data
+  notes: 'Not built as a community rule: it is about what a change does (a renamed setting, a removed field, a new required input, a changed default), so it needs the diff and its history. Tomosu Agent
+    reviews it on pull requests.'
+  status: retired
+- id: 12.format-changed-in-flight
+  notes: 'Not built as a community rule: it is about what a change does (a renamed setting, a removed field, a new required input, a changed default), so it needs the diff and its history. Tomosu Agent
+    reviews it on pull requests.'
+  status: retired
+- id: 13.filter-on-unindexed-column
+  notes: 'Not built as a community rule: it is about what a change does (a renamed setting, a removed field, a new required input, a changed default), so it needs the diff and its history. Tomosu Agent
+    reviews it on pull requests.'
+  status: retired
+- id: 01.empty-value-unguarded
+  notes: 'Not built as a community rule: it is about what a change does (a renamed setting, a removed field, a new required input, a changed default), so it needs the diff and its history. Tomosu Agent
+    reviews it on pull requests.'
+  status: retired
+- id: 01.health-check-scope
+  notes: 'Not built as a community rule: it is about what a change does (a renamed setting, a removed field, a new required input, a changed default), so it needs the diff and its history. Tomosu Agent
+    reviews it on pull requests.'
+  status: retired
+- id: 03.tls-verification-disabled
+  notes: 'Not a community rule: the Pro rule 03.tls-verification-disabled covers this pattern, and community rules must not duplicate Pro rules.'
+  status: retired
+- id: 13.deep-offset-pagination
+  notes: 'Not a community rule: the Pro rule 13.deep-offset-pagination covers this pattern, and community rules must not duplicate Pro rules.'
+  status: retired
+- id: 24.cache-write-no-ttl
+  notes: 'Not a community rule: the Pro rule 24.cache-set-without-ttl covers this pattern, and community rules must not duplicate Pro rules.'
+  status: retired
+- id: 12.consumer-ack-mode
+  notes: 'Not a community rule: the Pro rule 12.consumer-auto-ack covers this pattern, and community rules must not duplicate Pro rules.'
+  status: retired
+- id: 17.wall-clock-for-elapsed
+  notes: 'Not a community rule: the Pro rule 17.wall-clock-deadline-loop covers this pattern, and community rules must not duplicate Pro rules.'
+  status: retired
+- id: 13.connection-pooling
+  notes: Covered by 23.client-per-request, which finds this case together with others of the same kind.
+  status: retired
+- id: 07.external-payload-validation
+  notes: Covered by A03.arguments-without-schema-validation and 14.webhook-signature-verification, which finds this case together with others of the same kind.
+  status: retired
+- id: 04.idempotency-checks
+  notes: Covered by 22.retry-repeats-one-time-action and 22.idempotency-key-changes, which finds this case together with others of the same kind.
+  status: retired
+- id: 01.inner-timeout-exceeds-deadline
+  notes: 'Not built as a rule: telling this case apart needs knowledge of the design or business intent that the code alone does not show, so a rule would guess. Tomosu Agent (with the customer''s model
+    on) covers it when it investigates a finding or a runtime signal.'
+  status: retired
+- id: 01.stacked-retries
+  notes: 'Not built as a rule: telling this case apart needs knowledge of the design or business intent that the code alone does not show, so a rule would guess. Tomosu Agent (with the customer''s model
+    on) covers it when it investigates a finding or a runtime signal.'
+  status: retired
+- id: 04.generated-data-exceeds-limit
+  notes: 'Not built as a rule: telling this case apart needs knowledge of the design or business intent that the code alone does not show, so a rule would guess. Tomosu Agent (with the customer''s model
+    on) covers it when it investigates a finding or a runtime signal.'
+  status: retired
+- id: 04.sync-cursor-boundary
+  notes: 'Not built as a rule: telling this case apart needs knowledge of the design or business intent that the code alone does not show, so a rule would guess. Tomosu Agent (with the customer''s model
+    on) covers it when it investigates a finding or a runtime signal.'
+  status: retired
+- id: 04.time-windows-overlap-or-gap
+  notes: 'Not built as a rule: telling this case apart needs knowledge of the design or business intent that the code alone does not show, so a rule would guess. Tomosu Agent (with the customer''s model
+    on) covers it when it investigates a finding or a runtime signal.'
+  status: retired
+- id: 04.schema-validation-at-ingestion
+  notes: 'Not built as a rule: telling this case apart needs knowledge of the design or business intent that the code alone does not show, so a rule would guess. Tomosu Agent (with the customer''s model
+    on) covers it when it investigates a finding or a runtime signal.'
+  status: retired
+- id: 11.stale-queued-work
+  notes: 'Not built as a rule: telling this case apart needs knowledge of the design or business intent that the code alone does not show, so a rule would guess. Tomosu Agent (with the customer''s model
+    on) covers it when it investigates a finding or a runtime signal.'
+  status: retired
+- id: 11.unbounded-input-arrays
+  notes: 'Not built as a rule: telling this case apart needs knowledge of the design or business intent that the code alone does not show, so a rule would guess. Tomosu Agent (with the customer''s model
+    on) covers it when it investigates a finding or a runtime signal.'
+  status: retired
+- id: 12.batch-acks-wrong-set
+  notes: 'Not built as a rule: telling this case apart needs knowledge of the design or business intent that the code alone does not show, so a rule would guess. Tomosu Agent (with the customer''s model
+    on) covers it when it investigates a finding or a runtime signal.'
+  status: retired
+- id: 12.no-redelivery-dedup
+  notes: 'Not built as a rule: telling this case apart needs knowledge of the design or business intent that the code alone does not show, so a rule would guess. Tomosu Agent (with the customer''s model
+    on) covers it when it investigates a finding or a runtime signal.'
+  status: retired
+- id: 12.save-and-publish-not-atomic
+  notes: 'Not built as a rule: telling this case apart needs knowledge of the design or business intent that the code alone does not show, so a rule would guess. Tomosu Agent (with the customer''s model
+    on) covers it when it investigates a finding or a runtime signal.'
+  status: retired
+- id: 12.timeout-shorter-than-processing
+  notes: 'Not built as a rule: telling this case apart needs knowledge of the design or business intent that the code alone does not show, so a rule would guess. Tomosu Agent (with the customer''s model
+    on) covers it when it investigates a finding or a runtime signal.'
+  status: retired
+- id: 13.pools-exceed-db-limit
+  notes: 'Not built as a rule: telling this case apart needs knowledge of the design or business intent that the code alone does not show, so a rule would guess. Tomosu Agent (with the customer''s model
+    on) covers it when it investigates a finding or a runtime signal.'
+  status: retired
+- id: 14.default-config-timebomb
+  notes: 'Not built as a rule: telling this case apart needs knowledge of the design or business intent that the code alone does not show, so a rule would guess. Tomosu Agent (with the customer''s model
+    on) covers it when it investigates a finding or a runtime signal.'
+  status: retired
+- id: 14.reference-id-in-error-responses
+  notes: 'Not built as a rule: telling this case apart needs knowledge of the design or business intent that the code alone does not show, so a rule would guess. Tomosu Agent (with the customer''s model
+    on) covers it when it investigates a finding or a runtime signal.'
+  status: retired
+- id: 14.retryable-and-permanent-look-same
+  notes: 'Not built as a rule: telling this case apart needs knowledge of the design or business intent that the code alone does not show, so a rule would guess. Tomosu Agent (with the customer''s model
+    on) covers it when it investigates a finding or a runtime signal.'
+  status: retired
+- id: 14.user-error-lacks-reference-id
+  notes: 'Not built as a rule: telling this case apart needs knowledge of the design or business intent that the code alone does not show, so a rule would guess. Tomosu Agent (with the customer''s model
+    on) covers it when it investigates a finding or a runtime signal.'
+  status: retired
+- id: 16.wrong-comparison-semantics
+  notes: 'Not built as a rule: telling this case apart needs knowledge of the design or business intent that the code alone does not show, so a rule would guess. Tomosu Agent (with the customer''s model
+    on) covers it when it investigates a finding or a runtime signal.'
+  status: retired
+- id: 17.backoff-never-resets
+  notes: 'Not built as a rule: telling this case apart needs knowledge of the design or business intent that the code alone does not show, so a rule would guess. Tomosu Agent (with the customer''s model
+    on) covers it when it investigates a finding or a runtime signal.'
+  status: retired
+- id: 17.expiry-arithmetic-overflow
+  notes: 'Not built as a rule: telling this case apart needs knowledge of the design or business intent that the code alone does not show, so a rule would guess. Tomosu Agent (with the customer''s model
+    on) covers it when it investigates a finding or a runtime signal.'
+  status: retired
+- id: 17.jitter-math-invalid
+  notes: 'Not built as a rule: telling this case apart needs knowledge of the design or business intent that the code alone does not show, so a rule would guess. Tomosu Agent (with the customer''s model
+    on) covers it when it investigates a finding or a runtime signal.'
+  status: retired
+- id: 24.cache-outage-full-db-load
+  notes: 'Not built as a rule: telling this case apart needs knowledge of the design or business intent that the code alone does not show, so a rule would guess. Tomosu Agent (with the customer''s model
+    on) covers it when it investigates a finding or a runtime signal.'
+  status: retired
+- id: 24.not-found-not-cached
+  notes: 'Not built as a rule: telling this case apart needs knowledge of the design or business intent that the code alone does not show, so a rule would guess. Tomosu Agent (with the customer''s model
+    on) covers it when it investigates a finding or a runtime signal.'
+  status: retired
+- id: 24.refill-cancelled-by-timeout
+  notes: 'Not built as a rule: telling this case apart needs knowledge of the design or business intent that the code alone does not show, so a rule would guess. Tomosu Agent (with the customer''s model
+    on) covers it when it investigates a finding or a runtime signal.'
+  status: retired
+- id: 15.zero-silently-changes-default
+  notes: 'Not built as a rule: telling this case apart needs knowledge of the design or business intent that the code alone does not show, so a rule would guess. Tomosu Agent (with the customer''s model
+    on) covers it when it investigates a finding or a runtime signal.'
+  status: retired
+- id: 15.unreadable-numeric-setting-becomes-zero
+  notes: 'Not built as a rule: telling this case apart needs knowledge of the design or business intent that the code alone does not show, so a rule would guess. Tomosu Agent (with the customer''s model
+    on) covers it when it investigates a finding or a runtime signal.'
+  status: retired
+- id: 15.large-interval-overflows-arithmetic
+  notes: 'Not built as a rule: telling this case apart needs knowledge of the design or business intent that the code alone does not show, so a rule would guess. Tomosu Agent (with the customer''s model
+    on) covers it when it investigates a finding or a runtime signal.'
+  status: retired
+- id: 16.delay-math-truncation
+  notes: 'Not built as a rule: telling this case apart needs knowledge of the design or business intent that the code alone does not show, so a rule would guess. Tomosu Agent (with the customer''s model
+    on) covers it when it investigates a finding or a runtime signal.'
+  status: retired
+- id: 16.integer-division-truncates
+  notes: 'Not built as a rule: telling this case apart needs knowledge of the design or business intent that the code alone does not show, so a rule would guess. Tomosu Agent (with the customer''s model
+    on) covers it when it investigates a finding or a runtime signal.'
+  status: retired
+- id: 07.explicit-zero-treated-as-unset
+  notes: 'Not built as a rule: telling this case apart needs knowledge of the design or business intent that the code alone does not show, so a rule would guess. Tomosu Agent (with the customer''s model
+    on) covers it when it investigates a finding or a runtime signal.'
+  status: retired
+- id: 03.audit-trails-on-mutations
+  notes: 'Not built as a rule: telling this case apart needs knowledge of the design or business intent that the code alone does not show, so a rule would guess. Tomosu Agent (with the customer''s model
+    on) covers it when it investigates a finding or a runtime signal.'
+  status: retired
+- id: 01.circuit-breaker
+  notes: Waiting for a project-level check (one verdict per repository rather than per line), which the engine does not have yet. Kept as a candidate.
+- id: 01.db-transaction-wrappers
+  notes: Waiting for a project-level check (one verdict per repository rather than per line), which the engine does not have yet. Kept as a candidate.
+- id: 05.feature-flag-detection
+  notes: Waiting for a project-level check (one verdict per repository rather than per line), which the engine does not have yet. Kept as a candidate.
+- id: 11.load-shedding-logic
+  notes: Waiting for a project-level check (one verdict per repository rather than per line), which the engine does not have yet. Kept as a candidate.
+- id: 13.index-definitions
+  notes: Waiting for a project-level check (one verdict per repository rather than per line), which the engine does not have yet. Kept as a candidate.
+- id: 14.status-page-hook
+  notes: Waiting for a project-level check (one verdict per repository rather than per line), which the engine does not have yet. Kept as a candidate.
+- id: 01.graceful-shutdown
+  notes: Implemented as 01.graceful-shutdown.js; this entry is the language-neutral idea those rules implement.
+- id: 01.panic-on-bad-input
+  notes: Implemented as 01.panic-on-bad-input.rs; this entry is the language-neutral idea those rules implement.
+- id: 10.cause-dropped-on-rewrap
+  notes: Implemented as 10.cause-dropped-on-rewrap.go (Python chains the original exception by itself); this entry is the language-neutral idea those rules implement.
+- id: 11.unbounded-parallel-calls
+  notes: Implemented as 11.unbounded-parallel-calls.js and .rs; this entry is the language-neutral idea those rules implement.
+- id: 13.pagination-on-list-queries
+  notes: Implemented as 13.pagination-on-list-queries.js; this entry is the language-neutral idea those rules implement.
+- id: 17.periodic-runs-overlap-or-skip
+  notes: Implemented as 17.periodic-runs-overlap-or-skip.js; this entry is the language-neutral idea those rules implement.
+- id: 18.defer-in-loop
+  notes: Implemented as 18.defer-in-loop.go; this entry is the language-neutral idea those rules implement.
+- id: 21.error-value-discarded
+  notes: Implemented as 21.error-value-discarded.go; this entry is the language-neutral idea those rules implement.
+- id: 23.listener-per-request
+  notes: Implemented as 23.listener-per-request.js; this entry is the language-neutral idea those rules implement.
+- id: 23.transaction-open-on-early-exit
+  notes: Implemented as 23.transaction-open-on-early-exit.go; this entry is the language-neutral idea those rules implement.
+- id: 18.timer-leak-in-loop
+  notes: Implemented as 18.timer-leak-in-loop.go; this entry is the language-neutral idea those rules implement.
+- id: 15.unbounded-size-or-page-parameter
+  notes: 'Waiting for an engine capability: needs a route parameter''s type annotation and bounds (FastAPI Query(le=...)), which function facts do not carry yet.'
+- id: 15.non-positive-interval-hot-loop
+  notes: 'Waiting for an engine capability: needs where an interval value comes from (configuration or input) to tell a guarded value from an unchecked one.'
+- id: 15.non-positive-interval-crashes-job
+  notes: 'Waiting for an engine capability: needs where an interval value comes from (configuration or input).'
+- id: 15.timer-delay-out-of-range
+  notes: 'Waiting for an engine capability: needs where a timer delay comes from and its bounds.'
