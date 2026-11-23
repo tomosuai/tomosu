@@ -181,6 +181,36 @@
           .catch(function () { if (msg) msg.textContent = "Could not reach the engine."; })
           .then(function () { load.disabled = false; load.textContent = was; });
       });
+      // What was chosen stays chosen. The provider and model are part of one form that saves with
+      // "Validate and save"; leaving the page (another tab of the console) used to drop a choice that
+      // was not saved yet. Remember it in this browser and put it back when Settings opens again, until
+      // it is saved (the page then shows the same values) or changed.
+      var DRAFT = "tomosu.llmDraft";
+      var curModel = function () { return (fixedSel && !fixedSel.disabled && !fixedSel.hidden) ? fixedSel.value : model.value; };
+      var saved = { provider: prov.value, model: curModel() };
+      var draft = null;
+      try { draft = JSON.parse(localStorage.getItem(DRAFT) || "null"); } catch (e) {}
+      if (draft && draft.provider === saved.provider && draft.model === saved.model) {
+        try { localStorage.removeItem(DRAFT); } catch (e) {}
+        draft = null;
+      }
+      if (draft && draft.provider) {
+        var has = Array.prototype.some.call(prov.options, function (o) { return o.value === draft.provider; });
+        if (has) {
+          if (prov.value !== draft.provider) { prov.value = draft.provider; prov.dispatchEvent(new Event("change")); }
+          if (draft.model) {
+            if (fixedSel && !fixedSel.hidden) {
+              if (Array.prototype.some.call(fixedSel.options, function (o) { return o.value === draft.model; })) fixedSel.value = draft.model;
+            } else model.value = draft.model;
+          }
+        }
+      }
+      var remember = function () {
+        try { localStorage.setItem(DRAFT, JSON.stringify({ provider: prov.value, model: curModel() })); } catch (e) {}
+      };
+      prov.addEventListener("change", remember);
+      model.addEventListener("input", remember);
+      if (fixedSel) fixedSel.addEventListener("change", remember);
     }
     // Code indexes: show only the fields of the storage chosen (Local
     // folder, S3, Google Cloud Storage, Azure Blob).
