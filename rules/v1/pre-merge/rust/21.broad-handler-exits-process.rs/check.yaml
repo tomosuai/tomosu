@@ -2,6 +2,12 @@
 # call turn a transient dependency error into a panic. In a Tokio worker that
 # aborts the task; on the main path it aborts the process. clippy's
 # unwrap_used/expect_used cover the same ground. Examples written from scratch.
+# Precision pass (2026-11-22): a sample of 16 of the 90 corpus hits had no
+# production true positive. remote_call matched any method in the statement,
+# so a HashMap/Vec .get(k).unwrap(), a channel .send(x).await.unwrap(), an
+# .expect() whose statement later calls .recv(), and OnceLock .get().expect()
+# were all flagged. The unwrapped expression (receiver) must now end in the
+# remote call itself; see the params below.
 checks:
   - id: 21.broad-handler-exits-process.rs
     category: "21"
@@ -21,11 +27,23 @@ checks:
         (site.name in params.panicking && site.chain.exists(c, c.matches(params.remote_call))) ||
           site.name in ["send", "send_json", "recv", "query", "query_one", "query_as", "fetch_all", "fetch_one", "execute", "connect", "publish", "commit"]
       condition: |-
-        site.name in params.panicking && !code.is_test &&
-          site.chain.exists(c, c.matches(params.remote_call))
+        site.name in params.panicking && !code.is_test && !site.function.matches(params.startup) &&
+          site.chain.exists(c, c.matches(params.remote_call)) &&
+          (site.receiver.matches(params.http_send) ||
+            site.receiver.matches(params.remote_await) ||
+            site.receiver.matches(params.http_helper))
       params:
+        # Start-up code fails fast on purpose: there is nothing to serve without its dependencies.
+        startup: '(?i)^(main|init\w*|\w*_init|setup\w*|connect\w*|new|build\w*|start\w*)$'
         panicking: ['unwrap', 'expect']
         remote_call: '^(send|send_json|recv|query|query_one|query_as|fetch_all|fetch_one|execute|connect|get|post|put|patch|delete|publish|commit)$'
+        # The receiver (the expression unwrapped) must end in the remote call
+        # itself: reqwest's argument-less .send(), an awaited DB/queue call, or
+        # reqwest::get/post. A map .get(k), a channel .send(x) or a value read
+        # after the call no longer counts.
+        http_send: '\.send\(\)(\s*\.await)?\s*$'
+        remote_await: '\.(send_json|query(_one|_as|_scalar|_opt)?|fetch(_all|_one|_optional)?|execute|connect|publish|commit)\((?s:.)*\)\s*\.await\s*$'
+        http_helper: '^reqwest(::blocking)?::(get|post)\('
     risk: 'This panics whenever the dependency returns an error, so a timeout or a 500 from one service aborts the task. Under a shared outage every instance panics at the same moment, and a supervisor that restarts them turns a brief glitch into a restart loop with no capacity left.'
     remediation:
       summary: 'Propagate the error with `?` and let the caller decide, or match on it and fall back deliberately with the failure logged.'

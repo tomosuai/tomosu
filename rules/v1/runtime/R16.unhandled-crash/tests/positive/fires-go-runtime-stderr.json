@@ -1,0 +1,8 @@
+{
+  "runtime": {
+    "is_error": false,
+    "is_fatal": false,
+    "severity": 0,
+    "template": "fatal error: concurrent map writes"
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "runtime": {
+    "template": "0/<num> nodes are available: <num> Insufficient memory",
+    "count": 5
+  }
+}

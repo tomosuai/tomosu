@@ -2,6 +2,9 @@
 # 23.pooled-connection-not-returned (node-postgres, mysql2 and generic pools:
 # pool.connect() / getConnection() / acquire() must be released in finally).
 # Examples written from scratch.
+# Precision pass (2026-11-22): all 19 hits were connections opened directly (amqplib,
+# MongoClient, net/tls, a Kubernetes client) rather than checked out of a pool. The receiver
+# (or its type) must now be a pool.
 checks:
   - id: 23.pooled-connection-not-returned.js
     category: "23"
@@ -20,8 +23,12 @@ checks:
       target: call
       condition: |-
         has(site.resource) && site.name in params.checkout &&
-          site.resource.released && !site.resource.released_on_all_paths
+          site.resource.released && !site.resource.released_on_all_paths &&
+          (site.receiver.matches(params.pool) || site.receiver_type.matches(params.pool))
       params:
+        # The checkout must come from a pool: amqp.connect(), MongoClient.connect() or net.connect()
+        # open a connection of their own, usually held for the life of the process.
+        pool: '(?i)pool'
         checkout: ['connect', 'getConnection', 'acquire']
     risk: 'The client checked out here is released only when everything goes right. A thrown error or early return keeps it checked out, and each failure drains one connection from the pool.'
     remediation:

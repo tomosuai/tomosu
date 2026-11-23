@@ -1,0 +1,22 @@
+# Detection logic for one runtime signal. Overlays the catalogue entry with the same id.
+# Wave 6 of the community rules coverage plan: the production side of the new pre-merge checks.
+# Thresholds live in params so they can be tuned without code changes. Starts in shadow.
+checks:
+  - id: E13.eacces-eperm.runtime
+    category: 'E13'
+    kind: runtime
+    version: 1
+    status: shadow
+    weight: 0.6
+    detect:
+      analyzer: cel
+      target: endpoint
+      condition: |-
+        (params.codes.exists(c, c in runtime.status_counts && runtime.status_counts[c] >= params.min_count) ||
+            runtime.error_types.exists(t, t.matches(params.types) && runtime.error_types[t] >= params.min_count))
+      params:
+        codes: ['EACCES', 'EPERM']
+        min_count: 3
+        types: '^(PermissionError|EACCES|EPERM)$'
+    remediation:
+      summary: 'Requests fail with permission errors on files or sockets: fix the file ownership, mount or security policy; retrying cannot help.'

@@ -1,0 +1,7 @@
+{
+  "runtime": {
+    "name": "system.network.errors",
+    "minutes": 30,
+    "delta_avg": 50.0
+  }
+}

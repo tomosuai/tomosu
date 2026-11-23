@@ -1,0 +1,36 @@
+# Detection logic for one check. Overlays the catalogue entry with the same id.
+# Wave 2 of the community rules coverage plan (internal/the design notes).
+# Starts in shadow: findings are counted, not shown, until it proves precise on real code.
+# Examples in tests/ are written from scratch for this repository.
+# Precision pass (2026-11-22): `pool` dropped from db_receiver: sync.Pool and connection pools have a Get that is not a query.
+# Re-check: a loop that steps a server-side cursor (FETCH NEXT ...) or streams a large object in chunks
+# (lo_read/lo_write, loread/lowrite) is one-row-at-a-time by design, not one query per item; it is skipped.
+checks:
+  - id: 13.n-plus-one.go
+    category: '13'
+    kind: pre-merge
+    tier: community
+    name: 'Query inside a loop (N+1)'
+    version: 1
+    status: shadow
+    weight: 0.6
+    pairs_with: [R08.repeated-query-per-request, R02.slow-share-over-target]
+    scope: {languages: [go]}
+    detect:
+      analyzer: cel
+      target: call
+      applies: |-
+        site.name in params.reads
+      condition: |-
+        site.loop_depth > 0 && site.name in params.reads && !code.is_test &&
+          (site.callee.matches(params.sql_callee) || site.receiver.matches(params.db_receiver)) &&
+          !(size(site.args) > 0 && site.args.exists(a, a.matches(params.stepwise_sql)))
+      params:
+        stepwise_sql: '(?i)^[`"]\s*(fetch\s|move\s|select\s+lo_?(read|write)\s*\()'
+        reads: ['Query', 'QueryContext', 'QueryRow', 'QueryRowContext', 'Get', 'GetContext', 'Select', 'SelectContext', 'Queryx', 'QueryRowx']
+        sql_callee: '^(database/sql\.(DB|Tx|Conn|Stmt)|github\.com/jmoiron/sqlx\.(DB|Tx)|github\.com/jackc/pgx/v\d+(/pgxpool)?\.(Conn|Pool|Tx))\.'
+        db_receiver: '(?i)(^|\.)(db|sqldb|database|tx|conn|dbpool|pgpool|store\.db|repo\.db)$'
+    risk: 'A database read runs once per loop iteration, so one request issues as many queries as there are items. It is fast with test data and turns into hundreds of round trips, slow responses and a saturated connection pool on real data.'
+    remediation:
+      summary: 'Load all rows in one query (WHERE id = ANY($1), IN (...), or a JOIN) before the loop and look them up in a map.'
+      behavior_note: 'One query replaces one query per item; results are the same.'

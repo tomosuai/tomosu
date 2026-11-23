@@ -29,6 +29,9 @@ place to start.
    production data.
 5. A fix (`remediation.template`) only if it is safe: additive, compiles with its imports, no
    change to signatures or behaviour beyond what the rule states.
+6. Facts the indexer really gives your rule's languages: `tomosu rules facts --lang <language>`
+   lists them, and `rules test` fails if any branch reads one that is never there. Need a new
+   fact? Add it to the indexer, with a test, in the same pull request.
 
 New rules start as `tier: unassigned` and `status: candidate`. Maintainers review them, run them
 in shadow mode, and set the tier when they merge.
@@ -36,8 +39,13 @@ in shadow mode, and set the tier when they merge.
 ## Pull requests
 
 ```bash
-make ci   # formatting, vet, tests, every rule's examples, bundle and smoke scan
+make ci      # formatting, vet, tests, every rule's examples, the facts contract, rule evals, bundle and smoke scan
+make evals   # also every rule on pinned open-source repositories (downloads about 2 GB the first time)
 ```
+
+For a rule, `make evals` must pass too: its findings on the corpus are labelled real or false
+(`bench/evals/labels.yaml`, with a reason) and at least 80% must be real. Maintainers can help
+with the labels.
 
 - Keep changes small and tested; add tests next to the code.
 - **No breaking changes**: config keys, flags, file formats and API answers stay compatible.

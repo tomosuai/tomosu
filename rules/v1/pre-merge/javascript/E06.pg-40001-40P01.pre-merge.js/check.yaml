@@ -1,0 +1,32 @@
+# Detection logic for one check. Overlays the catalogue entry with the same id.
+# Wave 6 of the community rules coverage plan (internal/the design notes).
+# Starts in shadow: findings are counted, not shown, until it proves precise on real code.
+# Examples in tests/ are written from scratch for this repository.
+checks:
+  - id: E06.pg-40001-40P01.pre-merge.js
+    category: 'E06'
+    kind: pre-merge
+    tier: community
+    name: 'SERIALIZABLE transactions with no retry on serialization failure'
+    version: 1
+    status: shadow
+    weight: 0.6
+    scope: {languages: [javascript, typescript]}
+    detect:
+      analyzer: cel
+      target: call
+      applies: |-
+        site.first_string.matches(params.isolation) || site.args.exists(a, a.matches(params.isolation_value))
+      condition: |-
+        !code.is_test &&
+          (site.first_string.matches(params.isolation) || site.args.exists(a, a.matches(params.isolation_option))) &&
+          !code.error_checks.exists(t, t in params.handled)
+      params:
+        isolation: '(?i)isolation\s+level\s+(serializable|repeatable\s+read)'
+        isolation_value: '(?i)serializable|repeatable.?read'
+        isolation_option: '(?i)isolationLevel\s*:\s*[\w.]*(Serializable|SERIALIZABLE|RepeatableRead|REPEATABLE_READ)'
+        handled: ['sqlstate:40001', 'sqlstate:40P01', 'type:SerializationFailure', 'type:DeadlockDetected']
+    risk: 'This code runs transactions at SERIALIZABLE (or REPEATABLE READ) isolation, where PostgreSQL aborts one of two conflicting transactions with a serialization failure (40001) by design, and nothing in the file handles that error. Under concurrent load those aborts surface as request failures instead of being retried.'
+    remediation:
+      summary: 'Catch serialization failures and deadlocks (SQLSTATE 40001 and 40P01) and rerun the whole transaction, from BEGIN, a bounded number of times with a short jittered backoff.'
+      behavior_note: 'A transaction that loses a conflict runs again instead of failing the request.'

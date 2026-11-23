@@ -1,5 +1,10 @@
 # Detection logic for one runtime signal. Overlays the catalogue entry with the same id.
 # Thresholds live in params so they can be tuned without code changes.
+# Precision pass (2026-11-22): "repeat_share" counts any request that calls the same
+# dependency twice, so a handler that fans out over items (with some 404s, which count as call
+# errors) fired as retry amplification. Now the evidence must be retries: at least 3 fast
+# retries (a call < 1 s after a failed one), or calls per request up 20% on the baseline while
+# the dependency fails with 5xx, timeouts, refusals or throttling (not 4xx).
 checks:
   - id: R11.retry-amplification
     category: "R11"
@@ -12,11 +17,16 @@ checks:
       target: call
       condition: |-
         runtime.requests >= params.min_requests && runtime.repeat_share >= params.min_repeat_share &&
-        runtime.calls_per_request >= params.min_calls_per_request && runtime.error_rate >= params.min_error_rate
+          runtime.calls_per_request >= params.min_calls_per_request &&
+          runtime.share_5xx + runtime.timeout_share + runtime.refused_share + runtime.share_429 >= params.min_error_rate &&
+          (runtime.fast_retries >= params.min_fast_retries ||
+            (runtime.base_calls_per_request > 0.0 && runtime.calls_per_request >= params.min_growth_x * runtime.base_calls_per_request))
       params:
         min_requests: 10
         min_repeat_share: 0.05
         min_calls_per_request: 1.05
         min_error_rate: 0.05
+        min_fast_retries: 3
+        min_growth_x: 1.2
     remediation:
       summary: 'Cap retries, add exponential backoff with jitter, and stop retrying when the dependency is clearly down (retry budget or circuit breaker).'

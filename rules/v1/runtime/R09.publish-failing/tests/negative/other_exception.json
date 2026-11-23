@@ -1,0 +1,9 @@
+{
+  "runtime": {
+    "template": "could not emit order event",
+    "exception_type": "ValueError",
+    "exception_message": "<str>",
+    "count": 12,
+    "is_error": true
+  }
+}

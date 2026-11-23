@@ -1,0 +1,28 @@
+# Detection logic for one check. Overlays the catalogue entry with the same id.
+# Wave 3 of the community rules coverage plan (internal/the design notes).
+# Starts in shadow: findings are counted, not shown, until it proves precise on real code.
+# Examples in tests/ are written from scratch for this repository.
+checks:
+  - id: 21.error-value-discarded.go
+    category: '21'
+    kind: pre-merge
+    tier: community
+    name: 'Error result thrown away'
+    version: 1
+    status: shadow
+    weight: 0.55
+    pairs_with: [R17.failed-calls-unreported]
+    scope: {languages: [go]}
+    detect:
+      analyzer: cel
+      target: call
+      applies: |-
+        site.discarded
+      condition: |-
+        site.discarded && !code.is_test && site.callee.matches(params.must_check)
+      params:
+        must_check: '^(encoding/json\.(Unmarshal|NewDecoder\.Decode|NewEncoder\.Encode)|database/sql\.(DB|Tx|Conn|Stmt)\.(Exec|ExecContext)|database/sql\..*\.Scan|os\.(WriteFile|MkdirAll|Mkdir|Rename|Chmod|Chown|Truncate|Setenv|Symlink|Link)|net/http\.(ListenAndServe|ListenAndServeTLS)|net/http\.Server\.(ListenAndServe|ListenAndServeTLS|Shutdown)|bufio\..*\.Flush)$'
+    risk: 'This call returns an error and the statement throws it away. When it fails (bad JSON, a full disk, a lost database connection, a port already in use), the code carries on as if it had worked: zero values flow on, data is not written, and nothing is logged.'
+    remediation:
+      summary: 'Check the error: `if err := json.Unmarshal(b, &v); err != nil { return fmt.Errorf("decode order: %w", err) }`. Discard on purpose with `_ =` and a comment.'
+      behavior_note: 'A failure is returned or logged instead of ignored.'

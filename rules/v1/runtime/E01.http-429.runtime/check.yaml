@@ -1,5 +1,9 @@
 # Detection logic for one runtime signal. Overlays the catalogue entry with the same id.
 # Thresholds live in params so they can be tuned without code changes.
+# Precision pass (2026-11-22): one quick retry is not evidence that Retry-After is ignored: HTTP
+# clients' own backoff (for example an AI SDK's 0.5-1 s first retry, made on the server's
+# retry-after-ms) counts as a "fast retry" (< 1 s after a failure). Require 3 fast retries, and
+# leave AI provider hosts to AR04/E18, whose spans cover the SDK's whole retry sequence.
 checks:
   - id: E01.http-429.runtime
     category: "E01"
@@ -11,10 +15,12 @@ checks:
       analyzer: cel
       target: call
       condition: |-
-        !runtime.is_genai && runtime.calls >= params.min_calls && runtime.share_429 >= params.min_share && runtime.fast_retries >= params.min_fast_retries
+        !runtime.is_genai && !runtime.peer.matches(params.ai_hosts) && runtime.calls >= params.min_calls &&
+          runtime.share_429 >= params.min_share && runtime.fast_retries >= params.min_fast_retries
       params:
         min_calls: 10
         min_share: 0.05
-        min_fast_retries: 1
+        min_fast_retries: 3
+        ai_hosts: '(?i)(^|\.)(api\.openai\.com|api\.anthropic\.com|generativelanguage\.googleapis\.com|aiplatform\.googleapis\.com|openai\.azure\.com)$|bedrock-runtime\.'
     remediation:
       summary: 'Wait for the Retry-After delay before retrying a 429, cap the attempts, and spread retries with jitter.'

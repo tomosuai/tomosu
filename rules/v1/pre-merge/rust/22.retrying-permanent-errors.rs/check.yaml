@@ -1,0 +1,34 @@
+# Detection logic for one check. Overlays the catalogue entry with the same id.
+# Wave 6 of the community rules coverage plan (internal/the design notes).
+# Starts in shadow: findings are counted, not shown, until it proves precise on real code.
+# Examples in tests/ are written from scratch for this repository.
+checks:
+  - id: 22.retrying-permanent-errors.rs
+    category: '22'
+    kind: pre-merge
+    tier: community
+    name: 'Retry loop retries permanent client errors'
+    version: 1
+    status: shadow
+    weight: 0.5
+    pairs_with: [R11.retry-amplification, R16.error-tight-loop]
+    scope: {languages: [rust]}
+    detect:
+      analyzer: cel
+      target: loop
+      applies: |-
+        site.body_calls.exists(c, c.name == "send") && site.body_calls.exists(c, c.callee.matches(params.wait))
+      condition: |-
+        !code.is_test && site.body_calls.exists(c, c.name == "send" && c.callee.matches(params.http)) &&
+          site.body_calls.exists(c, c.callee.matches(params.wait)) &&
+          site.fn_error_checks.exists(t, t.matches(params.success)) &&
+          !site.fn_error_checks.exists(t, t.matches(params.classifies))
+      params:
+        http: '(^|::)(get|post|put|patch|delete|request|execute)::send$|^reqwest::'
+        wait: '(^|::)(tokio::time::sleep|std::thread::sleep|thread::sleep|sleep)$'
+        success: '^http:(2\d\d|2xx|3xx)$'
+        classifies: '^(http:(4\d\d|4xx|5\d\d|5xx)|grpc:|type:)'
+    risk: 'This retry loop treats every response that is not a success the same way, so a request that can never succeed (bad request, unauthorized, forbidden, not found, unprocessable) is sent again on every attempt: it adds load for nothing and delays the real error until the attempts run out.'
+    remediation:
+      summary: 'Retry only what can succeed later: 5xx (except 501), 429 and transport errors. Return 4xx at once as a permanent error.'
+      behavior_note: 'Permanent errors are reported straight away instead of after the last attempt.'

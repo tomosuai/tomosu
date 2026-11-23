@@ -27,6 +27,8 @@ package rust
 
 import (
 	"errors"
+	"github.com/tomosuai/tomosu/engine/indexer/errcheck"
+	"github.com/tomosuai/tomosu/engine/indexer/spans"
 	"regexp"
 	"sort"
 	"strconv"
@@ -135,6 +137,8 @@ func (ix *Indexer) Index(p string, src []byte) (indexer.File, error) {
 	indexer.AnnotateExitPaths(&f, false, true)
 	indexer.AnnotateService(&f, indexer.RustService)
 	indexer.AnnotateAgents(&f)
+	errcheck.Annotate(&f, root, src, Lang)
+	spans.Annotate(&f, root, src, Lang)
 	return f, nil
 }
 
@@ -558,6 +562,7 @@ func (w *walker) call(n *node) {
 			"fn_defers":   []any{},
 			"line":        int64(row),
 			"assigned_to": w.assignedTo(n),
+			"discarded":   w.discarded(n),
 		},
 	})
 	if isMacro {
@@ -913,6 +918,31 @@ func (w *walker) assignedTo(call *node) string {
 	return ""
 }
 
+// discarded says the call's value (after any .await or ?) is thrown away: a
+// statement on its own, or `let _ = ...`. A value returned, stored, passed
+// on or matched is not discarded.
+func (w *walker) discarded(call *node) bool {
+	cur := call
+	p := cur.Parent()
+	for p != nil && (p.Kind() == "await_expression" || p.Kind() == "try_expression") {
+		cur, p = p, p.Parent()
+	}
+	if p == nil {
+		return false
+	}
+	switch p.Kind() {
+	case "expression_statement":
+		return true
+	case "let_declaration":
+		if v := p.ChildByFieldName("value"); v == nil || v.StartByte() != cur.StartByte() {
+			return false
+		}
+		pat := p.ChildByFieldName("pattern")
+		return pat != nil && w.text(pat) == "_"
+	}
+	return false
+}
+
 // exits lists a function body's returns, `?` propagations and panics.
 func (w *walker) exits(body *node) indexer.ExitFacts {
 	var e indexer.ExitFacts
@@ -1159,7 +1189,7 @@ func (w *walker) match(n *node) {
 		if pat == nil || armVal == nil {
 			continue
 		}
-		if !strings.HasPrefix(strings.TrimSpace(w.text(pat)), "Err") {
+		if !isErrPattern(w.text(pat)) {
 			w.visit(armVal)
 			continue
 		}
@@ -1175,7 +1205,7 @@ func (w *walker) ifLetErr(n *node) bool {
 		return false
 	}
 	pat := cond.ChildByFieldName("pattern")
-	if pat == nil || !strings.HasPrefix(strings.TrimSpace(w.text(pat)), "Err") {
+	if pat == nil || !isErrPattern(w.text(pat)) {
 		return false
 	}
 	body := n.ChildByFieldName("consequence")
@@ -1192,6 +1222,18 @@ func (w *walker) ifLetErr(n *node) bool {
 		}
 	}
 	return true
+}
+
+// isErrPattern reports whether a match pattern is Result's Err: Err(..),
+// Err(_) | ..., or a bare Err, but not ErrorKind::Empty(_) or any other name
+// that merely starts with "Err".
+func isErrPattern(p string) bool {
+	p = strings.TrimSpace(p)
+	if !strings.HasPrefix(p, "Err") {
+		return false
+	}
+	rest := strings.TrimLeft(p[3:], " \t")
+	return rest == "" || rest[0] == '(' || rest[0] == '|'
 }
 
 // errSite emits the except site for an Err pattern and its block.

@@ -1,5 +1,9 @@
 # Detection logic for one runtime signal. Overlays the catalogue entry with the same id.
 # Thresholds live in params so they can be tuned without code changes.
+# Precision pass (2026-11-22): Node's runtime metrics publish delay.min/max/mean/stddev/p50/
+# p90/p99 as separate metrics; the single worst pause (max, e.g. a GC) passes 100 ms in healthy
+# processes, and stddev/min say nothing about blocking. Those three are now skipped. prom-client's
+# nodejs_eventloop_lag_*_seconds names (no OTLP unit when scraped) are read as seconds.
 checks:
   - id: R05.event-loop-blocked
     category: "R05"
@@ -11,10 +15,12 @@ checks:
       analyzer: cel
       target: metric
       condition: |-
-        runtime.name.matches(params.loop_delay) && runtime.minutes >= params.min_minutes &&
-          (runtime.unit == "s" ? runtime.avg * 1000.0 : runtime.avg) >= params.min_delay_ms
+        runtime.name.matches(params.loop_delay) && !runtime.name.matches(params.not_sustained) &&
+          runtime.minutes >= params.min_minutes &&
+          ((runtime.unit == "s" || runtime.name.endsWith("_seconds")) ? runtime.avg * 1000.0 : runtime.avg) >= params.min_delay_ms
       params:
         loop_delay: '(?i)event.?loop.*(delay|lag)'
+        not_sustained: '(?i)[._](max|min|stddev)([._]seconds)?$'
         min_minutes: 5
         min_delay_ms: 100.0
       # OpenTelemetry runtime metrics report the loop delay in seconds (nodejs.eventloop.delay.*); other

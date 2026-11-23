@@ -1,0 +1,28 @@
+# Detection logic for one check. Overlays the catalogue entry with the same id.
+# Wave 4 of the community rules coverage plan (internal/the design notes).
+# Starts in shadow: findings are counted, not shown, until it proves precise on real code.
+# Examples in tests/ are written from scratch for this repository.
+checks:
+  - id: E18.claude-529.pre-merge
+    category: 'E18'
+    kind: pre-merge
+    tier: community
+    name: '529 overloaded from the model provider surfaces at once'
+    version: 1
+    status: shadow
+    weight: 0.55
+    scope: {languages: [python]}
+    detect:
+      analyzer: cel
+      target: model_call
+      applies: |-
+        site.provider == "anthropic"
+      condition: |-
+        site.provider == "anthropic" && has(site.max_retries) && site.max_retries == 0 &&
+          !site.in_try && !code.is_test && !code.imports.exists(i, i.matches(params.retry_lib))
+      params:
+        retry_lib: '^(tenacity|backoff|stamina|retrying|retry)(\.|$)'
+    risk: 'The client is built with max_retries=0 and this call has no retry around it, so every 529 overloaded from Anthropic (brief overloads and server errors the provider expects clients to retry) fails the request at once.'
+    remediation:
+      summary: 'Keep the SDK''s retries (leave max_retries at its default or set 2-3), or wrap the call in a retry for anthropic.InternalServerError and 529 overloaded with backoff.'
+      behavior_note: 'Brief provider errors are retried with backoff instead of failing the request.'

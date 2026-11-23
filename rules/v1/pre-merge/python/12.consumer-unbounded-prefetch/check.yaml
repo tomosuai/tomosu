@@ -1,0 +1,42 @@
+# Detection logic for one check. Overlays the catalogue entry with the same id.
+# Wave 1 of the community rules coverage plan (internal/the design notes).
+# Starts in shadow: findings are counted, not shown, until it proves precise on real code.
+# Examples in tests/ are written from scratch for this repository.
+checks:
+  - id: 12.consumer-unbounded-prefetch
+    category: '12'
+    kind: pre-merge
+    tier: community
+    name: 'Queue consumer with no prefetch or batch limit'
+    version: 1
+    status: shadow
+    weight: 0.5
+    scope: {languages: [python], frameworks: [pika, aio_pika]}
+    detect:
+      analyzer: cel
+      target: function
+      # aio-pika's queue.iterator() consumes too; the name is generic (Django querysets have one),
+      # so it counts only in a file that imports aio_pika.
+      applies: |-
+        site.calls.exists(c, c.matches(params.channel)) &&
+          (site.calls.exists(c, c.matches(params.consume)) ||
+            (site.calls.exists(c, c.matches(params.iterator)) && code.imports.exists(i, i.matches(params.aio_pika))))
+      condition: |-
+        site.calls.exists(c, c.matches(params.channel)) &&
+          (site.calls.exists(c, c.matches(params.consume)) ||
+            (site.calls.exists(c, c.matches(params.iterator)) && code.imports.exists(i, i.matches(params.aio_pika)))) &&
+          !site.calls.exists(c, c.matches(params.qos)) &&
+          !(has(site.call_args) && site.call_args.exists(a, a.callee.matches(params.consume_any) &&
+            ["auto_ack", "no_ack"].exists(k, k in a.kwarg_values && a.kwarg_values[k] == true)))
+      params:
+        channel: '(^|\.)channel$'
+        consume: '(^|\.)(basic_consume|consume)$'
+        qos: '(^|\.)(basic_qos|set_qos)$'
+        iterator: '(^|\.)iterator$'
+        # With auto-ack the broker forgets each message on delivery, so a prefetch limit has no effect.
+        consume_any: '(^|\.)(basic_consume|consume|iterator)$'
+        aio_pika: '^aio_pika(\.|$)'
+    risk: 'This consumer opens a channel and starts consuming without a prefetch limit, so the broker pushes every waiting message to it at once. One slow consumer holds the whole backlog in memory, starves the other consumers, and loses all of it to redelivery if it crashes.'
+    remediation:
+      summary: 'Set a prefetch limit before consuming: channel.basic_qos(prefetch_count=10) with pika, await channel.set_qos(prefetch_count=10) with aio-pika.'
+      behavior_note: 'Each consumer holds only a bounded number of unacknowledged messages; the rest stay on the queue for other consumers.'

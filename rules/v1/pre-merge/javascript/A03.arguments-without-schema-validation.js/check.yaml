@@ -1,0 +1,29 @@
+# Detection logic for one check. Overlays the catalogue entry with the same id.
+# Wave 1 of the community rules coverage plan (internal/the design notes).
+# Starts in shadow: findings are counted, not shown, until it proves precise on real code.
+# Examples in tests/ are written from scratch for this repository.
+checks:
+  - id: A03.arguments-without-schema-validation.js
+    category: 'A03'
+    kind: pre-merge
+    tier: community
+    name: 'Tool arguments reach execution without schema validation (JavaScript)'
+    version: 1
+    status: shadow
+    weight: 0.6
+    scope: {languages: [javascript, typescript]}
+    pairs_with: [AR03.arguments-rejected-by-schema]
+    detect:
+      analyzer: cel
+      target: call
+      applies: |-
+        site.callee == "JSON.parse" && has(code.model_sdks) && size(code.model_sdks) > 0
+      condition: |-
+        site.callee == "JSON.parse" && !site.in_try && size(site.args) > 0 &&
+          site.args[0].matches(params.arguments) && has(code.model_sdks) && size(code.model_sdks) > 0
+      params:
+        arguments: '\.arguments$'
+    risk: 'This parses tool-call arguments produced by a model with JSON.parse and uses them with no error handling or validation. Models regularly return malformed JSON or missing fields; the exception crashes the run instead of letting the agent correct itself.'
+    remediation:
+      summary: 'Parse inside try/catch and validate against a schema (zod, for example), returning the error to the model as the tool result so it can retry.'
+      behavior_note: 'Malformed tool arguments produce a recoverable error instead of crashing the run.'

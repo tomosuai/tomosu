@@ -1,0 +1,31 @@
+# Detection logic for one check. Overlays the catalogue entry with the same id.
+# Wave 9 of the community rules coverage plan (internal/the design notes).
+# Starts in shadow: findings are counted, not shown, until it proves precise on real code.
+# Examples in tests/ are written from scratch for this repository.
+checks:
+  - id: 04.partial-result-treated-complete
+    category: '04'
+    kind: pre-merge
+    tier: community
+    name: 'Paged AWS listing read as if it were complete'
+    version: 1
+    status: shadow
+    weight: 0.6
+    scope: {languages: [python]}
+    detect:
+      analyzer: cel
+      target: function
+      applies: |-
+        site.calls.exists(c, c.matches(params.paged))
+      condition: |-
+        !code.is_test && site.calls.exists(c, c.matches(params.paged)) &&
+          !site.calls.exists(c, c.matches(params.paginator)) &&
+          !site.names.exists(n, n.matches(params.continuation)) && !site.strings.exists(s, s.matches(params.continuation))
+      params:
+        paged: '^(boto3|aioboto3)\.(client|resource|session\.Session\.client)(\.\w+)*\.(list_objects|list_objects_v2|scan|query)$'
+        paginator: '(^|\.)(get_paginator|paginate)$'
+        continuation: '(?i)(continuationtoken|nextcontinuationtoken|istruncated|lastevaluatedkey|exclusivestartkey|nextmarker|nexttoken|marker)'
+    risk: 'This reads one page of an AWS listing (S3 returns at most 1,000 keys, DynamoDB at most 1 MB per scan or query) and uses it as the whole result. It works while the data is small and then silently processes only part of it.'
+    remediation:
+      summary: 'Use a paginator (client.get_paginator(''list_objects_v2'').paginate(...)) or loop on the continuation token until it is absent.'
+      behavior_note: 'Every page is read, not just the first.'

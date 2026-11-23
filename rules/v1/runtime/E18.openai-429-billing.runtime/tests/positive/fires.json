@@ -1,0 +1,9 @@
+{
+  "runtime": {
+    "is_genai": true,
+    "provider": "openai",
+    "calls": 60,
+    "share_429": 1.0,
+    "minutes": 10
+  }
+}

@@ -1,0 +1,22 @@
+# Detection logic for one runtime signal. Overlays the catalogue entry with the same id.
+# Wave 10 of the community rules coverage plan: the production side of the new pre-merge checks.
+# Thresholds live in params so they can be tuned without code changes. Starts in shadow.
+checks:
+  - id: R02.hung-requests
+    category: 'R02'
+    kind: runtime
+    version: 1
+    status: shadow
+    weight: 0.6
+    detect:
+      analyzer: cel
+      target: endpoint
+      condition: |-
+        runtime.count >= params.min_count && runtime.max_ms >= params.hung_ms &&
+          runtime.max_ms >= params.times_p99 * runtime.p99_ms
+      params:
+        min_count: 20
+        hung_ms: 120000.0
+        times_p99: 20.0
+    remediation:
+      summary: 'Some requests run for minutes while normal ones take far less: something they wait on has no timeout. Find the wait (an outbound call, a lock, a queue read) and give it a deadline.'

@@ -1,5 +1,8 @@
 # Detection logic for one runtime signal. Overlays the catalogue entry with the same id.
 # Thresholds live in params so they can be tuned without code changes.
+# Precision pass (2026-11-22): added the kubelet's own event text ("System OOM encountered,
+# victim process ...") and Cloud Run's "Memory limit of N exceeded", which the Kubernetes and
+# serverless platforms really emit; the synthetic "was OOMKilled" example stays.
 checks:
   - id: R05.container-oom-killed
     category: "R05"
@@ -13,9 +16,10 @@ checks:
       condition: |-
         runtime.template.matches(params.oom) && runtime.count >= params.min_count
       params:
-        oom: '(?i)oomkilled|memory cgroup out of memory|container .* exceeded (its|the) memory limit|exceeded memory limit'
+        oom: '(?i)oomkill|memory cgroup out of memory|system oom encountered|container .* exceeded (its|the) memory limit|exceeded memory limit|memory limit of [^.]{1,24} exceeded'
         min_count: 1
-      # Kubernetes events reach the engine as OpenTelemetry logs through the Collector (k8s_events or
-      # k8sobjects receiver); set service.name from the workload name so they join the right service.
+      # Kubernetes events reach the engine as OpenTelemetry logs through the Collector (k8s_events
+      # receiver; the event message is the body). set service.name from the workload name so they
+      # join the right service.
     remediation:
       summary: 'Find what grows without bound (caches, queues, buffers, per-request copies) and bound it; set the memory limit with headroom above the steady state and the runtime''s own heap limit below it.'

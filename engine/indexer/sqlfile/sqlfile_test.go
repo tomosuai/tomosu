@@ -114,3 +114,53 @@ func TestMigrationPaths(t *testing.T) {
 		}
 	}
 }
+
+func TestTableCreatedInFile(t *testing.T) {
+	src := `ALTER TABLE "Account" ADD COLUMN note text;
+CREATE TABLE "public"."User" (id int);
+CREATE UNIQUE INDEX "User_email_key" ON "User"("email");
+ALTER TABLE "User" ADD CONSTRAINT "User_fk" FOREIGN KEY ("a") REFERENCES "Account"("id");
+ALTER TABLE "Account" ADD CONSTRAINT "Account_fk" FOREIGN KEY ("u") REFERENCES "User"("id");
+CREATE INDEX "Account_u_idx" ON public."Account"("u");
+`
+	f, err := (&Indexer{}).Index("migrations/1/migration.sql", []byte(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		kind    string
+		n       int
+		created bool
+		ordinal int64
+	}{
+		{"alter_table", 0, false, 1}, // Account existed before the file
+		{"create_table", 0, false, 1},
+		{"create_index", 0, true, 0}, // User was created above, in any quoting
+		{"alter_table", 1, true, 0},
+		{"alter_table", 2, false, 2},
+		{"create_index", 1, false, 1},
+	} {
+		s := site(t, f, c.kind, c.n)
+		if s["table_created_in_file"] != c.created || s["kind_ordinal"] != c.ordinal {
+			t.Errorf("%s #%d: table_created_in_file=%v kind_ordinal=%v, want %v %d",
+				c.kind, c.n, s["table_created_in_file"], s["kind_ordinal"], c.created, c.ordinal)
+		}
+	}
+}
+
+func TestDialect(t *testing.T) {
+	cases := []struct{ path, src, want string }{
+		{"internal/database/migrations/mysql/0009_index.up.sql", "CREATE INDEX i ON b (c);", "mysql"},
+		{"migrations/postgres/0002.up.sql", "CREATE INDEX i ON b (c);", "postgres"},
+		{"db/sqlite/0001.sql", "CREATE TABLE t (id INTEGER);", "sqlite"},
+		{"prisma/migrations/x/migration.sql", `CREATE TABLE "A" ("id" SERIAL NOT NULL);`, "postgres"},
+		{"migrations/0003.sql", "CREATE TABLE t (id INT AUTO_INCREMENT) ENGINE=InnoDB;", "mysql"},
+		{"migrations/0004.sql", "ALTER TABLE t ADD COLUMN c text;", ""},
+		{"migrations/0005_pgbouncer.sql", "SELECT 1;", ""},
+	}
+	for _, c := range cases {
+		if got := dialect(c.path, []byte(c.src)); got != c.want {
+			t.Errorf("dialect(%q) = %q, want %q", c.path, got, c.want)
+		}
+	}
+}

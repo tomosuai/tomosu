@@ -1,6 +1,9 @@
 # Detection logic for one check. The JavaScript and TypeScript counterpart of
 # 18.blocking-on-event-loop. Synchronous work inside an async function blocks
 # the only thread serving every other request. Examples written from scratch.
+# Precision pass (2026-11-22): 235 of 250 hits were one-shot programs (build/CI scripts,
+# seeds, examples, vite/playwright configs, test helpers) where no other request shares the
+# event loop. Those paths, tests and browser code are now skipped.
 checks:
   - id: 18.blocking-on-event-loop.js
     category: "18"
@@ -18,8 +21,12 @@ checks:
       applies: |-
         site.in_async || site.in_route
       condition: |-
-        (site.in_async || site.in_route) && site.callee.matches(params.blocking)
+        (site.in_async || site.in_route) && site.callee.matches(params.blocking) &&
+          !code.is_test && !code.is_client && !code.path.matches(params.not_served)
       params:
+        # One-shot programs (build and CI scripts, seeds, examples, tool configs, test setups):
+        # nothing else is waiting on their event loop.
+        not_served: '(^|/)(scripts?|examples?|tools|seeds?|playwright|e2e|\.github|benchmarks?|bench|tests?|__tests__|fixtures?|docs?|migrations)/|(^|/)seed[^/]*\.[cm]?[jt]s$|\.config\.[cm]?[jt]s$|(^|/)test-[^/]*\.[cm]?[jt]s$|-helpers?\.[cm]?[jt]s$|(^|/)(build|gulpfile|rollup\.config|webpack\.config|esbuild)\.[cm]?[jt]s$'
         blocking: '(?i)(^|\.)(readFileSync|writeFileSync|appendFileSync|readdirSync|statSync|lstatSync|unlinkSync|rmSync|mkdirSync|copyFileSync|renameSync|execSync|execFileSync|spawnSync|pbkdf2Sync|scryptSync|randomBytesSync|gzipSync|gunzipSync|brotliCompressSync|deflateSync|hashSync|compareSync|sleepSync|execaSync)$'
     risk: 'A synchronous call inside an async function blocks Node''s single thread, so every other request being served by this process waits until it finishes.'
     remediation:

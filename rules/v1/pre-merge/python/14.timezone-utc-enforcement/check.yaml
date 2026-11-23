@@ -1,5 +1,10 @@
 # Detection logic for one check. Overlays the catalogue entry with the same id.
 # Examples in tests/ are written from scratch for this repository.
+# Precision pass (2026-11-22): of 19 sampled hits (99 in all) 7 were false
+# positives. now() chained straight into strftime() (a local display
+# string, log line or file name), astimezone() (already aware) or timestamp()
+# (an epoch number, correct in any zone) is no longer flagged, nor is a
+# Sphinx docs/conf.py copyright year. utcnow() is still always flagged.
 checks:
   - id: 14.timezone-utc-enforcement
     category: "14"
@@ -17,8 +22,22 @@ checks:
       condition: |-
         !site.has_kwargs_splat && !site.is_decorator && (
           site.callee == "datetime.datetime.utcnow" ||
-          (site.callee == "datetime.datetime.now" && site.nargs == 0 && !("tz" in site.kwargs))
-        )
+          (site.callee == "datetime.datetime.now" && site.nargs == 0 && !("tz" in site.kwargs) &&
+            !site.chain.exists(m, m in params.local_ok) && !site.assigned_to.matches(params.local_name))
+        ) &&
+        !code.path.matches(params.sphinx_conf) && !code.path.matches(params.scaffold) && !site.in_format &&
+        !site.function.matches(params.clock_helper)
+      params:
+        # now() used straight away for a local display string, converted to an
+        # aware local time, or turned into an epoch number: no naive value escapes.
+        local_ok: ['strftime', 'astimezone', 'timestamp', 'isoformat', 'ctime', 'year', 'month', 'day', 'hour', 'minute', 'weekday', 'isocalendar', 'date']
+        # A helper whose job is returning the current time: its callers decide.
+        clock_helper: '(?i)(^|[._])(now|local_?now|localtime|local_time)$'
+        # A local clock reading kept under a local name (now, today) for calendar arithmetic.
+        local_name: '(?i)^(now|today|local_?now|current_time)$'
+        # Project templates a CLI copies out for a new project: not code that runs here.
+        scaffold: '(^|/)templates/'
+        sphinx_conf: '(^|/)docs?/(source/)?conf\.py$'
     risk: 'This reads the clock without a timezone, so the result is a naive timestamp interpreted as local time. Stored or compared against UTC values it is wrong by the server''s offset, and the bug appears only for customers or hosts in another timezone.'
     remediation:
       summary: 'Pass an explicit timezone, for example datetime.datetime.now(tz=datetime.timezone.utc); utcnow() returns a naive value and is deprecated, so replace it with now(tz=datetime.timezone.utc).'

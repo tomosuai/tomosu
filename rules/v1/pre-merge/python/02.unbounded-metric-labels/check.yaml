@@ -1,0 +1,33 @@
+# Detection logic for one check. Overlays the catalogue entry with the same id.
+# Wave 4 of the community rules coverage plan (internal/the design notes).
+# Starts in shadow: findings are counted, not shown, until it proves precise on real code.
+# Examples in tests/ are written from scratch for this repository.
+checks:
+  - id: 02.unbounded-metric-labels
+    category: '02'
+    kind: pre-merge
+    tier: community
+    name: 'Unbounded values used as metric labels'
+    version: 1
+    status: shadow
+    weight: 0.5
+    pairs_with: [R17.metric-cardinality-growth]
+    scope: {languages: [python]}
+    detect:
+      analyzer: cel
+      target: call
+      applies: |-
+        site.name == "labels"
+      condition: |-
+        site.name == "labels" && !code.is_test &&
+          (site.callee.startsWith("prometheus_client.") || code.imports.exists(i, i.matches(params.client))) &&
+          (site.args.exists(a, a.matches(params.unbounded) && !a.matches(params.bounded)) ||
+            site.kwarg.exists(k, site.kwarg[k].matches(params.unbounded) && !site.kwarg[k].matches(params.bounded)))
+      params:
+        client: '^prometheus_client(\.|$)'
+        unbounded: '(?i)(\.url\b|\burl\.path|request\.path\b|\.full_path|path_info|\.uri\b|user_?id|\bemail|remote_addr|client\.host|ip_?address|session_?id|request_?id|trace_?id|order_?id|customer_?id|\buuid)'
+        bounded: '(?i)(route|template|endpoint|url_rule|status|method)'
+    risk: 'A metric label takes a value with no fixed set: a raw URL path, a user or order id, an email or an IP address. Every new value creates a new time series, so the metrics backend''s memory and bill grow with traffic until it slows down or drops data, taking dashboards and alerts with it.'
+    remediation:
+      summary: 'Label with a bounded value instead: the route template (/orders/{id}) rather than the path, a status class, a plan or region. Put ids in logs or trace attributes, not metric labels.'
+      behavior_note: 'Metrics are grouped by the bounded value; per-request detail moves to logs or traces.'

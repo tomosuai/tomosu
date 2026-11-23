@@ -1,0 +1,9 @@
+{
+  "runtime": {
+    "template": "failed to update order <num>",
+    "exception_type": "psycopg.errors.UniqueViolation",
+    "exception_message": "duplicate key value violates unique constraint <str>",
+    "count": 60,
+    "is_error": true
+  }
+}

@@ -1,0 +1,24 @@
+# Detection logic for one runtime signal. Overlays the catalogue entry with the same id.
+# Wave 6 of the community rules coverage plan: the production side of the new pre-merge checks.
+# Thresholds live in params so they can be tuned without code changes. Starts in shadow.
+checks:
+  - id: E02.http-503.runtime
+    category: 'E02'
+    kind: runtime
+    version: 1
+    status: shadow
+    weight: 0.6
+    detect:
+      analyzer: cel
+      target: call
+      condition: |-
+        runtime.calls >= params.min_calls &&
+          (params.codes.exists(c, c in runtime.status_shares && runtime.status_shares[c] >= params.min_share)) &&
+          !runtime.is_genai && runtime.fast_retries >= params.min_fast_retries
+      params:
+        codes: ['503']
+        min_share: 0.05
+        min_calls: 10
+        min_fast_retries: 3
+    remediation:
+      summary: 'The dependency is unavailable and is called again within a second: honour Retry-After, back off with jitter, and shed load instead of retrying in a tight loop.'

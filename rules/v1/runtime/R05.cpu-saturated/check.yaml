@@ -1,5 +1,13 @@
 # Detection logic for one runtime signal. Overlays the catalogue entry with the same id.
 # Thresholds live in params so they can be tuned without code changes.
+# Precision pass (2026-11-22): the name pattern also matched the Docker stats receiver's
+# container.cpu.utilization, which is a percentage (0-100 per core, enabled by default), so any
+# container above 0.9% CPU fired. It now reads only metrics known to be a 0-1 fraction without
+# per-state data points: process.cpu.utilization, jvm.cpu.recent_utilization,
+# jvm.system.cpu.utilization and the kubelet's k8s.pod/container.cpu_limit_utilization.
+# Engine fields (2026-11-22): metric series now keep their `state` attribute (the CPUs of one state are
+# averaged), so hostmetrics system/process.cpu.utilization{state=...} is one series per state. Only the busy
+# states (user, system) count; an idle state near 1.0 is an idle machine.
 checks:
   - id: R05.cpu-saturated
     category: "R05"
@@ -11,9 +19,11 @@ checks:
       analyzer: cel
       target: metric
       condition: |-
-        runtime.name.matches(params.cpu_metric) && runtime.avg >= params.min_utilization
+        runtime.name.matches(params.cpu_metric) && runtime.avg >= params.min_utilization &&
+          !(has(runtime.attrs) && has(runtime.attrs.state) && !runtime.attrs.state.matches(params.busy_state))
       params:
-        cpu_metric: '(?i)cpu\.utilization'
+        cpu_metric: '^(process\.cpu\.utilization|system\.cpu\.utilization|process\.runtime\.[a-z]+\.cpu\.utilization|jvm\.cpu\.recent_utilization|jvm\.system\.cpu\.utilization|k8s\.(pod|container)\.cpu_limit_utilization)$'
         min_utilization: 0.9
+        busy_state: '(?i)^(user|system)$'
     remediation:
       summary: 'Profile what uses the processor, move heavy work off the request path, and add capacity or limits before latency climbs.'

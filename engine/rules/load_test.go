@@ -181,3 +181,27 @@ func TestRulesLayoutByKindAndLanguage(t *testing.T) {
 		}
 	}
 }
+
+func TestErrorCodeRowStatus(t *testing.T) {
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, "codes.yaml"), []byte(`
+schema_version: 1
+kind: error-code
+defaults: {tier: community, status: candidate, languages: [python]}
+codes:
+  - {id: E01.http-499, family: E01, code: "HTTP 499", pre_merge: a, runtime: b, fix: c, impact: d}
+  - {id: E07.mongo-11000, family: E07, code: "11000", pre_merge: a, runtime: b, fix: c, impact: d, status: deferred}
+`), 0o644)
+	set, err := LoadPaths(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s := set.Checks["E01.http-499.pre-merge"].Status; s != StatusCandidate {
+		t.Errorf("default row status %q", s)
+	}
+	for _, id := range []string{"E07.mongo-11000.pre-merge", "E07.mongo-11000.runtime"} {
+		if s := set.Checks[id].Status; s != StatusDeferred {
+			t.Errorf("%s status %q, want deferred", id, s)
+		}
+	}
+}

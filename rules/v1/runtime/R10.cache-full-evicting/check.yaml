@@ -1,0 +1,20 @@
+# Detection logic for one runtime signal. Overlays the catalogue entry with the same id.
+# Wave 10 of the community rules coverage plan: the production side of the new pre-merge checks.
+# Thresholds live in params so they can be tuned without code changes. Starts in shadow.
+checks:
+  - id: R10.cache-full-evicting
+    category: 'R10'
+    kind: runtime
+    version: 1
+    status: shadow
+    weight: 0.6
+    detect:
+      analyzer: cel
+      target: metric
+      condition: |-
+        runtime.name == "redis.keys.evicted" && runtime.minutes >= params.min_minutes && runtime.delta_avg >= params.min_per_minute
+      params:
+        min_minutes: 10
+        min_per_minute: 100.0
+    remediation:
+      summary: 'Redis is full and evicting keys: popular entries are pushed out onto the database, and sessions or locks may be lost. Add memory, set expiries, or move non-cache data to another instance.'

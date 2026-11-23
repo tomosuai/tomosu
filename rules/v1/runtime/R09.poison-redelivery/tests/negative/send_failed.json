@@ -1,0 +1,8 @@
+{
+  "runtime": {
+    "template": "message send failed: connection reset by peer <str>",
+    "count": 500,
+    "is_error": true,
+    "peak_per_min": 120
+  }
+}

@@ -21,7 +21,7 @@ import (
 // with exceptions — no other call stands between acquisition and release.
 
 var (
-	acquireAssigned   = regexp.MustCompile(`^(open|urlopen|connect|create_connection|socket|Session|ClientSession|getConnection|createConnection|createPool|createReadStream|createWriteStream|Open|OpenFile|Create|CreateTemp|Dial|DialContext|DialTimeout|DialTCP|Listen|ListenTCP|Begin|BeginTx|Get|Post|Do|Head|NewRequest|acquire|getconn|get_connection|checkout|begin|transaction|cursor|NamedTemporaryFile|TemporaryFile|connect_async|open_connection)$`)
+	acquireAssigned   = regexp.MustCompile(`^(open|urlopen|connect|create_connection|socket|Session|ClientSession|getConnection|createConnection|createPool|createReadStream|createWriteStream|Open|OpenFile|Create|CreateTemp|Dial|DialContext|DialTimeout|DialTCP|Listen|ListenTCP|Begin|BeginTx|Query|QueryContext|Queryx|QueryxContext|Get|Post|Do|Head|NewRequest|acquire|getconn|get_connection|checkout|begin|transaction|cursor|NamedTemporaryFile|TemporaryFile|connect_async|open_connection)$`)
 	acquireOnReceiver = regexp.MustCompile(`^(acquire|Lock|RLock|lock|lock_shared|try_lock|TryLock)$`)
 	releaseName       = regexp.MustCompile(`^(close|Close|aclose|release|Release|unlock|Unlock|RUnlock|unlock_shared|disconnect|end|destroy|quit|shutdown|Shutdown|commit|Commit|rollback|Rollback|dispose|terminate|abort|cleanup|Stop|stop)$`)
 	// releaseWithArg names calls that give a handle back by argument:
@@ -40,7 +40,8 @@ func acquireContext(name string, facts map[string]any) bool {
 		return strings.Contains(ctx, "net")
 	case "Get", "Post", "Head", "Do", "NewRequest":
 		return strings.Contains(ctx, "http")
-	case "Begin", "BeginTx":
+	case "Begin", "BeginTx", "Query", "QueryContext", "Queryx", "QueryxContext":
+		// A rows cursor holds its connection until it is closed.
 		return strings.Contains(ctx, "sql") || strings.Contains(ctx, "db") || strings.Contains(ctx, "pgx")
 	}
 	return true
@@ -193,7 +194,13 @@ func AnnotateExitPaths(f *File, exceptions, raii bool) {
 		if !exceptions {
 			for i := range f.Sites {
 				g := &f.Sites[i]
-				if g.Kind == SiteExcept && g.Line >= s.Line && g.Line <= s.Line+1 {
+				// The guard follows the call's last line: a query whose SQL
+				// spans several lines ends well after it starts.
+				end := s.EndLine
+				if end < s.Line {
+					end = s.Line
+				}
+				if g.Kind == SiteExcept && g.Line >= s.Line && g.Line <= end+1 {
 					guard = g
 				}
 			}

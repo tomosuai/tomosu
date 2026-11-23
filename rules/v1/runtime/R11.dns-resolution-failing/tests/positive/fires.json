@@ -1,5 +1,6 @@
 {
   "runtime": {
-    "dns_failures": 7
+    "dns_failures": 7,
+    "calls": 90
   }
 }

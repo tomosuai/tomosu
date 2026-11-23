@@ -1,0 +1,8 @@
+{
+  "runtime": {
+    "template": "Invalid arguments for tool search: <str>",
+    "count": 20,
+    "is_error": false,
+    "is_warning": false
+  }
+}

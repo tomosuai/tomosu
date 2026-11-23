@@ -1,0 +1,157 @@
+# Concurrency and resource-lifecycle catalogue entries that are not separate rules (wave 8, 2026-11-22).
+# Retired entries are covered by another rule, need the diff, or are left to Tomosu Agent; candidates wait for
+# the engine capability named in their notes. Overlays the catalogue entry with the same id. Data only.
+checks:
+- id: 18.check-then-act-race
+  notes: Covered by 18.shared-map-unsynchronized (unlocked writes to shared state), which finds this case together with others of the same kind.
+  status: retired
+- id: 18.shared-list-parallel-append
+  notes: Covered by 18.shared-map-unsynchronized (its writes include appends), which finds this case together with others of the same kind.
+  status: retired
+- id: 18.shared-flag-unsynchronized
+  notes: Covered by 18.shared-map-unsynchronized (its writes include assignments and increments), which finds this case together with others of the same kind.
+  status: retired
+- id: 08.global-mutable-state
+  notes: Covered by 18.shared-map-unsynchronized, which finds this case together with others of the same kind.
+  status: retired
+- id: 19.permit-not-released-on-failure
+  notes: Covered by 18.lock-not-released (semaphores and other permits), which finds this case together with others of the same kind.
+  status: retired
+- id: 22.overload-signals-ignored
+  notes: Covered by E01.http-429.pre-merge, E02.http-503.runtime and E05.grpc-resource-exhausted.runtime, which finds this case together with others of the same kind.
+  status: retired
+- id: 23.resource-opened-in-loop
+  notes: Covered by 18.defer-in-loop.go and 23.client-per-request, which finds this case together with others of the same kind.
+  status: retired
+- id: 18.lost-wakeup
+  notes: 'Not built as a rule: telling this case apart needs knowledge of the design or business intent that the code alone does not show, so a rule would guess. Tomosu Agent (with the customer''s model
+    on) covers it when it investigates a finding or a runtime signal.'
+  status: retired
+- id: 18.pool-waits-on-own-tasks
+  notes: 'Not built as a rule: telling this case apart needs knowledge of the design or business intent that the code alone does not show, so a rule would guess. Tomosu Agent (with the customer''s model
+    on) covers it when it investigates a finding or a runtime signal.'
+  status: retired
+- id: 18.thread-local-leak-pooled
+  notes: 'Not built as a rule: telling this case apart needs knowledge of the design or business intent that the code alone does not show, so a rule would guess. Tomosu Agent (with the customer''s model
+    on) covers it when it investigates a finding or a runtime signal.'
+  status: retired
+- id: 18.sender-blocked-after-receiver-exit
+  notes: 'Not built as a rule: telling this case apart needs knowledge of the design or business intent that the code alone does not show, so a rule would guess. Tomosu Agent (with the customer''s model
+    on) covers it when it investigates a finding or a runtime signal.'
+  status: retired
+- id: 18.task-group-mishandles-failures
+  notes: 'Not built as a rule: telling this case apart needs knowledge of the design or business intent that the code alone does not show, so a rule would guess. Tomosu Agent (with the customer''s model
+    on) covers it when it investigates a finding or a runtime signal.'
+  status: retired
+- id: 18.wait-condition-not-rechecked
+  notes: 'Not built as a rule: telling this case apart needs knowledge of the design or business intent that the code alone does not show, so a rule would guess. Tomosu Agent (with the customer''s model
+    on) covers it when it investigates a finding or a runtime signal.'
+  status: retired
+- id: 18.fork-or-cross-thread-async-misuse
+  notes: 'Not built as a rule: telling this case apart needs knowledge of the design or business intent that the code alone does not show, so a rule would guess. Tomosu Agent (with the customer''s model
+    on) covers it when it investigates a finding or a runtime signal.'
+  status: retired
+- id: 18.background-loop-no-stop
+  notes: 'Not built as a rule: telling this case apart needs knowledge of the design or business intent that the code alone does not show, so a rule would guess. Tomosu Agent (with the customer''s model
+    on) covers it when it investigates a finding or a runtime signal.'
+  status: retired
+- id: 21.logged-only-after-state-change
+  notes: 'Not built as a rule: telling this case apart needs knowledge of the design or business intent that the code alone does not show, so a rule would guess. Tomosu Agent (with the customer''s model
+    on) covers it when it investigates a finding or a runtime signal.'
+  status: retired
+- id: 21.cleanup-error-replaces-original
+  notes: 'Not built as a rule: telling this case apart needs knowledge of the design or business intent that the code alone does not show, so a rule would guess. Tomosu Agent (with the customer''s model
+    on) covers it when it investigates a finding or a runtime signal.'
+  status: retired
+- id: 21.error-type-check-breaks-on-wrap
+  notes: 'Not built as a rule: telling this case apart needs knowledge of the design or business intent that the code alone does not show, so a rule would guess. Tomosu Agent (with the customer''s model
+    on) covers it when it investigates a finding or a runtime signal.'
+  status: retired
+- id: 22.success-after-failed-step
+  notes: 'Not built as a rule: telling this case apart needs knowledge of the design or business intent that the code alone does not show, so a rule would guess. Tomosu Agent (with the customer''s model
+    on) covers it when it investigates a finding or a runtime signal.'
+  status: retired
+- id: 22.multi-step-not-atomic
+  notes: 'Not built as a rule: telling this case apart needs knowledge of the design or business intent that the code alone does not show, so a rule would guess. Tomosu Agent (with the customer''s model
+    on) covers it when it investigates a finding or a runtime signal.'
+  status: retired
+- id: 22.retry-resends-consumed-body
+  notes: 'Not built as a rule: telling this case apart needs knowledge of the design or business intent that the code alone does not show, so a rule would guess. Tomosu Agent (with the customer''s model
+    on) covers it when it investigates a finding or a runtime signal.'
+  status: retired
+- id: 23.connection-held-across-slow-call
+  notes: 'Not built as a rule: telling this case apart needs knowledge of the design or business intent that the code alone does not show, so a rule would guess. Tomosu Agent (with the customer''s model
+    on) covers it when it investigates a finding or a runtime signal.'
+  status: retired
+- id: 08.deep-object-mutation
+  notes: 'Not built as a rule: telling this case apart needs knowledge of the design or business intent that the code alone does not show, so a rule would guess. Tomosu Agent (with the customer''s model
+    on) covers it when it investigates a finding or a runtime signal.'
+  status: retired
+- id: 08.state-transition-or-invariant-broken
+  notes: 'Not built as a rule: telling this case apart needs knowledge of the design or business intent that the code alone does not show, so a rule would guess. Tomosu Agent (with the customer''s model
+    on) covers it when it investigates a finding or a runtime signal.'
+  status: retired
+- id: 08.unguaranteed-order-dependence
+  notes: 'Not built as a rule: telling this case apart needs knowledge of the design or business intent that the code alone does not show, so a rule would guess. Tomosu Agent (with the customer''s model
+    on) covers it when it investigates a finding or a runtime signal.'
+  status: retired
+- id: 19.permit-released-twice
+  notes: 'Not built as a rule: telling this case apart needs knowledge of the design or business intent that the code alone does not show, so a rule would guess. Tomosu Agent (with the customer''s model
+    on) covers it when it investigates a finding or a runtime signal.'
+  status: retired
+- id: 19.inflight-counter-drifts
+  notes: 'Not built as a rule: telling this case apart needs knowledge of the design or business intent that the code alone does not show, so a rule would guess. Tomosu Agent (with the customer''s model
+    on) covers it when it investigates a finding or a runtime signal.'
+  status: retired
+- id: 19.permit-released-while-running
+  notes: 'Not built as a rule: telling this case apart needs knowledge of the design or business intent that the code alone does not show, so a rule would guess. Tomosu Agent (with the customer''s model
+    on) covers it when it investigates a finding or a runtime signal.'
+  status: retired
+- id: 20.leader-work-after-losing-leadership
+  notes: 'Not built as a rule: telling this case apart needs knowledge of the design or business intent that the code alone does not show, so a rule would guess. Tomosu Agent (with the customer''s model
+    on) covers it when it investigates a finding or a runtime signal.'
+  status: retired
+- id: 20.lock-writes-no-stale-holder-check
+  notes: 'Not built as a rule: telling this case apart needs knowledge of the design or business intent that the code alone does not show, so a rule would guess. Tomosu Agent (with the customer''s model
+    on) covers it when it investigates a finding or a runtime signal.'
+  status: retired
+- id: 20.lock-assumed-exactly-once
+  notes: 'Not built as a rule: telling this case apart needs knowledge of the design or business intent that the code alone does not show, so a rule would guess. Tomosu Agent (with the customer''s model
+    on) covers it when it investigates a finding or a runtime signal.'
+  status: retired
+- id: 20.lost-coordination-session-unhandled
+  notes: 'Not built as a rule: telling this case apart needs knowledge of the design or business intent that the code alone does not show, so a rule would guess. Tomosu Agent (with the customer''s model
+    on) covers it when it investigates a finding or a runtime signal.'
+  status: retired
+- id: 20.lock-expires-before-work-finishes
+  notes: 'Not built as a rule: telling this case apart needs knowledge of the design or business intent that the code alone does not show, so a rule would guess. Tomosu Agent (with the customer''s model
+    on) covers it when it investigates a finding or a runtime signal.'
+  status: retired
+- id: 20.state-carried-across-leadership-change
+  notes: 'Not built as a rule: telling this case apart needs knowledge of the design or business intent that the code alone does not show, so a rule would guess. Tomosu Agent (with the customer''s model
+    on) covers it when it investigates a finding or a runtime signal.'
+  status: retired
+- id: 08.stored-format-unversioned
+  notes: 'Not built as a community rule: it is about what a change does to stored data or formats, so it needs the diff and its history. Tomosu Agent reviews it on pull requests.'
+  status: retired
+- id: 08.cache-format-unversioned
+  notes: 'Not built as a community rule: it is about what a change does to stored data or formats, so it needs the diff and its history. Tomosu Agent reviews it on pull requests.'
+  status: retired
+- id: 18.background-worker-unhandled-crash
+  notes: 'Waiting for an engine capability: needs to know what a thread''s target function does (its body), which a call to Thread(target=...) does not show. Go has it (18.background-worker-unhandled-crash.go).'
+- id: 18.task-captures-changing-variable
+  notes: 'Waiting for an engine capability: needs the loop variable a closure captures, which call facts do not carry yet. Go has it (18.task-captures-changing-variable.go).'
+- id: 21.broad-handler-exits-process
+  notes: 'Waiting for an engine capability: Python''s version needs the start-up/handler distinction the Rust rule uses; kept as a candidate.'
+- id: 21.error-detected-success-returned
+  notes: 'Waiting for an engine capability: needs return-value facts per error branch in Python; Go has it.'
+- id: 21.final-commit-error-ignored
+  notes: 'Waiting for an engine capability: needs the final call of a function in Python; Go has it.'
+- id: 23.response-body-not-closed
+  notes: 'Waiting for an engine capability: needs streamed-response tracking for Python clients; Go has it.'
+- id: 23.cursor-not-closed
+  notes: 'Waiting for an engine capability: needs cursor lifecycle tracking for Python drivers; Go has it.'
+- id: 23.whole-payload-in-memory
+  notes: 'Waiting for an engine capability: needs to tell large downloads from small API answers in Python; Go has it.'
+- id: 23.temp-files-not-cleaned
+  notes: 'Waiting for an engine capability: the common shape (NamedTemporaryFile(delete=False)) is a Pro rule; a different community shape needs cleanup tracking across paths.'

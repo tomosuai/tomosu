@@ -1,0 +1,9 @@
+{
+  "runtime": {
+    "is_error": false,
+    "is_warning": false,
+    "severity": 0,
+    "count": 1,
+    "template": "Budget has been exceeded for key <str>. Current cost: <num>, max budget: <num>"
+  }
+}

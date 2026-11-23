@@ -8,10 +8,10 @@ def notify(url, event):
         pass
 
 
-def process(items):
+def process(session, items):
     for item in items:
         try:
-            handle(item)
+            requests.put("https://store.example.invalid/items", json=item, timeout=5)
         except:  # expect-finding
             continue
 

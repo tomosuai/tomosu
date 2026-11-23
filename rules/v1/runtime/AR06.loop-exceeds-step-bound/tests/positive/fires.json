@@ -1,0 +1,7 @@
+{
+  "runtime": {
+    "template": "GraphRecursionError: Recursion limit of <num> reached without hitting a stop condition",
+    "count": 4,
+    "is_error": true
+  }
+}

@@ -1,0 +1,23 @@
+# Detection logic for one runtime signal. Overlays the catalogue entry with the same id.
+# Wave 4 of the community rules coverage plan: the production side of the new pre-merge checks.
+# Thresholds live in params so they can be tuned without code changes. Starts in shadow.
+checks:
+  - id: E18.openai-500-503.runtime
+    category: 'E18'
+    kind: runtime
+    version: 1
+    status: shadow
+    weight: 0.6
+    detect:
+      analyzer: cel
+      target: call
+      condition: |-
+        runtime.is_genai && runtime.provider in params.providers && runtime.calls >= params.min_calls &&
+          runtime.share_5xx >= params.min_share && runtime.share_5xx * double(runtime.calls) >= params.min_errors
+      params:
+        providers: ['openai', 'azure.ai.openai']
+        min_calls: 20
+        min_share: 0.05
+        min_errors: 2.5
+    remediation:
+      summary: 'Retry OpenAI 500 and 503 errors with backoff (the SDK does this unless max_retries=0), and fall back or fail clearly when they persist.'

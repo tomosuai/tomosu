@@ -199,6 +199,11 @@ func runFix(ctx context.Context, ev *rules.Evaluator, set *rules.Set, def *rules
 		r.Err = err
 		return r
 	}
+	// Linked like a source example, so cross-function facts (try_effects,
+	// target_effects, in_route_path) are there for the check to read.
+	one := &indexer.Index{Files: []indexer.File{f}}
+	indexer.LinkCalls(one)
+	f = one.Files[0]
 	var site *indexer.Site
 	for i := range f.Sites {
 		s := &f.Sites[i]

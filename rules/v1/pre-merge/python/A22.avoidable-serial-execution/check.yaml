@@ -1,0 +1,31 @@
+# Detection logic for one check. Overlays the catalogue entry with the same id.
+# Wave 1 of the community rules coverage plan (internal/the design notes).
+# Starts in shadow: findings are counted, not shown, until it proves precise on real code.
+# Examples in tests/ are written from scratch for this repository.
+checks:
+  - id: A22.avoidable-serial-execution
+    category: 'A22'
+    kind: pre-merge
+    tier: community
+    name: 'Independent safe calls forced into avoidable serial execution'
+    version: 1
+    status: shadow
+    weight: 0.5
+    scope: {languages: [python]}
+    detect:
+      analyzer: cel
+      target: model_call
+      applies: |-
+        site.operation == "embeddings"
+      # A batch method (embed_documents, get_text_embedding_batch...) already sends a list
+      # per request: a loop around it is a batching loop, not one request per item.
+      # The model_call site does not carry argument text, so input=batch versus input=item
+      # on embeddings.create cannot be told apart; that call stays flagged in a loop.
+      condition: |-
+        site.operation == "embeddings" && site.loop_depth > 0 && !site.callee.matches(params.batch_method)
+      params:
+        batch_method: '(^|\.)(a?embed_documents|a?embed_many|get_text_embedding_batch|aget_text_embedding_batch|embed_batch|batch_embed\w*|embed_texts)$'
+    risk: 'This makes one embeddings request per item inside a loop. Embedding APIs accept a batch of inputs per request; one request per item multiplies latency and the number of requests, and runs into rate limits as the data grows.'
+    remediation:
+      summary: 'Send the items in batches: one embeddings request with input=[...] (within the provider''s batch limit).'
+      behavior_note: 'Embedding many items takes a few requests instead of one per item.'

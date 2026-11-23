@@ -1,0 +1,6 @@
+{
+  "runtime": {
+    "name": "k8s.pod.cpu_limit_utilization",
+    "avg": 0.98
+  }
+}

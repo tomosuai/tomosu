@@ -1,0 +1,11 @@
+{
+  "runtime": {
+    "count": 500,
+    "status_shares": {
+      "422": 0.2
+    },
+    "base_status_shares": {
+      "422": 0.18
+    }
+  }
+}

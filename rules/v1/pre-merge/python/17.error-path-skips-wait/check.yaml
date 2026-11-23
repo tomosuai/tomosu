@@ -1,0 +1,30 @@
+# Detection logic for one check. Overlays the catalogue entry with the same id.
+# Wave 1 of the community rules coverage plan (internal/the design notes).
+# Starts in shadow: findings are counted, not shown, until it proves precise on real code.
+# Examples in tests/ are written from scratch for this repository.
+checks:
+  - id: 17.error-path-skips-wait
+    category: '17'
+    kind: pre-merge
+    tier: community
+    name: 'Error path skips the loop''s wait'
+    version: 1
+    status: shadow
+    weight: 0.7
+    scope: {languages: [python]}
+    detect:
+      analyzer: cel
+      target: loop
+      applies: |-
+        site.try_calls.exists(c, c.matches(params.sleep))
+      condition: |-
+        (site.infinite || (has(site.iter_call) && site.iter_call == "range")) &&
+          site.try_calls.exists(c, c.matches(params.sleep)) && site.try_calls.exists(c, !c.matches(params.sleep)) &&
+          site.handlers.exists(h, h.continues && !h.raises && !h.returns && !h.breaks &&
+            !h.calls.exists(c, c.matches(params.sleep)))
+      params:
+        sleep: '^(time\.sleep|asyncio\.sleep|gevent\.sleep)$'
+    risk: 'The wait in this loop sits inside the try block, and the error handler continues straight to the next pass. When the call keeps failing, the loop spins without waiting, hammering the failing dependency and burning CPU exactly when things are already bad.'
+    remediation:
+      summary: 'Wait on the error path too: move the sleep after the try/except, or sleep in the handler before continue.'
+      behavior_note: 'Failed passes wait like successful ones, so a failing dependency is not hammered.'

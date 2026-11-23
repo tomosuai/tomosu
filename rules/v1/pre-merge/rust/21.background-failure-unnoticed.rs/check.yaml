@@ -1,0 +1,40 @@
+# Detection logic for one check. Overlays the catalogue entry with the same id.
+# Wave 2 of the community rules coverage plan (internal/the design notes).
+# Known gap: a handle passed straight into a call
+# (handles.push(tokio::spawn(...))) also has no assigned variable and is
+# counted; shadow mode measures how often.
+# Starts in shadow: findings are counted, not shown, until it proves precise on real code.
+# Examples in tests/ are written from scratch for this repository.
+# Precision pass (2026-11-22): only a spawn whose JoinHandle is thrown away. A handle returned, stored or passed on
+# is watched by someone else.
+# Precision pass (2026-11-22, re-check): an async block that deals with its own failure is skipped (it logs with
+# error!/warn!/eprintln!, sends its outcome to a waiter over a channel with tx.send, or exits the process): the
+# failure is noticed inside the task. A named function spawned directly (tokio::spawn(send_update(..))) is still
+# reported, since its body is not visible at the call.
+checks:
+  - id: 21.background-failure-unnoticed.rs
+    category: '21'
+    kind: pre-merge
+    tier: community
+    name: 'Background task failure goes unnoticed'
+    version: 1
+    status: shadow
+    weight: 0.5
+    scope: {languages: [rust]}
+    detect:
+      analyzer: cel
+      target: call
+      applies: |-
+        site.callee in params.spawn
+      condition: |-
+        site.callee in params.spawn && !code.is_test &&
+          has(site.discarded) && site.discarded && !site.awaited &&
+          !(size(site.args) > 0 && site.args[0].matches(params.async_block) && site.args[0].matches(params.handles_failure))
+      params:
+        async_block: '^(async|move\s*\|\||\|\|)'
+        handles_failure: '(\b(error|warn|eprintln)!\s*\(|\bprintln!\s*\(\s*"[^"]*(?i:err|fail)|process::exit\s*\(|\b\w*tx\.send\()'
+        spawn: ['tokio::spawn', 'tokio::task::spawn', 'tokio::task::spawn_blocking', 'async_std::task::spawn']
+    risk: 'The task''s JoinHandle is dropped, so nothing ever learns how it ended. If the task returns an error or panics, the failure disappears: no log, no metric, no retry, and the work it was doing (sending an email, writing an event) is silently lost.'
+    remediation:
+      summary: 'Keep the JoinHandle and await it, or put tasks in a JoinSet and check each result; inside the task, log and count errors before returning.'
+      behavior_note: 'Task failures are observed and recorded instead of disappearing.'

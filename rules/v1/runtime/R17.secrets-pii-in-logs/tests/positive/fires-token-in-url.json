@@ -1,0 +1,9 @@
+{
+  "runtime": {
+    "placeholders": [
+      "url",
+      "secret"
+    ],
+    "template": "request to <url><secret> failed"
+  }
+}

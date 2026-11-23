@@ -61,6 +61,24 @@ type File struct {
 	// (the "# tomosu: <check-id>" comment every fix adds), so each commit's
 	// index says which fixes it contains (fix safety, the design notes).
 	FixMarkers []string `json:"fix_markers,omitempty"`
+	// Bindings are the names this file's imports bind, for the link pass
+	// to resolve names re-exported by the repository's own modules
+	// (`from .compat import httpx`, where compat.py does `import httpx`).
+	// Filled by the Python indexer; not part of the stored index.
+	Bindings []ImportBinding `json:"-"`
+}
+
+// ImportBinding is one name an import statement binds.
+type ImportBinding struct {
+	Name string // the local name
+	// Target is what the name refers to; a relative import keeps its
+	// leading dots ("..util.client"), resolved against the file's package.
+	Target string
+	// Prefix is how callees resolved through the name start, as the
+	// indexer wrote them.
+	Prefix string
+	// TopLevel: bound at module level, so other modules can import it.
+	TopLevel bool
 }
 
 // Index is the code index for one repository at one commit.
@@ -161,7 +179,8 @@ func ForExtension(ext string) (string, bool) {
 //
 // Python: test_*.py, *_test.py, conftest.py. JavaScript and TypeScript:
 // *.test.*, *.spec.*, *_test.*, setupTests.*. Any language: anything under a
-// tests/, test/, testing/, __tests__/ or __mocks__/ directory.
+// tests/, test/, testing/, __tests__/, __mocks__/, e2e/, integration-tests/ or
+// testutil/ directory.
 func IsTestPath(p string) bool {
 	base := path.Base(p)
 	name := base
@@ -179,7 +198,8 @@ func IsTestPath(p string) bool {
 	}
 	for _, part := range strings.Split(path.Dir(p), "/") {
 		switch part {
-		case "tests", "test", "testing", "__tests__", "__mocks__":
+		case "tests", "test", "testing", "__tests__", "__mocks__", "e2e", "e2e-tests", "e2e_tests",
+			"integration-tests", "integration_tests", "testutil", "testutils", "testhelpers":
 			return true
 		}
 	}

@@ -1,0 +1,9 @@
+{
+  "runtime": {
+    "template": "request failed",
+    "exception_type": "java.lang.OutOfMemoryError",
+    "exception_message": "Java heap space",
+    "count": 2,
+    "is_error": true
+  }
+}

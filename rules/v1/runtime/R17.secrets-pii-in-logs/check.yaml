@@ -1,5 +1,10 @@
 # Detection logic for one runtime signal. Overlays the catalogue entry with the same id.
 # Thresholds live in params so they can be tuned without code changes.
+# Precision pass (2026-11-22): the engine's redaction writes <secret> after any of
+# token/password/secret/authorization/bearer/basic followed by a space, so "invalid password for
+# user", "Authorization header missing" or "token limit exceeded" fired. <email> and <jwt> still
+# fire alone; <secret> now needs the assignment form (password=..., token: ...) or a secret inside
+# a URL (<url><secret>).
 checks:
   - id: R17.secrets-pii-in-logs
     category: "R17"
@@ -11,9 +16,11 @@ checks:
       analyzer: cel
       target: log
       condition: |-
-        runtime.placeholders.exists(p, p in params.sensitive)
+        runtime.placeholders.exists(p, p in params.sensitive) ||
+          ("secret" in runtime.placeholders && runtime.template.matches(params.assigned_secret))
       params:
-        sensitive: ['email', 'secret', 'jwt']
+        sensitive: ['email', 'jwt']
+        assigned_secret: '(?i)\b(token|apikey|api_key|api-key|password|passwd|secret|authorization)\s*[:=]\s*<secret>|<url><secret>'
     remediation:
       summary: 'Stop logging the value (log an id or a hash instead) and scrub it at the source; the engine already drops it from its own store.'
     notes: 'Evidence shows only the redacted template; the value itself never reaches the engine''s store.'

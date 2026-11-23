@@ -53,6 +53,8 @@ func (*Indexer) Index(p string, src []byte) (indexer.File, error) {
 	stmts, unterminated := split(string(src))
 	locks, stmtTimeouts := false, false
 	inTx := false
+	created := map[string]bool{}
+	ordinals := map[string]int64{}
 	for _, s := range stmts {
 		up := upperWords(s.text)
 		switch {
@@ -69,6 +71,25 @@ func (*Indexer) Index(p string, src []byte) (indexer.File, error) {
 		}
 		facts := describe(s.text, up)
 		facts["in_transaction"] = inTx && !hasPrefix(up, "BEGIN") && !hasPrefix(up, "START TRANSACTION")
+		// A table this file created is empty while the rest of the file runs, so
+		// locks, rewrites and validation on it cost nothing. kind_ordinal numbers
+		// the statements of each kind on tables that existed before the file, so
+		// a check can report a file-wide omission once.
+		kind, _ := facts["statement_kind"].(string)
+		key := ""
+		if t, ok := facts["table"].(string); ok {
+			key = tableKey(t)
+		}
+		newTable := key != "" && created[key]
+		facts["table_created_in_file"] = newTable
+		facts["kind_ordinal"] = int64(0)
+		if kind != "" && !newTable {
+			ordinals[kind]++
+			facts["kind_ordinal"] = ordinals[kind]
+		}
+		if kind == "create_table" && key != "" {
+			created[key] = true
+		}
 		f.Sites = append(f.Sites, indexer.Site{Kind: indexer.SiteSQL, Line: s.line, EndLine: s.endLine, Col: s.col, Facts: facts})
 	}
 	f.Facts = map[string]any{
@@ -82,12 +103,46 @@ func (*Indexer) Index(p string, src []byte) (indexer.File, error) {
 		"sets_lock_timeout":      locks,
 		"sets_statement_timeout": stmtTimeouts,
 		"statements":             int64(len(stmts)),
+		"dialect":                dialect(p, src),
 	}
 	f.ParseErrors = unterminated
 	return f, nil
 }
 
 var errTooLarge = indexerError("file too large to index")
+
+var (
+	dialectDir   = regexp.MustCompile(`(?i)(^|[/_.-])(postgres|postgresql|pg|mysql|mariadb|sqlite3?)([/_.-]|$)`)
+	mysqlMarkers = regexp.MustCompile("(?i)\\bAUTO_INCREMENT\\b|\\bENGINE\\s*=|`")
+	pgMarkers    = regexp.MustCompile(`(?i)\bCONCURRENTLY\b|\bSERIAL\b|::\w|\bJSONB\b|\bNOT VALID\b|\bplpgsql\b`)
+	liteMarkers  = regexp.MustCompile(`(?i)\bAUTOINCREMENT\b|\bPRAGMA\b|\bWITHOUT ROWID\b`)
+)
+
+// dialect names the database a SQL file is written for, from its path
+// (migrations/mysql/...) or, failing that, from syntax only one database
+// uses; "" when it cannot be told. Lock behaviour differs by database: MySQL
+// and SQLite build indexes and change tables differently from PostgreSQL.
+func dialect(p string, src []byte) string {
+	if m := dialectDir.FindStringSubmatch(p); m != nil {
+		switch strings.ToLower(m[2]) {
+		case "postgres", "postgresql", "pg":
+			return "postgres"
+		case "mysql", "mariadb":
+			return "mysql"
+		default:
+			return "sqlite"
+		}
+	}
+	switch {
+	case pgMarkers.Match(src):
+		return "postgres"
+	case mysqlMarkers.Match(src):
+		return "mysql"
+	case liteMarkers.Match(src):
+		return "sqlite"
+	}
+	return ""
+}
 
 type indexerError string
 
@@ -208,6 +263,15 @@ func describe(text, up string) map[string]any {
 		facts["table"] = strings.Trim(m[1], "\"`[]")
 	}
 	return facts
+}
+
+// tableKey reduces a table reference to its unquoted, lower-case name without
+// schema, so "public"."Survey", public.survey and "Survey" are one table.
+func tableKey(t string) string {
+	if i := strings.LastIndexByte(t, '.'); i >= 0 {
+		t = t[i+1:]
+	}
+	return strings.ToLower(strings.Trim(t, "\"`[]"))
 }
 
 func firstWord(up string) string {

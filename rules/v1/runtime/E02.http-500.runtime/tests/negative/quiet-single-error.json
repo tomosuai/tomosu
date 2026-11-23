@@ -1,0 +1,6 @@
+{
+  "runtime": {
+    "count": 20,
+    "share_5xx": 0.05
+  }
+}

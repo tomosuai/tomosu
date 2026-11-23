@@ -1,0 +1,8 @@
+{
+  "runtime": {
+    "template": "authentication failed for user <str>",
+    "count": 300,
+    "per_min": 20.0,
+    "base_per_min": 0.5
+  }
+}

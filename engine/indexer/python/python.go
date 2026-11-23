@@ -10,6 +10,10 @@ package python
 
 import (
 	"errors"
+	"github.com/tomosuai/tomosu/engine/indexer/errcheck"
+	"github.com/tomosuai/tomosu/engine/indexer/spans"
+	"path"
+	"path/filepath"
 	"regexp"
 	"sort"
 	"strconv"
@@ -73,7 +77,7 @@ func (ix *Indexer) Index(p string, src []byte) (indexer.File, error) {
 	}
 	root := copyTree(tree, src, ix.kinds)
 	tree.Close()
-	w := &walker{src: src, imports: map[string]string{}}
+	w := &walker{src: src, imports: map[string]string{}, pkg: packageOf(p)}
 	w.fns = []*fnCtx{{vars: map[string]string{}, assigned: map[string]map[string]any{}}}
 	w.fns[0].scope = w.scanScope(root, nil)
 	w.collectImports(root)
@@ -99,13 +103,53 @@ func (ix *Indexer) Index(p string, src []byte) (indexer.File, error) {
 	}
 	f.ParseErrors = w.errors
 	f.Sites = w.sites
+	f.Bindings = w.bindings
 	indexer.AnnotateExitPaths(&f, true, false)
 	indexer.AnnotateService(&f, indexer.PythonService)
 	indexer.AnnotateAgents(&f)
+	errcheck.Annotate(&f, root, src, "python")
+	spans.Annotate(&f, root, src, "python")
 	return f, nil
 }
 
 func isTestPath(p string) bool { return indexer.IsTestPath(p) }
+
+// inFormat reports whether a call's value goes into text: an f-string, a
+// str.format or %-format, print, or a logging call. Such a value is shown,
+// not stored or compared.
+func (w *walker) inFormat(n *node) bool {
+	for p := n.Parent(); p != nil; p = p.Parent() {
+		switch p.Kind() {
+		case "interpolation":
+			return true
+		case "binary_operator":
+			if op := p.ChildByFieldName("operator"); op != nil && w.text(op) == "%" {
+				if l := p.ChildByFieldName("left"); l != nil && l.Kind() == "string" {
+					return true
+				}
+			}
+		case "call":
+			fn := p.ChildByFieldName("function")
+			if fn == nil {
+				continue
+			}
+			name := w.text(fn)
+			if fn.Kind() == "attribute" {
+				if a := fn.ChildByFieldName("attribute"); a != nil {
+					name = w.text(a)
+				}
+			}
+			switch name {
+			case "format", "format_map", "print", "debug", "info", "warning", "warn", "error", "exception", "critical", "log", "secho", "echo":
+				return true
+			}
+		case "expression_statement", "return_statement", "assignment", "augmented_assignment",
+			"block", "function_definition", "class_definition", "module", "lambda":
+			return false
+		}
+	}
+	return false
+}
 
 type fnCtx struct {
 	name, qual string
@@ -115,16 +159,22 @@ type fnCtx struct {
 	assigned   map[string]map[string]any // local name -> facts of the call that produced it
 	ctor       map[string]ctorFacts      // local name -> keyword arguments of the call that produced it
 	calls      []any                     // every resolved call in the function (excluding nested defs)
+	callArgs   []any                     // the literal keyword values of those calls, where they pass any
 	strings    []any                     // lowercased string literals in the function
 	names      []any                     // identifiers used in the function
 	scope      *indexer.Scope            // single-assignment literal names
 }
 
 type walker struct {
+	pkg     string // the file's package (a/b/c.py -> a.b), for relative imports
 	src     []byte
 	imports map[string]string // local alias -> dotted import target
-	fns     []*fnCtx
-	classes []string
+	// bindings records each import for the link pass (indexer.ImportBinding);
+	// defDepth counts the def/class bodies collectImports is inside.
+	bindings []indexer.ImportBinding
+	defDepth int
+	fns      []*fnCtx
+	classes  []string
 	// selfAttrs maps a class's dotted name to the attributes assigned on
 	// self from a call (`self.client = httpx.Client()`), so a later method
 	// resolves `self.client.get` to `httpx.Client.get`. Storing a client on
@@ -182,11 +232,14 @@ func (w *walker) collectImports(n *node) {
 			switch c.Kind() {
 			case "dotted_name":
 				full := w.text(c)
-				w.imports[strings.SplitN(full, ".", 2)[0]] = strings.SplitN(full, ".", 2)[0]
+				top := strings.SplitN(full, ".", 2)[0]
+				w.imports[top] = top
 				w.imports[full] = full
+				w.bind(top, top, top)
 			case "aliased_import":
 				if nm, al := c.ChildByFieldName("name"), c.ChildByFieldName("alias"); nm != nil && al != nil {
 					w.imports[w.text(al)] = w.text(nm)
+					w.bind(w.text(al), w.text(nm), w.text(nm))
 				}
 			}
 		}
@@ -196,6 +249,10 @@ func (w *walker) collectImports(n *node) {
 		if m := n.ChildByFieldName("module_name"); m != nil {
 			mod = w.text(m)
 		}
+		// Bindings keep the relative form (fromTarget); resolved names use
+		// the absolute module, so `from .compat import x` in a/b/c.py calls
+		// a.b.compat.x and links to that module's function.
+		absMod := absModule(w.pkg, mod)
 		for _, c := range named(n) {
 			if c == nil || (n.ChildByFieldName("module_name") != nil && c.StartByte() == n.ChildByFieldName("module_name").StartByte()) {
 				continue
@@ -203,18 +260,68 @@ func (w *walker) collectImports(n *node) {
 			switch c.Kind() {
 			case "dotted_name":
 				nm := w.text(c)
-				w.imports[nm] = strings.TrimPrefix(mod+"."+nm, ".")
+				w.imports[nm] = strings.TrimPrefix(absMod+"."+nm, ".")
+				w.bind(nm, fromTarget(mod, nm), w.imports[nm])
 			case "aliased_import":
 				if nm, al := c.ChildByFieldName("name"), c.ChildByFieldName("alias"); nm != nil && al != nil {
-					w.imports[w.text(al)] = strings.TrimPrefix(mod+"."+w.text(nm), ".")
+					w.imports[w.text(al)] = strings.TrimPrefix(absMod+"."+w.text(nm), ".")
+					w.bind(w.text(al), fromTarget(mod, w.text(nm)), w.imports[w.text(al)])
 				}
 			}
 		}
 		return
+	case "function_definition", "class_definition":
+		w.defDepth++
+		defer func() { w.defDepth-- }()
 	}
 	for _, c := range named(n) {
 		w.collectImports(c)
 	}
+}
+
+func (w *walker) bind(name, target, prefix string) {
+	w.bindings = append(w.bindings, indexer.ImportBinding{Name: name, Target: target, Prefix: prefix, TopLevel: w.defDepth == 0})
+}
+
+// packageOf is the dotted package a file lives in: a/b/c.py and
+// a/b/__init__.py are both in a.b.
+func packageOf(p string) string {
+	d := path.Dir(filepath.ToSlash(p))
+	if d == "." || d == "/" {
+		return ""
+	}
+	return strings.ReplaceAll(strings.Trim(d, "/"), "/", ".")
+}
+
+// absModule turns a relative module (".compat", "..util.x") into an absolute
+// one from the importing file's package. Absolute modules, and relative ones
+// that climb above the scanned tree, are returned as written.
+func absModule(pkg, mod string) string {
+	n := len(mod) - len(strings.TrimLeft(mod, "."))
+	if n == 0 {
+		return mod
+	}
+	parts := []string{}
+	if pkg != "" {
+		parts = strings.Split(pkg, ".")
+	}
+	if n-1 > len(parts) {
+		return mod
+	}
+	base := parts[:len(parts)-(n-1)]
+	if rest := mod[n:]; rest != "" {
+		base = append(append([]string{}, base...), rest)
+	}
+	return strings.Join(base, ".")
+}
+
+// fromTarget is the name `from mod import nm` binds, keeping a relative
+// module's leading dots: (".compat", "x") is ".compat.x", ("..", "x") "..x".
+func fromTarget(mod, nm string) string {
+	if strings.Trim(mod, ".") == "" {
+		return mod + nm
+	}
+	return mod + "." + nm
 }
 
 // resolve returns the dotted name an expression refers to, using imports and
@@ -587,12 +694,14 @@ func (w *walker) function(n *node, decs []*node) {
 		if expr == nil {
 			continue
 		}
-		df := map[string]any{"kwargs": []any{}, "kwarg": map[string]any{}, "nargs": int64(0)}
+		df := map[string]any{"kwargs": []any{}, "kwarg": map[string]any{}, "nargs": int64(0), "kwargs_splat": false}
 		target := expr
 		if expr.Kind() == "call" {
 			target = expr.ChildByFieldName("function")
 			a := w.args(expr.ChildByFieldName("arguments"))
 			df["kwargs"], df["kwarg"], df["nargs"] = a.kwargs, a.kwarg, a.nargs
+			// @retry(**config): settings we cannot see.
+			df["kwargs_splat"] = a.kwSplat
 			if target != nil && target.Kind() == "attribute" {
 				verb := w.text(target.ChildByFieldName("attribute"))
 				if m, ok := routeVerbs[verb]; ok && strings.HasPrefix(a.firstString, "/") {
@@ -605,6 +714,7 @@ func (w *walker) function(n *node, decs []*node) {
 		decFacts = append(decFacts, df)
 	}
 	var params []any
+	mutableDefaults := []any{}
 	if ps := n.ChildByFieldName("parameters"); ps != nil {
 		for _, p := range named(ps) {
 			id := p
@@ -616,6 +726,10 @@ func (w *walker) function(n *node, decs []*node) {
 				}
 			}
 			params = append(params, w.text(id))
+			// def f(items=[]): one list shared by every call.
+			if v := p.ChildByFieldName("value"); v != nil && isMutableLiteral(w, v) {
+				mutableDefaults = append(mutableDefaults, w.text(id))
+			}
 		}
 	}
 
@@ -627,12 +741,23 @@ func (w *walker) function(n *node, decs []*node) {
 	if body != nil {
 		sum := w.summarize(body)
 		ctx.calls, ctx.strings, ctx.names = sum.calls, sum.strings, sum.names
+		ctx.callArgs = sum.callArgs
 	}
 	ex := w.exits(body)
 	facts := map[string]any{
 		"name": name, "qualname": qual, "async": async, "is_method": len(w.classes) > 0,
+		// nested: defined inside another function, so it (and any cache on it)
+		// lives only as long as that call.
+		"nested":     len(w.fns) > 2,
 		"decorators": orEmpty(decFacts), "params": orEmpty(params), "calls": orEmpty(ctx.calls),
-		"exits": orEmpty(ex.Exits), "finally": orEmpty(ex.Finally),
+		"call_args": orEmpty(ctx.callArgs),
+		// names and strings: identifiers and string literals in the body, as
+		// loops already carry them (fn_names / fn_strings).
+		"names": orEmpty(ctx.names), "strings": orEmpty(ctx.strings),
+		// mutable_defaults: parameters whose default is a list, dict or set
+		// literal (or list(), dict(), set()), created once and shared.
+		"mutable_defaults": mutableDefaults,
+		"exits":            orEmpty(ex.Exits), "finally": orEmpty(ex.Finally),
 	}
 	if route != nil {
 		facts["route"] = route
@@ -1254,6 +1379,7 @@ func (w *walker) call(n *node) {
 	f["in_async"] = fc.async
 	f["loop_depth"] = int64(w.loopDepth)
 	f["in_comprehension"] = w.compDepth > 0
+	f["in_format"] = w.inFormat(n)
 	f["in_try"] = w.tryDepth > 0
 	f["in_except"] = w.excDepth > 0
 	f["in_function"] = len(w.fns) > 1
@@ -1473,6 +1599,23 @@ func sqlVerb(s string) string {
 	return ""
 }
 
+// inCollection reports whether a string is an element of a list, set or
+// dict literal (a table of examples or prompts) rather than a query assigned
+// to a name or passed to a call.
+func inCollection(n *node) bool {
+	for p := n.Parent(); p != nil; p = p.Parent() {
+		switch p.Kind() {
+		case "list", "set", "dictionary", "pair":
+			return true
+		case "concatenated_string", "parenthesized_expression":
+			continue
+		default:
+			return false
+		}
+	}
+	return false
+}
+
 func (w *walker) sqlString(n *node) {
 	if p := n.Parent(); p != nil && p.Kind() == "concatenated_string" {
 		return
@@ -1482,7 +1625,7 @@ func (w *walker) sqlString(n *node) {
 	if verb == "" {
 		return
 	}
-	facts := map[string]any{"text": collapse(s), "verb": verb, "loop_depth": int64(w.loopDepth), "in_call": ""}
+	facts := map[string]any{"text": collapse(s), "verb": verb, "loop_depth": int64(w.loopDepth), "in_call": "", "in_collection": inCollection(n)}
 	if p := n.Parent(); p != nil && p.Kind() == "argument_list" && p.Parent() != nil && p.Parent().Kind() == "call" {
 		c, _ := w.resolve(p.Parent().ChildByFieldName("function"))
 		facts["in_call"] = c
@@ -1494,6 +1637,7 @@ func (w *walker) sqlString(n *node) {
 
 type summary struct {
 	calls                                      []any
+	callArgs                                   []any // {callee, kwarg_values} for calls passing literal keyword values
 	strings                                    []any
 	names                                      []any
 	hasBreak, hasContinue, hasReturn, hasRaise bool
@@ -1515,6 +1659,9 @@ func (w *walker) summarize(n *node) summary {
 			c, _ := w.resolve(x.ChildByFieldName("function"))
 			if len(s.calls) < maxList {
 				s.calls = append(s.calls, c)
+			}
+			if a := w.args(x.ChildByFieldName("arguments")); len(a.kwargValues) > 0 && len(s.callArgs) < maxList {
+				s.callArgs = append(s.callArgs, map[string]any{"callee": c, "kwarg_values": a.kwargValues})
 			}
 		case "string":
 			if v, ok := w.stringValue(x); ok && len(s.strings) < maxList {
@@ -1785,4 +1932,19 @@ func sortedKeys(m map[string]bool) []any {
 		out[i] = k
 	}
 	return out
+}
+
+// isMutableLiteral reports a list, dict or set display, a comprehension of
+// one, or a call to list(), dict(), set(), defaultdict(...) or deque(...).
+func isMutableLiteral(w *walker, v *node) bool {
+	switch v.Kind() {
+	case "list", "dictionary", "set", "list_comprehension", "dictionary_comprehension", "set_comprehension":
+		return true
+	case "call":
+		switch w.text(v.ChildByFieldName("function")) {
+		case "list", "dict", "set", "defaultdict", "collections.defaultdict", "deque", "collections.deque", "OrderedDict", "collections.OrderedDict":
+			return true
+		}
+	}
+	return false
 }

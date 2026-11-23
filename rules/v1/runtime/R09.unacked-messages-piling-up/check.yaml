@@ -1,0 +1,36 @@
+# Detection logic for one runtime signal. Overlays the catalogue entry with the same id.
+# Wave 1 of the community rules coverage plan: the production side of the new pre-merge checks.
+# Thresholds live in params so they can be tuned without code changes. Starts in shadow.
+# Precision pass (2026-11-22): drop `in.?flight` (matches HTTP in-flight request metrics) and fire from a
+# 0 baseline (growth is 0 when first is 0) once 100+ messages are unacked.
+# Engine fields (2026-11-22): metric series now keep their attributes, so rabbitmq.message.current{state=unacknowledged}
+# is read on its own (runtime.attrs.state).
+checks:
+  - id: R09.unacked-messages-piling-up
+    category: 'R09'
+    kind: runtime
+    version: 1
+    status: shadow
+    weight: 0.6
+    detect:
+      analyzer: cel
+      target: metric
+      condition: |-
+        (runtime.name.matches(params.unacked_metric) ||
+            (runtime.name.matches(params.state_metric) && has(runtime.attrs) && has(runtime.attrs.state) &&
+              runtime.attrs.state.matches(params.unacked_state))) &&
+          runtime.minutes >= params.min_minutes &&
+          runtime.rising_share >= params.min_rising_share &&
+          (runtime.growth >= params.min_growth || (runtime.first == 0.0 && runtime.last >= params.min_unacked))
+      params:
+        unacked_metric: '(?i)unack|unacknowledged|not.?visible|messages_delivered_not_acked'
+        # The Collector's rabbitmq receiver reports unacked messages as rabbitmq.message.current{state=unacknowledged}
+        # (one series per queue); the ready messages of the same metric are a different series.
+        state_metric: '^rabbitmq\.message\.current$'
+        unacked_state: '(?i)^unack'
+        min_minutes: 15
+        min_rising_share: 0.7
+        min_growth: 1.0
+        min_unacked: 100
+    remediation:
+      summary: 'Set a prefetch limit on consumers (basic_qos / prefetch), acknowledge messages when the work is done, and check for a consumer that is stuck or too slow.'

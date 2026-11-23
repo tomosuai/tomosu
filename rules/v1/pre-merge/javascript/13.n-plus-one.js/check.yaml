@@ -1,5 +1,8 @@
 # Detection logic for one check. The JavaScript and TypeScript counterpart of
 # 13.n-plus-one. Examples written from scratch.
+# Precision pass (2026-11-22): both hits were keyset-pagination loops whose query reads a page
+# of rows for a set of ids (`= ANY($1::int[]) ... LIMIT 500`). Queries that read a key set or a
+# page are now skipped.
 checks:
   - id: 13.n-plus-one.js
     category: "13"
@@ -19,7 +22,8 @@ checks:
         (site.name in params.sql_methods && site.sql_verb == "SELECT") ||
           (site.name in params.orm_reads && site.receiver_type.matches(params.orm))
       condition: |-
-        site.loop_depth > 0 && !code.path.matches(params.migrations) && (
+        site.loop_depth > 0 && !code.path.matches(params.migrations) &&
+        !(has(site.first_string) && site.first_string.matches(params.batch_query)) && (
           (site.name in params.sql_methods && site.sql_verb == "SELECT") ||
           (site.name in params.orm_reads && site.receiver_type.matches(params.orm))
         )
@@ -28,6 +32,9 @@ checks:
         orm_reads: ['findOne', 'findUnique', 'findFirst', 'findByPk', 'findById', 'findAll', 'count', 'exists']
         orm: '^(prisma|mongoose|sequelize|knex|typeorm|@prisma/client|mikro-orm)'
         migrations: '(^|/)(migrations|migrate|seeds)/'
+        # A query that reads a set of keys (= ANY($1), IN ($1, ...)) or a page of rows (LIMIT $n,
+        # LIMIT 100) is the batched form, typically a keyset-pagination loop, not one read per row.
+        batch_query: '(?i)(=\s*any\s*\(|\bin\s*\(\s*[$?:@]|\blimit\s+(\$\d+|\?|:\w+|\d{2,}))'
     risk: 'A database read runs once per loop iteration, so one request issues as many queries as there are rows.'
     remediation:
       summary: 'Fetch every row in one query before the loop (WHERE id = ANY($1), an IN list, a join, or the ORM''s include/populate) and look the rows up in memory.'

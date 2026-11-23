@@ -1,0 +1,9 @@
+{
+  "runtime": {
+    "is_error": false,
+    "is_warning": false,
+    "severity": 0,
+    "count": 2,
+    "template": "java.lang.OutOfMemoryError: unable to create new native thread"
+  }
+}

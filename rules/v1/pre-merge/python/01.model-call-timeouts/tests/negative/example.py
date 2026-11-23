@@ -52,3 +52,21 @@ def analyse(agents, tasks):
     # An agent run, bounded per agent (max_execution_time), not per call.
     crew = Crew(agents=agents, tasks=tasks)
     return crew.kickoff()
+
+
+from langchain.chains import LLMChain
+
+
+class Condenser:
+    def __init__(self, llm, prompt):
+        self.llm = llm
+        self.prompt = prompt
+
+    def condense(self, notes):
+        # The chain wraps a model it was handed; its timeout is set where that model is made.
+        chain = LLMChain(llm=self.llm, prompt=self.prompt)
+        return chain.predict(notes=notes)
+
+    def pick(self, schema, messages):
+        shaped = self.llm.with_structured_output(schema)
+        return shaped.invoke(messages)

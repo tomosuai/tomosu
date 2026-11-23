@@ -1,0 +1,7 @@
+{
+  "runtime": {
+    "name": "ntp.offset",
+    "minutes": 10,
+    "last": 0.002
+  }
+}

@@ -1,5 +1,13 @@
 # Detection logic for one check. Overlays the catalogue entry with the same id.
 # Examples in tests/ are written from scratch for this repository.
+# Precision pass (2026-11-22): a sample of 18 of 222 hits had 12 false
+# positives. Most were `except: pass` around pure work (float(), a UI widget
+# lookup, a benchmark mean, socket.gethostname): `pass` no longer counts on
+# its own, the guarded block must reach I/O. Also skipped: handlers in
+# `__del__` (nothing can be done there) and best-effort cleanup helpers such
+# as force_close_all() or close_serdes(), which the cleanup list missed.
+# A try block that only parses URLs, opens a browser or takes an advisory
+# flock is not I/O either (the indexer labels those http/file).
 checks:
   - id: 27.failure-branch-no-signal
     category: "27"
@@ -23,20 +31,31 @@ checks:
       applies: |-
         site.broad
       condition: |-
-        site.broad && !site.raises &&
+        site.broad && !site.raises && !site.comments.exists(c, !c.matches(params.no_reason)) &&
           !site.calls.exists(c, c.matches(params.signal)) &&
           !(site.uses_alias && site.calls.exists(c, c == "print")) &&
-          !(size(site.try_calls) > 0 && site.try_calls.all(c, c.matches(params.cleanup) || c.matches(params.telemetry))) &&
-          (site.only_pass ||
-            (site.try_effects.exists(e, e in params.io_effects) && size(site.calls) == 0 && !site.uses_alias)) &&
+          !(size(site.try_calls) > 0 && site.try_calls.all(c, c.matches(params.cleanup) || c.matches(params.telemetry) || c.matches(params.no_io))) &&
+          site.function != "__del__" &&
+          (site.try_effects.exists(e, e in params.io_effects) ||
+            site.try_calls.exists(c, c.matches(params.io_calls))) &&
+          (site.only_pass || (size(site.calls) == 0 && !site.uses_alias)) &&
+          !(site.returns && !site.return_kinds.all(k, k == "bare")) &&
           !(site.returns && site.return_kinds.all(k, k in params.default_kinds) &&
             site.try_effects.exists(e, e in params.remote_effects))
       params:
-        cleanup: '(?i)(^|\.)(close|aclose|shutdown|unlink|remove|rmtree|cancel|kill|terminate|disconnect|release|cleanup|flush|stop|join)$'
+        # Any other comment (a reason, a noqa acknowledging try-except-pass) says the silence is on purpose.
+        no_reason: '(?i)^#\s*(expect-finding|type:\s*ignore\S*)?\s*$'
+        cleanup: '(?i)((^|\.)(close|aclose|shutdown|unlink|remove|rmtree|cancel|kill|terminate|disconnect|release|cleanup|flush|stop|join)$|(^|[._])(force_)?a?close_[a-z_]+$)'
         # Errors from recording telemetry are swallowed on purpose: metrics
         # and traces must never break the work they observe.
         telemetry: '(?i)(^|\.)(record_[a-z_]+|emit|track|observe|inc|increment|gauge|histogram|timing|capture_[a-z_]+|add_event|set_attribute|set_attributes|set_status|end_span)$'
         signal: '(?i)((^|\.)(log|logger|logging|_log|_logger|structlog|sentry_sdk|statsd|metrics?)\.|\.(debug|info|warning|warn|error|exception|critical|fatal|inc|increment|observe|capture_exception|capture_message)$)'
+        # Calls that do no I/O although the indexer gives them an effect
+        # (urllib.parse -> http, webbrowser/fcntl -> file), plus plain builtins
+        # and string helpers: a try block made only of these reaches nothing.
+        no_io: '^(urllib\.parse\.[a-z_]+|webbrowser\.[a-z_]+|fcntl\.[a-z_]+|bool|len|str|int|float|isinstance)$|\.(lower|upper|strip|endswith|startswith|fileno)$'
+        # Direct I/O callees, for when try_effects is not computed (fix examples).
+        io_calls: '^(requests|httpx|urllib3|sqlite3|psycopg2?|subprocess|smtplib)\.'
         io_effects: ['http', 'db', 'cache', 'queue', 'model', 'file', 'subprocess']
         remote_effects: ['http', 'db', 'cache', 'queue', 'model']
         default_kinds: ['none', 'empty_list', 'empty_dictionary', 'empty_tuple', 'empty_set', 'false', 'true', 'number', 'string', 'bare']

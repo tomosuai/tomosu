@@ -1,0 +1,9 @@
+{
+  "runtime": {
+    "name": "kafka.consumer_group.lag",
+    "minutes": 30,
+    "rising_share": 0.9,
+    "growth": 3.0,
+    "last": 50000.0
+  }
+}

@@ -96,6 +96,9 @@ type RuleRow struct {
 	Analyzer                  string
 	Version                   int
 	Shown, Accepted, Rejected int
+	// Languages is the rule's scope (python, go, sql, ...); empty for runtime
+	// signals and for Pro rules.
+	Languages []string `json:",omitempty"`
 }
 
 // RuleDetail is one rule for the editor. YAML is empty for Pro rules: their
@@ -106,6 +109,10 @@ type RuleDetail struct {
 	Risk     string
 	Prevents string
 	Fix      string
+	// Notes says why a catalogue entry is not (yet) a rule of its own:
+	// covered by another rule, left to Tomosu Agent, or waiting for an engine
+	// capability.
+	Notes    string
 	Versions []RuleVersion
 	Editable bool
 	// Examples are a local rule's test examples: for a proposed rule, the

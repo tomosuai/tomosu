@@ -269,7 +269,11 @@ func (c *console) ruleCounts() (shown, accepted, rejected map[string]int) {
 }
 
 func row(ch *rules.Check, origin string, shown, acc, rej map[string]int) ui.RuleRow {
-	return ui.RuleRow{ID: ch.ID, Name: ch.Name, Category: ch.Category, Kind: string(ch.Kind), Status: string(ch.Status), Tier: string(ch.Tier),
+	var langs []string
+	if ch.Tier != rules.TierPro {
+		langs = append(langs, ch.Scope.Languages...)
+	}
+	return ui.RuleRow{Languages: langs, ID: ch.ID, Name: ch.Name, Category: ch.Category, Kind: string(ch.Kind), Status: string(ch.Status), Tier: string(ch.Tier),
 		Origin: origin, Pro: ch.Tier == rules.TierPro, Implemented: ch.Implemented(), Analyzer: analyzerOf(ch), Version: ch.Version, Shown: shown[ch.ID], Accepted: acc[ch.ID], Rejected: rej[ch.ID]}
 }
 
@@ -351,6 +355,9 @@ func (c *console) Rule(id string) (*ui.RuleDetail, error) {
 		origin = rf.origin
 	}
 	d := &ui.RuleDetail{RuleRow: row(ch, origin, shown, acc, rej), Risk: ch.Risk, Prevents: ch.Prevents, Fix: ch.Remediation.Summary}
+	if ch.Tier != rules.TierPro {
+		d.Notes = ch.Notes
+	}
 	d.CategoryName = c.categoryNames()[ch.Category]
 	switch {
 	case d.Pro:
@@ -381,6 +388,9 @@ func (c *console) CustomizeRule(id, actor string) (string, error) {
 	cp := *ch
 	cp.ID = ch.ID + ".custom"
 	cp.Status = rules.StatusShadow
+	// A customer's own rule is never community (SaveRule refuses any other tier); since the open-source
+	// release every catalogue rule is tier community, so the copy must not inherit it.
+	cp.Tier = rules.TierUnassigned
 	cp.Contributor = "local"
 	cp.Version = 1
 	cp.Notes = strings.TrimSpace("Customized from " + ch.ID + ". " + ch.Notes)

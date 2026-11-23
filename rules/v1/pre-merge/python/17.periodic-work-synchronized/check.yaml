@@ -1,0 +1,25 @@
+# Detection logic for one check. Overlays the catalogue entry with the same id.
+# Wave 1 of the community rules coverage plan (internal/the design notes).
+# Starts in shadow: findings are counted, not shown, until it proves precise on real code.
+# Examples in tests/ are written from scratch for this repository.
+checks:
+  - id: 17.periodic-work-synchronized
+    category: '17'
+    kind: pre-merge
+    tier: community
+    name: 'Periodic work synchronized across all servers'
+    version: 1
+    status: shadow
+    weight: 0.5
+    scope: {languages: [python], frameworks: [apscheduler]}
+    detect:
+      analyzer: cel
+      target: call
+      applies: |-
+        site.name in ["add_job", "scheduled_job"]
+      condition: |-
+        code.is_server && site.name in ["add_job", "scheduled_job"]
+    risk: 'This scheduled job is registered inside a web server process. Every copy of the server (each instance, and each worker process) runs its own scheduler, so the job runs several times at the same moment: duplicate emails or charges, and a load spike on the database every time it fires.'
+    remediation:
+      summary: 'Run scheduled jobs in one dedicated process (a separate worker or a platform cron), or guard each run with a distributed lock.'
+      behavior_note: 'The job runs once per schedule instead of once per server copy.'

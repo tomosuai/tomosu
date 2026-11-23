@@ -1,0 +1,22 @@
+# Detection logic for one runtime signal. Overlays the catalogue entry with the same id.
+# Wave 1 of the community rules coverage plan: the production side of the new pre-merge checks.
+# Thresholds live in params so they can be tuned without code changes. Starts in shadow.
+# Engine fields (2026-11-22): call edges now count permanent failures (400, 401, 403, 404, 413, 422, or an
+# invalid-request / authentication / permission / not-found / context-length error) and the calls made right
+# after one to the same model while serving the same request (retries_after_permanent).
+checks:
+  - id: AR04.retry-after-permanent-failure
+    category: 'AR04'
+    kind: runtime
+    version: 1
+    status: shadow
+    weight: 0.6
+    detect:
+      analyzer: cel
+      target: call
+      condition: |-
+        runtime.is_genai && runtime.retries_after_permanent >= params.min_retries
+      params:
+        min_retries: 3
+    remediation:
+      summary: 'Retry only transient model errors (rate limits, timeouts, 5xx); raise invalid-request, authentication and permission errors at once.'

@@ -1,0 +1,35 @@
+# Detection logic for one check. Overlays the catalogue entry with the same id.
+# Wave 1 of the community rules coverage plan (internal/the design notes).
+# Starts in shadow: findings are counted, not shown, until it proves precise on real code.
+# Examples in tests/ are written from scratch for this repository.
+# Precision pass (2026-11-22): a table created earlier in the same migration is empty, so it is skipped.
+# A change to TEXT or VARCHAR with no USING clause is skipped: from VARCHAR (the usual case) PostgreSQL
+# does not rewrite the table. A change from another type to text is missed; that trade keeps the rule quiet.
+checks:
+  - id: 13.table-rewrite-under-lock
+    category: '13'
+    kind: pre-merge
+    tier: community
+    name: 'Schema change rewrites entire table under lock'
+    version: 1
+    status: shadow
+    weight: 0.6
+    scope: {languages: [sql]}
+    detect:
+      analyzer: cel
+      target: sql
+      applies: |-
+        code.is_migration && has(site.statement_kind) && site.statement_kind == "alter_table"
+      condition: |-
+        code.dialect != "mysql" && code.dialect != "sqlite" &&
+        code.is_migration && has(site.statement_kind) && site.statement_kind == "alter_table" && (
+          ("change_type" in site.actions && !site.text.matches(params.no_rewrite_type)) ||
+          ("add_column" in site.actions && site.text.matches(params.volatile_default))
+        ) && !(has(site.table_created_in_file) && site.table_created_in_file)
+      params:
+        no_rewrite_type: '(?i)\btype\s+(text|varchar|character\s+varying)\b(\s*\(\s*\d+\s*\))?\s*(;|,|$)'
+        volatile_default: '(?i)\bdefault\s+(random|gen_random_uuid|uuid_generate_v4|clock_timestamp)\s*\('
+    risk: 'This migration changes a column type, or adds a column whose default must be computed per row. PostgreSQL may rewrite every row of the table while holding an exclusive lock, so the table is unavailable for the whole rewrite.'
+    remediation:
+      summary: 'Add a new column, backfill it in batches, switch reads and writes over, then drop the old column. For per-row defaults, add the column without a default and backfill.'
+      behavior_note: 'The change is spread over several deploys instead of one long lock.'

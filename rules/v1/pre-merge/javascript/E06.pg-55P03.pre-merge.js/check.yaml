@@ -1,0 +1,29 @@
+# Detection logic for one check. Overlays the catalogue entry with the same id.
+# Wave 6 of the community rules coverage plan (internal/the design notes).
+# Starts in shadow: findings are counted, not shown, until it proves precise on real code.
+# Examples in tests/ are written from scratch for this repository.
+checks:
+  - id: E06.pg-55P03.pre-merge.js
+    category: 'E06'
+    kind: pre-merge
+    tier: community
+    name: 'FOR UPDATE NOWAIT with no handling of lock-not-available'
+    version: 1
+    status: shadow
+    weight: 0.5
+    scope: {languages: [javascript, typescript]}
+    detect:
+      analyzer: cel
+      target: sql
+      applies: |-
+        site.text.matches(params.nowait)
+      condition: |-
+        !code.is_test && site.text.matches(params.nowait) &&
+          !site.fn_error_checks.exists(t, t in params.handled) && !code.error_checks.exists(t, t in params.handled)
+      params:
+        nowait: '(?i)\bFOR\s+(NO\s+KEY\s+)?(UPDATE|SHARE)\b[^;]*\bNOWAIT\b'
+        handled: ['sqlstate:55P03', 'type:LockNotAvailable', 'type:LockNotAvailableError', 'type:OperationalError', 'type:DBAPIError', 'type:DatabaseError']
+    risk: 'This query takes row locks with NOWAIT, which fails at once with ''could not obtain lock'' (55P03) whenever another transaction holds them, and nothing handles that error. Under contention it reaches the caller as an unexpected database failure instead of a busy answer or a later retry.'
+    remediation:
+      summary: 'Handle lock-not-available (SQLSTATE 55P03): skip the row (or use SKIP LOCKED for work queues), answer busy, or retry the transaction after a short jittered wait.'
+      behavior_note: 'Contended rows are skipped or retried instead of failing the request.'

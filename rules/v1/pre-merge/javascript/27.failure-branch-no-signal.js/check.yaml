@@ -2,6 +2,13 @@
 # 27.failure-branch-no-signal. A JavaScript catch cannot select by type, so
 # every catch is broad and an empty one swallows everything.
 # Examples in tests/ are written from scratch.
+# Precision pass (2026-11-22): an empty catch is idiomatic JavaScript for parsing
+# (JSON.parse, new URL, decodeURIComponent), browser APIs (localStorage, clipboard) and
+# teardown, and ~85% of 348 hits were that. The rule now fires only when the guarded block
+# does I/O (try_effects: http, db, cache, queue, model, file, subprocess, directly or through
+# local helpers), the handler carries no comment explaining why it is ignored (a bare
+# `// ignore`, `// noop` or lint marker is not a reason), and the file is
+# not a test or browser code. Existence probes (fs.access/stat/realpath) and cleanup are skipped.
 checks:
   - id: 27.failure-branch-no-signal.js
     category: "27"
@@ -20,9 +27,30 @@ checks:
         true
       condition: |-
         site.only_pass &&
-          !(size(site.try_calls) > 0 && site.try_calls.all(c, c.matches(params.cleanup)))
+          !(size(site.try_calls) > 0 &&
+            site.try_calls.all(c, c.matches(params.cleanup) || c.matches(params.probe) || c.matches(params.pure))) &&
+          ((has(site.try_effects) && site.try_effects.exists(e, e in params.io_effects)) ||
+            site.try_calls.exists(c, c.matches(params.io_calls))) &&
+          site.comments.all(c, c.matches(params.no_reason)) &&
+          !code.is_test && !code.is_client && !code.path.matches(params.browser_paths) &&
+          !code.path.matches(params.tooling)
       params:
         cleanup: '(?i)(^|\.)(close|end|destroy|disconnect|release|unref|unlink|rm|rmdir|rmSync|unlinkSync|abort|cancel|kill|terminate|quit|flush|stop|dispose|clearTimeout|clearInterval)$'
+        # Existence probes: the error is the answer ("not there"), not a failure.
+        probe: '(^|\.)(access|accessSync|stat|statSync|lstat|lstatSync|realpath|realpathSync|existsSync)$'
+        # Calls that cannot fail at run time in a way worth reporting.
+        pure: '^((node:)?path\.\w+|JSON\.stringify|\w+\.push)$'
+        # What a production failure looks like: the guarded block talks to something outside the process.
+        io_effects: [http, db, cache, queue, model, file, subprocess]
+        # The same, by callee, for a file indexed on its own (no effect propagation).
+        io_calls: '^(fetch|node-fetch|undici\.\w+|axios(\.\w+)?|got(\.\w+)?|ky(\.\w+)?|(node:)?(fs|fs/promises)\.\w+|(node:)?child_process\.\w+)$'
+        # Comments that give no reason (lint markers, a bare "ignore"); any other comment is the
+        # author explaining why the failure is safe to drop, so the handler is left alone.
+        no_reason: '(?i)^(//|/\*)\s*(expect-finding|eslint-disable\S*(\s+[\w/@-]+)?|ignore|ignored|empty|nothing)?\s*\.?\s*(\*/)?$'
+        # Repository tooling (CI and maintenance scripts), not deployed code.
+        tooling: '(^|/)(scripts|\.github|\.agents)/'
+        # Folders that by convention hold code shipped to the browser.
+        browser_paths: '(^|/)(static|public|web_src|wwwroot|client|frontend|webview|chrome-extension)/'
     risk: 'Every error in this block is swallowed silently: nothing is logged, counted or rethrown, so failures are invisible in production.'
     remediation:
       summary: 'Log the error with context (logger.error({ err }, "...")) or count it, and rethrow when the caller cannot continue without the result.'

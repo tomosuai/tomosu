@@ -80,8 +80,16 @@ func AnalyzerNames() []string {
 
 // Limits bound the cost of evaluating a single check (CLAUDE.md §13, §14).
 type Limits struct {
-	// CostLimit caps CEL's runtime cost units per evaluation.
+	// CostLimit caps CEL's runtime cost units per evaluation, when TrackCost
+	// is on.
 	CostLimit uint64
+	// TrackCost counts cost units on every evaluation and stops at
+	// CostLimit. It is off by default: cel-go rebuilds the whole program for
+	// each cost-tracked evaluation (regular expressions included), which made
+	// rule checking several times slower. Without it, the Timeout still bounds
+	// every evaluation: comprehensions are interrupted when it passes, and Go
+	// regular expressions run in linear time.
+	TrackCost bool
 	// Timeout caps wall-clock time per evaluation.
 	Timeout time.Duration
 	// MaxConditionLen rejects oversized expressions at compile time.
@@ -97,6 +105,34 @@ type Evaluator struct {
 	limits Limits
 	mu     sync.RWMutex
 	progs  map[string]cel.Program // keyed by check id + version
+	// keys caches each check's program keys: computing one marshals the
+	// params and hashes the condition, too slow to repeat on every site.
+	keys sync.Map // *Check -> cachedKey
+}
+
+type cachedKey struct{ cond, applies, prog, app string }
+
+// key is progKey or appliesKey for c, cached while the check's condition and
+// applies expression are unchanged.
+func (e *Evaluator) key(c *Check, applies bool) string {
+	if v, ok := e.keys.Load(c); ok {
+		k := v.(cachedKey)
+		if k.cond == c.Detect.Condition && k.applies == c.Detect.Applies {
+			if applies {
+				return k.app
+			}
+			return k.prog
+		}
+	}
+	k := cachedKey{cond: c.Detect.Condition, applies: c.Detect.Applies, prog: progKey(c)}
+	if strings.TrimSpace(c.Detect.Applies) != "" {
+		k.app = appliesKey(c)
+	}
+	e.keys.Store(c, k)
+	if applies {
+		return k.app
+	}
+	return k.prog
 }
 
 var (
@@ -152,17 +188,9 @@ func (e *Evaluator) Compile(c *Check) error {
 		if t := ast.OutputType(); t != cel.BoolType && t != cel.DynType {
 			return fmt.Errorf("detect.condition must return bool, got %s", t)
 		}
-		folder, err := cel.NewConstantFoldingOptimizer()
-		if err != nil {
-			return err
-		}
-		if opt, iss := cel.NewStaticOptimizer(folder).Optimize(env, ast); iss == nil || iss.Err() == nil {
-			ast = opt
-		}
+		ast = optimize(env, ast, d.Params)
 		prg, err := env.Program(ast,
-			cel.CostLimit(e.limits.CostLimit),
-			cel.InterruptCheckFrequency(100),
-			cel.OptimizeRegex(interpreter.MatchesRegexOptimization),
+			e.programOptions()...,
 		)
 		if err != nil {
 			return fmt.Errorf("detect.condition: %w", err)
@@ -178,13 +206,12 @@ func (e *Evaluator) Compile(c *Check) error {
 			if iss != nil && iss.Err() != nil {
 				return fmt.Errorf("detect.applies: %w", iss.Err())
 			}
+			aast = optimize(env, aast, d.Params)
 			if t := aast.OutputType(); t != cel.BoolType && t != cel.DynType {
 				return fmt.Errorf("detect.applies must return bool, got %s", t)
 			}
 			aprg, err := env.Program(aast,
-				cel.CostLimit(e.limits.CostLimit),
-				cel.InterruptCheckFrequency(100),
-				cel.OptimizeRegex(interpreter.MatchesRegexOptimization),
+				e.programOptions()...,
 			)
 			if err != nil {
 				return fmt.Errorf("detect.applies: %w", err)
@@ -208,6 +235,35 @@ func (e *Evaluator) Compile(c *Check) error {
 	default:
 		return fmt.Errorf("detect.analyzer must be \"cel\" or \"go:<name>\", got %q", d.Analyzer)
 	}
+}
+
+// optimize inlines params and folds constants. A step that fails leaves the
+// expression as it was: it still evaluates, only more slowly.
+func optimize(env *cel.Env, a *cel.Ast, params map[string]any) *cel.Ast {
+	if opt, iss := cel.NewStaticOptimizer(paramInliner{params}).Optimize(env, a); iss == nil || iss.Err() == nil {
+		a = opt
+	}
+	if folder, err := cel.NewConstantFoldingOptimizer(); err == nil {
+		if opt, iss := cel.NewStaticOptimizer(folder).Optimize(env, a); iss == nil || iss.Err() == nil {
+			a = opt
+		}
+	}
+	return a
+}
+
+// programOptions are the CEL program options for every compiled condition.
+func (e *Evaluator) programOptions() []cel.ProgramOption {
+	opts := []cel.ProgramOption{
+		// Check for an expired budget on every comprehension step: with a
+		// sparser check, a nested comprehension can miss the signal in its
+		// outer loop and run to the end (a non-blocking channel read is cheap).
+		cel.InterruptCheckFrequency(1),
+		cel.OptimizeRegex(interpreter.MatchesRegexOptimization),
+	}
+	if e.limits.TrackCost {
+		opts = append(opts, cel.CostLimit(e.limits.CostLimit))
+	}
+	return opts
 }
 
 // Eval runs one check against one set of facts within the configured budget.
@@ -238,14 +294,14 @@ func (e *Evaluator) Eval(ctx context.Context, c *Check, f Facts) (Match, error) 
 		return m, err
 	}
 	e.mu.RLock()
-	prg, ok := e.progs[progKey(c)]
+	prg, ok := e.progs[e.key(c, false)]
 	e.mu.RUnlock()
 	if !ok {
 		if err := e.Compile(c); err != nil {
 			return Match{}, err
 		}
 		e.mu.RLock()
-		prg = e.progs[progKey(c)]
+		prg = e.progs[e.key(c, false)]
 		e.mu.RUnlock()
 	}
 	vars := map[string]any{
@@ -291,14 +347,14 @@ func (e *Evaluator) AppliesTo(ctx context.Context, c *Check, f Facts) (bool, err
 		defer cancel()
 	}
 	e.mu.RLock()
-	prg, ok := e.progs[appliesKey(c)]
+	prg, ok := e.progs[e.key(c, true)]
 	e.mu.RUnlock()
 	if !ok {
 		if err := e.Compile(c); err != nil {
 			return false, err
 		}
 		e.mu.RLock()
-		prg = e.progs[appliesKey(c)]
+		prg = e.progs[e.key(c, true)]
 		e.mu.RUnlock()
 		if prg == nil {
 			return false, fmt.Errorf("detect.applies did not compile")

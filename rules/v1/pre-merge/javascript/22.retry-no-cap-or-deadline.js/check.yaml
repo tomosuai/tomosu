@@ -19,7 +19,7 @@ checks:
         site.infinite && site.try_exits &&
           site.try_calls.exists(c, c.matches(params.remote_call))
       condition: |-
-        site.infinite && site.try_exits &&
+        site.infinite && site.try_exits && site.try_returns &&
           site.handlers.exists(h, !h.raises && !h.returns && !h.breaks) &&
           site.try_calls.exists(c, c.matches(params.remote_call)) &&
           !site.names.exists(n, n.matches(params.bound_names))

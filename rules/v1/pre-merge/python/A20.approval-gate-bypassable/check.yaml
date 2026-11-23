@@ -1,0 +1,40 @@
+# Detection logic for one check. Overlays the catalogue entry with the same id.
+# Wave 1 of the community rules coverage plan (internal/the design notes).
+# Starts in shadow: findings are counted, not shown, until it proves precise on real code.
+# Examples in tests/ are written from scratch for this repository.
+checks:
+  - id: A20.approval-gate-bypassable
+    category: 'A20'
+    kind: pre-merge
+    tier: community
+    name: 'Consequential action can bypass its required approval gate'
+    version: 1
+    status: shadow
+    weight: 0.6
+    scope: {languages: [python]}
+    detect:
+      analyzer: cel
+      # The function site, not tool_def: only it carries the decorator's arguments.
+      # tool_decorator mirrors the indexer's own list of tool decorators.
+      # A gate declared on the decorator counts: needs_approval=True (OpenAI Agents),
+      # an interrupt_* / approval keyword, or MCP annotations with destructiveHint=True,
+      # which approval middleware reads to pause the call.
+      target: function
+      applies: |-
+        site.decorators.exists(d, d.name.matches(params.tool_decorator)) && site.name.matches(params.consequential)
+      condition: |-
+        site.decorators.exists(d, d.name.matches(params.tool_decorator)) && site.name.matches(params.consequential) &&
+          !site.params.exists(p, p.matches(params.approval)) &&
+          !site.decorators.exists(d, d.kwargs.exists(k,
+            (k.matches(params.approval_kwarg) && d.kwarg[k] != "False" && d.kwarg[k] != "None") ||
+            d.kwarg[k].matches(params.destructive_hint)))
+      params:
+        tool_decorator: '(^|\.)(tool|function_tool|ai_function|kernel_function|mcp_tool)$'
+        consequential: '(?i)^(delete|drop|remove|purge|truncate|refund|transfer|pay|charge|wire|cancel|send_(email|money|payment|sms))'
+        approval: '(?i)confirm|approv|dry_run|preview'
+        approval_kwarg: '(?i)^(needs_approval|requires?_approval|requires?_confirmation|human_approval|interrupt_on|interrupt_before|interrupt)$'
+        destructive_hint: 'destructiveHint[''"]?\s*[=:]\s*True'
+    risk: 'This tool lets the model take an action that is hard to undo (delete, refund, transfer, send) with nothing in between: no confirmation, approval or dry run. A misunderstanding or a prompt injection carries out the action directly.'
+    remediation:
+      summary: 'Require an approval step for consequential tools: have the tool return a pending action that a person confirms, or require a confirmation token checked outside the model, and log who approved it.'
+      behavior_note: 'Consequential actions wait for an explicit approval instead of running on the model''s say-so.'

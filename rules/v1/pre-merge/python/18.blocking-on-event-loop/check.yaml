@@ -1,5 +1,8 @@
 # Detection logic for one check. Overlays the catalogue entry with the same id.
 # Examples in tests/ are written from scratch for this repository.
+# Precision pass (2026-11-22): the one hit was `await requests.get()` on a
+# parameter named `requests` (an asyncio.Queue). The callee must now resolve
+# to an import and not be awaited (none of the blocking calls is awaitable).
 checks:
   - id: 18.blocking-on-event-loop
     category: "18"
@@ -15,7 +18,7 @@ checks:
       applies: |-
         site.in_async
       condition: |-
-        site.in_async && site.callee.matches(params.blocking)
+        site.in_async && site.resolved && !site.awaited && site.callee.matches(params.blocking)
       params:
         blocking: '^(time\.sleep|requests\.((Session|session)\.)?(get|post|put|patch|delete|head|options|request|send)|urllib\.request\.urlopen|subprocess\.(run|call|check_call|check_output)|socket\.create_connection)$'
     risk: 'A blocking call inside an async function stops the event loop, so every other request on this worker waits until it finishes.'

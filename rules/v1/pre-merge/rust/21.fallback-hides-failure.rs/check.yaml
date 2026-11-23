@@ -2,6 +2,13 @@
 # Rust hides a failure by turning a Result into a value with unwrap_or,
 # unwrap_or_default or ok(), rather than by returning a default from a handler.
 # Examples in tests/ are written from scratch for this repository.
+# Precision pass (2026-11-22): a sample of 16 of the 76 corpus hits had 2 true
+# positives (an awaited DB delete whose failure was dropped with .ok()). The
+# rest defaulted an Option that merely shared a statement with a remote-named
+# method: header/map .get(k).unwrap_or(..), an LMDB .get(txn, k)?
+# .unwrap_or_default() after the error was already propagated, or a channel
+# .send(x).ok(). The value being defaulted must now come straight from the
+# remote call (see the params below).
 checks:
   - id: 21.fallback-hides-failure.rs
     category: "21"
@@ -23,11 +30,23 @@ checks:
       condition: |-
         site.name in params.swallowing &&
           site.chain.exists(c, c.matches(params.remote_call)) &&
-          !site.chain.exists(c, c.matches(params.signal))
+          !site.chain.exists(c, c.matches(params.signal)) &&
+          !(site.chain.exists(c, c in params.cleanup) && !site.chain.exists(c, c == "send") && site.loop_depth == 0) &&
+          (site.receiver.matches(params.http_send) || site.receiver.matches(params.remote_await))
       params:
+        # One best-effort cleanup (delete, remove) whose result nobody needs; a purge
+        # loop that drops every failure is still reported.
+        cleanup: ['delete', 'remove', 'purge', 'cleanup', 'close']
         swallowing: ['unwrap_or', 'unwrap_or_default', 'unwrap_or_else', 'ok']
         remote_call: '^(send|send_json|get|post|put|patch|delete|query|query_one|fetch_all|fetch_one|execute|execute_batch|recv|publish)$'
         signal: '^(inspect_err|map_err|warn|error|log|tap_err)$'
+        # The receiver (the value being defaulted) must end in the remote call
+        # itself (optionally mapped): reqwest's argument-less .send(), or an
+        # awaited remote call.
+        # An Option from a map or header .get(k), a lookup already unwrapped
+        # with `?`, and a channel .send(x) are no longer flagged.
+        http_send: '\.send\(\)(\s*\.await)?(\s*\.(map|and_then)\((?s:.)*\))?\s*$'
+        remote_await: '\.(send_json|get|post|put|patch|delete|query|query_one|fetch_all|fetch_one|execute|execute_batch|publish)\((?s:.)*\)\s*\.await(\s*\.(map|and_then)\((?s:.)*\))?\s*$'
     risk: 'When the dependency fails, this turns the error into a default value that callers cannot tell apart from a real answer, and nothing records the failure.'
     remediation:
       summary: 'Propagate the error with `?`, or log it before substituting a default: `.inspect_err(|e| tracing::warn!(error = %e, "..."))` then `.unwrap_or_default()`.'

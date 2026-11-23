@@ -1,0 +1,36 @@
+# Detection logic for one check. Overlays the catalogue entry with the same id.
+# Wave 1 of the community rules coverage plan (internal/the design notes).
+# Starts in shadow: findings are counted, not shown, until it proves precise on real code.
+# Examples in tests/ are written from scratch for this repository.
+checks:
+  - id: A01.failures-swallowed
+    category: 'A01'
+    kind: pre-merge
+    tier: community
+    name: 'Agent failures swallowed without recording terminal error'
+    version: 1
+    status: shadow
+    weight: 0.7
+    scope: {languages: [python]}
+    detect:
+      analyzer: cel
+      target: except
+      # A model call is a provider client's request method (chat.completions.create,
+      # responses.create, messages.create, embeddings.create, generate_content, litellm's
+      # completion...), not any symbol in the package: openai.types.* constructors and
+      # model_validate never reach the provider. Handlers that only catch control-flow
+      # exceptions (end of iteration, cancellation, a closed websocket) are not failures.
+      applies: |-
+        "model" in site.try_effects || site.try_calls.exists(c, c.matches(params.model))
+      condition: |-
+        site.only_pass && !site.function.matches(params.cleanup_fn) && ("model" in site.try_effects || site.try_calls.exists(c, c.matches(params.model))) &&
+          !(size(site.types) > 0 && site.types.all(t, t.matches(params.control_flow)))
+      params:
+        # Stopping or cleaning up: a failure there is expected and has nothing to recover.
+        cleanup_fn: '(?i)(^|_)(stop|close|aclose|cleanup|teardown|shutdown|terminate|dispose|__exit__|__aexit__|__del__)'
+        model: '^(openai|anthropic|google\.genai|google\.generativeai|litellm|mistralai|groq|cohere)\.(.*\.)?(chat\.completions\.(create|parse|stream)|completions\.create|responses\.(create|parse|stream)|messages\.(create|stream)|embeddings\.create|chat\.(complete|stream)(_async)?|embeddings\.create(_async)?|chat|embed|generate_content(_async|_stream)?|completion|acompletion|embedding|aembedding|text_completion|atext_completion)$'
+        control_flow: '(^|\.)(StopIteration|StopAsyncIteration|GeneratorExit|CancelledError|WebSocketDisconnect)$'
+    risk: 'This handler silently swallows any failure of a model call. When the provider errors, times out or rate-limits, the run carries on with a default value and nothing records what happened, so wrong results look like real ones and nobody can trace them.'
+    remediation:
+      summary: 'Log the failure (with the run or request id) and return or raise an explicit error result, instead of pass.'
+      behavior_note: 'Model failures become visible and are distinguishable from real answers.'

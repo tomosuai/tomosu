@@ -1,0 +1,23 @@
+# Detection logic for one runtime signal. Overlays the catalogue entry with the same id.
+# Wave 10 of the community rules coverage plan: the production side of the new pre-merge checks.
+# Thresholds live in params so they can be tuned without code changes. Starts in shadow.
+checks:
+  - id: R02.fanout-tail-amplification
+    category: 'R02'
+    kind: runtime
+    version: 1
+    status: shadow
+    weight: 0.6
+    detect:
+      analyzer: cel
+      target: call
+      condition: |-
+        runtime.in_request && runtime.calls_per_request >= params.min_per_request && runtime.calls >= params.min_calls &&
+          runtime.p99_ms >= params.tail_x * runtime.p50_ms && runtime.p99_ms >= params.min_tail_ms
+      params:
+        min_per_request: 10.0
+        min_calls: 200
+        tail_x: 10.0
+        min_tail_ms: 200.0
+    remediation:
+      summary: 'Each request calls this dependency many times and its slowest calls are far slower than usual, so most requests wait for at least one slow call. Batch the calls, run them with a deadline, or hedge the slowest.'

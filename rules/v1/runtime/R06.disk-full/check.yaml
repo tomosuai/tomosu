@@ -1,0 +1,20 @@
+# Detection logic for one runtime signal. Overlays the catalogue entry with the same id.
+# Wave 2 of the community rules coverage plan: the production side of the new pre-merge checks.
+# Thresholds live in params so they can be tuned without code changes. Starts in shadow.
+checks:
+  - id: R06.disk-full
+    category: 'R06'
+    kind: runtime
+    version: 1
+    status: shadow
+    weight: 0.6
+    detect:
+      analyzer: cel
+      target: log
+      condition: |-
+        runtime.template.matches(params.disk_full) && runtime.count >= params.min_count
+      params:
+        disk_full: '(?i)no space left on device|enospc|disk (is )?full|could not extend file|out of disk space|not enough space on the disk|write failed.*space'
+        min_count: 1
+    remediation:
+      summary: 'Free or grow the volume, then make every write path check its flush, sync and commit errors so a full disk fails loudly instead of losing data.'

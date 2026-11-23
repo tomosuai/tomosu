@@ -1,3 +1,4 @@
+# allow-finding: 18.lock-not-released (add_listener releases the lock without try/finally)
 def load_user(pool, user_id):
     conn = pool.getconn()
     try:
@@ -11,3 +12,30 @@ def load_user(pool, user_id):
 def ping(pool):
     with pool.connect() as conn:
         return conn.execute("SELECT 1")
+
+
+import sqlite3
+import threading
+
+
+class Store:
+    def __init__(self, path):
+        # Owned by the object; close() releases it.
+        self._conn = sqlite3.connect(path, check_same_thread=False)
+        self._conn.execute("CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT)")
+        if not self._conn.execute("SELECT 1").fetchone():
+            self._conn.close()
+            raise RuntimeError("store unusable")
+
+    def close(self):
+        self._conn.close()
+
+
+_guard = threading.Lock()
+
+
+def add_listener(listeners, fn):
+    lock = _guard
+    lock.acquire()
+    listeners.append(fn)
+    lock.release()

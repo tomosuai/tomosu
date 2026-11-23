@@ -1,5 +1,9 @@
 # Detection logic for one check. Overlays the catalogue entry with the same id.
 # Examples in tests/ are written from scratch for this repository.
+# Precision pass (2026-11-22): all 50 hits judged. 48 are real SELECT *
+# reads; two were not: a `LIMIT 0` probe that reads no rows (it only checks
+# the table's columns) and `SELECT * FROM (SELECT a, b ...) x`, whose columns
+# are named in the subquery. Both shapes are now skipped.
 checks:
   - id: 13.select-star
     category: "13"
@@ -15,8 +19,17 @@ checks:
       applies: |-
         site.verb == "SELECT"
       condition: |-
-        site.verb == "SELECT" && site.text.matches(params.select_star) && !code.path.matches(params.migrations)
+        site.verb == "SELECT" && site.text.matches(params.select_star) && !site.in_collection &&
+          !site.text.matches(params.generic_table) && !code.path.matches(params.migrations) &&
+          !site.text.matches(params.schema_probe) && !(site.text.matches(params.explicit_subquery) && !site.text.matches(params.star_subquery))
       params:
+        # A table named at run time (a generic tool or exporter), or a one-column bookkeeping table.
+        generic_table: '(?i)\bfrom\s+(\{|%s|\?|alembic_version\b|schema_migrations\b|sqlite_master\b|information_schema\.)'
+        # Reads no rows: a probe for a table's columns or existence.
+        schema_probe: '(?i)\blimit\s+0\b|\bwhere\s+(1\s*=\s*0|false)\b'
+        # SELECT * over a derived table whose own select list names its columns.
+        explicit_subquery: '(?i)^\s*select\s+(distinct\s+)?\*\s+from\s*\(\s*select\s+[a-z_"]'
+        star_subquery: '(?i)^\s*select\s+(distinct\s+)?\*\s+from\s*\(\s*select\s+(distinct\s+(on\s*\([^)]*\)\s*)?)?\*'
         migrations: '(^|/)(migrations|alembic)/|(^|/)migrations?\.py$'
         select_star: '(?i)^\s*select\s+(distinct\s+)?\*\s+from\s'
     risk: 'SELECT * reads every column, including ones added later, which grows transfer and memory use and breaks code that relies on column order.'

@@ -1,0 +1,9 @@
+{
+  "runtime": {
+    "template": "Error running agent",
+    "exception_type": "agents.exceptions.MaxTurnsExceeded",
+    "exception_message": "",
+    "count": 1,
+    "is_error": true
+  }
+}

@@ -1,0 +1,9 @@
+{
+  "runtime": {
+    "is_error": false,
+    "is_warning": false,
+    "severity": 0,
+    "count": 5,
+    "template": "http: Accept error: accept tcp [::]:<num>: accept4: too many open files; retrying in <num>ms"
+  }
+}

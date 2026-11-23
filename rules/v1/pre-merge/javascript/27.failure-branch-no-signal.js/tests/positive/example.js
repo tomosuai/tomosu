@@ -7,6 +7,11 @@ export async function notify(event) {
   }
 }
 
+async function score(item) {
+  const res = await fetch(`https://scoring.internal/score/${item.id}`, { signal: AbortSignal.timeout(2000) });
+  return (await res.json()).value;
+}
+
 export async function enrich(items) {
   for (const item of items) {
     try {

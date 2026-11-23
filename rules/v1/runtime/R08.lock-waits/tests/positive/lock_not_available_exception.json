@@ -1,0 +1,9 @@
+{
+  "runtime": {
+    "template": "failed to update order <num>",
+    "exception_type": "psycopg.errors.LockNotAvailable",
+    "exception_message": "canceling statement due to lock timeout",
+    "count": 6,
+    "is_error": true
+  }
+}

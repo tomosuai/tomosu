@@ -1,5 +1,11 @@
 # Detection logic for one runtime signal. Overlays the catalogue entry with the same id.
 # Thresholds live in params so they can be tuned without code changes.
+# Precision pass (2026-11-22): a bare "traceback" or "fatal error" at error level is mostly
+# logger.exception() on a handled error, and "unhandled"/"uncaught" alone also match lines such
+# as "unhandled message type". Now the crash phrases are specific (uncaught/unhandled exception
+# or rejection, Go's "panic:" and "fatal error:" headers, segfaults, ASGI/thread/asyncio task
+# crashes), and also count when the line has no severity (0), as a runtime crash on stderr has
+# none.
 checks:
   - id: R16.unhandled-crash
     category: "R16"
@@ -11,8 +17,9 @@ checks:
       analyzer: cel
       target: log
       condition: |-
-        runtime.is_error && (runtime.is_fatal || runtime.template.matches(params.crash))
+        (runtime.is_error && runtime.is_fatal) ||
+          ((runtime.is_error || runtime.severity == 0) && runtime.template.matches(params.crash))
       params:
-        crash: '(?i)traceback|unhandled|uncaught|exception in asgi application|panic:|segmentation fault|fatal error'
+        crash: '(?i)(uncaught|unhandled) (exception|rejection|error)|unhandledpromiserejection|exception in asgi application|exception in thread|task exception was never retrieved|^panic: |^fatal error: |goroutine <num> \[running\]|segmentation fault|sigsegv'
     remediation:
       summary: 'Find the exception behind it in the kept traces, handle it where it is raised, and make sure the process keeps serving.'

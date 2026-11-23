@@ -1,0 +1,11 @@
+{
+  "runtime": {
+    "kind": "server",
+    "name": "POST /login",
+    "count": 800,
+    "second_mode_share": 0.12,
+    "second_mode_slower_x": 100.0,
+    "share_4xx": 0.11,
+    "error_rate": 0.0
+  }
+}

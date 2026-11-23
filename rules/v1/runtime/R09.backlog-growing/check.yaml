@@ -1,0 +1,23 @@
+# Detection logic for one runtime signal. Overlays the catalogue entry with the same id.
+# Wave 10 of the community rules coverage plan: the production side of the new pre-merge checks.
+# Thresholds live in params so they can be tuned without code changes. Starts in shadow.
+checks:
+  - id: R09.backlog-growing
+    category: 'R09'
+    kind: runtime
+    version: 1
+    status: shadow
+    weight: 0.6
+    detect:
+      analyzer: cel
+      target: metric
+      condition: |-
+        (runtime.name.matches(params.lag) || (runtime.name == "rabbitmq.message.current" && has(runtime.attrs.state) && runtime.attrs.state == "ready")) && runtime.minutes >= params.min_minutes && runtime.rising_share >= params.min_rising && runtime.growth >= params.min_growth && runtime.last >= params.min_backlog
+      params:
+        lag: '^(kafka\.consumer_group\.lag(_sum)?|messaging\.kafka\.consumer\.lag|aws\.sqs\.approximate_number_of_messages_visible)$'
+        min_minutes: 15
+        min_rising: 0.8
+        min_growth: 1.0
+        min_backlog: 1000.0
+    remediation:
+      summary: 'Messages arrive faster than they are processed and the backlog keeps growing: add consumers (or partitions), speed up processing, or shed low-priority work.'

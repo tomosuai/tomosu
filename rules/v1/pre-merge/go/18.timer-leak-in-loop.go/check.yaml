@@ -1,0 +1,30 @@
+# Detection logic for one check. Overlays the catalogue entry with the same id.
+# Wave 2 of the community rules coverage plan (internal/the design notes).
+# Starts in shadow: findings are counted, not shown, until it proves precise on real code.
+# Examples in tests/ are written from scratch for this repository.
+checks:
+  - id: 18.timer-leak-in-loop.go
+    category: '18'
+    kind: pre-merge
+    tier: community
+    name: 'Timers created repeatedly and never stopped'
+    version: 1
+    status: shadow
+    weight: 0.55
+    pairs_with: [R05.memory-climb, R05.task-count-climb]
+    scope: {languages: [go]}
+    detect:
+      analyzer: cel
+      target: call
+      applies: |-
+        site.callee in params.timers
+      condition: |-
+        site.callee in params.timers && !code.is_test &&
+          (site.callee == "time.Tick" || site.loop_depth > 0) &&
+          !(has(code.runtime_major) && (code.runtime_major > 1 || code.runtime_minor >= 23))
+      params:
+        timers: ['time.After', 'time.Tick']
+    risk: 'time.After in a loop creates a new timer on every pass, and before Go 1.23 none of them is freed until it fires. In a busy select loop with a long timeout, timers pile up by the thousand, memory grows steadily and the process is eventually killed. time.Tick''s ticker can never be stopped at all.'
+    remediation:
+      summary: 'Create one timer or ticker outside the loop (time.NewTimer / time.NewTicker), Reset it each pass and defer Stop; or use context.WithTimeout. Go 1.23 and later free unused timers.'
+      behavior_note: 'One timer is reused instead of a new one per iteration; timing is unchanged.'

@@ -1,3 +1,4 @@
+# allow-finding: E01.http-429.pre-merge (this example is clean for its own rule; the code also has this other problem)
 import time
 
 import requests

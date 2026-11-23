@@ -1,0 +1,20 @@
+# Detection logic for one runtime signal. Overlays the catalogue entry with the same id.
+# Wave 6 of the community rules coverage plan: the production side of the new pre-merge checks.
+# Thresholds live in params so they can be tuned without code changes. Starts in shadow.
+checks:
+  - id: E02.http-507.runtime
+    category: 'E02'
+    kind: runtime
+    version: 1
+    status: shadow
+    weight: 0.6
+    detect:
+      analyzer: cel
+      target: call
+      condition: |-
+        (params.codes.exists(c, c in runtime.status_counts && runtime.status_counts[c] >= params.min_count))
+      params:
+        codes: ['507', '508']
+        min_count: 3
+    remediation:
+      summary: 'The server reports full storage or a routing loop: these do not clear on retry; fix the dependency''s storage or routing.'

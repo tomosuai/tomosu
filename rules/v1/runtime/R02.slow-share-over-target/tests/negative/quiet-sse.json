@@ -1,0 +1,8 @@
+{
+  "runtime": {
+    "kind": "server",
+    "name": "GET /events/sse",
+    "count": 500,
+    "slow_share_1000": 0.22
+  }
+}

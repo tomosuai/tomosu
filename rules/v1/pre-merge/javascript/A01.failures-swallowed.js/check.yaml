@@ -1,0 +1,28 @@
+# Detection logic for one check. Overlays the catalogue entry with the same id.
+# Wave 1 of the community rules coverage plan (internal/the design notes).
+# Starts in shadow: findings are counted, not shown, until it proves precise on real code.
+# Examples in tests/ are written from scratch for this repository.
+checks:
+  - id: A01.failures-swallowed.js
+    category: 'A01'
+    kind: pre-merge
+    tier: community
+    name: 'Agent failures swallowed without recording terminal error (JavaScript)'
+    version: 1
+    status: shadow
+    weight: 0.7
+    scope: {languages: [javascript, typescript]}
+    pairs_with: [AR01.run-no-terminal-status]
+    detect:
+      analyzer: cel
+      target: except
+      applies: |-
+        "model" in site.try_effects || site.try_calls.exists(c, c.matches(params.model))
+      condition: |-
+        site.only_pass && ("model" in site.try_effects || site.try_calls.exists(c, c.matches(params.model)))
+      params:
+        model: '^(openai|anthropic|google\.genai|google\.generativeai|litellm|mistralai|groq|cohere|@anthropic-ai/sdk|@google/generative-ai|@google/genai)\.'
+    risk: 'This catch silently swallows any failure of a model call. When the provider errors, times out or rate-limits, the run carries on with a default value and nothing records what happened.'
+    remediation:
+      summary: 'Log the failure (with the run or request id) and return or throw an explicit error result, instead of an empty catch.'
+      behavior_note: 'Model failures become visible and are distinguishable from real answers.'

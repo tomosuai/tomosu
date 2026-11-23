@@ -27,11 +27,45 @@ import (
 type errClass struct{ timeout, refused, dns, throttled bool }
 
 var (
-	reTimeout  = regexp.MustCompile(`(?i)time ?out|timed out|deadline|readtimeout|connecttimeout`)
-	reRefused  = regexp.MustCompile(`(?i)refused|reset by peer|econnreset|econnrefused|broken pipe|connection aborted|remotedisconnected|too many (clients|connections)|remaining connection slots|max number of clients`)
-	reDNS      = regexp.MustCompile(`(?i)name resolution|getaddrinfo|enotfound|nxdomain|nodename nor servname|name or service not known|no such host`)
-	reThrottle = regexp.MustCompile(`(?i)ratelimit|rate limit|too many requests|resource.?exhausted|throttl`)
+	reTimeout   = regexp.MustCompile(`(?i)time ?out|timed out|deadline|readtimeout|connecttimeout`)
+	reRefused   = regexp.MustCompile(`(?i)refused|reset by peer|econnreset|econnrefused|broken pipe|connection aborted|remotedisconnected|too many (clients|connections)|remaining connection slots|max number of clients`)
+	reDNS       = regexp.MustCompile(`(?i)name resolution|getaddrinfo|enotfound|nxdomain|nodename nor servname|name or service not known|no such host`)
+	reThrottle  = regexp.MustCompile(`(?i)ratelimit|rate limit|too many requests|resource.?exhausted|throttl`)
+	rePermanent = regexp.MustCompile(`(?i)bad.?request|invalid.?request|authentication|permission|not.?found|unprocessable|context.?length.?exceeded|invalid.?api.?key`)
 )
+
+// permanentCodes are statuses a retry cannot fix: the same request gets the
+// same answer. 408 and 429 are transient and not among them.
+var permanentCodes = map[string]bool{"400": true, "401": true, "403": true, "404": true, "413": true, "422": true}
+
+// permanentGRPC are gRPC codes a retry cannot fix: INVALID_ARGUMENT,
+// NOT_FOUND, PERMISSION_DENIED, UNAUTHENTICATED.
+var permanentGRPC = map[string]bool{"3": true, "5": true, "7": true, "16": true}
+
+// permanent reports whether a call failed in a way retrying cannot fix: a
+// permanent status, or an error naming an invalid request, authentication,
+// permission, a missing resource or an over-long model context. A failure
+// already classed as a timeout, a refused connection, a DNS failure or a
+// rate limit is transient, whatever its text says (ENOTFOUND is DNS).
+func permanent(s *telemetry.Span, cls errClass) bool {
+	if cls.timeout || cls.refused || cls.dns || cls.throttled {
+		return false
+	}
+	if permanentCodes[s.Attr("http.response.status_code", "http.status_code")] || permanentGRPC[s.Attr("rpc.grpc.status_code")] {
+		return true
+	}
+	if !s.Error && len(s.Exceptions) == 0 && s.Attr("error.type") == "" {
+		return false
+	}
+	var b strings.Builder
+	b.WriteString(s.StatusMsg)
+	b.WriteString(" ")
+	b.WriteString(s.Attr("error.type"))
+	for _, e := range s.Exceptions {
+		b.WriteString(" " + e.Type + " " + e.Message)
+	}
+	return rePermanent.MatchString(b.String())
+}
 
 func classify(s *telemetry.Span) errClass {
 	var b strings.Builder
@@ -62,6 +96,8 @@ type tspan struct {
 	isErr            bool
 	cls              errClass
 	code             string
+	permanent        bool
+	keys             []string // grpc:, db: and type: error keys
 }
 
 type traceBuf struct {
@@ -88,6 +124,13 @@ type edgeAgg struct {
 	sum, errSum, max                      float64
 	buckets                               []int64
 	repeatParents, fastRetries, maxPerReq int64
+	// c4xx counts 4xx answers; permanent counts failures a retry cannot fix
+	// and retriesAfterPermanent the calls made right after one of them to
+	// the same dependency while serving the same request. failed counts calls
+	// with a 5xx, timeout, refused connection, DNS failure or rate limit once
+	// each (a 504 is both a timeout and a 5xx). codes counts each 4xx and 5xx.
+	c4xx, permanent, retriesAfterPermanent, failed int64
+	codes                                          map[string]int64
 }
 
 func (w *Writer) buffer(s *telemetry.Span, svc, op int64, kind string, isErr bool, now time.Time) {
@@ -107,9 +150,10 @@ func (w *Writer) buffer(s *telemetry.Span, svc, op int64, kind string, isErr boo
 		return
 	}
 	start := s.Start.UnixMilli()
+	cls := classify(s)
 	tb.spans = append(tb.spans, tspan{spanID: s.SpanID, parentID: s.ParentID, svc: svc, op: op, kind: kind,
-		start: start, end: start + int64(s.DurMs), dur: s.DurMs, isErr: isErr, cls: classify(s),
-		code: s.Attr("http.response.status_code", "http.status_code")})
+		start: start, end: start + int64(s.DurMs), dur: s.DurMs, isErr: isErr, cls: cls,
+		code: s.Attr("http.response.status_code", "http.status_code"), permanent: permanent(s, cls), keys: edgeKeys(s)})
 	tb.last = now
 }
 
@@ -180,7 +224,7 @@ func (w *Writer) edgesFor(tb *traceBuf) {
 			k := edgeKey{caller, callee, minute}
 			a := w.edges[k]
 			if a == nil {
-				a = &edgeAgg{buckets: make([]int64, len(Buckets))}
+				a = &edgeAgg{buckets: make([]int64, len(Buckets)), codes: map[string]int64{}}
 				w.edges[k] = a
 			}
 			a.parents++
@@ -217,8 +261,27 @@ func (w *Writer) edgesFor(tb *traceBuf) {
 				if c.cls.throttled {
 					a.c429++
 				}
-				if len(c.code) == 3 && c.code[0] == '5' {
+				is5xx := len(c.code) == 3 && c.code[0] == '5'
+				if is5xx {
 					a.c5xx++
+				}
+				if len(c.code) == 3 && c.code[0] == '4' {
+					a.c4xx++
+				}
+				if len(c.code) == 3 && (c.code[0] == '4' || c.code[0] == '5') && len(a.codes) < 64 {
+					a.codes[c.code]++
+				}
+				for _, k := range c.keys {
+					addKey(a.codes, k, 1)
+				}
+				if is5xx || c.cls.timeout || c.cls.refused || c.cls.dns || c.cls.throttled {
+					a.failed++
+				}
+				if c.permanent {
+					a.permanent++
+				}
+				if i > 0 && calls[i-1].permanent {
+					a.retriesAfterPermanent++
 				}
 				if i > 0 && calls[i-1].isErr && c.start-calls[i-1].end < fastRetryMs {
 					a.fastRetries++
@@ -254,12 +317,15 @@ func (w *Writer) flushEdges(tx *sql.Tx) error {
 	for k, a := range w.edges {
 		var (
 			parents, calls, errs, to, rf, dns, c429, c5xx, rp, fr, mpr int64
+			c4xx, perm, rap, failed                                    int64
 			sum, errSum, mx                                            float64
-			bs                                                         string
+			bs, cs                                                     string
 		)
 		err := tx.QueryRow(`SELECT parents, calls, errors, timeouts, refused, dns, c429, c5xx, sum_ms, err_sum_ms, max_ms, buckets,
-			repeat_parents, fast_retries, max_per_request FROM edge_minutes WHERE caller_op=? AND callee_op=? AND minute=?`,
-			k.caller, k.callee, k.minute).Scan(&parents, &calls, &errs, &to, &rf, &dns, &c429, &c5xx, &sum, &errSum, &mx, &bs, &rp, &fr, &mpr)
+			repeat_parents, fast_retries, max_per_request, c4xx, permanent, retries_after_permanent, failed, codes
+			FROM edge_minutes WHERE caller_op=? AND callee_op=? AND minute=?`,
+			k.caller, k.callee, k.minute).Scan(&parents, &calls, &errs, &to, &rf, &dns, &c429, &c5xx, &sum, &errSum, &mx, &bs, &rp, &fr, &mpr,
+			&c4xx, &perm, &rap, &failed, &cs)
 		if err != nil && err != sql.ErrNoRows {
 			return err
 		}
@@ -287,14 +353,37 @@ func (w *Writer) flushEdges(tx *sql.Tx) error {
 			if mpr > a.maxPerReq {
 				a.maxPerReq = mpr
 			}
+			a.c4xx += c4xx
+			a.permanent += perm
+			a.retriesAfterPermanent += rap
+			a.failed += failed
+			oc := map[string]int64{}
+			json.Unmarshal([]byte(cs), &oc)
+			for c, n := range oc {
+				if _, ok := a.codes[c]; ok || len(a.codes) < 64 {
+					a.codes[c] += n
+				}
+			}
 		}
 		b, _ := json.Marshal(a.buckets)
+		c, _ := json.Marshal(a.codes)
 		if _, err := tx.Exec(`INSERT OR REPLACE INTO edge_minutes(caller_op, callee_op, minute, parents, calls, errors, timeouts, refused, dns,
-			c429, c5xx, sum_ms, err_sum_ms, max_ms, buckets, repeat_parents, fast_retries, max_per_request) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+			c429, c5xx, sum_ms, err_sum_ms, max_ms, buckets, repeat_parents, fast_retries, max_per_request,
+			c4xx, permanent, retries_after_permanent, failed, codes) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 			k.caller, k.callee, k.minute, a.parents, a.calls, a.errors, a.timeouts, a.refused, a.dns, a.c429, a.c5xx,
-			a.sum, a.errSum, a.max, string(b), a.repeatParents, a.fastRetries, a.maxPerReq); err != nil {
+			a.sum, a.errSum, a.max, string(b), a.repeatParents, a.fastRetries, a.maxPerReq,
+			a.c4xx, a.permanent, a.retriesAfterPermanent, a.failed, string(c)); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// edgeKeys are a call's gRPC code and error keys.
+func edgeKeys(s *telemetry.Span) []string {
+	keys := errorKeys(s)
+	if g := s.Attr("rpc.grpc.status_code"); g != "" && g != "0" {
+		keys = append(keys, "grpc:"+g)
+	}
+	return keys
 }

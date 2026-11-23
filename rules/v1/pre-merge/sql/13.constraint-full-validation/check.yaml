@@ -1,0 +1,34 @@
+# Detection logic for one check. Overlays the catalogue entry with the same id.
+# Wave 1 of the community rules coverage plan (internal/the design notes).
+# Starts in shadow: findings are counted, not shown, until it proves precise on real code.
+# Examples in tests/ are written from scratch for this repository.
+# Precision pass (2026-11-22): a table created earlier in the same migration is empty, so it is skipped.
+# Re-check: NOT VALID is PostgreSQL syntax, so migrations in a sqlite/, mysql/ or clickhouse/ folder are skipped.
+checks:
+  - id: 13.constraint-full-validation
+    category: '13'
+    kind: pre-merge
+    tier: community
+    name: 'Constraint added with immediate full validation'
+    version: 1
+    status: shadow
+    weight: 0.6
+    scope: {languages: [sql]}
+    detect:
+      analyzer: cel
+      target: sql
+      applies: |-
+        code.is_migration && has(site.statement_kind) && site.statement_kind == "alter_table" && "add_constraint" in site.actions
+      condition: |-
+        code.dialect != "mysql" && code.dialect != "sqlite" &&
+        code.is_migration && has(site.statement_kind) && site.statement_kind == "alter_table" && "add_constraint" in site.actions &&
+          has(site.constraint_type) && site.constraint_type in ["foreign_key", "check"] &&
+          has(site.not_valid) && !site.not_valid &&
+          !(has(site.table_created_in_file) && site.table_created_in_file) &&
+          !code.path.matches(params.other_dialect_dir)
+      params:
+        other_dialect_dir: '(?i)(^|/)(sqlite3?|mysql|mariadb|clickhouse|mssql|sqlserver)(/|$)'
+    risk: 'This migration adds a foreign key or check constraint that PostgreSQL validates against every existing row straight away, while holding a lock that blocks writes to the table (and, for a foreign key, to the referenced table).'
+    remediation:
+      summary: 'Add the constraint with NOT VALID, then run ALTER TABLE ... VALIDATE CONSTRAINT in a separate statement, which only takes a light lock.'
+      behavior_note: 'New rows are checked immediately; existing rows are checked afterwards without blocking writes.'

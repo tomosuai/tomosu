@@ -237,6 +237,13 @@ func AnnotateAgents(f *File) {
 			}
 		case SiteFunction:
 			if t, ok := toolFromFunction(s.Facts); ok {
+				// What the tool's own body calls (logging, metrics), so a rule
+				// can tell whether an invocation leaves a record.
+				if c, ok := s.Facts["calls"].([]any); ok {
+					t["fn_calls"] = c
+				} else {
+					t["fn_calls"] = []any{}
+				}
 				tools++
 				added = append(added, Site{Kind: SiteToolDef, Line: s.Line, EndLine: s.EndLine, Col: s.Col, Symbol: s.Symbol, Facts: t})
 			}
@@ -281,6 +288,18 @@ func AnnotateAgents(f *File) {
 		}
 	}
 	f.Sites = append(f.Sites, added...)
+	// Every call inside a loop body says whether that loop can run forever, so
+	// a check on a retry wait can tell `while True` from `for _ in range(5)`.
+	for i := range f.Sites {
+		s := &f.Sites[i]
+		if s.Kind != SiteCall {
+			continue
+		}
+		if loop := innermostLoop(f.Sites, s.Line); loop != nil && s.Line > loop.Line {
+			inf, _ := loop.Facts["infinite"].(bool)
+			s.Facts["loop_infinite"] = inf
+		}
+	}
 	if f.Facts == nil {
 		f.Facts = map[string]any{}
 	}

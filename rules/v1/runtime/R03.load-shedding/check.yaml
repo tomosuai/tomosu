@@ -1,5 +1,7 @@
 # Detection logic for one runtime signal. Overlays the catalogue entry with the same id.
 # Thresholds live in params so they can be tuned without code changes.
+# Precision pass (2026-11-22): at the minimum volume one 429/503 out of 20 requests was 5%;
+# also require at least 3 shed requests in the window.
 checks:
   - id: R03.load-shedding
     category: "R03"
@@ -11,9 +13,11 @@ checks:
       analyzer: cel
       target: endpoint
       condition: |-
-        runtime.count >= params.min_count && runtime.share_503 + runtime.share_429 >= params.min_share
+        runtime.count >= params.min_count && runtime.share_503 + runtime.share_429 >= params.min_share &&
+          (runtime.share_503 + runtime.share_429) * double(runtime.count) >= params.min_shed
       params:
         min_count: 20
         min_share: 0.05
+        min_shed: 2.5
     remediation:
       summary: 'Check the service''s capacity and limits; callers should back off on 429/503 and honour Retry-After.'

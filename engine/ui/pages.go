@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -321,19 +322,34 @@ func (s *server) catalogPage(w http.ResponseWriter, r *http.Request) {
 	}
 	q := r.URL.Query()
 	origin, text, cat := q.Get("origin"), strings.ToLower(q.Get("q")), q.Get("category")
+	kind, lang := q.Get("kind"), q.Get("lang")
+	// status: "" shows every rule; "detecting" only those with detection
+	// logic, leaving out catalogue entries still waiting for one.
+	status := q.Get("status")
 	var rows []RuleRow
 	type category struct{ ID, Name string }
 	cats := map[string]string{}
+	langSet := map[string]bool{}
 	for _, row := range s.cfg.Console.Rules() {
 		if _, seen := cats[row.Category]; !seen || cats[row.Category] == "" {
 			cats[row.Category] = row.CategoryName
 		}
+		for _, l := range row.Languages {
+			langSet[l] = true
+		}
 		if origin != "" && row.Origin != origin || cat != "" && row.Category != cat ||
-			text != "" && !strings.Contains(strings.ToLower(row.ID+" "+row.Name+" "+row.CategoryName), text) {
+			text != "" && !strings.Contains(strings.ToLower(row.ID+" "+row.Name+" "+row.CategoryName), text) ||
+			kind != "" && row.Kind != kind || lang != "" && !slices.Contains(row.Languages, lang) ||
+			!statusMatches(row, status) {
 			continue
 		}
 		rows = append(rows, row)
 	}
+	var langs []string
+	for l := range langSet {
+		langs = append(langs, l)
+	}
+	sort.Strings(langs)
 	var cl []category
 	for id, name := range cats {
 		cl = append(cl, category{id, name})
@@ -343,7 +359,24 @@ func (s *server) catalogPage(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	pg := paginate(q, "page", len(rows), 25)
 	_ = pagesTmpl.ExecuteTemplate(w, "catalog", map[string]any{"Rows": pageOf(rows, pg), "Pager": pg, "Origin": origin, "Q": q.Get("q"), "Category": cat, "Categories": cl,
-		"Card": card, "Filtered": origin != "" || cat != "" || text != "", "Done": q.Get("done"), "Problem": q.Get("problem")})
+		"Status": status, "Kind": kind, "Lang": lang, "Languages": langs,
+		"Card": card, "Filtered": origin != "" || cat != "" || text != "" || kind != "" || lang != "" || status != "",
+		"Done": q.Get("done"), "Problem": q.Get("problem")})
+}
+
+// statusMatches applies the rules page's status filter: "" (and "all") means
+// every rule, "detecting" the rules with detection logic, "active" includes
+// trusted rules, and any other value is matched as written.
+func statusMatches(row RuleRow, status string) bool {
+	switch status {
+	case "", "all":
+		return true
+	case "detecting":
+		return row.Implemented
+	case "active":
+		return row.Status == "active" || row.Status == "trusted"
+	}
+	return row.Status == status
 }
 
 // RulesCard is the report card on the rules page, for the rules shown by the
@@ -993,6 +1026,9 @@ var pagesTmpl = template.Must(template.Must(pageTmpl.Clone()).Parse(`
 {{template "nav" "rules"}}<div class="pagehead"><div><h1>Community Rules</h1><div class="sub">Shipped rules, your own rules and rules made from accepted {{product}} Agent findings. Pro rules are under <a href="/prorules">Pro Rules</a>.</div></div><div><a class="btn" href="/rules/new">+ New rule</a></div></div>
 {{template "msgs" .}}
 <form class="chips" method="get"><select name="origin" data-autosubmit><option value="">All origins</option>{{range $o := list "shipped" "custom" "proposed"}}<option{{if eq $o $.Origin}} selected{{end}}>{{$o}}</option>{{end}}</select>
+<select name="status" data-autosubmit>{{range $s := list "" "detecting" "active" "shadow" "candidate" "deferred"}}<option value="{{$s}}"{{if eq $s $.Status}} selected{{end}}>{{if eq $s ""}}All statuses{{else if eq $s "detecting"}}Rules that detect{{else}}{{$s}}{{end}}</option>{{end}}</select>
+<select name="kind" data-autosubmit><option value="">Pre-merge and runtime</option>{{range $k := list "pre-merge" "runtime"}}<option{{if eq $k $.Kind}} selected{{end}}>{{$k}}</option>{{end}}</select>
+<select name="lang" data-autosubmit><option value="">All languages</option>{{range .Languages}}<option{{if eq . $.Lang}} selected{{end}}>{{.}}</option>{{end}}</select>
 <select name="category" data-autosubmit><option value="">All categories</option>{{range .Categories}}<option value="{{.ID}}"{{if eq .ID $.Category}} selected{{end}}>{{.ID}} · {{or .Name .ID}}</option>{{end}}</select>
 <input type="text" name="q" value="{{.Q}}" placeholder="Search id, name or category"><button class="secondary" type="submit">Filter</button></form>
 {{with .Card}}<h2>Report card{{if $.Filtered}} <span class="muted" style="font-size:14px;font-weight:400">for the rules matching this filter</span>{{end}}</h2>
@@ -1013,8 +1049,8 @@ var pagesTmpl = template.Must(template.Must(pageTmpl.Clone()).Parse(`
 {{range .}}<tr><td><a href="/rules/catalog/{{.ID}}">{{.Name}}</a><div class="muted code">{{.ID}}</div></td><td class="num">{{.Rejected}}</td><td class="num">{{.Shown}}</td></tr>{{end}}</table></div>{{end}}
 </div>{{end}}{{end}}
 <h2>Rules</h2>
-<div class="card table"><table><tr><th>Rule</th><th>Category</th><th>Origin</th><th>Status</th><th class="num">Shown</th><th class="num">Accepted</th><th class="num">Rejected</th></tr>
-{{range .Rows}}<tr><td><a href="/rules/catalog/{{.ID}}">{{.ID}}</a><div class="muted">{{.Name}}{{if .Pro}} · Pro (logic hidden){{end}}</div></td><td>{{or .CategoryName .Category}}<div class="muted code">{{.Category}}</div></td><td>{{.Origin}}</td><td>{{.Status}}{{if not .Implemented}} · not implemented{{end}}</td>
+<div class="card table"><table><tr><th>Rule</th><th>Category</th><th>Kind</th><th>Origin</th><th>Status</th><th class="num">Shown</th><th class="num">Accepted</th><th class="num">Rejected</th></tr>
+{{range .Rows}}<tr><td><a href="/rules/catalog/{{.ID}}">{{.ID}}</a><div class="muted">{{.Name}}{{if .Pro}} · Pro (logic hidden){{end}}</div></td><td>{{or .CategoryName .Category}}<div class="muted code">{{.Category}}</div></td><td>{{.Kind}}{{with .Languages}}<div class="muted">{{join . ", "}}</div>{{end}}</td><td>{{.Origin}}</td><td>{{.Status}}{{if not .Implemented}} · not implemented{{end}}</td>
 <td class="num">{{.Shown}}</td><td class="num">{{.Accepted}}</td><td class="num">{{.Rejected}}</td></tr>{{else}}<tr><td colspan="7" class="muted">No rule matches.</td></tr>{{end}}</table></div>
 {{template "pager" .Pager}}
 </main></body></html>{{end}}
@@ -1024,7 +1060,7 @@ var pagesTmpl = template.Must(template.Must(pageTmpl.Clone()).Parse(`
 {{with .Error}}<div class="banner bad">{{.}}</div>{{end}}{{template "msgs" .}}
 {{with .Rule}}<div class="chips"><span class="chip">{{.Origin}}</span><span class="chip">{{.Status}}</span><span class="chip">{{.Category}} · {{or .CategoryName "category"}}</span><span class="chip">tier {{.Tier}}</span></div>
 <h1>{{.Name}}</h1><div class="code muted">{{.ID}}</div>
-<div class="card" style="margin-top:12px"><dl><dt>Risk</dt><dd>{{.Risk}}</dd><dt>Prevents</dt><dd>{{.Prevents}}</dd><dt>Fix</dt><dd>{{.Fix}}</dd><dt>Track record</dt><dd>shown {{.Shown}}, accepted {{.Accepted}}, rejected {{.Rejected}}</dd></dl></div>
+<div class="card" style="margin-top:12px"><dl><dt>Risk</dt><dd>{{.Risk}}</dd><dt>Prevents</dt><dd>{{.Prevents}}</dd><dt>Fix</dt><dd>{{.Fix}}</dd>{{if .Notes}}<dt>Status note</dt><dd>{{.Notes}}</dd>{{end}}<dt>Track record</dt><dd>shown {{.Shown}}, accepted {{.Accepted}}, rejected {{.Rejected}}</dd></dl></div>
 {{if .Pro}}<div class="banner">This is a Pro rule: its detection logic is never shown. You can still see its findings and their fixes.</div>
 {{else if .Editable}}{{with .Examples}}<h2>Examples</h2><div class="muted" style="margin-bottom:8px">{{if eq $.Rule.Origin "proposed"}}Made from accepted findings: the code people accepted is what it flags; the checked fix is what passes.{{else}}The rule's test examples.{{end}}</div>
 <div class="grid2">{{range .}}<div class="card"><span class="chip">{{if eq .Kind "flags"}}flags{{else}}passes{{end}}</span> <span class="code muted">{{.File}}</span><pre class="diff"><span>{{.Code}}</span></pre></div>{{end}}</div>{{end}}

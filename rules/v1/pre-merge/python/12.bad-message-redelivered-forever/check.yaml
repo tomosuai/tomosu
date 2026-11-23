@@ -1,0 +1,45 @@
+# Detection logic for one check. Overlays the catalogue entry with the same id.
+# Wave 1 of the community rules coverage plan (internal/the design notes).
+# Starts in shadow: findings are counted, not shown, until it proves precise on real code.
+# Examples in tests/ are written from scratch for this repository.
+checks:
+  - id: 12.bad-message-redelivered-forever
+    category: '12'
+    kind: pre-merge
+    tier: community
+    name: 'Bad message redelivered forever'
+    version: 1
+    status: shadow
+    weight: 0.7
+    scope: {languages: [python], frameworks: [pika, aio_pika, kombu]}
+    detect:
+      analyzer: cel
+      target: call
+      applies: |-
+        site.name in ["basic_nack", "basic_reject", "nack", "reject", "requeue"]
+      # Library defaults differ: pika's basic_nack/basic_reject and aio-pika's nack requeue unless
+      # told otherwise, while kombu's and aio-pika's reject drop the message. So an omitted requeue
+      # counts only where the library's default is True; a requeue computed at run time is unknown.
+      # super().basic_* and calls inside a method itself named basic_* are transport
+      # implementations passing the caller's choice through, not handlers.
+      condition: |-
+        site.in_except && !site.has_kwargs_splat && !site.has_args_splat &&
+          site.receiver != "super()" && !site.function.matches(params.transport_method) && (
+          (site.name in params.requeue_pos &&
+            (("requeue" in site.kwarg_values && site.kwarg_values["requeue"] == true) ||
+              (params.requeue_pos[site.name] in site.arg_values && site.arg_values[params.requeue_pos[site.name]] == true) ||
+              (!("requeue" in site.kwargs) && size(site.args) <= int(params.requeue_pos[site.name]) &&
+                ((site.name in ["basic_nack", "basic_reject"] && code.imports.exists(i, i.matches(params.pika))) ||
+                  (site.name == "nack" && code.imports.exists(i, i.matches(params.aio_pika))))))) ||
+          (site.name == "requeue" && size(site.args) == 0 && size(site.kwargs) == 0)
+        )
+      params:
+        transport_method: '(^|\.)basic_(ack|reject|nack)$'
+        pika: '^pika(\.|$)'
+        aio_pika: '^aio_pika(\.|$)'
+        # Position of the requeue argument when it is passed positionally.
+        requeue_pos: {basic_nack: "2", basic_reject: "1", nack: "1", reject: "0"}
+    risk: 'When processing fails, this handler puts the message straight back on the queue. A message that always fails (bad data, a bug) is redelivered and fails again forever, burning CPU and blocking the messages behind it.'
+    remediation:
+      summary: 'Reject failed messages without requeueing (requeue=False) so they go to a dead-letter queue, or requeue only a limited number of times by checking the delivery count.'
+      behavior_note: 'A message that keeps failing ends up in the dead-letter queue instead of looping.'

@@ -58,7 +58,8 @@ func TestEngineIDCaseOnlyWhereTheFileSystemIgnoresIt(t *testing.T) {
 }
 
 func TestEngineIDNeverContainsThePath(t *testing.T) {
-	dir := t.TempDir()
+	// A folder name a hex id can never contain by chance (t.TempDir's own "001" sometimes appeared in the hash).
+	dir := filepath.Join(t.TempDir(), "engine-data-folder")
 	if id := EngineID("sys-1", dir); strings.Contains(id, filepath.Base(dir)) || EngineID("", dir) != "" || EngineID("sys-1", "") != "" {
 		t.Fatalf("the id must not carry the path, and empty inputs name nothing: %q", id)
 	}

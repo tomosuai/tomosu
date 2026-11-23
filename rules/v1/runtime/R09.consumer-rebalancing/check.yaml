@@ -1,0 +1,34 @@
+# Detection logic for one runtime signal. Overlays the catalogue entry with the same id.
+# Wave 1 of the community rules coverage plan: the production side of the new pre-merge checks.
+# Thresholds live in params so they can be tuned without code changes. Starts in shadow.
+# Precision pass (2026-11-22): rolling deploys rebalance normally, so require 30+ lines at 5x the baseline rate;
+# poll-timeout / already-rebalanced lines still fire at 5+. Regex now matches current Kafka client wording.
+# Engine fields (2026-11-22): the exception recorded with a log line is now a fact (runtime.exception_type),
+# so a class name that is not in the message text still matches.
+# A CommitFailedException / CommitFailedError means the group already rebalanced past a slow consumer.
+checks:
+  - id: R09.consumer-rebalancing
+    category: 'R09'
+    kind: runtime
+    version: 1
+    status: shadow
+    weight: 0.6
+    detect:
+      analyzer: cel
+      target: log
+      condition: |-
+        (runtime.template.matches(params.rebalance) && runtime.count >= params.min_count &&
+            runtime.per_min >= params.min_rate_x * runtime.base_per_min) ||
+          ((runtime.template.matches(params.slow_poll) ||
+              (has(runtime.exception_type) && runtime.exception_type.matches(params.slow_poll_exception))) &&
+            runtime.count >= params.min_slow_count)
+      params:
+        rebalance: '(?i)revok(e|ing) previously assigned partitions|lost previously assigned partitions|\(re-\)joining group|consumer poll timeout has expired|max\.poll\.interval\.ms|already rebalanced|group (is|began another) rebalanc|heartbeat .*(failed|expired)'
+        min_count: 30
+        min_rate_x: 5.0
+        # A consumer that overruns max.poll.interval.ms is a defect even at normal rates.
+        slow_poll: '(?i)consumer poll timeout has expired|max\.poll\.interval\.ms|already rebalanced'
+        min_slow_count: 5
+        slow_poll_exception: '(?i)commitfailed(error|exception)'
+    remediation:
+      summary: 'Keep each poll loop short (process in the background or lower max.poll.records), raise max.poll.interval.ms to fit the slowest batch, and look for consumers crashing and restarting.'

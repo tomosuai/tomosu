@@ -21,7 +21,7 @@ checks:
       applies: |-
         site.in_route_path
       condition: |-
-        site.in_route_path && !site.in_async && !site.under_lock && site.op in params.ops
+        site.in_threaded_route_path && !site.in_async && !site.under_lock && site.op in params.ops
       params:
         ops: ['subscript', 'method', 'delete', 'augmented']
     risk: 'This changes state shared by every request without a lock. Concurrent requests interleave the read-modify-write, so updates are lost, counters drift, and iterating the container while another request changes it raises an error.'

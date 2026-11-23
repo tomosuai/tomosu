@@ -1,3 +1,4 @@
+# allow-finding: 01.retry-backoff (this example is clean for its own rule; the code also has this other problem)
 import uuid
 import httpx
 

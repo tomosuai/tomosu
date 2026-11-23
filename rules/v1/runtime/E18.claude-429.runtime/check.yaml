@@ -1,5 +1,7 @@
 # Detection logic for one runtime signal. Overlays the catalogue entry with the same id.
 # Thresholds live in params so they can be tuned without code changes.
+# Precision pass (2026-11-22): at the minimum volume a single throttled call was 5-10%; also
+# require at least 3 throttled calls in the window.
 checks:
   - id: E18.claude-429.runtime
     category: "E18"
@@ -11,10 +13,12 @@ checks:
       analyzer: cel
       target: call
       condition: |-
-        runtime.is_genai && runtime.provider in params.providers && runtime.calls >= params.min_calls && runtime.share_429 >= params.min_share
+        runtime.is_genai && runtime.provider in params.providers && runtime.calls >= params.min_calls &&
+          runtime.share_429 >= params.min_share && runtime.share_429 * double(runtime.calls) >= params.min_throttled
       params:
         providers: ['anthropic', 'claude', 'aws.bedrock']
         min_calls: 10
         min_share: 0.05
+        min_throttled: 2.5
     remediation:
       summary: 'Pace Anthropic calls: rely on the SDK''s retries or honour retry-after, cap attempts, and treat quota or billing errors as permanent.'

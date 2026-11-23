@@ -1,0 +1,10 @@
+{
+  "runtime": {
+    "template": "agent run failed",
+    "exception_type": "agents.exceptions.ModelBehaviorError",
+    "exception_message": "Invalid JSON when parsing <str> for FunctionTool(name=<str>)",
+    "count": 5,
+    "is_error": true,
+    "is_warning": false
+  }
+}

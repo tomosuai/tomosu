@@ -1,7 +1,9 @@
 {
   "runtime": {
     "is_db": true,
+    "is_cache": false,
     "calls": 300,
+    "refused": 0,
     "refused_share": 0.0
   }
 }

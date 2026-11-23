@@ -1,0 +1,7 @@
+{
+  "runtime": {
+    "name": "container_cpu_cfs_throttled_periods_total",
+    "minutes": 30,
+    "delta_avg": 5.0
+  }
+}

@@ -1,0 +1,30 @@
+# Detection logic for one check. Overlays the catalogue entry with the same id.
+# Wave 2 of the community rules coverage plan (internal/the design notes).
+# Starts in shadow: findings are counted, not shown, until it proves precise on real code.
+# Examples in tests/ are written from scratch for this repository.
+checks:
+  - id: 21.todo-in-error-handling.rs
+    category: '21'
+    kind: pre-merge
+    tier: community
+    name: 'To-do placeholder left in error handling'
+    version: 1
+    status: shadow
+    weight: 0.5
+    pairs_with: [R11.dependency-error-share]
+    scope: {languages: [rust]}
+    detect:
+      analyzer: cel
+      target: except
+      applies: |-
+        site.comments.exists(c, c.matches(params.todo))
+      condition: |-
+        !site.raises && site.comments.exists(c, c.matches(params.todo)) &&
+          !site.calls.exists(c, c.matches(params.signal))
+      params:
+        todo: '(?i)\b(todo|fixme|xxx|hack)\b'
+        signal: '(?i)(^|::)(error|warn|info|debug|trace|event)!?$|(^|::)(log|tracing|sentry|metrics)::|\.(capture_error|capture_message|increment|record)$|^(eprintln|println)!?$'
+    risk: 'An error branch is marked as unfinished and does not return the error, so the failure it was meant to handle is currently ignored.'
+    remediation:
+      summary: 'Finish the branch: return the error with `?` or `return Err(...)`, or log and count it if carrying on is correct.'
+      behavior_note: 'The failure is returned or recorded instead of ignored.'

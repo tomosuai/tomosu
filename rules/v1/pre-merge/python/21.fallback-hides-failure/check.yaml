@@ -1,5 +1,12 @@
 # Detection logic for one check. Overlays the catalogue entry with the same id.
 # Examples in tests/ are written from scratch for this repository.
+# Precision pass (2026-11-22): of 18 sampled hits (31 in all) 13 were false
+# positives. Skipped now: a handler that returns a message built from the
+# exception (an agent tool's "Error fetching results: {e}" is an answer the
+# caller can tell apart, not a disguised default); one that writes the
+# exception to a store (db.execute(... error ...)); and a try block that
+# only parses a URL (urllib.parse, which the remote_call regex and the
+# indexer both counted as remote).
 checks:
   - id: 21.fallback-hides-failure
     category: "21"
@@ -20,10 +27,22 @@ checks:
           site.return_kinds.all(k, k in params.default_kinds) &&
           (site.try_calls.exists(c, c.matches(params.remote_call)) ||
             site.try_effects.exists(e, e in params.remote_effects)) &&
-          !site.calls.exists(c, c.matches(params.signal))
+          !site.calls.exists(c, c.matches(params.signal) || c.matches(params.bare_logger)) &&
+          !(code.has_main && !code.is_server && site.calls.exists(c, c == "print")) &&
+          !(site.uses_alias && site.return_kinds.all(k, k == "string")) &&
+          !(site.uses_alias && site.calls.exists(c, c.matches(params.records_error))) &&
+          !(size(site.try_calls) > 0 && site.try_calls.all(c, c.matches(params.no_io)))
       params:
+        # A logger method bound to a bare name (error = logger.error) records
+        # the failure; in a command-line script, print is how it is reported.
+        bare_logger: '^(error|warning|warn|exception|critical|traceback\.print_exc|traceback\.print_exception)$'
+        # The exception is written to a store (an error column, a job record).
+        records_error: '(?i)\.(execute|executemany|update_one|insert_one|mark_failed|set_error|record_[a-z_]+)$'
+        # Calls that do no I/O although the indexer gives them an effect
+        # (urllib.parse -> http), plus builtins and string helpers.
+        no_io: '^(urllib\.parse\.[a-z_]+|urllib\.request\.getproxies|webbrowser\.[a-z_]+|bool|len|str|int|float|all|any|isinstance)$|\.(lower|upper|strip|endswith|startswith|split)$'
         default_kinds: ['none', 'empty_list', 'empty_dictionary', 'empty_tuple', 'empty_set', 'false', 'true', 'number', 'string', 'bare']
-        remote_call: '^(requests|httpx|aiohttp\.(ClientSession|request)|urllib|urllib3|grpc|boto3|botocore|redis|psycopg|psycopg2|asyncpg|pymongo|openai|anthropic|google\.genai|google\.generativeai|langchain|langchain_[a-z_]+|llama_index|litellm)\.'
+        remote_call: '^(requests|httpx|aiohttp\.(ClientSession|request)|urllib\.request|urllib3|grpc|boto3|botocore|redis|psycopg|psycopg2|asyncpg|pymongo|openai|anthropic|google\.genai|google\.generativeai|langchain|langchain_[a-z_]+|llama_index|litellm)\.'
         # What the try block reaches, directly or through local helpers.
         remote_effects: ['http', 'db', 'cache', 'queue', 'model']
         # print() is not a failure signal: no level, no traceback, nothing an
