@@ -13,6 +13,18 @@ These are compact descriptions drafted from the patterns and anti-patterns catal
 | `error-codes.yaml` | `codes:` | two checks per row: `<id>.pre-merge` and `<id>.runtime`, with the pre-merge half paired to the runtime half and to any `related` signals |
 
 Catalogue entries have no detection logic yet, so they load as `status: candidate` and are never scored.
+An error-code row may set its own `status` (`deferred` for families outside v1); otherwise it takes the file's default.
+
+**Entries that are not rules of their own** are recorded in `rules/v1/retired/*.yaml`, which overlay catalogue
+entries by id with a `notes` line saying why, shown on the entry's page in the console:
+
+- `status: retired` when the idea is covered by another rule (named in the note), would duplicate a Pro rule, is
+  about a change (needs the diff), is a style check, or needs judgement left to Tomosu Agent. Retired entries are
+  never shipped in rule bundles.
+- No status (it stays a candidate) when the idea waits for an engine capability the note names, or is implemented
+  under a language variant's id (`<id>.js`, `<id>.go`, `<id>.rs`).
+
+These files are data: change a note or a status without touching code.
 
 ## Full check format
 
