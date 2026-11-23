@@ -10,7 +10,7 @@ checks:
     tier: community
     name: 'Bulk data backfill run in one transaction'
     version: 1
-    status: shadow
+    status: active
     weight: 0.5
     scope: {languages: [sql]}
     detect:

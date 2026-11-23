@@ -9,7 +9,7 @@ checks:
     tier: community
     name: 'OpenAI quota errors retried like rate limits'
     version: 1
-    status: shadow
+    status: active
     weight: 0.5
     scope: {languages: [python]}
     detect:

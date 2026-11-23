@@ -9,7 +9,7 @@ checks:
     tier: community
     name: 'Retries leave no trace'
     version: 1
-    status: shadow
+    status: active
     weight: 0.45
     pairs_with: [R11.retry-amplification, R16.retries-exhausted]
     scope: {languages: [rust]}

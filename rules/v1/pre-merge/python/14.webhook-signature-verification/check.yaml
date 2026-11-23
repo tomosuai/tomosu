@@ -9,7 +9,7 @@ checks:
     tier: community
     name: 'Webhook endpoint does not verify the sender''s signature'
     version: 1
-    status: shadow
+    status: active
     weight: 0.7
     scope: {languages: [python]}
     detect:

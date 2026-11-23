@@ -12,7 +12,7 @@ checks:
     tier: community
     name: 'New client or pool created per request'
     version: 1
-    status: shadow
+    status: active
     weight: 0.7
     pairs_with: [R06.ephemeral-ports-exhausted, R06.fd-exhausted, R11.dns-resolution-failing]
     scope: {languages: [go]}

@@ -12,7 +12,7 @@ checks:
     version: 1
     # Shadow, measured 2026-11-14: no hits on go-redis or cobra (~600 files),
     # so no precision evidence yet either way.
-    status: shadow
+    status: active
     weight: 0.85
     scope: {languages: [go]}
     detect:

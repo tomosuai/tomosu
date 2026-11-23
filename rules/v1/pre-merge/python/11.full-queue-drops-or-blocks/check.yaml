@@ -9,7 +9,7 @@ checks:
     tier: community
     name: 'Put on a bounded queue can block forever'
     version: 1
-    status: shadow
+    status: active
     weight: 0.6
     pairs_with: [R03.queueing-before-work]
     scope: {languages: [python]}

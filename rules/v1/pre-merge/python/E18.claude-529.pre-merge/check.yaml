@@ -9,7 +9,7 @@ checks:
     tier: community
     name: '529 overloaded from the model provider surfaces at once'
     version: 1
-    status: shadow
+    status: active
     weight: 0.55
     scope: {languages: [python]}
     detect:

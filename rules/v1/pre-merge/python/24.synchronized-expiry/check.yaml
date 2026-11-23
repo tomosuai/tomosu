@@ -9,7 +9,7 @@ checks:
     tier: community
     name: 'Cache entries written in bulk with one fixed expiry'
     version: 1
-    status: shadow
+    status: active
     weight: 0.5
     pairs_with: [R10.mass-expiry]
     scope: {languages: [python]}

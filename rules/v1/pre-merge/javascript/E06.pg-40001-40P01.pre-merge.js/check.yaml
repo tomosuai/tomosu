@@ -9,7 +9,7 @@ checks:
     tier: community
     name: 'SERIALIZABLE transactions with no retry on serialization failure'
     version: 1
-    status: shadow
+    status: active
     weight: 0.6
     scope: {languages: [javascript, typescript]}
     detect:

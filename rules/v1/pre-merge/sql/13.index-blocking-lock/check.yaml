@@ -10,7 +10,7 @@ checks:
     tier: community
     name: 'Index built with a blocking table lock'
     version: 1
-    status: shadow
+    status: active
     weight: 0.7
     scope: {languages: [sql]}
     detect:

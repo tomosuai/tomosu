@@ -9,7 +9,7 @@ checks:
     tier: community
     name: 'Bad message redelivered forever (JavaScript)'
     version: 1
-    status: shadow
+    status: active
     weight: 0.7
     scope: {languages: [javascript, typescript], frameworks: [amqplib]}
     pairs_with: [R09.poison-redelivery, R16.error-tight-loop]

@@ -11,7 +11,7 @@ checks:
     tier: community
     name: 'Whole request body read into memory'
     version: 1
-    status: shadow
+    status: active
     weight: 0.55
     pairs_with: [R05.container-oom-killed, R05.app-memory-exhausted]
     scope: {languages: [go]}

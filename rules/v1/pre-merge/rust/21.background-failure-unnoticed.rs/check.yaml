@@ -18,7 +18,7 @@ checks:
     tier: community
     name: 'Background task failure goes unnoticed'
     version: 1
-    status: shadow
+    status: active
     weight: 0.5
     scope: {languages: [rust]}
     detect:

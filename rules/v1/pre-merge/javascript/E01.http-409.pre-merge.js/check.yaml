@@ -9,7 +9,7 @@ checks:
     tier: community
     name: 'HTTP 409/412: conflicting write replayed without re-reading'
     version: 1
-    status: shadow
+    status: active
     weight: 0.5
     scope: {languages: [javascript, typescript]}
     detect:

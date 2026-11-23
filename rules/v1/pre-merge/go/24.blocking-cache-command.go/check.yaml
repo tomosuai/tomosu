@@ -9,7 +9,7 @@ checks:
     tier: community
     name: 'Whole Redis database flushed from application code'
     version: 1
-    status: shadow
+    status: active
     weight: 0.6
     pairs_with: [R10.keyspace-blocking-commands, R10.slow-commands-big-keys]
     scope: {languages: [go]}

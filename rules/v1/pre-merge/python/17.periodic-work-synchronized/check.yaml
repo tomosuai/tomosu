@@ -9,7 +9,7 @@ checks:
     tier: community
     name: 'Periodic work synchronized across all servers'
     version: 1
-    status: shadow
+    status: active
     weight: 0.5
     scope: {languages: [python], frameworks: [apscheduler]}
     detect:

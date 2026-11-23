@@ -14,7 +14,7 @@ checks:
     tier: community
     name: 'Migration runs without lock or statement timeouts'
     version: 1
-    status: shadow
+    status: active
     weight: 0.5
     scope: {languages: [sql]}
     detect:

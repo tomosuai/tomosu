@@ -9,7 +9,7 @@ checks:
     tier: community
     name: 'Lock not released on every exit path'
     version: 1
-    status: shadow
+    status: active
     weight: 0.7
     pairs_with: [R05.threads-exhausted, R02.p99-far-slower, R17.logging-stopped]
     scope: {languages: [python]}

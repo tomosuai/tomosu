@@ -121,7 +121,7 @@ func AnnotateExitPaths(f *File, exceptions, raii bool) {
 		fn := enclosing(s.Line)
 		res := map[string]any{"handle": handle, "released": false, "release_via": "none",
 			"released_on_all_paths": false, "exits_before_release": int64(0), "calls_between": int64(0),
-			"release_lines": []any{}}
+			"release_lines": []any{}, "release_names": []any{}}
 		if managed {
 			res["released"], res["release_via"], res["released_on_all_paths"] = true, "with", true
 			s.Facts["resource"] = res
@@ -165,11 +165,15 @@ func AnnotateExitPaths(f *File, exceptions, raii bool) {
 			s.Facts["resource"] = res
 			continue
 		}
-		lines := []any{}
+		lines, names := []any{}, []any{}
 		via := "explicit"
 		first := releases[0].Line
 		for _, r := range releases {
 			lines = append(lines, int64(r.Line))
+			// release_names: which calls count as the release (close, commit,
+			// Unlock...), so a rule can tell closing a connection from
+			// committing on it.
+			names = append(names, str(r.Facts["name"]))
 			if r.Line < first {
 				first = r.Line
 			}
@@ -182,7 +186,7 @@ func AnnotateExitPaths(f *File, exceptions, raii bool) {
 				}
 			}
 		}
-		res["released"], res["release_lines"], res["release_via"] = true, lines, via
+		res["released"], res["release_lines"], res["release_names"], res["release_via"] = true, lines, names, via
 		if via == "defer" || via == "finally" {
 			res["released_on_all_paths"] = true
 			s.Facts["resource"] = res

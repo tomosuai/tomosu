@@ -9,7 +9,7 @@ checks:
     tier: community
     name: 'Generated strings flow into shell, SQL or evaluation sinks without control'
     version: 1
-    status: shadow
+    status: active
     weight: 0.8
     scope: {languages: [python]}
     detect:

@@ -9,7 +9,7 @@ checks:
     tier: community
     name: 'Unbounded in-memory queue'
     version: 1
-    status: shadow
+    status: active
     weight: 0.5
     pairs_with: [R05.memory-climb, R03.queueing-before-work]
     scope: {languages: [python]}

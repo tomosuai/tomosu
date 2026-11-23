@@ -9,7 +9,7 @@ checks:
     tier: community
     name: 'Agent failures swallowed without recording terminal error'
     version: 1
-    status: shadow
+    status: active
     weight: 0.7
     scope: {languages: [python]}
     detect:

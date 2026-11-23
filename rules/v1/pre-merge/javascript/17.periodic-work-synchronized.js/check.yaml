@@ -9,7 +9,7 @@ checks:
     tier: community
     name: 'Periodic work synchronized across all servers (JavaScript)'
     version: 1
-    status: shadow
+    status: active
     weight: 0.5
     scope: {languages: [javascript, typescript]}
     pairs_with: [R03.traffic-surge, R10.mass-expiry]

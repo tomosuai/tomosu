@@ -9,7 +9,7 @@ checks:
     tier: community
     name: 'Process listener or interval added per request'
     version: 1
-    status: shadow
+    status: active
     weight: 0.6
     pairs_with: [R05.memory-climb]
     scope: {languages: [javascript, typescript]}

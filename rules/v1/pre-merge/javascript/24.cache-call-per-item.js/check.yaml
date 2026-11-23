@@ -9,7 +9,7 @@ checks:
     tier: community
     name: 'Cache call per item in a loop'
     version: 1
-    status: shadow
+    status: active
     weight: 0.5
     pairs_with: [R10.repeated-cache-call-per-request, R02.p99-far-slower]
     scope: {languages: [javascript, typescript]}

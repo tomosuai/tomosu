@@ -9,7 +9,7 @@ checks:
     tier: community
     name: 'Negative remaining time reaches timer or deadline'
     version: 1
-    status: shadow
+    status: active
     weight: 0.6
     scope: {languages: [python]}
     detect:

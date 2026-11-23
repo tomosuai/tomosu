@@ -9,7 +9,7 @@ checks:
     tier: community
     name: 'Credential hard-coded in the code'
     version: 1
-    status: shadow
+    status: active
     weight: 0.8
     scope: {languages: [javascript, typescript]}
     detect:

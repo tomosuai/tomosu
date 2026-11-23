@@ -12,7 +12,7 @@ checks:
     tier: community
     name: 'Backoff has no cap or overflows'
     version: 1
-    status: shadow
+    status: active
     weight: 0.6
     scope: {languages: [python]}
     detect:

@@ -9,7 +9,7 @@ checks:
     tier: community
     name: 'Unbounded parallel calls'
     version: 1
-    status: shadow
+    status: active
     weight: 0.5
     pairs_with: [R11.dependency-error-share, R06.ephemeral-ports-exhausted]
     scope: {languages: [rust]}

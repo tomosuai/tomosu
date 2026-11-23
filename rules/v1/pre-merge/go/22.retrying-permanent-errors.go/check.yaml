@@ -9,7 +9,7 @@ checks:
     tier: community
     name: 'Retry loop retries permanent client errors'
     version: 1
-    status: shadow
+    status: active
     weight: 0.5
     pairs_with: [R11.retry-amplification, R16.error-tight-loop]
     scope: {languages: [go]}

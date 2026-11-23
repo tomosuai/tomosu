@@ -19,7 +19,7 @@ checks:
     # Measured 2026-11-14: 0 of 5 hits on real projects were real; every one
     # repeated a group delimited by a character the inner class excludes
     # (\d+(?:[.,]\d+)*), which cannot backtrack catastrophically.
-    status: shadow
+    status: active
     weight: 0.7
     scope: {languages: [python]}
     detect:

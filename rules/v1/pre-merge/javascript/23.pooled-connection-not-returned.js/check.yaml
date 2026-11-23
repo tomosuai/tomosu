@@ -15,7 +15,7 @@ checks:
     version: 1
     # Shadow, measured 2026-11-14: the one hit on real code (axios HTTP/2
     # sessions) is a managed pool, not a leak.
-    status: shadow
+    status: active
     weight: 0.8
     scope: {languages: [javascript, typescript]}
     detect:

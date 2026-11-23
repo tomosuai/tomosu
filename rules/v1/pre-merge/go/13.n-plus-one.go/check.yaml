@@ -12,7 +12,7 @@ checks:
     tier: community
     name: 'Query inside a loop (N+1)'
     version: 1
-    status: shadow
+    status: active
     weight: 0.6
     pairs_with: [R08.repeated-query-per-request, R02.slow-share-over-target]
     scope: {languages: [go]}

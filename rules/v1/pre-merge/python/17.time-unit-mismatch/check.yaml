@@ -9,7 +9,7 @@ checks:
     tier: community
     name: 'Time unit mismatch between seconds and milliseconds'
     version: 1
-    status: shadow
+    status: active
     weight: 0.6
     scope: {languages: [python]}
     detect:

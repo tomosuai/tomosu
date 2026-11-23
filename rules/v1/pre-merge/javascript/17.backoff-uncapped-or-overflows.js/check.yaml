@@ -12,7 +12,7 @@ checks:
     tier: community
     name: 'Backoff has no cap or overflows (JavaScript)'
     version: 1
-    status: shadow
+    status: active
     weight: 0.6
     scope: {languages: [javascript, typescript]}
     pairs_with: [R11.retry-amplification]

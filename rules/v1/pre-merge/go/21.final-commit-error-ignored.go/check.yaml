@@ -11,7 +11,7 @@ checks:
     tier: community
     name: 'Error ignored from final save or commit'
     version: 1
-    status: shadow
+    status: active
     weight: 0.7
     pairs_with: [R06.disk-full]
     scope: {languages: [go]}

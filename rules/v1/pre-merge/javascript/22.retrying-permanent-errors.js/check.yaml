@@ -9,7 +9,7 @@ checks:
     tier: community
     name: 'Retrying errors that will not succeed'
     version: 1
-    status: shadow
+    status: active
     weight: 0.55
     pairs_with: [R11.retry-amplification, R16.error-tight-loop]
     scope: {languages: [javascript, typescript]}

@@ -12,7 +12,7 @@ checks:
     tier: community
     name: 'Query cursor not closed on early exit'
     version: 1
-    status: shadow
+    status: active
     weight: 0.65
     pairs_with: [R08.connections-refused]
     scope: {languages: [go]}

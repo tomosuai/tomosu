@@ -11,7 +11,7 @@ checks:
     tier: community
     name: 'Dead letter queue configured'
     version: 1
-    status: shadow
+    status: active
     weight: 0.5
     scope: {languages: [python], frameworks: [pika, aio_pika]}
     detect:
