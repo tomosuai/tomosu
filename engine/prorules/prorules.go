@@ -35,7 +35,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/tomosuai/tomosu/engine/bundle"
 	"github.com/tomosuai/tomosu/engine/rules"
@@ -105,6 +107,33 @@ type content struct {
 	Watermark string            `json:"watermark"`
 	Bundle    json.RawMessage   `json:"bundle,omitempty"`
 	Files     map[string]string `json:"files,omitempty"`
+}
+
+// PromptPrefix marks the Pro prompts in the files of an envelope: "prompts/<name>.txt" (validate, draft, draftbatch,
+// review). They are opened with the rules, in memory only, and given to the model calls; never written or shown.
+const PromptPrefix = "prompts/"
+
+const maxPromptBytes = 64 << 10
+
+// splitPrompts takes the Pro prompts out of the files; what remains are the rule files. A prompt that is too large or
+// not text is refused like any damaged content.
+func splitPrompts(files map[string]string) (rules map[string]string, prompts map[string]string, err error) {
+	rules = make(map[string]string, len(files))
+	for name, body := range files {
+		if !strings.HasPrefix(name, PromptPrefix) {
+			rules[name] = body
+			continue
+		}
+		n := strings.TrimPrefix(name, PromptPrefix)
+		if !strings.HasSuffix(n, ".txt") || strings.Contains(n, "/") || len(body) > maxPromptBytes || !utf8.ValidString(body) {
+			return nil, nil, ErrTampered
+		}
+		if prompts == nil {
+			prompts = map[string]string{}
+		}
+		prompts[strings.TrimSuffix(n, ".txt")] = body
+	}
+	return rules, prompts, nil
 }
 
 // Limits on the YAML files in an envelope, so a damaged or hostile one cannot exhaust memory.
@@ -249,7 +278,27 @@ func Seal(s bundle.Signer, b *bundle.Bundle, installPub, version, account, water
 		return nil, err
 	}
 	body, _ := json.Marshal(content{Watermark: watermark, Bundle: raw})
-	e := &Envelope{Format: FormatEncrypted, Manifest: manifestFor(b, version, account, created, expires)}
+	return sealBody(s, manifestFor(b, version, account, created, expires), installPub, pub, pubRaw, body)
+}
+
+// SealFiles makes an encrypted envelope whose content is the rule YAML files themselves, plus any Pro prompts as
+// "prompts/<name>.txt": what Tomosu cloud sends. The manifest lists rules (never their logic).
+func SealFiles(s bundle.Signer, files map[string]string, ruleInfo []RuleInfo, installPub, version, account, watermark string, created, expires time.Time) (*Envelope, error) {
+	pubRaw, err := base64Encoder.DecodeString(installPub)
+	if err != nil {
+		return nil, err
+	}
+	pub, err := ecdh.X25519().NewPublicKey(pubRaw)
+	if err != nil {
+		return nil, err
+	}
+	body, _ := json.Marshal(content{Watermark: watermark, Files: files})
+	m := Manifest{Version: version, CreatedAt: created.UTC(), ExpiresAt: expires.UTC(), Checks: len(ruleInfo), Account: account, Rules: ruleInfo}
+	return sealBody(s, m, installPub, pub, pubRaw, body)
+}
+
+func sealBody(s bundle.Signer, m Manifest, installPub string, pub *ecdh.PublicKey, pubRaw, body []byte) (*Envelope, error) {
+	e := &Envelope{Format: FormatEncrypted, Manifest: m}
 	e.Manifest.InstallKey = installPub
 	aad, _ := json.Marshal(e.Manifest)
 
@@ -313,27 +362,34 @@ func sign(s bundle.Signer, e *Envelope) error {
 // is checked first, then the expiry, then that it is meant for this install;
 // only then is anything decrypted.
 func Open(kr bundle.Keyring, e *Envelope, key *InstallKey, now time.Time, allowReadable bool) (*bundle.Bundle, error) {
+	b, _, err := OpenWithPrompts(kr, e, key, now, allowReadable)
+	return b, err
+}
+
+// OpenWithPrompts is Open that also returns the Pro prompts the envelope carries (by name; nil when there are none).
+// Like the rules, they exist only in memory.
+func OpenWithPrompts(kr bundle.Keyring, e *Envelope, key *InstallKey, now time.Time, allowReadable bool) (*bundle.Bundle, map[string]string, error) {
 	if e == nil {
-		return nil, ErrBadFormat
+		return nil, nil, ErrBadFormat
 	}
 	data, err := e.signed()
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if err := bundle.Verify(kr, data, e.Signature); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if !now.Before(e.Manifest.ExpiresAt) {
-		return nil, ErrExpired
+		return nil, nil, ErrExpired
 	}
 	var raw []byte
 	switch e.Format {
 	case FormatEncrypted:
 		if key == nil {
-			return nil, errNoKeyFile
+			return nil, nil, errNoKeyFile
 		}
 		if e.Manifest.InstallKey != key.Public() || e.Wrapped == nil {
-			return nil, ErrOtherKey
+			return nil, nil, ErrOtherKey
 		}
 		aad, _ := json.Marshal(e.Manifest)
 		ephRaw, err1 := base64Encoder.DecodeString(e.Wrapped.Ephemeral)
@@ -342,60 +398,64 @@ func Open(kr bundle.Keyring, e *Envelope, key *InstallKey, now time.Time, allowR
 		nonce, err4 := base64Encoder.DecodeString(e.Nonce)
 		ct, err5 := base64Encoder.DecodeString(e.Ciphertext)
 		if err := errors.Join(err1, err2, err3, err4, err5); err != nil {
-			return nil, ErrTampered
+			return nil, nil, ErrTampered
 		}
 		eph, err := ecdh.X25519().NewPublicKey(ephRaw)
 		if err != nil {
-			return nil, ErrTampered
+			return nil, nil, ErrTampered
 		}
 		shared, err := key.priv.ECDH(eph)
 		if err != nil {
-			return nil, ErrTampered
+			return nil, nil, ErrTampered
 		}
 		k, err := kek(shared, ephRaw, key.priv.PublicKey().Bytes())
 		if err != nil {
-			return nil, ErrTampered
+			return nil, nil, ErrTampered
 		}
 		wa, _ := gcm(k)
 		dk, err := wa.Open(nil, wn, wct, aad)
 		if err != nil {
-			return nil, ErrTampered
+			return nil, nil, ErrTampered
 		}
 		a, _ := gcm(dk)
 		body, err := a.Open(nil, nonce, ct, aad)
 		if err != nil {
-			return nil, ErrTampered
+			return nil, nil, ErrTampered
 		}
 		var c content
 		if err := json.Unmarshal(body, &c); err != nil {
-			return nil, ErrTampered
+			return nil, nil, ErrTampered
 		}
 		if len(c.Files) > 0 {
-			b, err := bundleFromFiles(c.Files, e.Manifest.Version, e.Manifest.CreatedAt)
+			files, prompts, err := splitPrompts(c.Files)
 			if err != nil {
-				return nil, err
+				return nil, nil, err
 			}
-			return b, nil
+			b, err := bundleFromFiles(files, e.Manifest.Version, e.Manifest.CreatedAt)
+			if err != nil {
+				return nil, nil, err
+			}
+			return b, prompts, nil
 		}
 		raw = c.Bundle
 	case FormatReadable:
 		if !allowReadable {
-			return nil, ErrReadable
+			return nil, nil, ErrReadable
 		}
 		if raw, err = base64Encoder.DecodeString(e.Bundle); err != nil {
-			return nil, ErrTampered
+			return nil, nil, ErrTampered
 		}
 	default:
-		return nil, ErrBadFormat
+		return nil, nil, ErrBadFormat
 	}
 	b, err := bundle.Decode(raw)
 	if err != nil {
-		return nil, ErrTampered
+		return nil, nil, ErrTampered
 	}
 	if b.Manifest.Channel != bundle.ChannelPro {
-		return nil, ErrNotPro
+		return nil, nil, ErrNotPro
 	}
-	return b, nil
+	return b, nil, nil
 }
 
 // ProChecks are the rules a Pro bundle adds: its Pro tier checks, each

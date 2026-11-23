@@ -79,9 +79,14 @@ func TestNodeSealedEnvelopeOpens(t *testing.T) {
 	e, key, kr := loadGolden(t)
 	now := time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC)
 
-	b, err := Open(kr, e, key, now, false)
+	b, prompts, err := OpenWithPrompts(kr, e, key, now, false)
 	if err != nil {
 		t.Fatalf("the engine cannot open an envelope sealed by Node: %v", err)
+	}
+	// The Pro prompts travel in the same envelope (prompts/<name>.txt) and arrive byte for byte.
+	if len(prompts) != 2 || prompts["validate"] != "{{default}}\n\nGolden Pro guidance for validation <checks> & more.\n" ||
+		prompts["review"] != "Golden review prompt without the open one.\n" {
+		t.Fatalf("prompts: %q", prompts)
 	}
 	pro := ProChecks(b)
 	if len(pro) != 1 || pro[0].Detect == nil || pro[0].Detect.Condition != SecretCondition || pro[0].ID != "08.redis-no-timeout" {
@@ -99,7 +104,7 @@ func TestNodeSealedEnvelopeOpens(t *testing.T) {
 
 	// The wire form never shows the detection logic.
 	raw, _ := os.ReadFile(filepath.Join(goldenDir, "envelope.json"))
-	for _, s := range []string{"pro-secret-marker", "socket_timeout", "watermark"} {
+	for _, s := range []string{"pro-secret-marker", "socket_timeout", "watermark", "Golden Pro guidance", "Golden review prompt"} {
 		if strings.Contains(string(raw), s) {
 			t.Errorf("the envelope shows %q", s)
 		}

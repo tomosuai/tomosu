@@ -128,7 +128,7 @@ func DraftBatchPrompt(in DraftBatchInput, r *Redactor) (system, user string) {
 		}
 		b.WriteString("\n")
 	}
-	return system, strings.TrimRight(b.String(), "\n") + "\n"
+	return withOverride("draftbatch", system), strings.TrimRight(b.String(), "\n") + "\n"
 }
 
 // DraftBatch asks the configured provider to fix several functions in one

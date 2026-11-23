@@ -639,6 +639,8 @@ func runEngineCtx(ctx context.Context, args []string, out, errw io.Writer) error
 	// Pro rules: for a Pro account, fetched encrypted to this install, opened
 	// in memory only, and kept working offline until they expire.
 	pro := newProRules(cfg, ef, dataDir, cloud, live)
+	con.pro = pro
+	models.OnFirstProPrompt(func() { fmt.Fprintln(errw, "note: model calls use the Pro prompts (encrypted, not shown)") })
 	if err := pro.Load(); err != nil {
 		fmt.Fprintf(errw, "warning: pro rules: %v\n", err)
 	}

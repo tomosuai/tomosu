@@ -266,6 +266,10 @@ type Cloud struct {
 	Channels        CloudChannels `yaml:"channels"`
 	// ProRules are the Pro rules a Pro account receives (CLAUDE.md §23).
 	ProRules CloudProRules `yaml:"pro_rules"`
+	// LicenseKey lets an engine nobody signs in to (a server, CI) fetch its
+	// account's Pro rules (the design notes). A sign-in wins
+	// when there is one. Secret: kept in .env, never in the config file.
+	LicenseKey string `yaml:"license_key"`
 }
 
 // CloudProRules sets how Pro rules are kept current.

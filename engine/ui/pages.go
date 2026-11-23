@@ -190,6 +190,7 @@ var essentialSettings = map[string]struct {
 	"cloud.channels.signals":  {cloudGroup, "Send anonymous learning signals (no code, paths, names or personal data). See what is sent on the Shared data page.", 3},
 	"cloud.channels.identity": {cloudGroup, "Also send who uses this engine (GitHub login, id and name), its GitHub organizations and public repository names. Never private repository names, code or paths.", 4},
 	"cloud.signals_interval":  {cloudGroup, "How often learning signals are sent.", 5},
+	"cloud.license_key":       {cloudGroup, "License key for Pro rules where nobody signs in (servers, CI). Create one in " + brand.DisplayName + " cloud. A sign-in wins.", 6},
 	"contrib.repo":            {"Contributions", "Rules repository for contributions (owner/name).", 1},
 	"events_days":             {"History", "Days of activity history to keep.", 1},
 }

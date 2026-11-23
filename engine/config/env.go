@@ -344,6 +344,7 @@ var envKeys = []envKey{
 		return
 	}, "how often Pro rules are fetched: 24h (daily, default) or 168h (weekly)"},
 	{"cloud.pro_rules.allow_readable", func(c *Config, v string) (err error) { c.Cloud.ProRules.AllowReadable, err = boolVal(v); return }, "accept Pro rules signed but not encrypted (development only; default off)"},
+	{"cloud.license_key", func(c *Config, v string) error { c.Cloud.LicenseKey = strings.TrimSpace(v); return nil }, "license key for Pro rules on servers and in CI, where nobody signs in (secret; a sign-in wins)"},
 }
 
 // pathKeys are folders or files. A relative path in a variable is taken
@@ -362,7 +363,7 @@ func absFromCwd(p string) string {
 
 // secretKeys are never printed.
 var secretKeys = map[string]bool{"llm.api_key": true, "llm.anthropic_api_key": true, "llm.openai_api_key": true, "integrations.github.token": true, "integrations.gitlab.token": true,
-	"integrations.bitbucket.token": true, "contrib.token": true,
+	"integrations.bitbucket.token": true, "contrib.token": true, "cloud.license_key": true,
 	"run.index_access_key_id": true, "run.index_secret_key": true, "run.index_azure_key": true, "run.index_azure_sas": true}
 
 // IsSecret reports whether a key holds a secret (stored in .env, masked).
@@ -646,6 +647,8 @@ func (c *Config) valueOf(key string) string {
 		return c.Cloud.ProRules.UpdateInterval.String()
 	case "cloud.pro_rules.allow_readable":
 		return strconv.FormatBool(c.Cloud.ProRules.AllowReadable)
+	case "cloud.license_key":
+		return c.Cloud.LicenseKey
 	}
 	return ""
 }
@@ -692,7 +695,7 @@ var envSections = []envSection{
 	}, []string{"contrib.github_repo", "contrib.repo", "contrib.token", "contrib.api"}},
 	{"Tomosu cloud", []string{
 		"Where Tomosu cloud is, how to reach it, and whether to send PRI data.",
-	}, []string{"cloud.url", "cloud.proxy", "cloud.ca_file", "cloud.timeout", "cloud.sync_interval", "cloud.channels.pri", "cloud.pro_rules.update_interval", "cloud.pro_rules.allow_readable"}},
+	}, []string{"cloud.url", "cloud.proxy", "cloud.ca_file", "cloud.timeout", "cloud.sync_interval", "cloud.channels.pri", "cloud.pro_rules.update_interval", "cloud.pro_rules.allow_readable", "cloud.license_key"}},
 	{"Agent: limits and behaviour", []string{
 		"Sensible defaults; change them to spend more or less per run.",
 	}, []string{"llm.max_calls", "llm.max_functions", "llm.max_batch_tokens", "llm.max_run_tokens", "llm.max_run_time", "llm.concurrency", "llm.timeout",
@@ -708,7 +711,7 @@ var envExampleValue = map[string]string{
 	"run.listen": "0.0.0.0", "run.ui": "127.0.0.1:7600", "run.admins": "alice,bob",
 	"contrib.github_repo": "tomosuai/tomosu", "llm.max_calls": "30", "llm.timeout": "60s",
 	"cloud.url": "https://cloud.example.com", "cloud.proxy": "http://proxy.example.com:3128", "cloud.ca_file": "/etc/ssl/corp-ca.pem",
-	"cloud.timeout": "15s", "cloud.sync_interval": "1m", "cloud.channels.pri": "true", "cloud.pro_rules.update_interval": "24h", "cloud.pro_rules.allow_readable": "false",
+	"cloud.timeout": "15s", "cloud.sync_interval": "1m", "cloud.channels.pri": "true", "cloud.pro_rules.update_interval": "24h", "cloud.pro_rules.allow_readable": "false", "cloud.license_key": "tmsk_...",
 }
 
 // directVar is a variable a command reads itself rather than a setting:
@@ -766,16 +769,13 @@ var directSections = []struct {
 		{name: "BITBUCKET_TOKEN", raw: true, about: "Bitbucket token for pull request comments", example: "...", secret: true},
 	}},
 	{"Pro rules and licenses", []string{
-		"Most installs need none of these: Pro arrives with a Pro sign-in to the cloud.",
+		"Most installs need none of these: Pro arrives with a Pro sign-in to the cloud, or with",
+		"cloud.license_key (" + brand.Env("CLOUD_LICENSE_KEY") + ") on servers and in CI.",
 	}, []directVar{
 		{name: "LICENSE_ID", about: "license id, needed to accept Pro bundles (air-gapped installs)", example: "lic_..."},
 		{name: "LICENSE_TOKEN", about: "license token for `rules pull` (or --license-file)", example: "...", secret: true},
 		{name: "REGISTRY_URL", about: "rules registry address for `rules pull` (default: the built-in one)", example: "https://rules.example.com"},
 		{name: "TRUST", about: "extra trusted public key files for rule bundles and Pro keys, comma-separated", example: "/etc/" + brand.BinaryName + "/keys/signing.pub.json"},
-		{name: "PRO_EXE", about: "path to the Pro program (default: <data dir>/pro, next to the engine, or the repository's pro/ folder)", example: "/usr/local/bin/" + brand.BinaryName + "-pro"},
-		{name: "PRO_RELEASE_URL", about: "where the Pro program is downloaded from (a mirror; default: the GitHub releases)", example: "https://mirror.example.com/releases/download"},
-		{name: "PRO_PACK", about: "testing only: use this Pro rules pack instead of the one inside the Pro program", example: "./rules.enc"},
-		{name: "PRO_PROMPTS", about: "testing only: use this Pro prompt pack instead of the one inside the Pro program", example: "./prompts.enc"},
 	}},
 }
 

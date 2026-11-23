@@ -274,6 +274,7 @@ func runScan(args []string, out, errw io.Writer) error {
 	if err != nil {
 		return fail(err)
 	}
+	addScanProRules(cfg, ef, src, errw)
 	ev, err := rules.NewEvaluator(rules.DefaultLimits)
 	if err != nil {
 		return fail(err)
