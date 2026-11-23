@@ -10,9 +10,11 @@ import (
 	"io"
 	"net/http"
 	"net/http/cookiejar"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -474,13 +476,16 @@ func TestSettingsModelFollowsTheProvider(t *testing.T) {
 		}
 	}
 	page := e.get(t, "/settings")
-	for _, want := range []string{`id="llm-provider"`, `data-models="`, `<select name="set.llm.model" id="llm-model" class="fixedsel">`, "<option>anthropic</option>", "gpt-5.6-sol"} {
+	for _, want := range []string{`id="llm-provider"`, `data-models="`, `data-info="`, `<input type="text" name="set.llm.model" id="llm-model"`, `list="llm-model-list"`,
+		`<option value="tomosu">Tomosu free account</option>`, `<option value="anthropic">Anthropic (Claude)</option>`, `<option value="deepseek">DeepSeek</option>`,
+		`<option value="ollama">Ollama (on your machine)</option>`, `<option value="openai-compatible">Other OpenAI-compatible endpoint</option>`,
+		`name="set.llm.base_url"`, "gpt-5.6-sol", `id="llm-load-models"`} {
 		if !strings.Contains(page, want) {
 			t.Errorf("settings lacks %q", want)
 		}
 	}
-	// Only Anthropic and OpenAI are offered for now.
-	for _, gone := range []string{"<option>gemini</option>", "<option>openai-compatible</option>", "llm.base_url"} {
+	// Every provider can be chosen: none is a disabled "coming soon" entry.
+	for _, gone := range []string{"coming soon", "<option disabled"} {
 		if strings.Contains(page, gone) {
 			t.Errorf("settings must not offer %q", gone)
 		}
@@ -493,6 +498,51 @@ func TestSettingsModelFollowsTheProvider(t *testing.T) {
 	r, _ = c.PostForm(e.ui+"/api/settings", url.Values{"format": {"html"}, "csrf": {csrf}, "set.llm.provider": {"anthropic"}, "set.llm.model": {"claude-opus-5-5"}})
 	if p := r.Request.URL.Query().Get("problem"); p != "" {
 		t.Fatalf("a matching model saves: %q", p)
+	}
+	// Load models asks the provider in the form for its list, before saving.
+	fake := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/models" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Write([]byte(`{"data":[{"id":"qwen3-coder"},{"id":"llama3.3"}]}`))
+	}))
+	defer fake.Close()
+	r, _ = c.PostForm(e.ui+"/api/settings/models", url.Values{"csrf": {csrf}, "set.llm.provider": {"ollama"}, "set.llm.base_url": {fake.URL + "/v1"}})
+	var listed struct {
+		Models []string `json:"models"`
+		Error  string   `json:"error"`
+	}
+	json.NewDecoder(r.Body).Decode(&listed)
+	r.Body.Close()
+	if strings.Join(listed.Models, ",") != "llama3.3,qwen3-coder" {
+		t.Fatalf("load models: %+v", listed)
+	}
+	// An endpoint belongs to its provider: switching provider without a new
+	// one goes back to the new provider's usual endpoint.
+	r, _ = c.PostForm(e.ui+"/api/settings", url.Values{"format": {"html"}, "csrf": {csrf}, "set.llm.provider": {"ollama"}, "set.llm.model": {"qwen3-coder"}, "set.llm.base_url": {fake.URL + "/v1"}})
+	if p := r.Request.URL.Query().Get("problem"); p != "" {
+		t.Fatalf("saving ollama: %q", p)
+	}
+	if !strings.Contains(e.get(t, "/settings"), `value="`+fake.URL+`/v1"`) {
+		t.Fatal("the endpoint was not saved")
+	}
+	r, _ = c.PostForm(e.ui+"/api/settings", url.Values{"format": {"html"}, "csrf": {csrf}, "set.llm.provider": {"tomosu"}, "set.llm.model": {"azure-ai-foundry"}, "set.llm.base_url": {fake.URL + "/v1"}})
+	if p := r.Request.URL.Query().Get("problem"); p != "" {
+		t.Fatalf("saving the Tomosu account: %q", p)
+	}
+	page = e.get(t, "/settings")
+	if strings.Contains(page, fake.URL) || !strings.Contains(page, `<option value="tomosu" selected>`) {
+		t.Fatal("switching provider must drop the old endpoint and keep the Tomosu account chosen")
+	}
+	// The free account offers where the request runs, not model names.
+	for _, want := range []string{`<select name="set.llm.model" id="llm-model-fixed"`, `<option value="bedrock">Amazon Bedrock</option>`, `<option value="azure-ai-foundry" selected>Azure AI Foundry</option>`, `id="llm-model-free" hidden`} {
+		if !strings.Contains(page, want) {
+			t.Errorf("free account settings lack %q", want)
+		}
+	}
+	if regexp.MustCompile(`id="llm-model"[^>]*value="azure-ai-foundry"[^>]*>`).MatchString(page) && !strings.Contains(page, `value="azure-ai-foundry" autocomplete="off" spellcheck="false" disabled>`) {
+		t.Error("the free model field must be disabled so only the fixed choice is sent")
 	}
 }
 
@@ -516,8 +566,10 @@ func TestSettingsKeysPerProviderAndRestartFromTheConsole(t *testing.T) {
 			t.Errorf("settings lacks %s", want)
 		}
 	}
-	if strings.Contains(page, `name="set.llm.api_key"`) {
-		t.Error("the single key is replaced by one per provider")
+	// The shared key is for the other providers: its row is hidden while
+	// a provider with a key of its own is chosen.
+	if !regexp.MustCompile(`<tr data-providers="[^"]*deepseek[^"]*" hidden><td><strong>llm.api_key</strong>`).MatchString(page) {
+		t.Error("the shared key row is not limited to the providers without a key of their own")
 	}
 	me := func() map[string]any {
 		r, _ := c.Get(e.ui + "/api/auth/me")

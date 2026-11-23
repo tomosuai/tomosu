@@ -20,7 +20,7 @@ llm:
   #       The model's answers are suggestions, labeled AI-suggested and unverified.
   # false: never call a model.
   enabled: false
-  provider: openai          # openai, anthropic, gemini or openai-compatible
+  provider: openai          # tomosu (free account), anthropic, openai, gemini, deepseek, mistral, groq, openrouter, ollama… (see docs/model-providers.md)
   model: ""                 # required when enabled, for example a model your key can use
   # The key. Write ${VAR} to read an environment variable (recommended) rather
   # than pasting the key here. If empty, the provider's usual variable
@@ -30,7 +30,7 @@ llm:
   # api_key, so switching provider needs no new key. Settings saves these.
   # anthropic_api_key: ${ANTHROPIC_API_KEY}
   # openai_api_key: ${OPENAI_API_KEY}
-  base_url: ""              # optional gateway or self-hosted endpoint
+  base_url: ""              # optional: a region, a gateway, or your own server (needed for azure-openai and the *-compatible providers)
   timeout: 60s              # per request
   max_functions: 20         # most functions reviewed when the rules find nothing
   max_calls: 30             # most model requests in one scan

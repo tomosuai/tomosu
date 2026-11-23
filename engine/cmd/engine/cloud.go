@@ -7,6 +7,7 @@ import (
 	"github.com/tomosuai/tomosu/engine/cloudclient"
 	"github.com/tomosuai/tomosu/engine/config"
 	"github.com/tomosuai/tomosu/engine/internal/brand"
+	"github.com/tomosuai/tomosu/engine/models"
 )
 
 // newCloudLink builds the link to Tomosu cloud from the config's `cloud:`
@@ -21,5 +22,8 @@ func newCloudLink(cfg *config.Config, dataDir string, col cloudclient.Collector)
 	} else {
 		lc.Options.URL = strings.TrimSpace(os.Getenv(brand.Env("CLOUD_URL")))
 	}
-	return cloudclient.New(lc, cloudclient.OpenStore(dataDir), col)
+	link := cloudclient.New(lc, cloudclient.OpenStore(dataDir), col)
+	// The "Tomosu free account" model provider uses this sign-in.
+	models.SetTomosuAccount(link.ModelAccess)
+	return link
 }

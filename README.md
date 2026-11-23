@@ -28,8 +28,10 @@ to your code**, and evidence of **which fixes actually held**. Tomosu builds bot
 
 **Rules detect, models explain and fix, evidence decides.** Detection is deterministic and
 auditable: the same code gives the same answer, and every finding shows the facts that matched.
-A model is optional, runs on your own key (OpenAI, Anthropic, Gemini or any OpenAI-compatible
-endpoint) and every claim it makes is grounded against your code.
+A model is optional, runs on your free Tomosu account or your own key (OpenAI, Anthropic, Gemini,
+DeepSeek, Mistral, Groq, OpenRouter, Bedrock, Azure, a model on your machine or any OpenAI- or
+Anthropic-compatible endpoint; see [model providers](docs/model-providers.md)) and every claim it
+makes is grounded against your code.
 
 **The rules matrix is the heart of the project:** a growing, evidence-backed catalogue of
 reliability patterns and anti-patterns, with the same category IDs before merge and at runtime.

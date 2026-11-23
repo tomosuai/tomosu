@@ -156,11 +156,12 @@ a fully scriptable outbox → transfer → inbox pipeline ([`air-gapped.md`](air
 ## Models
 
 **A model is optional and off by default.** Detection never uses one. If you turn on
-`llm.enabled` in `config.yaml`, a model **you** choose (OpenAI, Anthropic, Gemini or any
-OpenAI-compatible endpoint) is asked for help in two cases only: to review some functions when the
+`llm.enabled` in `config.yaml`, a model **you** choose (any provider in
+[model-providers.md](model-providers.md), including one on your own machine) is asked for help in two cases only: to review some functions when the
 rules found nothing, and to draft a fix when a finding has no drop-in fix. The key comes from your
 environment or secret store, the call goes straight from where the command runs to your provider,
-and nothing passes through us. Many functions go in one request, packed in order up to a configured
+and nothing passes through us (unless you choose the Tomosu free account, which runs the model in
+Tomosu cloud and keeps nothing). Many functions go in one request, packed in order up to a configured
 token budget (`llm.max_batch_tokens`, estimated; no tokenizer is needed), with a new request started
 when the next function would not fit. Only the function around a finding, the file's imports and the
 rule's public name and text are sent, with credential-looking values replaced by placeholders that

@@ -707,8 +707,10 @@ func (c *console) Health() []ui.HealthCheck {
 	switch m := cfg.ModelsConfig(); {
 	case !cfg.LLM.Enabled:
 		add(agent, true, false, "off: nothing is sent to any model", "")
-	case cfg.LLM.Key() == "" && m.Provider != models.OpenAICompatible:
+	case cfg.LLM.Key() == "" && models.NeedsKey(m.Provider):
 		add(agent, false, false, "on, but there is no API key for "+m.Provider, "Settings → "+agent+": add the "+m.Provider+" key, save, and restart")
+	case m.Provider == models.Tomosu && models.TomosuReady() != nil:
+		add(agent, false, false, "on, with the Tomosu free account, but nobody is signed in to Tomosu cloud", "Profile → sign up or sign in to Tomosu cloud (or choose another provider in Settings)")
 	case models.ModelMismatch(m.Provider, m.Model) != "":
 		add(agent, false, false, models.ModelMismatch(m.Provider, m.Model), "Settings → "+agent+": choose a "+m.Provider+" model")
 	default:

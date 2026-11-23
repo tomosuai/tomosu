@@ -21,6 +21,7 @@ Everything below can be inspected before it is sent:
 | Tomosu cloud: **PRI** | Only after someone signs in to Tomosu cloud | Measurements under opaque handles, and numbers | `cloud.channels.pri: false`, or don't sign in |
 | Tomosu cloud: **Pro rules** | Only for a signed-in Pro account | This engine's public key and the version it has | Don't sign in |
 | **Your own model provider** | Only if you turn model assist on (`llm.enabled`) | The functions involved, the file's imports, the rule's public text, credential-looking values hidden first | Off by default |
+| Tomosu cloud: **Tomosu free account** (a model provider) | Only if you turn model assist on **and** choose `llm.provider: tomosu` while signed in to Tomosu cloud | The same as for your own model provider; Tomosu cloud runs the model and keeps nothing | Choose another provider, or leave model assist off |
 | **Your own code host** (GitHub, GitLab, Bitbucket) | Only when a person presses Accept, Auto Fix's Apply plan, or Contribute | The fix or contribution that person reviewed | Don't press it |
 
 Nothing else leaves the engine. It needs no account, and with every channel off it works fully
@@ -88,7 +89,12 @@ for that engine only, are opened in memory and are never written to disk in read
 Off by default; while it is off, no model is ever called. When you turn it on, the engine sends
 to the provider **you** configure only the functions involved, the file's imports, the rule's
 public text and, when checking a template fix, its diff. Credential-looking values are hidden
-first. Tomosu never sees these requests. The agent's memory stays on your machine.
+first. Tomosu never sees these requests, with one exception you choose yourself: the **Tomosu free
+account** provider (`llm.provider: tomosu`), which sends the same requests to Tomosu cloud with your
+cloud sign-in. Tomosu cloud passes them to a model on Tomosu's own Amazon Bedrock or Azure AI Foundry
+account, answers, and keeps neither the request nor the answer; it records only how much credit was
+used. Providers on your own machine (Ollama, LM Studio)
+send nothing anywhere. The agent's memory stays on your machine.
 
 ## Evidence and pull requests
 

@@ -104,7 +104,8 @@ type Context struct {
 	// Plan is community or pro.
 	Plan string `json:"plan,omitempty"`
 	// AgentProvider is the kind of model provider Tomosu Agent uses, when
-	// it is on (openai, anthropic, gemini, openai-compatible); never a key.
+	// it is on (a provider id from a closed list: openai, anthropic, tomosu,
+	// deepseek, ollama…); never a key, model or endpoint.
 	AgentProvider string `json:"agent_provider,omitempty"`
 }
 
@@ -255,9 +256,10 @@ var (
 	sources    = wordSet("template", "ai-draft", "ai-drafted", "guidance", "rule", "model", "agent", "runtime")
 	labels     = wordSet("Pre-merge review", "Runtime", "Pre-merge + Runtime", "pre-merge", "runtime", "pre-merge+runtime")
 	severities = wordSet("critical", "high", "low", "Critical", "High", "Low")
-	providers  = wordSet("openai", "anthropic", "gemini", "openai-compatible", "google")
-	scanKinds  = wordSet("cli", "ui", "run", "api", "branch scan", "public scan", "seed", "scan", "agent")
-	agentKeys  = wordSet("requests", "tokens_estimate", "confirmed", "doubted", "fix_unsuitable", "fixes_drafted",
+	providers  = wordSet("openai", "anthropic", "gemini", "openai-compatible", "google", "tomosu", "anthropic-compatible", "deepseek", "mistral", "groq",
+		"xai", "openrouter", "together", "fireworks", "cerebras", "moonshot", "qwen", "zai", "azure-openai", "bedrock", "ollama", "lmstudio")
+	scanKinds = wordSet("cli", "ui", "run", "api", "branch scan", "public scan", "seed", "scan", "agent")
+	agentKeys = wordSet("requests", "tokens_estimate", "confirmed", "doubted", "fix_unsuitable", "fixes_drafted",
 		"drafts_failed", "new_patterns", "shadow", "ungrounded", "reused")
 	contribKinds = wordSet("negative-example", "precision-report", "fix-template", "candidate-rule", "rule", "auto", "custom-rule", "correction")
 	// A catalogue category: "01", "17", "E18", "R11", "A04", "AR21".

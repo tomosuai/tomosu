@@ -27,6 +27,7 @@ import (
 	"github.com/tomosuai/tomosu/engine/install"
 	"github.com/tomosuai/tomosu/engine/internal/brand"
 	"github.com/tomosuai/tomosu/engine/internal/snapshot"
+	"github.com/tomosuai/tomosu/engine/models"
 	"github.com/tomosuai/tomosu/engine/premerge"
 	"github.com/tomosuai/tomosu/engine/report"
 	"github.com/tomosuai/tomosu/engine/rules"
@@ -346,6 +347,9 @@ func runScan(args []string, out, errw io.Writer) error {
 	stage := &llmStage{cfg: cfg, src: src, ev: ev, checks: byID, idx: idx, errw: errw, mode: "scan"}
 	if cfg != nil && cfg.LLM.Enabled {
 		stage.mem = agentmem.Open(ef.dir(), cfg.LLM.MemoryDays)
+		if cfg.ModelsConfig().Provider == models.Tomosu {
+			newCloudLink(cfg, ef.dir(), nil) // registers the Tomosu cloud sign-in
+		}
 	}
 	if *indexFile == "" {
 		stage.root = root

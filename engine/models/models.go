@@ -4,10 +4,12 @@
 // check's name, risk and written guidance, with likely secrets redacted), and
 // it never sees a check's detection logic: DraftInput has no field for it.
 //
-// Providers: OpenAI, Anthropic, Google Gemini, and any OpenAI-compatible
-// endpoint (self-hosted models and gateways inside the customer's network).
-// The call goes from the engine straight to the configured endpoint; nothing
-// passes through tomosu.
+// Providers (Catalogue in providers.go): OpenAI, Anthropic, Google Gemini,
+// many hosts of cheaper and open models (DeepSeek, Mistral, Groq, OpenRouter,
+// Together, Bedrock, Azure and others), local servers (Ollama, LM Studio),
+// any OpenAI- or Anthropic-compatible endpoint, and the Tomosu free account.
+// The call goes from the engine straight to the configured endpoint; only
+// the Tomosu free account (chosen explicitly) goes to Tomosu cloud.
 package models
 
 import (
@@ -34,25 +36,12 @@ const (
 	Gemini           = "gemini"
 )
 
-// Default endpoints of the public provider APIs; BaseURL overrides them
-// (a regional endpoint, a gateway, a private network endpoint).
-var defaultBase = map[string]string{
-	OpenAI:    "https://api.openai.com/v1",
-	Anthropic: "https://api.anthropic.com/v1",
-	Gemini:    "https://generativelanguage.googleapis.com/v1beta",
-}
-
-// keyEnv is the provider's conventional key variable, read when the
-// product's own variable is unset.
-var keyEnv = map[string]string{
-	OpenAI:    "OPENAI_API_KEY",
-	Anthropic: "ANTHROPIC_API_KEY",
-	Gemini:    "GEMINI_API_KEY",
-}
-
 // KeyEnv returns the name of the provider's conventional API key variable
 // (for example OPENAI_API_KEY), or "" when the provider has none.
-func KeyEnv(provider string) string { return keyEnv[strings.ToLower(strings.TrimSpace(provider))] }
+func KeyEnv(provider string) string {
+	p, _ := Lookup(provider)
+	return p.KeyEnv
+}
 
 // ErrOff is returned when no provider is configured: nothing is sent.
 var ErrOff = errors.New("AI-drafted fixes are off: no model provider is configured")
@@ -81,8 +70,8 @@ func FromEnv() Config {
 		BaseURL:  strings.TrimSpace(os.Getenv(brand.Env("MODELS_BASE_URL"))),
 		APIKey:   os.Getenv(brand.Env("MODELS_API_KEY")),
 	}
-	if c.APIKey == "" && keyEnv[c.Provider] != "" {
-		c.APIKey = os.Getenv(keyEnv[c.Provider])
+	if name := KeyEnv(c.Provider); c.APIKey == "" && name != "" {
+		c.APIKey = os.Getenv(name)
 	}
 	return c
 }
@@ -95,20 +84,25 @@ func (c Config) Validate() error {
 	if !c.Enabled() {
 		return ErrOff
 	}
-	switch c.Provider {
-	case OpenAI, Anthropic, Gemini:
-		if c.APIKey == "" {
-			return fmt.Errorf("model provider %s needs an API key (%s or %s)", c.Provider, brand.Env("MODELS_API_KEY"), keyEnv[c.Provider])
-		}
-	case OpenAICompatible:
-		if c.BaseURL == "" {
-			return fmt.Errorf("model provider %s needs a base URL (%s)", c.Provider, brand.Env("MODELS_BASE_URL"))
-		}
-	default:
-		return fmt.Errorf("unknown model provider %q (want %s, %s, %s or %s)", c.Provider, OpenAI, Anthropic, Gemini, OpenAICompatible)
+	p, ok := Lookup(c.Provider)
+	if !ok {
+		return fmt.Errorf("unknown model provider %q (want one of %s)", c.Provider, strings.Join(ProviderIDs(), ", "))
+	}
+	if c.APIKey == "" && !p.Keyless {
+		return fmt.Errorf("model provider %s needs an API key (%s or %s)", c.Provider, brand.Env("MODELS_API_KEY"), p.KeyEnv)
+	}
+	if c.BaseURL == "" && p.NeedsBase() {
+		return fmt.Errorf("model provider %s needs a base URL (%s)", c.Provider, brand.Env("MODELS_BASE_URL"))
 	}
 	if c.Model == "" {
 		return fmt.Errorf("model provider %s needs a model name (%s)", c.Provider, brand.Env("MODELS_MODEL"))
+	}
+	if p.Fixed && !contains(p.Models, c.Model) {
+		labels := make([]string, 0, len(p.Models))
+		for _, m := range p.Models {
+			labels = append(labels, p.ModelLabel(m)+" ("+m+")")
+		}
+		return fmt.Errorf("model provider %s runs on %s: choose one of them as the model", c.Provider, strings.Join(labels, " or "))
 	}
 	if msg := ModelMismatch(c.Provider, c.Model); msg != "" {
 		return errors.New(msg)
@@ -116,38 +110,23 @@ func (c Config) Validate() error {
 	return nil
 }
 
-// Suggested are model names offered for each provider, the first being the
-// one filled in when the provider is chosen. They are suggestions: any name
-// the provider accepts works. Checked against the providers' model pages
-// on 2026-11-14; update them as providers release models.
-var Suggested = map[string][]string{
-	Anthropic: {"claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"},
-	OpenAI:    {"gpt-5.6-sol", "gpt-5.2", "gpt-5.1"},
-	Gemini:    {"gemini-3.8-flash", "gemini-3.5-flash-lite", "gemini-flash-latest"},
-}
-
-// families are the model name prefixes that belong to one provider only.
-var families = map[string][]string{
-	Anthropic: {"claude"},
-	OpenAI:    {"gpt-", "chatgpt", "o1", "o3", "o4"},
-	Gemini:    {"gemini", "gemma"},
-}
-
 // ModelMismatch explains a model name that clearly belongs to another
 // provider (a Claude model with OpenAI, say), or returns "". Names it does
-// not recognise pass, and an OpenAI-compatible endpoint can serve anything.
+// not recognise pass, and only a provider's own API is checked: gateways,
+// compatible endpoints and hosts of many models can serve anything.
 func ModelMismatch(provider, model string) string {
 	provider, m := strings.ToLower(strings.TrimSpace(provider)), strings.ToLower(strings.TrimSpace(model))
-	if m == "" || provider == OpenAICompatible || families[provider] == nil {
+	own, ok := Lookup(provider)
+	if m == "" || !ok || len(own.Families) == 0 {
 		return ""
 	}
-	for other, prefixes := range families {
-		if other == provider {
+	for _, other := range Catalogue {
+		if other.ID == provider {
 			continue
 		}
-		for _, p := range prefixes {
+		for _, p := range other.Families {
 			if strings.HasPrefix(m, p) {
-				return fmt.Sprintf("model %q belongs to %s, but the provider is %s: choose a %s model (for example %s)", model, other, provider, provider, Suggested[provider][0])
+				return fmt.Sprintf("model %q belongs to %s, but the provider is %s: choose a %s model (for example %s)", model, other.ID, provider, provider, own.Models[0])
 			}
 		}
 	}
@@ -160,6 +139,10 @@ func (c Config) Describe() string {
 	if !c.Enabled() {
 		return "off (no model provider configured; nothing is sent)"
 	}
+	if c.Provider == Tomosu {
+		p, _ := Lookup(Tomosu)
+		return fmt.Sprintf("on: %s free account, running on %s through Tomosu cloud", c.Provider, p.ModelLabel(c.Model))
+	}
 	return fmt.Sprintf("on: %s, model %s, at %s", c.Provider, c.Model, c.base())
 }
 
@@ -170,7 +153,8 @@ func (c Config) base() string {
 	if c.BaseURL != "" {
 		return strings.TrimRight(c.BaseURL, "/")
 	}
-	return defaultBase[c.Provider]
+	p, _ := Lookup(c.Provider)
+	return p.Base
 }
 
 // DraftInput is everything a draft request may carry. It deliberately has
@@ -350,12 +334,28 @@ func complete(ctx context.Context, cfg Config, client *http.Client, system, user
 	if client == nil {
 		client = &http.Client{}
 	}
-	switch cfg.Provider {
-	case OpenAI, OpenAICompatible:
+	p, _ := Lookup(cfg.Provider)
+	if p.ID == Tomosu {
+		base, token, err := tomosuEndpoint()
+		if err != nil {
+			return "", err
+		}
+		cfg.BaseURL, cfg.APIKey = base, token
+		out, err := callOpenAI(ctx, client, cfg, system, user)
+		if err != nil && strings.Contains(err.Error(), " 402") {
+			return "", errors.New("the free model credit of your Tomosu account is used up or its free period has ended; choose another provider in Settings (your own key, or a model on your machine)")
+		}
+		if err != nil && strings.Contains(err.Error(), " 401") {
+			return "", ErrNoTomosuAccount
+		}
+		return out, err
+	}
+	switch p.Wire {
+	case wireOpenAI:
 		return callOpenAI(ctx, client, cfg, system, user)
-	case Anthropic:
+	case wireAnthropic:
 		return callAnthropic(ctx, client, cfg, system, user)
-	case Gemini:
+	case wireGemini:
 		return callGemini(ctx, client, cfg, system, user)
 	}
 	return "", fmt.Errorf("unknown model provider %q", cfg.Provider)

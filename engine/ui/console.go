@@ -59,6 +59,16 @@ type Setting struct {
 	// so the Settings page shows only the fields of the one chosen; empty
 	// means it is always shown.
 	Stores string
+	// Providers lists the model providers a field belongs to (llm.*_api_key,
+	// llm.base_url), so the Settings page shows only the chosen one's; empty
+	// means it is always shown.
+	Providers string
+}
+
+// ModelLister asks the model provider the Settings form describes which
+// models it offers, before anything is saved.
+type ModelLister interface {
+	ListModels(changes map[string]string) ([]string, error)
 }
 
 // IndexStoreTester checks the code index storage the Settings form

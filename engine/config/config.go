@@ -568,7 +568,7 @@ func (c *Config) resolve() error {
 		c.Run.Sources[i] = k + "=" + c.abs(v)
 	}
 	if c.LLM.Enabled {
-		if c.LLM.Key() == "" && c.LLM.Provider != models.OpenAICompatible {
+		if c.LLM.Key() == "" && models.NeedsKey(c.LLM.Provider) {
 			return fmt.Errorf("llm.enabled is true but there is no API key: set llm.api_key (for example ${%s}) and export that variable, or set llm.enabled to false", firstNonEmpty(models.KeyEnv(c.LLM.Provider), "API_KEY"))
 		}
 		if err := c.ModelsConfig().Validate(); err != nil {
