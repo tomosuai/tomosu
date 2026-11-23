@@ -1,0 +1,85 @@
+# Runtime-only catalogue entries that are not separate signals (wave 10, 2026-11-22). Retired entries are
+# covered by another signal; candidates wait for the engine capability named in their notes.
+# Overlays the catalogue entry with the same id. Data only.
+checks:
+- id: R05.oom-killer
+  notes: Covered by R05.container-oom-killed, which finds this case together with others of the same kind.
+  status: retired
+- id: R06.volume-full
+  notes: Covered by R06.disk-full, which finds this case together with others of the same kind.
+  status: retired
+- id: R08.conflict-rollbacks
+  notes: Covered by E06.pg-40001-40P01.runtime (serialization failures and deadlocks), which finds this case together with others of the same kind.
+  status: retired
+- id: R08.deadlocks
+  notes: Covered by E06.pg-40001-40P01.runtime (serialization failures and deadlocks), which finds this case together with others of the same kind.
+  status: retired
+- id: R08.storage-full
+  notes: Covered by R06.disk-full and E06.pg-53100-53200-53300.runtime, which finds this case together with others of the same kind.
+  status: retired
+- id: R08.unexpected-failover
+  notes: Covered by E06.pg-57P01-57P03.runtime and R08.connections-refused, which finds this case together with others of the same kind.
+  status: retired
+- id: R10.keyspace-blocking-commands
+  notes: Covered by 24.blocking-cache-command (in the code) and E08 Redis signals, which finds this case together with others of the same kind.
+  status: retired
+- id: R11.reused-connection-resets
+  notes: Covered by R11.connections-refused-reset, which finds this case together with others of the same kind.
+  status: retired
+- id: R16.error-across-instances
+  notes: Covered by R04.one-server-failing (which tells one bad server from a shared cause), which finds this case together with others of the same kind.
+  status: retired
+- id: R07.over-provisioned
+  notes: 'Not a reliability rule: unused capacity is a cost question. Left to Tomosu Agent and capacity tooling.'
+  status: retired
+- id: R02.feature-dominates-slow-time
+  notes: 'Waiting for an engine capability: it compares two series or subjects (a used value against its limit, one endpoint against the others), and runtime signals see one subject at a time. Kept as a
+    candidate.'
+- id: R04.one-tenant-or-feature-failing
+  notes: 'Waiting for an engine capability: it compares two series or subjects (a used value against its limit, one endpoint against the others), and runtime signals see one subject at a time. Kept as a
+    candidate.'
+- id: R04.health-passes-requests-fail
+  notes: 'Waiting for an engine capability: it compares two series or subjects (a used value against its limit, one endpoint against the others), and runtime signals see one subject at a time. Kept as a
+    candidate.'
+- id: R07.no-failure-headroom
+  notes: 'Waiting for an engine capability: it compares two series or subjects (a used value against its limit, one endpoint against the others), and runtime signals see one subject at a time. Kept as a
+    candidate.'
+- id: R07.too-few-healthy-for-maintenance
+  notes: 'Waiting for an engine capability: it compares two series or subjects (a used value against its limit, one endpoint against the others), and runtime signals see one subject at a time. Kept as a
+    candidate.'
+- id: R07.autoscaler-at-max
+  notes: 'Waiting for an engine capability: it compares two series or subjects (a used value against its limit, one endpoint against the others), and runtime signals see one subject at a time. Kept as a
+    candidate.'
+- id: R10.hit-rate-collapse
+  notes: 'Waiting for an engine capability: it compares two series or subjects (a used value against its limit, one endpoint against the others), and runtime signals see one subject at a time. Kept as a
+    candidate.'
+- id: R10.memory-growth-without-expiry
+  notes: 'Waiting for an engine capability: it compares two series or subjects (a used value against its limit, one endpoint against the others), and runtime signals see one subject at a time. Kept as a
+    candidate.'
+- id: R06.conntrack-full
+  notes: 'Waiting for an engine capability: it compares two series or subjects (a used value against its limit, one endpoint against the others), and runtime signals see one subject at a time. Kept as a
+    candidate.'
+- id: R06.inodes-exhausted
+  notes: 'Waiting for an engine capability: it compares two series or subjects (a used value against its limit, one endpoint against the others), and runtime signals see one subject at a time. Kept as a
+    candidate.'
+- id: R09.backlog-drain-time
+  notes: 'Waiting for an engine capability: it compares two series or subjects (a used value against its limit, one endpoint against the others), and runtime signals see one subject at a time. Kept as a
+    candidate.'
+- id: R02.cold-start-slow
+  notes: 'Waiting for an engine capability: needs each instance''s start time next to its request latency. Kept as a candidate.'
+- id: R03.queueing-before-work
+  notes: 'Waiting for an engine capability: needs request queue-time metrics, which instrumentations rarely emit. Kept as a candidate.'
+- id: R05.gc-pressure
+  notes: 'Waiting for an engine capability: needs the share of time in garbage collection, which differs per runtime metric. Kept as a candidate.'
+- id: R08.txid-wraparound
+  notes: 'Waiting for an engine capability: needs the transaction-ID age, which the PostgreSQL receiver does not report. Kept as a candidate.'
+- id: R10.slow-commands-big-keys
+  notes: 'Waiting for an engine capability: needs per-command latency or the slow log, which the Redis receiver does not report. Kept as a candidate.'
+- id: R11.fewer-healthy-upstreams
+  notes: 'Waiting for an engine capability: needs load-balancer health metrics (Envoy, cloud load balancers). Kept as a candidate.'
+- id: R15.job-run-nearly-whole-interval
+  notes: 'Waiting for an engine capability: needs scheduled-job runs and their intervals. Kept as a candidate.'
+- id: R15.scheduled-job-double-run
+  notes: 'Waiting for an engine capability: needs scheduled-job runs and their intervals. Kept as a candidate.'
+- id: R15.scheduled-job-missed
+  notes: 'Waiting for an engine capability: needs scheduled-job runs and their intervals. Kept as a candidate.'

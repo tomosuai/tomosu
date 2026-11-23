@@ -1,0 +1,6 @@
+{
+  "runtime": {
+    "template": "checksum mismatch for object <str>",
+    "count": 3
+  }
+}

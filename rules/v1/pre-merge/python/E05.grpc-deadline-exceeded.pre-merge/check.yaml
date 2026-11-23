@@ -1,0 +1,27 @@
+# Detection logic for one check. Overlays the catalogue entry with the same id.
+# Wave 4 of the community rules coverage plan (internal/the design notes).
+# Starts in shadow: findings are counted, not shown, until it proves precise on real code.
+# Examples in tests/ are written from scratch for this repository.
+checks:
+  - id: E05.grpc-deadline-exceeded.pre-merge
+    category: 'E05'
+    kind: pre-merge
+    tier: community
+    name: 'gRPC call with no deadline'
+    version: 1
+    status: shadow
+    weight: 0.6
+    scope: {languages: [python]}
+    detect:
+      analyzer: cel
+      target: call
+      applies: |-
+        site.callee.matches(params.stub_call)
+      condition: |-
+        site.callee.matches(params.stub_call) && !("timeout" in site.kwargs) && !site.has_kwargs_splat && !code.is_test
+      params:
+        stub_call: '_pb2_grpc\.\w+Stub\.\w+(\.(future|with_call))?$'
+    risk: 'This gRPC call has no deadline, and gRPC has none by default: if the server hangs, the call waits forever, holding a thread and a stream, and the caller never gets DEADLINE_EXCEEDED to retry or fail cleanly.'
+    remediation:
+      summary: 'Pass a deadline on every call: stub.Method(request, timeout=2.0), sized to the caller''s own budget.'
+      behavior_note: 'A hung server fails the call with DEADLINE_EXCEEDED after the timeout.'

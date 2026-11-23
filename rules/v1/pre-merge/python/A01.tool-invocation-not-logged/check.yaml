@@ -1,0 +1,34 @@
+# Detection logic for one check. Overlays the catalogue entry with the same id.
+# Wave 7 of the community rules coverage plan (internal/the design notes).
+# Starts in shadow: findings are counted, not shown, until it proves precise on real code.
+# Examples in tests/ are written from scratch for this repository.
+checks:
+  - id: A01.tool-invocation-not-logged
+    category: 'A01'
+    kind: pre-merge
+    tier: community
+    name: 'MCP tool invocation not logged'
+    version: 1
+    status: shadow
+    weight: 0.4
+    pairs_with: [AR01.tool-call-no-completion]
+    scope: {languages: [python]}
+    detect:
+      analyzer: cel
+      target: tool_def
+      applies: |-
+        site.via == "decorator" && site.decorator.matches(params.mcp_tool)
+      condition: |-
+        !code.is_test && site.via == "decorator" && site.decorator.matches(params.mcp_tool) &&
+          code.imports.exists(i, i.matches(params.mcp)) && !site.in_span &&
+          !site.fn_calls.exists(c, c.matches(params.records)) &&
+          !(has(code.deps) && code.deps.exists(d, d.matches(params.mcp_tracing)))
+      params:
+        mcp_tool: '(?i)(^|\.)(mcp|server|app|fastmcp)\.tool$'
+        mcp: '^(mcp|fastmcp)(\.|$)'
+        records: '(?i)((^|\.)(log|logger|logging|_log|_logger|structlog|logfire|sentry_sdk|statsd|metrics?|span|tracer)\.|\.(debug|info|warning|warn|error|exception|critical|inc|observe|record|set_attribute|add_event)$|^(print|ctx\.(info|debug|warning|error|log|report_progress))$)'
+        mcp_tracing: '(?i)^(opentelemetry-instrumentation-mcp|openinference-instrumentation-mcp|logfire|traceloop-sdk)$'
+    risk: 'This MCP tool runs with nothing recorded: no log line, metric or span names the tool, its arguments or its outcome. When an agent does something wrong through it, there is no record of which call was made with what input or whether it succeeded.'
+    remediation:
+      summary: 'Record each invocation: a span or log line with the tool name, a hash of the arguments (not the raw values) and the outcome, or install MCP instrumentation.'
+      behavior_note: 'Adds one log line or span per tool call.'

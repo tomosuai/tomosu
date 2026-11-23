@@ -18,6 +18,8 @@ package javascript
 
 import (
 	"errors"
+	"github.com/tomosuai/tomosu/engine/indexer/errcheck"
+	"github.com/tomosuai/tomosu/engine/indexer/spans"
 	"path"
 	"regexp"
 	"sort"
@@ -215,6 +217,8 @@ func (ix *Indexer) Index(p string, src []byte) (indexer.File, error) {
 	indexer.AnnotateExitPaths(&f, true, false)
 	indexer.FillCallContext(&f)
 	indexer.AnnotateAgents(&f)
+	errcheck.Annotate(&f, root, src, ix.lang)
+	spans.Annotate(&f, root, src, ix.lang)
 	return f, nil
 }
 
@@ -1469,6 +1473,36 @@ type summary struct {
 
 // summarize describes a block without recording source text: which calls it
 // makes, what it returns, and whether it throws, continues or breaks.
+// leavesLoop reports whether n contains a return, or a break of the loop
+// being summarised (not one of a nested loop or switch), outside nested
+// functions.
+func leavesLoop(n *node, nested bool) bool {
+	if n == nil {
+		return false
+	}
+	switch n.Kind() {
+	case "return_statement":
+		return true
+	case "break_statement":
+		return !nested || n.ChildByFieldName("label") != nil
+	case "function_declaration", "function_expression", "arrow_function", "method_definition", "class_declaration":
+		return false
+	case "for_statement", "for_in_statement", "while_statement", "do_statement", "switch_statement":
+		for _, c := range children(n) {
+			if leavesLoop(c, true) {
+				return true
+			}
+		}
+		return false
+	}
+	for _, c := range children(n) {
+		if leavesLoop(c, nested) {
+			return true
+		}
+	}
+	return false
+}
+
 func (w *walker) summarize(n *node) summary {
 	var s summary
 	if n == nil {
@@ -1696,7 +1730,10 @@ func (w *walker) loop(n *node) {
 	body := n.ChildByFieldName("body")
 	s := w.summarize(body)
 	var tryCalls, handlers []any
-	tryExits := false
+	// try_exits says the loop has a try statement; try_returns says its
+	// body leaves the loop (return or break) when the call succeeds, which
+	// is what makes a loop a retry rather than a poller or a worker.
+	tryExits, tryReturns := false, false
 	var findTry func(x *node, depth int)
 	findTry = func(x *node, depth int) {
 		if x == nil {
@@ -1704,6 +1741,9 @@ func (w *walker) loop(n *node) {
 		}
 		if x.Kind() == "try_statement" {
 			tryExits = true
+			if leavesLoop(x.ChildByFieldName("body"), false) {
+				tryReturns = true
+			}
 			tryCalls = append(tryCalls, w.summarize(x.ChildByFieldName("body")).calls...)
 			for _, c := range named(x) {
 				if c.Kind() == "catch_clause" {
@@ -1727,7 +1767,7 @@ func (w *walker) loop(n *node) {
 	w.add(indexer.SiteLoop, n, map[string]any{
 		"kind": n.Kind(), "infinite": infinite, "counted": counted, "iterates": iterates, "iter_call": iterCall,
 		"depth": int64(w.loopDepth), "in_async": w.fn().async, "in_function": len(w.fns) > 1,
-		"try_exits": tryExits, "awaits": s.hasAwait,
+		"try_exits": tryExits, "try_returns": tryReturns, "awaits": s.hasAwait,
 		"calls": orEmpty(s.calls), "try_calls": orEmpty(tryCalls), "handlers": orEmpty(handlers),
 		"strings": orEmpty(s.strings), "names": orEmpty(s.names),
 		"fn_strings": orEmpty(w.fn().strings), "fn_names": orEmpty(w.fn().names),

@@ -1,0 +1,20 @@
+# Detection logic for one runtime signal. Overlays the catalogue entry with the same id.
+# Wave 7 of the community rules coverage plan: the production side of the new pre-merge checks.
+# Thresholds live in params so they can be tuned without code changes. Starts in shadow.
+# Covers AR01.child-detached too: a call with no caller is detached from any run.
+checks:
+  - id: AR01.model-call-no-run-id
+    category: 'AR01'
+    kind: runtime
+    version: 1
+    status: shadow
+    weight: 0.6
+    detect:
+      analyzer: cel
+      target: call
+      condition: |-
+        runtime.is_genai && !runtime.in_request && runtime.calls >= params.min_calls
+      params:
+        min_calls: 20
+    remediation:
+      summary: 'Model calls arrive as traces of their own, with no parent request, job or agent run: start a span for the run (or the request) and make the model call inside it so each call can be traced to what caused it.'

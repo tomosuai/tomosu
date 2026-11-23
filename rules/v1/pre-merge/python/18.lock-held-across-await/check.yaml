@@ -1,0 +1,26 @@
+# Detection logic for one check. Overlays the catalogue entry with the same id.
+# Wave 8 of the community rules coverage plan (internal/the design notes).
+# Starts in shadow: findings are counted, not shown, until it proves precise on real code.
+# Examples in tests/ are written from scratch for this repository.
+checks:
+  - id: 18.lock-held-across-await
+    category: '18'
+    kind: pre-merge
+    tier: community
+    name: 'Thread lock held across an await'
+    version: 1
+    status: shadow
+    weight: 0.7
+    pairs_with: [R05.event-loop-blocked, R02.extreme-tail, R05.task-count-climb]
+    scope: {languages: [python]}
+    detect:
+      analyzer: cel
+      target: call
+      applies: |-
+        site.in_lock && site.in_async
+      condition: |-
+        site.in_lock && site.in_async && site.awaited && !code.is_test
+    risk: 'This async function awaits while holding a thread lock. The lock stays held while the event loop runs other tasks; any of them that takes the same lock blocks the whole loop, so the service freezes (a deadlock when the awaited task is the one that needs the lock).'
+    remediation:
+      summary: 'Use an asyncio.Lock with `async with` in async code, or release the thread lock before awaiting.'
+      behavior_note: 'Waiting tasks yield to the event loop instead of blocking it.'

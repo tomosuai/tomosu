@@ -97,6 +97,7 @@ type tspan struct {
 	cls              errClass
 	code             string
 	permanent        bool
+	keys             []string // grpc:, db: and type: error keys
 }
 
 type traceBuf struct {
@@ -152,7 +153,7 @@ func (w *Writer) buffer(s *telemetry.Span, svc, op int64, kind string, isErr boo
 	cls := classify(s)
 	tb.spans = append(tb.spans, tspan{spanID: s.SpanID, parentID: s.ParentID, svc: svc, op: op, kind: kind,
 		start: start, end: start + int64(s.DurMs), dur: s.DurMs, isErr: isErr, cls: cls,
-		code: s.Attr("http.response.status_code", "http.status_code"), permanent: permanent(s, cls)})
+		code: s.Attr("http.response.status_code", "http.status_code"), permanent: permanent(s, cls), keys: edgeKeys(s)})
 	tb.last = now
 }
 
@@ -270,6 +271,9 @@ func (w *Writer) edgesFor(tb *traceBuf) {
 				if len(c.code) == 3 && (c.code[0] == '4' || c.code[0] == '5') && len(a.codes) < 64 {
 					a.codes[c.code]++
 				}
+				for _, k := range c.keys {
+					addKey(a.codes, k, 1)
+				}
 				if is5xx || c.cls.timeout || c.cls.refused || c.cls.dns || c.cls.throttled {
 					a.failed++
 				}
@@ -373,4 +377,13 @@ func (w *Writer) flushEdges(tx *sql.Tx) error {
 		}
 	}
 	return nil
+}
+
+// edgeKeys are a call's gRPC code and error keys.
+func edgeKeys(s *telemetry.Span) []string {
+	keys := errorKeys(s)
+	if g := s.Attr("rpc.grpc.status_code"); g != "" && g != "0" {
+		keys = append(keys, "grpc:"+g)
+	}
+	return keys
 }

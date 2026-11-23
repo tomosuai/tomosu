@@ -215,6 +215,9 @@ func (l *latency) facts(prefix string) map[string]any {
 		f["slow_share_500"], f["slow_share_1000"], f["slow_share_2000"] = l.shareOver(500), l.shareOver(1000), l.shareOver(2000)
 		f["second_mode_share"], f["second_mode_slower_x"] = l.modes()
 	}
+	for k, v := range breakdown(prefix, l.codes, l.count) {
+		f[k] = v
+	}
 	return f
 }
 
@@ -257,7 +260,7 @@ func (s *Store) endpointSubjects(w Window) ([]Subject, error) {
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.db.Query(`SELECT o.id, o.service_id, o.kind, o.system, o.name, m.minute, m.count, m.errors, m.sum_ms, m.max_ms, m.buckets, m.codes,
+	rows, err := s.db.Query(`SELECT o.id, o.service_id, o.kind, o.system, o.name, m.minute, m.version, m.count, m.errors, m.sum_ms, m.max_ms, m.buckets, m.codes,
 		m.err_sum_ms, m.timeouts, m.refused, m.dns, m.throttled
 		FROM operations o JOIN op_minutes m ON m.op_id = o.id WHERE o.kind IN ('server','consumer') AND m.minute >= ?`, baseFrom)
 	if err != nil {
@@ -268,23 +271,26 @@ func (s *Store) endpointSubjects(w Window) ([]Subject, error) {
 		svc                int64
 		kind, system, name string
 		recent, base       *latency
+		byVersion          map[string][2]int64 // recent count, errors
 	}
 	by := map[int64]*acc{}
 	for rows.Next() {
 		var id, svc, minute, count, errs, to, rf, dns, th int64
-		var kind, system, name, bs, cs string
+		var kind, system, name, version, bs, cs string
 		var sum, mx, errSum float64
-		if err := rows.Scan(&id, &svc, &kind, &system, &name, &minute, &count, &errs, &sum, &mx, &bs, &cs, &errSum, &to, &rf, &dns, &th); err != nil {
+		if err := rows.Scan(&id, &svc, &kind, &system, &name, &minute, &version, &count, &errs, &sum, &mx, &bs, &cs, &errSum, &to, &rf, &dns, &th); err != nil {
 			return nil, err
 		}
 		a := by[id]
 		if a == nil {
-			a = &acc{svc: svc, kind: kind, system: system, name: name, recent: newLatency(), base: newLatency()}
+			a = &acc{svc: svc, kind: kind, system: system, name: name, recent: newLatency(), base: newLatency(), byVersion: map[string][2]int64{}}
 			by[id] = a
 		}
 		l := a.base
 		if minute >= recentFrom {
 			l = a.recent
+			v := a.byVersion[version]
+			a.byVersion[version] = [2]int64{v[0] + count, v[1] + errs}
 		}
 		l.count += count
 		l.errors += errs
@@ -303,6 +309,10 @@ func (s *Store) endpointSubjects(w Window) ([]Subject, error) {
 		}
 		l.minutes[minute] = true
 	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	inst, instances := s.instanceErrors(w)
 	var out []Subject
 	for id, a := range by {
 		if a.recent.count == 0 && a.base.count == 0 {
@@ -313,6 +323,12 @@ func (s *Store) endpointSubjects(w Window) ([]Subject, error) {
 			f[k] = v
 		}
 		f["name"], f["kind"], f["system"] = a.name, a.kind, a.system
+		for k, v := range versionFacts(a.byVersion) {
+			f[k] = v
+		}
+		for k, v := range instanceFacts(inst[id], instances[a.svc]) {
+			f[k] = v
+		}
 		f["rate_per_min"] = ratio(float64(a.recent.count), w.Recent.Minutes())
 		f["base_rate_per_min"] = ratio(float64(a.base.count), w.Baseline.Minutes())
 		sv := svcs[a.svc]
@@ -724,4 +740,73 @@ type LinkRow struct {
 	Version, Repo, Commit, File, Symbol, Method, Detail string
 	Line                                                int
 	Confidence                                          float64
+}
+
+// versionFacts compare the versions an endpoint served in the recent window:
+// one release failing while the others are fine.
+func versionFacts(by map[string][2]int64) map[string]any {
+	rates := map[string]any{}
+	worst, best, worstV := -1.0, 2.0, ""
+	for v, c := range by {
+		if c[0] == 0 {
+			continue
+		}
+		r := ratio(float64(c[1]), float64(c[0]))
+		rates[v] = r
+		if r > worst {
+			worst, worstV = r, v
+		}
+		if r < best {
+			best = r
+		}
+	}
+	if len(rates) == 0 {
+		worst, best = 0, 0
+	}
+	return map[string]any{"versions_seen": int64(len(rates)), "version_error_rates": rates,
+		"worst_version": worstV, "worst_version_error_rate": worst, "best_version_error_rate": best}
+}
+
+// instanceFacts say whether an endpoint's errors come from one instance.
+// Error spans are always kept (§13), so counting them by instance is exact;
+// instances is how many instances the service ran in the window.
+func instanceFacts(errs map[string]int64, instances int64) map[string]any {
+	var total, top int64
+	for _, n := range errs {
+		total += n
+		top = max(top, n)
+	}
+	return map[string]any{"service_instances": instances, "error_instances": int64(len(errs)),
+		"top_instance_error_share": ratio(float64(top), float64(total))}
+}
+
+// instanceErrors counts recent error spans per operation and instance, and
+// the instances each service ran in the recent window.
+func (s *Store) instanceErrors(w Window) (map[int64]map[string]int64, map[int64]int64) {
+	from := w.Now.Add(-w.Recent).UnixMilli()
+	errs := map[int64]map[string]int64{}
+	if rows, err := s.db.Query(`SELECT op_id, instance, COUNT(*) FROM spans WHERE error = 1 AND start >= ? GROUP BY op_id, instance`, from); err == nil {
+		for rows.Next() {
+			var op, n int64
+			var inst string
+			if rows.Scan(&op, &inst, &n) == nil {
+				if errs[op] == nil {
+					errs[op] = map[string]int64{}
+				}
+				errs[op][inst] = n
+			}
+		}
+		rows.Close()
+	}
+	instances := map[int64]int64{}
+	if rows, err := s.db.Query(`SELECT service_id, COUNT(DISTINCT instance) FROM instances WHERE last_seen >= ? GROUP BY service_id`, from); err == nil {
+		for rows.Next() {
+			var svc, n int64
+			if rows.Scan(&svc, &n) == nil {
+				instances[svc] = n
+			}
+		}
+		rows.Close()
+	}
+	return errs, instances
 }

@@ -1,0 +1,20 @@
+# Detection logic for one runtime signal. Overlays the catalogue entry with the same id.
+# Wave 10 of the community rules coverage plan: the production side of the new pre-merge checks.
+# Thresholds live in params so they can be tuned without code changes. Starts in shadow.
+checks:
+  - id: R06.disk-slow
+    category: 'R06'
+    kind: runtime
+    version: 1
+    status: shadow
+    weight: 0.6
+    detect:
+      analyzer: cel
+      target: metric
+      condition: |-
+        runtime.name == "system.disk.io_time" && runtime.minutes >= params.min_minutes && runtime.delta_avg >= params.busy_seconds
+      params:
+        min_minutes: 10
+        busy_seconds: 54.0
+    remediation:
+      summary: 'The disk is busy more than 90% of the time, so everything that reads or writes it waits. Move the heavy I/O elsewhere, add IOPS, or reduce what is written.'

@@ -1,0 +1,25 @@
+# Detection logic for one runtime signal. Overlays the catalogue entry with the same id.
+# Wave 6 of the community rules coverage plan: the production side of the new pre-merge checks.
+# Thresholds live in params so they can be tuned without code changes. Starts in shadow.
+# Covers the runtime halves of the permanent HTTP and gRPC statuses: calls made right after a
+# permanent failure of the same dependency while serving the same request. AI providers are left
+# to AR04.
+checks:
+  - id: E01.http-403.runtime
+    category: 'E01'
+    kind: runtime
+    version: 1
+    status: shadow
+    weight: 0.6
+    detect:
+      analyzer: cel
+      target: call
+      condition: |-
+        !runtime.is_genai && runtime.calls >= params.min_calls &&
+          runtime.retries_after_permanent >= params.min_retries && runtime.permanent_share >= params.min_share
+      params:
+        min_calls: 20
+        min_retries: 3
+        min_share: 0.02
+    remediation:
+      summary: 'Stop retrying responses that cannot succeed (400, 401, 403, 404, 422, and gRPC INVALID_ARGUMENT, NOT_FOUND, PERMISSION_DENIED, UNAUTHENTICATED): return the error at once.'

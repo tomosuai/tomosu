@@ -1,0 +1,22 @@
+# Detection logic for one runtime signal. Overlays the catalogue entry with the same id.
+# Wave 4 of the community rules coverage plan: the production side of the new pre-merge checks.
+# Thresholds live in params so they can be tuned without code changes. Starts in shadow.
+checks:
+  - id: E05.grpc-deadline-exceeded.runtime
+    category: 'E05'
+    kind: runtime
+    version: 1
+    status: shadow
+    weight: 0.6
+    detect:
+      analyzer: cel
+      target: call
+      condition: |-
+        runtime.system.startsWith("rpc:grpc") && runtime.calls >= params.min_calls &&
+          runtime.timeout_share >= params.min_share && runtime.timeout_share * double(runtime.calls) >= params.min_timeouts
+      params:
+        min_calls: 20
+        min_share: 0.05
+        min_timeouts: 2.5
+    remediation:
+      summary: 'Find why the server is slow and size each deadline to the caller''s budget; retry DEADLINE_EXCEEDED only when the call is idempotent.'

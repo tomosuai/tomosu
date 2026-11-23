@@ -13,6 +13,18 @@ These are compact descriptions drafted from the patterns and anti-patterns catal
 | `error-codes.yaml` | `codes:` | two checks per row: `<id>.pre-merge` and `<id>.runtime`, with the pre-merge half paired to the runtime half and to any `related` signals |
 
 Catalogue entries have no detection logic yet, so they load as `status: candidate` and are never scored.
+An error-code row may set its own `status` (`deferred` for families outside v1); otherwise it takes the file's default.
+
+**Entries that are not rules of their own** are recorded in `rules/v1/retired/*.yaml`, which overlay catalogue
+entries by id with a `notes` line saying why, shown on the entry's page in the console:
+
+- `status: retired` when the idea is covered by another rule (named in the note), would duplicate a Pro rule, is
+  about a change (needs the diff), is a style check, or needs judgement left to Tomosu Agent. Retired entries are
+  never shipped in rule bundles.
+- No status (it stays a candidate) when the idea waits for an engine capability the note names, or is implemented
+  under a language variant's id (`<id>.js`, `<id>.go`, `<id>.rs`).
+
+These files are data: change a note or a status without touching code.
 
 ## Full check format
 
@@ -243,6 +255,30 @@ site.in_route_path && !site.under_lock && site.op in ["subscript", "method", "de
 
 `loop` and `function` sites gain `calls_model`. File facts add `model_sdks` (imported), `model_providers` (called), `model_calls`, `tool_defs` and `agent_loops` (loops that call a model). Example: an agent loop with no exit — `site.in_agent_loop && site.loop_infinite && !site.loop_breaks && !site.loop_returns`.
 
+**Which errors the code tells apart** (Python, JavaScript/TypeScript, Go, Rust). Error-code rules need to know whether a call's failures are handled by kind (a 429 waited on, a serialization failure retried, `NOT_FOUND` not retried) or not at all. Each function records the error kinds it compares against, matches on or catches: comparisons, `switch`/`match` cases on a status, `except`/`catch` types, `instanceof`, `isinstance`, `errors.Is`/`errors.As`, `raise_for_status()`.
+
+| Where | Facts |
+|---|---|
+| `function` | `error_checks`: the tokens checked in the function. |
+| every other site | `fn_error_checks`: the tokens of the enclosing function (`[]` at module level). |
+
+Tokens are `<kind>:<value>`:
+- `http:429`, and `http:5xx` / `http:4xx` for range checks (`status >= 500`). Names count too: `http.StatusTooManyRequests`, `HTTPStatus.TOO_MANY_REQUESTS`, `status.HTTP_429_TOO_MANY_REQUESTS`, `requests.codes.too_many_requests`, `StatusCode::TOO_MANY_REQUESTS`.
+- `http:raise_for_status`, for `raise_for_status()` or `error_for_status()`.
+- `grpc:UNAVAILABLE`, from `StatusCode.UNAVAILABLE`, `codes.Unavailable`, `status.UNAVAILABLE` or `Code::Unavailable`.
+- `errno:ECONNRESET`, from `errno.ECONNRESET`, `syscall.ECONNRESET` or `err.code === "ECONNRESET"`. Python exception classes and Rust `ErrorKind` variants map to their errno: `ConnectionResetError`, `ErrorKind::ConnectionReset`.
+- `sqlstate:40001`, from a SQLSTATE literal, `errorcodes.SERIALIZATION_FAILURE`, `pgerrcode.SerializationFailure` or an exception class such as `SerializationFailure`.
+- `redis:MOVED`, from Redis error replies compared as text.
+- `type:RateLimitError`, the last part of a caught or compared error type (Go: `ErrNotFound`-style sentinel errors too).
+
+A bare number counts only in a comparison that names a status (`resp.status_code == 429`), never on its own (`total = 500`).
+
+Example: an HTTP call in a function that never looks at a 429:
+
+```
+site.callee.startsWith("requests.") && !("http:429" in site.fn_error_checks)
+```
+
 A new language implements `indexer.Language` and calls `indexer.Register`; the scanner, the rule
 loader and the test harness pick it up by file extension with no further change.
 
@@ -263,6 +299,21 @@ Kubernetes events (OOM kills, crash loops) reach the engine as OpenTelemetry log
 | `metric` | one series of a metric of a service instance, over the long window | `name`, `series`, `attrs`, `unit`, `kind`, `monotonic`, `instance`, `avg`, `last`, `max`, `first`, `growth`, `rising_share`, `minutes`, and for counters `delta_avg` and `delta_max` (the average and largest one-minute increase; a drop counts as a reset) and `burst_x` (`delta_max` / `delta_avg`) |
 
 **Call errors.** `share_5xx`, `share_4xx` and `share_500` … `share_504` are shares of calls answered with that HTTP status; `share_429` also counts rate-limit errors named in the error text. A 504 is also a timeout, so `share_5xx + timeout_share` counts it twice; `failed_share` counts each failed call once. A call is a **permanent** failure when its status is 400, 401, 403, 404, 413 or 422, its gRPC code is INVALID_ARGUMENT, NOT_FOUND, PERMISSION_DENIED or UNAUTHENTICATED, or its error type, status message or exception names a bad or invalid request, authentication, permission, not found, unprocessable, `context_length_exceeded` or `invalid_api_key`; a failure already counted as a timeout, refused connection, DNS failure or rate limit never is. (Before engine schema 4, call subjects had `share_4xx` and `share_500` … `share_504` always 0.)
+
+**Error breakdown** (`endpoint` and `call`). Beside the fixed shares above, every kind of error seen is counted, so a rule can ask about any status, code or type:
+
+| Facts (and `base_` versions) | Keys |
+|---|---|
+| `status_counts`, `status_shares` | HTTP statuses from 400 up, as text: `"409"`. |
+| `grpc_counts`, `grpc_shares` | gRPC codes by name: `"UNAVAILABLE"`, `"DEADLINE_EXCEEDED"`. |
+| `db_codes`, `db_shares` | `db.response.status_code`: the SQLSTATE for PostgreSQL (`"40001"`), the error prefix for Redis. |
+| `error_types`, `error_type_shares` | `error.type`, or the exception's type, last part of the name: `"SerializationFailure"`, `"RateLimitError"`. |
+
+A key that is not there was not seen, so test it first: `"40001" in runtime.db_shares && runtime.db_shares["40001"] > 0.01`. Each operation minute keeps at most 64 keys; error types that are not plain names (free text, spaces) are not counted.
+
+Endpoints also compare releases and instances in the recent window. Error spans are always kept, so the instance facts are exact.
+- `versions_seen`, `version_error_rates` (version → error rate), `worst_version`, `worst_version_error_rate`, `best_version_error_rate`: one release failing while the others are fine.
+- `service_instances` (instances the service ran), `error_instances` (instances with errors on this endpoint), `top_instance_error_share` (the share of its errors from the worst instance): one server failing behind healthy totals.
 
 **Metric series.** A metric whose data points carry one of a short list of attributes is kept as one series per attribute value: `state`, `jvm.memory.pool.name`, `jvm.memory.type`, `v8js.heap.space.name`, `k8s.container.name`, `http.connection.state`, `messaging.destination.name`, `rabbitmq.queue.name`, `postgresql.database.name`, `replication_client`, `wal_operation_lag`, and `operation` on `postgresql.*` metrics. The Collector receivers' resource attributes `rabbitmq.queue.name` (on `rabbitmq.*`), `postgresql.database.name` (on `postgresql.*`) and `k8s.container.name` (on `k8s.container.*`) count the same way, so two queues, databases or containers never merge. Other attributes, including `cpu`, are dropped: the CPUs of one state are averaged into one series. For such a series `name` is still the metric's name (so `runtime.name.matches(...)` keeps working), `attrs` holds its attributes and `series` reads like `rabbitmq.message.current{rabbitmq.queue.name=orders,state=unacknowledged}`; a metric without them has `series` equal to `name` and an empty `attrs`, and its stored series is unchanged. Test an attribute with `has()`, as in `has(runtime.attrs.state) && runtime.attrs.state == "unacknowledged"`. Each metric of a service keeps at most 32 attributed series; points of further series are dropped and counted as cardinality overflow. `monotonic` is true for a cumulative counter (an OTLP monotonic sum), which only ever rises.
 
@@ -371,3 +422,24 @@ Write examples from scratch. When a real-world false positive is found, add it t
 tomosu rules new 01.my-check --dir rules/checks   # scaffold
 tomosu rules test rules/v1/pre-merge/python/01.my-check        # run its examples
 ```
+
+### The facts contract
+
+A condition that reads a fact its language never gives fails on every site; the engine counts that as an error and never reports the finding, so the rule is silently dead. `rules test` therefore also checks **every branch** of every condition (and `applies`) against the facts really produced:
+
+- for pre-merge checks, per language and kind of site, learned by indexing every rule example and the samples in [`engine/indexer/factsamples/`](../engine/indexer/factsamples);
+- for runtime signals, per target, from the context graph's declared list (kept equal to what the graph gives by a test).
+
+A fact read without `has()` must exist for **every** language in `scope.languages`; a fact tested with `has()` must exist for at least one. Manifest facts (`project`, `runtime`, `runtime_major`, `runtime_minor`, `deps`, `browser_app`) exist only when the repository has a manifest, so they must be tested with `has()`.
+
+`tomosu rules facts [--lang python] [--target call]` lists what you can use. If a language really gives a fact but no example shows it yet, add a sample file under `engine/indexer/factsamples/<language>/`. If the fact does not exist, add it to the indexer, with a test, in the same change.
+
+### Evals
+
+`tomosu rules eval` (`make rules-eval`, part of `make ci`) measures the rules as a whole:
+
+- **Cross-rule precision.** Every negative example is scanned with every rule of its language. Another rule firing on clean code is a false positive no single rule's tests would see. When the code really has that other problem, say so on the example: `# allow-finding: <id>` (in the file's comment syntax).
+- **Fixes.** Every drop-in fix is applied to its rule's positive examples; the result must parse, compile where a compiler is at hand (`python3`, `node`, `gofmt`), and no longer be flagged.
+- **Runtime examples.** A runtime example may only give facts the graph really gives its target.
+
+`make evals` (`tomosu rules eval --corpus`) adds the **corpus**: every rule, judged as active, on pinned open-source repositories ([`bench/evals`](../bench/evals)). It reports findings per thousand lines of the rule's languages, compares counts per rule and repository with a snapshot, and requires labelled verdicts on up to five findings of every rule that fires, with **at least 80% real**. A change that moves the counts is accepted with `--update` once it is intended.

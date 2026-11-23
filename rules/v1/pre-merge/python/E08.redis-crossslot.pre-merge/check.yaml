@@ -1,0 +1,30 @@
+# Detection logic for one check. Overlays the catalogue entry with the same id.
+# Wave 6 of the community rules coverage plan (internal/the design notes).
+# Starts in shadow: findings are counted, not shown, until it proves precise on real code.
+# Examples in tests/ are written from scratch for this repository.
+checks:
+  - id: E08.redis-crossslot.pre-merge
+    category: 'E08'
+    kind: pre-merge
+    tier: community
+    name: 'Multi-key Redis command on a cluster without hash tags'
+    version: 1
+    status: shadow
+    weight: 0.5
+    scope: {languages: [python]}
+    detect:
+      analyzer: cel
+      target: call
+      applies: |-
+        site.receiver_type.matches(params.cluster) && site.name in params.multi_key
+      condition: |-
+        !code.is_test && site.receiver_type.matches(params.cluster) && site.name in params.multi_key &&
+          site.nargs > 1 && !site.has_args_splat && !site.args.exists(a, a.matches(params.hash_tag))
+      params:
+        cluster: '^(redis(\.asyncio)?\.cluster\.RedisCluster|rediscluster\.RedisCluster)$'
+        hash_tag: '^[rRbBuU]?[\"''][^\"'']*\{|^[rRbB]*[fF][rRbB]*[\"''].*\{\{'
+        multi_key: ['mget', 'delete', 'unlink', 'exists', 'rename', 'renamenx', 'sunion', 'sinter', 'sdiff', 'sunionstore', 'sinterstore', 'sdiffstore', 'smove', 'rpoplpush', 'lmove', 'zunionstore', 'zinterstore', 'pfmerge', 'pfcount', 'watch', 'brpop', 'blpop']
+    risk: 'This multi-key command runs on a Redis Cluster client with keys that have no hash tag, so they can live in different slots. The cluster rejects it with CROSSSLOT as soon as the keys land on different shards, which happens in production but rarely on a single-node test setup.'
+    remediation:
+      summary: 'Give keys that are used together the same hash tag (''user:{42}:a'', ''user:{42}:b'') so they share a slot, or split the call into one command per key.'
+      behavior_note: 'Keys used together are stored in the same slot; existing keys need renaming or a migration.'

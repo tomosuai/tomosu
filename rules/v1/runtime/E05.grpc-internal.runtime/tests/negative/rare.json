@@ -1,0 +1,8 @@
+{
+  "runtime": {
+    "grpc_counts": {
+      "INTERNAL": 2
+    },
+    "error_types": {}
+  }
+}

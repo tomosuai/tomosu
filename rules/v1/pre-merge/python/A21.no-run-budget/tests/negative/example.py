@@ -1,3 +1,4 @@
+# allow-finding: 01.model-call-timeouts (this example is clean for its own rule; the code also has this other problem)
 from openai import OpenAI
 
 client = OpenAI()

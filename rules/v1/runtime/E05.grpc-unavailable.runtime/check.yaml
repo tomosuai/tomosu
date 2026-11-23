@@ -1,0 +1,24 @@
+# Detection logic for one runtime signal. Overlays the catalogue entry with the same id.
+# Wave 6 of the community rules coverage plan: the production side of the new pre-merge checks.
+# Thresholds live in params so they can be tuned without code changes. Starts in shadow.
+checks:
+  - id: E05.grpc-unavailable.runtime
+    category: 'E05'
+    kind: runtime
+    version: 1
+    status: shadow
+    weight: 0.6
+    detect:
+      analyzer: cel
+      target: call
+      condition: |-
+        runtime.calls >= params.min_calls &&
+          (params.codes.exists(c, c in runtime.grpc_shares && runtime.grpc_shares[c] >= params.min_share)) &&
+          runtime.fast_retries >= params.min_fast_retries
+      params:
+        codes: ['UNAVAILABLE']
+        min_share: 0.05
+        min_calls: 20
+        min_fast_retries: 3
+    remediation:
+      summary: 'UNAVAILABLE is retried within a second: retry with exponential backoff and jitter inside the call''s deadline, and only idempotent methods.'

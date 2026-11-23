@@ -1,0 +1,9 @@
+{
+  "runtime": {
+    "grpc_counts": {
+      "499": 50
+    },
+    "error_types": {},
+    "repeat_share": 0.4
+  }
+}

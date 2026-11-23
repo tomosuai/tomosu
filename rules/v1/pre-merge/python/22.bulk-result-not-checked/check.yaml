@@ -1,0 +1,29 @@
+# Detection logic for one check. Overlays the catalogue entry with the same id.
+# Wave 8 of the community rules coverage plan (internal/the design notes).
+# Starts in shadow: findings are counted, not shown, until it proves precise on real code.
+# Examples in tests/ are written from scratch for this repository.
+checks:
+  - id: 22.bulk-result-not-checked
+    category: '22'
+    kind: pre-merge
+    tier: community
+    name: 'Batch call''s per-item failures ignored'
+    version: 1
+    status: shadow
+    weight: 0.6
+    scope: {languages: [python]}
+    detect:
+      analyzer: cel
+      target: call
+      applies: |-
+        site.name in params.batch
+      condition: |-
+        site.name in params.batch && site.discarded && !code.is_test &&
+          code.imports.exists(i, i.matches(params.aws))
+      params:
+        batch: ['send_message_batch', 'delete_message_batch', 'change_message_visibility_batch', 'batch_write_item', 'batch_get_item', 'put_records', 'put_record_batch', 'delete_objects', 'put_events', 'publish_batch']
+        aws: '^(boto3|botocore|aioboto3|aiobotocore)(\.|$)'
+    risk: 'This batch call reports failures per item in its result instead of raising: SQS and EventBridge return Failed entries, DynamoDB returns UnprocessedItems, Kinesis a FailedRecordCount, S3 delete_objects its Errors. The result is thrown away, so items that failed are silently lost while the call looks successful.'
+    remediation:
+      summary: 'Read the result: retry the failed or unprocessed items (with backoff) and log or raise for any that still fail.'
+      behavior_note: 'Failed items are retried or reported instead of dropped.'

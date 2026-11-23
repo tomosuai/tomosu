@@ -201,8 +201,15 @@ func TestCatalogueRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(got.Checks) != len(set.Checks) {
-		t.Fatalf("round trip lost checks: %d vs %d", len(got.Checks), len(set.Checks))
+	// Retired entries (covered by another rule, or left to Tomosu Agent) are never shipped.
+	shipped := 0
+	for _, c := range set.Checks {
+		if c.Status != rules.StatusRetired {
+			shipped++
+		}
+	}
+	if len(got.Checks) != shipped {
+		t.Fatalf("round trip lost checks: %d vs %d", len(got.Checks), shipped)
 	}
 	com, _ := Build(set, BuildOptions{Channel: ChannelCommunity, Version: "c", CreatedAt: now})
 	if len(com.Checks) == 0 {

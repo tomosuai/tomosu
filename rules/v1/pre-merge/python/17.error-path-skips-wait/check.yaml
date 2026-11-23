@@ -19,7 +19,7 @@ checks:
         site.try_calls.exists(c, c.matches(params.sleep))
       condition: |-
         (site.infinite || (has(site.iter_call) && site.iter_call == "range")) &&
-          site.try_calls.exists(c, c.matches(params.sleep)) &&
+          site.try_calls.exists(c, c.matches(params.sleep)) && site.try_calls.exists(c, !c.matches(params.sleep)) &&
           site.handlers.exists(h, h.continues && !h.raises && !h.returns && !h.breaks &&
             !h.calls.exists(c, c.matches(params.sleep)))
       params:

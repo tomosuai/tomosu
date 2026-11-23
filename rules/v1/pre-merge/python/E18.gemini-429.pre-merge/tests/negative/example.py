@@ -1,3 +1,4 @@
+# allow-finding: 01.model-call-timeouts (this example is clean for its own rule; the code also has this other problem)
 import time
 from google import genai
 from google.genai import errors

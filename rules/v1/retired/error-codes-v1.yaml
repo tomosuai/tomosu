@@ -1,0 +1,400 @@
+# Error-code catalogue entries that are not separate rules (wave 6, 2026-11-22).
+# Each one is either covered by a rule that finds it together with others of the same kind, or
+# left to Tomosu Agent because a deterministic rule would have to guess. Overlays the catalogue
+# entry with the same id; the reason is shown as the entry's notes. Data only: change it freely.
+checks:
+- id: E01.http-400.pre-merge
+  status: retired
+  notes: Covered by 22.retrying-permanent-errors (Python, JavaScript, Go, Rust), which finds this case together with others of the same kind.
+- id: E01.http-400.runtime
+  status: retired
+  notes: Covered by E01.http-403.runtime, which finds this case together with others of the same kind.
+- id: E01.http-403.pre-merge
+  status: retired
+  notes: Covered by 22.retrying-permanent-errors (Python, JavaScript, Go, Rust), which finds this case together with others of the same kind.
+- id: E01.http-404.pre-merge
+  status: retired
+  notes: 'Not built as a rule: telling this case apart needs knowledge of the API contract or the business intent that the code alone does not show, so a rule would guess. Tomosu Agent (with the customer''s
+    model on) covers it when it investigates a finding or a runtime signal.'
+- id: E01.http-404.runtime
+  status: retired
+  notes: Covered by E01.http-403.runtime, which finds this case together with others of the same kind.
+- id: E01.http-405.pre-merge
+  status: retired
+  notes: Covered by 22.retrying-permanent-errors (Python, JavaScript, Go, Rust), which finds this case together with others of the same kind.
+- id: E01.http-405.runtime
+  status: retired
+  notes: Covered by E01.http-415.runtime, which finds this case together with others of the same kind.
+- id: E01.http-406.pre-merge
+  status: retired
+  notes: 'Not built as a rule: telling this case apart needs knowledge of the API contract or the business intent that the code alone does not show, so a rule would guess. Tomosu Agent (with the customer''s
+    model on) covers it when it investigates a finding or a runtime signal.'
+- id: E01.http-406.runtime
+  status: retired
+  notes: Covered by E01.http-415.runtime, which finds this case together with others of the same kind.
+- id: E01.http-407.pre-merge
+  status: retired
+  notes: 'Not built as a rule: telling this case apart needs knowledge of the API contract or the business intent that the code alone does not show, so a rule would guess. Tomosu Agent (with the customer''s
+    model on) covers it when it investigates a finding or a runtime signal.'
+- id: E01.http-407.runtime
+  status: retired
+  notes: Covered by E01.http-415.runtime, which finds this case together with others of the same kind.
+- id: E01.http-408.pre-merge
+  status: retired
+  notes: Covered by 22.retry-no-cap-or-deadline, which finds this case together with others of the same kind.
+- id: E01.http-408.runtime
+  status: retired
+  notes: Covered by R11.calls-timing-out, which finds this case together with others of the same kind.
+- id: E01.http-410.pre-merge
+  status: retired
+  notes: Covered by 22.retrying-permanent-errors (Python, JavaScript, Go, Rust), which finds this case together with others of the same kind.
+- id: E01.http-410.runtime
+  status: retired
+  notes: Covered by E01.http-403.runtime, which finds this case together with others of the same kind.
+- id: E01.http-412.pre-merge
+  status: retired
+  notes: Covered by E01.http-409.pre-merge, which finds this case together with others of the same kind.
+- id: E01.http-412.runtime
+  status: retired
+  notes: Covered by E01.http-409.runtime, which finds this case together with others of the same kind.
+- id: E01.http-413.pre-merge
+  status: retired
+  notes: 'Not built as a rule: telling this case apart needs knowledge of the API contract or the business intent that the code alone does not show, so a rule would guess. Tomosu Agent (with the customer''s
+    model on) covers it when it investigates a finding or a runtime signal.'
+- id: E01.http-414.pre-merge
+  status: retired
+  notes: 'Not built as a rule: telling this case apart needs knowledge of the API contract or the business intent that the code alone does not show, so a rule would guess. Tomosu Agent (with the customer''s
+    model on) covers it when it investigates a finding or a runtime signal.'
+- id: E01.http-414.runtime
+  status: retired
+  notes: Covered by E01.http-413.runtime, which finds this case together with others of the same kind.
+- id: E01.http-415.pre-merge
+  status: retired
+  notes: 'Not built as a rule: telling this case apart needs knowledge of the API contract or the business intent that the code alone does not show, so a rule would guess. Tomosu Agent (with the customer''s
+    model on) covers it when it investigates a finding or a runtime signal.'
+- id: E01.http-416.pre-merge
+  status: retired
+  notes: 'Not built as a rule: telling this case apart needs knowledge of the API contract or the business intent that the code alone does not show, so a rule would guess. Tomosu Agent (with the customer''s
+    model on) covers it when it investigates a finding or a runtime signal.'
+- id: E01.http-416.runtime
+  status: retired
+  notes: Covered by E01.http-415.runtime, which finds this case together with others of the same kind.
+- id: E01.http-417.pre-merge
+  status: retired
+  notes: 'Not built as a rule: telling this case apart needs knowledge of the API contract or the business intent that the code alone does not show, so a rule would guess. Tomosu Agent (with the customer''s
+    model on) covers it when it investigates a finding or a runtime signal.'
+- id: E01.http-417.runtime
+  status: retired
+  notes: Covered by E01.http-415.runtime, which finds this case together with others of the same kind.
+- id: E01.http-421.pre-merge
+  status: retired
+  notes: 'Not built as a rule: telling this case apart needs knowledge of the API contract or the business intent that the code alone does not show, so a rule would guess. Tomosu Agent (with the customer''s
+    model on) covers it when it investigates a finding or a runtime signal.'
+- id: E01.http-421.runtime
+  status: retired
+  notes: Covered by E01.http-415.runtime, which finds this case together with others of the same kind.
+- id: E01.http-422.pre-merge
+  status: retired
+  notes: Covered by 22.retrying-permanent-errors (Python, JavaScript, Go, Rust), which finds this case together with others of the same kind.
+- id: E01.http-422.runtime
+  status: retired
+  notes: Covered by E01.http-403.runtime, which finds this case together with others of the same kind.
+- id: E01.http-425.pre-merge
+  status: retired
+  notes: 'Not built as a rule: telling this case apart needs knowledge of the API contract or the business intent that the code alone does not show, so a rule would guess. Tomosu Agent (with the customer''s
+    model on) covers it when it investigates a finding or a runtime signal.'
+- id: E01.http-425.runtime
+  status: retired
+  notes: Covered by E01.http-415.runtime, which finds this case together with others of the same kind.
+- id: E01.http-426.pre-merge
+  status: retired
+  notes: 'Not built as a rule: telling this case apart needs knowledge of the API contract or the business intent that the code alone does not show, so a rule would guess. Tomosu Agent (with the customer''s
+    model on) covers it when it investigates a finding or a runtime signal.'
+- id: E01.http-426.runtime
+  status: retired
+  notes: Covered by E01.http-415.runtime, which finds this case together with others of the same kind.
+- id: E01.http-428.pre-merge
+  status: retired
+  notes: Covered by E01.http-409.pre-merge, which finds this case together with others of the same kind.
+- id: E01.http-428.runtime
+  status: retired
+  notes: Covered by E01.http-409.runtime, which finds this case together with others of the same kind.
+- id: E01.http-431.pre-merge
+  status: retired
+  notes: 'Not built as a rule: telling this case apart needs knowledge of the API contract or the business intent that the code alone does not show, so a rule would guess. Tomosu Agent (with the customer''s
+    model on) covers it when it investigates a finding or a runtime signal.'
+- id: E01.http-431.runtime
+  status: retired
+  notes: Covered by E01.http-413.runtime, which finds this case together with others of the same kind.
+- id: E01.http-451.pre-merge
+  status: retired
+  notes: Covered by 22.retrying-permanent-errors (Python, JavaScript, Go, Rust), which finds this case together with others of the same kind.
+- id: E01.http-451.runtime
+  status: retired
+  notes: Covered by E01.http-403.runtime, which finds this case together with others of the same kind.
+- id: E02.http-501.pre-merge
+  status: retired
+  notes: Covered by 22.retrying-permanent-errors (Python, JavaScript, Go, Rust), which finds this case together with others of the same kind.
+- id: E02.http-501.runtime
+  status: retired
+  notes: Covered by E01.http-403.runtime, which finds this case together with others of the same kind.
+- id: E02.http-502.pre-merge
+  status: retired
+  notes: 'Not built as a rule: telling this case apart needs knowledge of the API contract or the business intent that the code alone does not show, so a rule would guess. Tomosu Agent (with the customer''s
+    model on) covers it when it investigates a finding or a runtime signal.'
+- id: E02.http-502.runtime
+  status: retired
+  notes: Covered by R11.dependency-error-share, which finds this case together with others of the same kind.
+- id: E02.http-503.pre-merge
+  status: retired
+  notes: Covered by E01.http-429.pre-merge (it waits for Retry-After on 503 as well as 429), which finds this case together with others of the same kind.
+- id: E02.http-504.pre-merge
+  status: retired
+  notes: Covered by 22.retry-repeats-one-time-action, which finds this case together with others of the same kind.
+- id: E02.http-504.runtime
+  status: retired
+  notes: Covered by R11.calls-timing-out, which finds this case together with others of the same kind.
+- id: E02.http-505.pre-merge
+  status: retired
+  notes: 'Not built as a rule: telling this case apart needs knowledge of the API contract or the business intent that the code alone does not show, so a rule would guess. Tomosu Agent (with the customer''s
+    model on) covers it when it investigates a finding or a runtime signal.'
+- id: E02.http-505.runtime
+  status: retired
+  notes: Covered by E01.http-415.runtime, which finds this case together with others of the same kind.
+- id: E02.http-507.pre-merge
+  status: retired
+  notes: 'Not built as a rule: telling this case apart needs knowledge of the API contract or the business intent that the code alone does not show, so a rule would guess. Tomosu Agent (with the customer''s
+    model on) covers it when it investigates a finding or a runtime signal.'
+- id: E02.http-508.pre-merge
+  status: retired
+  notes: 'Not built as a rule: telling this case apart needs knowledge of the API contract or the business intent that the code alone does not show, so a rule would guess. Tomosu Agent (with the customer''s
+    model on) covers it when it investigates a finding or a runtime signal.'
+- id: E02.http-508.runtime
+  status: retired
+  notes: Covered by E02.http-507.runtime, which finds this case together with others of the same kind.
+- id: E02.http-511.pre-merge
+  status: retired
+  notes: 'Not built as a rule: telling this case apart needs knowledge of the API contract or the business intent that the code alone does not show, so a rule would guess. Tomosu Agent (with the customer''s
+    model on) covers it when it investigates a finding or a runtime signal.'
+- id: E02.http-511.runtime
+  status: retired
+  notes: Covered by E01.http-415.runtime, which finds this case together with others of the same kind.
+- id: E03.http-202.pre-merge
+  status: retired
+  notes: 'Not built as a rule: telling this case apart needs knowledge of the API contract or the business intent that the code alone does not show, so a rule would guess. Tomosu Agent (with the customer''s
+    model on) covers it when it investigates a finding or a runtime signal.'
+- id: E03.http-202.runtime
+  status: retired
+  notes: 'Not built as a rule: telling this case apart needs knowledge of the API contract or the business intent that the code alone does not show, so a rule would guess. Tomosu Agent (with the customer''s
+    model on) covers it when it investigates a finding or a runtime signal.'
+- id: E03.http-207.pre-merge
+  status: retired
+  notes: 'Not built as a rule: telling this case apart needs knowledge of the API contract or the business intent that the code alone does not show, so a rule would guess. Tomosu Agent (with the customer''s
+    model on) covers it when it investigates a finding or a runtime signal.'
+- id: E03.http-207.runtime
+  status: retired
+  notes: 'Not built as a rule: telling this case apart needs knowledge of the API contract or the business intent that the code alone does not show, so a rule would guess. Tomosu Agent (with the customer''s
+    model on) covers it when it investigates a finding or a runtime signal.'
+- id: E03.http-304.pre-merge
+  status: retired
+  notes: 'Not built as a rule: telling this case apart needs knowledge of the API contract or the business intent that the code alone does not show, so a rule would guess. Tomosu Agent (with the customer''s
+    model on) covers it when it investigates a finding or a runtime signal.'
+- id: E03.http-304.runtime
+  status: retired
+  notes: 'Not built as a rule: telling this case apart needs knowledge of the API contract or the business intent that the code alone does not show, so a rule would guess. Tomosu Agent (with the customer''s
+    model on) covers it when it investigates a finding or a runtime signal.'
+- id: E03.http-307.pre-merge
+  status: retired
+  notes: 'Not built as a rule: telling this case apart needs knowledge of the API contract or the business intent that the code alone does not show, so a rule would guess. Tomosu Agent (with the customer''s
+    model on) covers it when it investigates a finding or a runtime signal.'
+- id: E03.http-307.runtime
+  status: retired
+  notes: 'Not built as a rule: telling this case apart needs knowledge of the API contract or the business intent that the code alone does not show, so a rule would guess. Tomosu Agent (with the customer''s
+    model on) covers it when it investigates a finding or a runtime signal.'
+- id: E03.http-308.pre-merge
+  status: retired
+  notes: 'Not built as a rule: telling this case apart needs knowledge of the API contract or the business intent that the code alone does not show, so a rule would guess. Tomosu Agent (with the customer''s
+    model on) covers it when it investigates a finding or a runtime signal.'
+- id: E03.http-308.runtime
+  status: retired
+  notes: 'Not built as a rule: telling this case apart needs knowledge of the API contract or the business intent that the code alone does not show, so a rule would guess. Tomosu Agent (with the customer''s
+    model on) covers it when it investigates a finding or a runtime signal.'
+- id: E05.grpc-cancelled.pre-merge
+  status: retired
+  notes: Covered by 21.cancel-signal-swallowed, which finds this case together with others of the same kind.
+- id: E05.grpc-cancelled.runtime
+  status: retired
+  notes: 'Not built as a rule: telling this case apart needs knowledge of the API contract or the business intent that the code alone does not show, so a rule would guess. Tomosu Agent (with the customer''s
+    model on) covers it when it investigates a finding or a runtime signal.'
+- id: E05.grpc-unknown.pre-merge
+  status: retired
+  notes: 'Not built as a rule: telling this case apart needs knowledge of the API contract or the business intent that the code alone does not show, so a rule would guess. Tomosu Agent (with the customer''s
+    model on) covers it when it investigates a finding or a runtime signal.'
+- id: E05.grpc-unknown.runtime
+  status: retired
+  notes: Covered by E05.grpc-internal.runtime, which finds this case together with others of the same kind.
+- id: E05.grpc-invalid-argument.pre-merge
+  status: retired
+  notes: Covered by 22.retrying-permanent-errors (Python, JavaScript, Go, Rust), which finds this case together with others of the same kind.
+- id: E05.grpc-invalid-argument.runtime
+  status: retired
+  notes: Covered by E01.http-403.runtime, which finds this case together with others of the same kind.
+- id: E05.grpc-not-found.pre-merge
+  status: retired
+  notes: Covered by 22.retrying-permanent-errors (Python, JavaScript, Go, Rust), which finds this case together with others of the same kind.
+- id: E05.grpc-not-found.runtime
+  status: retired
+  notes: Covered by E01.http-403.runtime, which finds this case together with others of the same kind.
+- id: E05.grpc-already-exists.pre-merge
+  status: retired
+  notes: 'Not built as a rule: telling this case apart needs knowledge of the API contract or the business intent that the code alone does not show, so a rule would guess. Tomosu Agent (with the customer''s
+    model on) covers it when it investigates a finding or a runtime signal.'
+- id: E05.grpc-permission-denied.pre-merge
+  status: retired
+  notes: Covered by 22.retrying-permanent-errors (Python, JavaScript, Go, Rust), which finds this case together with others of the same kind.
+- id: E05.grpc-permission-denied.runtime
+  status: retired
+  notes: Covered by E01.http-403.runtime, which finds this case together with others of the same kind.
+- id: E05.grpc-resource-exhausted.pre-merge
+  status: retired
+  notes: 'Not built as a rule: telling this case apart needs knowledge of the API contract or the business intent that the code alone does not show, so a rule would guess. Tomosu Agent (with the customer''s
+    model on) covers it when it investigates a finding or a runtime signal.'
+- id: E05.grpc-failed-precondition.pre-merge
+  status: retired
+  notes: Covered by 22.retrying-permanent-errors (Python, JavaScript, Go, Rust), which finds this case together with others of the same kind.
+- id: E05.grpc-aborted.pre-merge
+  status: retired
+  notes: 'Not built as a rule: telling this case apart needs knowledge of the API contract or the business intent that the code alone does not show, so a rule would guess. Tomosu Agent (with the customer''s
+    model on) covers it when it investigates a finding or a runtime signal.'
+- id: E05.grpc-out-of-range.pre-merge
+  status: retired
+  notes: Covered by 22.retrying-permanent-errors (Python, JavaScript, Go, Rust), which finds this case together with others of the same kind.
+- id: E05.grpc-out-of-range.runtime
+  status: retired
+  notes: Covered by E05.grpc-failed-precondition.runtime, which finds this case together with others of the same kind.
+- id: E05.grpc-unimplemented.pre-merge
+  status: retired
+  notes: Covered by 22.retrying-permanent-errors (Python, JavaScript, Go, Rust), which finds this case together with others of the same kind.
+- id: E05.grpc-unimplemented.runtime
+  status: retired
+  notes: Covered by E05.grpc-failed-precondition.runtime, which finds this case together with others of the same kind.
+- id: E05.grpc-internal.pre-merge
+  status: retired
+  notes: 'Not built as a rule: telling this case apart needs knowledge of the API contract or the business intent that the code alone does not show, so a rule would guess. Tomosu Agent (with the customer''s
+    model on) covers it when it investigates a finding or a runtime signal.'
+- id: E05.grpc-unavailable.pre-merge
+  status: retired
+  notes: Covered by 01.retry-backoff, which finds this case together with others of the same kind.
+- id: E05.grpc-data-loss.pre-merge
+  status: retired
+  notes: Covered by 22.retrying-permanent-errors (Python, JavaScript, Go, Rust), which finds this case together with others of the same kind.
+- id: E05.grpc-data-loss.runtime
+  status: retired
+  notes: Covered by E05.grpc-internal.runtime, which finds this case together with others of the same kind.
+- id: E05.grpc-unauthenticated.pre-merge
+  status: retired
+  notes: Covered by 22.retrying-permanent-errors (Python, JavaScript, Go, Rust), which finds this case together with others of the same kind.
+- id: E05.grpc-unauthenticated.runtime
+  status: retired
+  notes: Covered by E01.http-403.runtime, which finds this case together with others of the same kind.
+- id: E06.pg-23505.pre-merge
+  status: retired
+  notes: 'Not built as a rule: telling this case apart needs knowledge of the API contract or the business intent that the code alone does not show, so a rule would guess. Tomosu Agent (with the customer''s
+    model on) covers it when it investigates a finding or a runtime signal.'
+- id: E06.pg-23502-23503-23514.pre-merge
+  status: retired
+  notes: 'Not built as a rule: telling this case apart needs knowledge of the API contract or the business intent that the code alone does not show, so a rule would guess. Tomosu Agent (with the customer''s
+    model on) covers it when it investigates a finding or a runtime signal.'
+- id: E06.pg-22001-22003-22P02.pre-merge
+  status: retired
+  notes: 'Not built as a rule: telling this case apart needs knowledge of the API contract or the business intent that the code alone does not show, so a rule would guess. Tomosu Agent (with the customer''s
+    model on) covers it when it investigates a finding or a runtime signal.'
+- id: E06.pg-08006-08007.pre-merge
+  status: retired
+  notes: 'Not built as a rule: telling this case apart needs knowledge of the API contract or the business intent that the code alone does not show, so a rule would guess. Tomosu Agent (with the customer''s
+    model on) covers it when it investigates a finding or a runtime signal.'
+- id: E06.pg-28P01-42501.pre-merge
+  status: retired
+  notes: Covered by 22.retrying-permanent-errors (Python, JavaScript, Go, Rust), which finds this case together with others of the same kind.
+- id: E06.pg-42601-42703-42P01-42883.pre-merge
+  status: retired
+  notes: 'Not built as a rule: telling this case apart needs knowledge of the API contract or the business intent that the code alone does not show, so a rule would guess. Tomosu Agent (with the customer''s
+    model on) covers it when it investigates a finding or a runtime signal.'
+- id: E06.pg-53100-53200-53300.pre-merge
+  status: retired
+  notes: Covered by 23.client-per-request, which finds this case together with others of the same kind.
+- id: E06.pg-57014.pre-merge
+  status: retired
+  notes: 'Not built as a rule: telling this case apart needs knowledge of the API contract or the business intent that the code alone does not show, so a rule would guess. Tomosu Agent (with the customer''s
+    model on) covers it when it investigates a finding or a runtime signal.'
+- id: E06.pg-57P01-57P03.pre-merge
+  status: retired
+  notes: 'Not built as a rule: telling this case apart needs knowledge of the API contract or the business intent that the code alone does not show, so a rule would guess. Tomosu Agent (with the customer''s
+    model on) covers it when it investigates a finding or a runtime signal.'
+- id: E06.pg-XX001.pre-merge
+  status: retired
+  notes: Covered by 22.retrying-permanent-errors (Python, JavaScript, Go, Rust), which finds this case together with others of the same kind.
+- id: E08.redis-moved.pre-merge
+  status: retired
+  notes: 'Not built as a rule: telling this case apart needs knowledge of the API contract or the business intent that the code alone does not show, so a rule would guess. Tomosu Agent (with the customer''s
+    model on) covers it when it investigates a finding or a runtime signal.'
+- id: E08.redis-ask.pre-merge
+  status: retired
+  notes: 'Not built as a rule: telling this case apart needs knowledge of the API contract or the business intent that the code alone does not show, so a rule would guess. Tomosu Agent (with the customer''s
+    model on) covers it when it investigates a finding or a runtime signal.'
+- id: E08.redis-ask.runtime
+  status: retired
+  notes: Covered by E08.redis-moved.runtime, which finds this case together with others of the same kind.
+- id: E08.redis-tryagain.pre-merge
+  status: retired
+  notes: 'Not built as a rule: telling this case apart needs knowledge of the API contract or the business intent that the code alone does not show, so a rule would guess. Tomosu Agent (with the customer''s
+    model on) covers it when it investigates a finding or a runtime signal.'
+- id: E08.redis-clusterdown.pre-merge
+  status: retired
+  notes: 'Not built as a rule: telling this case apart needs knowledge of the API contract or the business intent that the code alone does not show, so a rule would guess. Tomosu Agent (with the customer''s
+    model on) covers it when it investigates a finding or a runtime signal.'
+- id: E08.redis-oom.pre-merge
+  status: retired
+  notes: 'Not built as a rule: telling this case apart needs knowledge of the API contract or the business intent that the code alone does not show, so a rule would guess. Tomosu Agent (with the customer''s
+    model on) covers it when it investigates a finding or a runtime signal.'
+- id: E13.econnrefused.pre-merge
+  status: retired
+  notes: Covered by 22.retry-no-cap-or-deadline, which finds this case together with others of the same kind.
+- id: E13.econnrefused.runtime
+  status: retired
+  notes: Covered by R11.connections-refused-reset, which finds this case together with others of the same kind.
+- id: E13.econnreset-epipe.pre-merge
+  status: retired
+  notes: Covered by 22.retry-repeats-one-time-action, which finds this case together with others of the same kind.
+- id: E13.econnreset-epipe.runtime
+  status: retired
+  notes: Covered by R11.connections-refused-reset, which finds this case together with others of the same kind.
+- id: E13.etimedout.pre-merge
+  status: retired
+  notes: Covered by 01.external-call-timeouts, which finds this case together with others of the same kind.
+- id: E13.etimedout.runtime
+  status: retired
+  notes: Covered by R11.calls-timing-out, which finds this case together with others of the same kind.
+- id: E13.enotfound.pre-merge
+  status: retired
+  notes: 'Not built as a rule: telling this case apart needs knowledge of the API contract or the business intent that the code alone does not show, so a rule would guess. Tomosu Agent (with the customer''s
+    model on) covers it when it investigates a finding or a runtime signal.'
+- id: E13.enotfound.runtime
+  status: retired
+  notes: Covered by R11.dns-resolution-failing, which finds this case together with others of the same kind.
+- id: E13.emfile.pre-merge
+  status: retired
+  notes: Covered by 23.client-per-request and 11.unbounded-parallel-calls, which finds this case together with others of the same kind.
+- id: E13.emfile.runtime
+  status: retired
+  notes: Covered by R06.fd-exhausted, which finds this case together with others of the same kind.
+- id: E13.enospc.pre-merge
+  status: retired
+  notes: 'Not built as a rule: telling this case apart needs knowledge of the API contract or the business intent that the code alone does not show, so a rule would guess. Tomosu Agent (with the customer''s
+    model on) covers it when it investigates a finding or a runtime signal.'
+- id: E13.enospc.runtime
+  status: retired
+  notes: Covered by R06.disk-full, which finds this case together with others of the same kind.
+- id: E13.eacces-eperm.pre-merge
+  status: retired
+  notes: Covered by 22.retrying-permanent-errors (Python, JavaScript, Go, Rust), which finds this case together with others of the same kind.

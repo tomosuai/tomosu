@@ -47,7 +47,7 @@ checks:
           !site.alias.contains(".") &&
           !(has(site.assigns_outer) && site.assigns_outer) &&
           !site.comments.exists(c, !c.matches(params.todo)) &&
-          !site.calls.exists(c, c.matches(params.signal) || c.matches(params.reports)) &&
+          !site.calls.exists(c, c.matches(params.signal) || c.matches(params.reports) || c.matches(params.told)) &&
           has(site.fn_returns_error) && has(site.fn_result_types) &&
           (
             (site.fn_returns_error && "nil_error" in site.return_kinds) ||
@@ -57,9 +57,11 @@ checks:
             (!site.fn_returns_error && "zero_value" in site.return_kinds &&
               has(site.zero_values) && site.zero_values.exists(v, !(v in params.sentinels)) &&
               size(site.fn_result_types) > 0 &&
-              site.fn_result_types[size(site.fn_result_types) - 1] != "bool")
+              !site.fn_result_types.exists(t, t == "bool"))
           )
       params:
+        # Telling the person at the terminal is a signal in a command-line tool.
+        told: '^(fmt\.(Print|Printf|Println|Fprint|Fprintf|Fprintln)|github\.com/fatih/color\.\w+|color\.\w+)$'
         signal: '(?i)(^|/|\.)(log|logger|slog|logrus|zap|zerolog|klog|sentry|statsd|metrics?)(\.|$)|\.(Print|Printf|Println|Error|Errorf|Warn|Warnf|Info|Infof|Fatal|Fatalf|Panic|Panicf|Inc|Add|Observe|Record|CaptureException|Debug|Debugf|Trace|Tracef|Notice|Noticef|Warning|Warningf)$'
         todo: '(?i)\b(todo|fixme|xxx|hack)\b|expect-finding'
         sentinels: ['nil', '""', '``']

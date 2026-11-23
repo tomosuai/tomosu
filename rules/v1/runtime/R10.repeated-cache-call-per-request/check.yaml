@@ -1,0 +1,21 @@
+# Detection logic for one runtime signal. Overlays the catalogue entry with the same id.
+# Wave 3 of the community rules coverage plan: the production side of the new pre-merge checks.
+# Thresholds live in params so they can be tuned without code changes. Starts in shadow.
+checks:
+  - id: R10.repeated-cache-call-per-request
+    category: 'R10'
+    kind: runtime
+    version: 1
+    status: shadow
+    weight: 0.6
+    detect:
+      analyzer: cel
+      target: call
+      condition: |-
+        runtime.is_cache && runtime.in_request && runtime.requests >= params.min_requests &&
+          runtime.calls_per_request >= params.min_calls_per_request
+      params:
+        min_requests: 5
+        min_calls_per_request: 10.0
+    remediation:
+      summary: 'Fetch the keys in one round trip (MGET, a pipeline) instead of one cache call per item.'

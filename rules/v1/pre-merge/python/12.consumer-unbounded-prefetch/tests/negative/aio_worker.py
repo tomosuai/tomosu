@@ -1,3 +1,4 @@
+# allow-finding: 12.dlq-configured (this example is clean for its own rule; the code also has this other problem)
 import aio_pika
 
 

@@ -17,7 +17,7 @@ checks:
         site.name in params.levels && (site.callee.startsWith("logging.") || site.receiver.matches(params.logger)) && site.in_route
       condition: |-
         site.name in params.levels && (site.callee.startsWith("logging.") || site.receiver.matches(params.logger)) &&
-          site.loop_depth > 0 && !site.in_except && !site.in_comprehension && site.in_route
+          site.loop_depth > 0 && !(has(site.loop_infinite) && site.loop_infinite) && !site.in_except && !site.in_comprehension && site.in_route
       params:
         # Debug is usually off in production, so only info lines count.
         levels: ['info']

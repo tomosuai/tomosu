@@ -1,0 +1,7 @@
+{
+  "runtime": {
+    "name": "rabbitmq.consumer.count",
+    "minutes": 20,
+    "max": 3.0
+  }
+}

@@ -24,6 +24,8 @@ package golang
 
 import (
 	"errors"
+	"github.com/tomosuai/tomosu/engine/indexer/errcheck"
+	"github.com/tomosuai/tomosu/engine/indexer/spans"
 	"regexp"
 	"sort"
 	"strconv"
@@ -132,6 +134,8 @@ func (ix *Indexer) Index(p string, src []byte) (indexer.File, error) {
 	indexer.AnnotateExitPaths(&f, false, false)
 	indexer.AnnotateService(&f, indexer.GoService)
 	indexer.AnnotateAgents(&f)
+	errcheck.Annotate(&f, root, src, Lang)
+	spans.Annotate(&f, root, src, Lang)
 	return f, nil
 }
 
@@ -155,14 +159,16 @@ type walker struct {
 	imports  map[string]string // bound name -> import path
 	modules  map[string]bool
 	fns      []*fnCtx
-	sites    []indexer.Site
-	errors   int
-	hasMain  bool
-	loopN    int
-	scopeN   int        // loops between here and the nearest enclosing function or func literal
-	goN      int        // depth inside `go` statements
-	errN     int        // depth inside an `if err != nil` block
-	results  [][]string // declared result types of each enclosing function or func literal
+	// litDefers holds, per enclosing function literal, what it defers.
+	litDefers [][]any
+	sites     []indexer.Site
+	errors    int
+	hasMain   bool
+	loopN     int
+	scopeN    int        // loops between here and the nearest enclosing function or func literal
+	goN       int        // depth inside `go` statements
+	errN      int        // depth inside an `if err != nil` block
+	results   [][]string // declared result types of each enclosing function or func literal
 }
 
 func (w *walker) fn() *fnCtx { return w.fns[len(w.fns)-1] }
@@ -202,6 +208,29 @@ func orEmpty(v []any) []any {
 // the bound name is the path's last element, which is right for the vast
 // majority of Go packages and wrong only where a package renames itself; such
 // a call simply stays unresolved rather than resolving to the wrong thing.
+// goPackageName is the name a package is used by when imported without an
+// alias: the last path element, skipping a major-version suffix (.../v9 is
+// package redis in github.com/redis/go-redis/v9) and gopkg.in's .vN (yaml.v3
+// is yaml). Packages named differently from their path (go-redis/v9's
+// "redis") still need the call to resolve through a typed variable.
+func goPackageName(p string) string {
+	parts := strings.Split(p, "/")
+	name := parts[len(parts)-1]
+	if len(parts) > 1 && len(name) > 1 && name[0] == 'v' && strings.Trim(name[1:], "0123456789") == "" {
+		name = parts[len(parts)-2]
+	}
+	if i := strings.Index(name, ".v"); i > 0 && strings.Trim(name[i+2:], "0123456789") == "" {
+		name = name[:i]
+	}
+	// A package name cannot contain "-": repositories named go-redis or
+	// retry-go hold packages redis and retry.
+	name = strings.TrimSuffix(strings.TrimPrefix(name, "go-"), "-go")
+	if i := strings.LastIndex(name, "-"); i >= 0 {
+		name = name[i+1:]
+	}
+	return name
+}
+
 func (w *walker) collectImports(n *node) {
 	if n.Kind() == "import_spec" {
 		pathNode := n.ChildByFieldName("path")
@@ -213,10 +242,7 @@ func (w *walker) collectImports(n *node) {
 			return
 		}
 		w.modules[p] = true
-		name := p
-		if i := strings.LastIndex(p, "/"); i >= 0 {
-			name = p[i+1:]
-		}
+		name := goPackageName(p)
 		if a := n.ChildByFieldName("name"); a != nil {
 			alias := w.text(a)
 			if alias == "_" || alias == "." {
@@ -301,9 +327,18 @@ func (w *walker) visit(n *node) {
 		saved := w.scopeN
 		w.scopeN = 0
 		w.results = append(w.results, w.resultTypes(n))
+		// What the literal defers runs when the literal returns, so a call
+		// inside it counts its defers too (rows.Close in a transaction
+		// callback).
+		var lit []any
+		if body := n.ChildByFieldName("body"); body != nil {
+			lit = w.collectDefers(body)
+		}
+		w.litDefers = append(w.litDefers, lit)
 		for _, c := range named(n) {
 			w.visit(c)
 		}
+		w.litDefers = w.litDefers[:len(w.litDefers)-1]
 		w.results = w.results[:len(w.results)-1]
 		w.scopeN = saved
 		return
@@ -437,6 +472,16 @@ func assignedMethods(sites []indexer.Site) {
 // collectDefers returns the resolved callees of every defer in a function
 // body, without descending into nested function literals, whose defers run on
 // their own exit rather than the enclosing function's.
+// defersHere lists what is deferred around the current position: by the
+// enclosing function and by every function literal the position is inside.
+func (w *walker) defersHere() []any {
+	out := append([]any{}, w.fn().defers...)
+	for _, l := range w.litDefers {
+		out = append(out, l...)
+	}
+	return out
+}
+
 func (w *walker) collectDefers(body *node) []any {
 	var out []any
 	var walk func(*node)
@@ -591,12 +636,17 @@ func (w *walker) call(n *node) {
 			"loop_depth":       int64(w.loopN),
 			"scope_loop_depth": int64(w.scopeN),
 			"in_goroutine":     w.goN > 0,
-			"fn_defers":        orEmpty(w.fn().defers),
+			"fn_defers":        orEmpty(w.defersHere()),
 			"line":             int64(int(n.Row()) + 1),
 			"assigned_to":      w.assignedTo(n),
-			"deferred":         n.Parent() != nil && n.Parent().Kind() == "defer_statement",
+			// value_blank: the call's value is assigned to _ (out, err := f() written as _, err := f()).
+			"value_blank": w.valueBlank(n),
+			"deferred":    n.Parent() != nil && n.Parent().Kind() == "defer_statement",
 			// A call on its own line throws its results, error included, away.
 			"discarded": n.Parent() != nil && n.Parent().Kind() == "expression_statement",
+			// return f(...): the results go straight to the caller, who then
+			// owns them (a response body to close, an error to check).
+			"returned": returnedCall(n),
 		},
 	})
 	if lvl := goLogLevel(callee, name, recv); lvl != "" {
@@ -1023,6 +1073,16 @@ func (w *walker) goFunctionState(fn *node, pkg map[string]string) int {
 
 // assignedTo returns the variable a call's result is stored in:
 // `f, err := os.Open(p)` gives f.
+// returnedCall reports whether a call's results are returned as they are:
+// return f(x) or return f(x), nil.
+func returnedCall(call *node) bool {
+	p := call.Parent()
+	if p != nil && p.Kind() == "expression_list" {
+		p = p.Parent()
+	}
+	return p != nil && p.Kind() == "return_statement"
+}
+
 func (w *walker) assignedTo(call *node) string {
 	list := call.Parent()
 	if list == nil || list.Kind() != "expression_list" {
@@ -1273,7 +1333,7 @@ func (w *walker) composite(n *node) {
 			"is_decorator": false, "is_new": true,
 			"in_try": w.errN > 0, "awaited": false,
 			"loop_depth": int64(w.loopN),
-			"fn_defers":  orEmpty(w.fn().defers),
+			"fn_defers":  orEmpty(w.defersHere()),
 			"line":       int64(int(n.Row()) + 1),
 		},
 	})
@@ -1769,3 +1829,22 @@ func (w *walker) stringLit(n *node) {
 }
 
 func collapse(s string) string { return strings.Join(strings.Fields(s), " ") }
+
+// valueBlank reports `_, err := f()` and `_ = f()`: the call's value (its
+// first result) is assigned to the blank identifier.
+func (w *walker) valueBlank(call *node) bool {
+	list := call.Parent()
+	if list == nil || list.Kind() != "expression_list" || len(named(list)) != 1 {
+		return false
+	}
+	stmt := list.Parent()
+	if stmt == nil || (stmt.Kind() != "short_var_declaration" && stmt.Kind() != "assignment_statement") {
+		return false
+	}
+	left := stmt.ChildByFieldName("left")
+	if left == nil {
+		return false
+	}
+	ls := named(left)
+	return len(ls) > 0 && w.text(ls[0]) == "_"
+}

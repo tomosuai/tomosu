@@ -179,7 +179,8 @@ func ForExtension(ext string) (string, bool) {
 //
 // Python: test_*.py, *_test.py, conftest.py. JavaScript and TypeScript:
 // *.test.*, *.spec.*, *_test.*, setupTests.*. Any language: anything under a
-// tests/, test/, testing/, __tests__/ or __mocks__/ directory.
+// tests/, test/, testing/, __tests__/, __mocks__/, e2e/, integration-tests/ or
+// testutil/ directory.
 func IsTestPath(p string) bool {
 	base := path.Base(p)
 	name := base
@@ -197,7 +198,8 @@ func IsTestPath(p string) bool {
 	}
 	for _, part := range strings.Split(path.Dir(p), "/") {
 		switch part {
-		case "tests", "test", "testing", "__tests__", "__mocks__":
+		case "tests", "test", "testing", "__tests__", "__mocks__", "e2e", "e2e-tests", "e2e_tests",
+			"integration-tests", "integration_tests", "testutil", "testutils", "testhelpers":
 			return true
 		}
 	}

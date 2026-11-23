@@ -1,3 +1,4 @@
+// allow-finding: 12.dlq-configured.js (this example is clean for its own rule; the code also has this other problem)
 const amqp = require("amqplib");
 
 // A connection opened for the life of the worker, closed on shutdown: nothing

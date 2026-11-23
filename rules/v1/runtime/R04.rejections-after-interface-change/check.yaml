@@ -1,0 +1,24 @@
+# Detection logic for one runtime signal. Overlays the catalogue entry with the same id.
+# Wave 10 of the community rules coverage plan: the production side of the new pre-merge checks.
+# Thresholds live in params so they can be tuned without code changes. Starts in shadow.
+checks:
+  - id: R04.rejections-after-interface-change
+    category: 'R04'
+    kind: runtime
+    version: 1
+    status: shadow
+    weight: 0.6
+    detect:
+      analyzer: cel
+      target: endpoint
+      condition: |-
+        runtime.count >= params.min_count && params.codes.exists(c, c in runtime.status_shares &&
+          runtime.status_shares[c] >= params.min_share &&
+          runtime.status_shares[c] >= params.jump_x * (c in runtime.base_status_shares ? runtime.base_status_shares[c] : 0.0))
+      params:
+        min_count: 50
+        codes: ['400', '404', '405', '406', '409', '415', '422']
+        min_share: 0.05
+        jump_x: 5.0
+    remediation:
+      summary: 'Requests are suddenly rejected as invalid far more than before: a change to the interface (a required field, a renamed parameter, a stricter check) refuses what older clients send. Accept the old form or version the change.'

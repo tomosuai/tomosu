@@ -19,7 +19,7 @@ checks:
       analyzer: cel
       target: regex
       condition: |-
-        site.engine == "backtracking" && site.star_height >= params.min_star_height
+        site.engine == "backtracking" && site.star_height >= params.min_star_height && site.ambiguous_repeat
       params:
         min_star_height: 2
     risk: 'This pattern nests unbounded repetition. On an input that almost matches, V8 tries an exponential number of ways before failing, on the one thread that serves every request.'

@@ -1,0 +1,27 @@
+# Detection logic for one check. Overlays the catalogue entry with the same id.
+# Wave 6 of the community rules coverage plan (internal/the design notes).
+# Starts in shadow: findings are counted, not shown, until it proves precise on real code.
+# Examples in tests/ are written from scratch for this repository.
+checks:
+  - id: E08.redis-exec-outcomes.pre-merge.js
+    category: 'E08'
+    kind: pre-merge
+    tier: community
+    name: 'Redis transaction results ignored'
+    version: 1
+    status: shadow
+    weight: 0.5
+    scope: {languages: [javascript, typescript]}
+    detect:
+      analyzer: cel
+      target: call
+      applies: |-
+        site.name == "exec" && site.callee.matches(params.multi)
+      condition: |-
+        site.name == "exec" && site.discarded && !code.is_test && site.callee.matches(params.multi)
+      params:
+        multi: '^ioredis(\.Cluster)?\.(multi|pipeline)(\.\w+)*\.exec$'
+    risk: 'Redis runs every command of a MULTI/EXEC transaction and reports each one''s result separately; it does not roll back. Here the per-command results are thrown away, so a command that failed (wrong type, out of memory) goes unnoticed while the others were applied, leaving the data half-updated.'
+    remediation:
+      summary: 'Check each command''s result from exec() (each entry''s error) and handle a partial failure explicitly.'
+      behavior_note: 'A failed command inside the transaction is reported instead of ignored.'

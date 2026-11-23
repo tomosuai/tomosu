@@ -1,0 +1,31 @@
+# Detection logic for one check. Overlays the catalogue entry with the same id.
+# Wave 3 of the community rules coverage plan (internal/the design notes).
+# Starts in shadow: findings are counted, not shown, until it proves precise on real code.
+# Examples in tests/ are written from scratch for this repository.
+checks:
+  - id: 21.cancel-signal-swallowed
+    category: '21'
+    kind: pre-merge
+    tier: community
+    name: 'Cancellation swallowed inside a loop'
+    version: 1
+    status: shadow
+    weight: 0.55
+    scope: {languages: [python]}
+    detect:
+      analyzer: cel
+      target: except
+      applies: |-
+        site.loop_depth > 0
+      condition: |-
+        site.loop_depth > 0 && !site.raises && !site.breaks && !site.returns && !code.is_test &&
+          (site.only_pass || site.continues) && !site.uses_alias &&
+          site.types.exists(t, t.matches(params.cancelled)) &&
+          site.try_calls.exists(c, !c.matches(params.task_plumbing))
+      params:
+        cancelled: '^(asyncio\.(exceptions\.)?CancelledError|CancelledError)$'
+        task_plumbing: '(^|\.)(shield|wait|sleep|result|exception|cancel|cancelled|done|gather|as_completed)$'
+    risk: 'This loop catches the task''s cancellation and keeps going. Shutdown, a request timeout or task.cancel() can no longer stop it: the task keeps running, holding its connections, and a graceful shutdown hangs until the process is killed.'
+    remediation:
+      summary: 'Let cancellation through: re-raise CancelledError (or catch Exception instead of BaseException), or break out of the loop.'
+      behavior_note: 'The task stops when it is cancelled instead of carrying on.'

@@ -1,0 +1,24 @@
+# Detection logic for one runtime signal. Overlays the catalogue entry with the same id.
+# Wave 6 of the community rules coverage plan: the production side of the new pre-merge checks.
+# Thresholds live in params so they can be tuned without code changes. Starts in shadow.
+checks:
+  - id: E05.grpc-already-exists.runtime
+    category: 'E05'
+    kind: runtime
+    version: 1
+    status: shadow
+    weight: 0.6
+    detect:
+      analyzer: cel
+      target: call
+      condition: |-
+        runtime.calls >= params.min_calls &&
+          (params.codes.exists(c, c in runtime.grpc_shares && runtime.grpc_shares[c] >= params.min_share)) &&
+          runtime.repeat_share >= params.min_repeat
+      params:
+        codes: ['ALREADY_EXISTS']
+        min_share: 0.05
+        min_calls: 20
+        min_repeat: 0.1
+    remediation:
+      summary: 'Creates keep hitting ALREADY_EXISTS: read the existing resource and decide whether it is the same request (idempotent success) or a conflict.'

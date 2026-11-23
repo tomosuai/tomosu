@@ -1,0 +1,30 @@
+# Detection logic for one check. Overlays the catalogue entry with the same id.
+# Wave 8 of the community rules coverage plan (internal/the design notes).
+# Starts in shadow: findings are counted, not shown, until it proves precise on real code.
+# Examples in tests/ are written from scratch for this repository.
+checks:
+  - id: 22.idempotency-key-changes.js
+    category: '22'
+    kind: pre-merge
+    tier: community
+    name: 'Idempotency key changes between retries'
+    version: 1
+    status: shadow
+    weight: 0.7
+    scope: {languages: [javascript, typescript]}
+    detect:
+      analyzer: cel
+      target: loop
+      applies: |-
+        site.calls.exists(c, c.matches(params.new_key))
+      condition: |-
+        (site.infinite || site.counted) && !code.is_test &&
+          site.calls.exists(c, c.matches(params.new_key)) &&
+          (site.strings.exists(s, s.matches(params.idem)) || site.names.exists(n, n.matches(params.idem)))
+      params:
+        new_key: '(^|\.)(randomUUID|v4|uuidv4|nanoid|ulid)$'
+        idem: '(?i)idempot'
+    risk: 'The idempotency key is generated inside the retry loop, so every attempt carries a new key. If an attempt timed out after the server had already applied it, the retry looks like a new request and the action (a charge, an order) happens twice: the key protects nothing.'
+    remediation:
+      summary: 'Create the key once, before the loop, and send the same key on every attempt of the same operation.'
+      behavior_note: 'Retries of one operation share one key, so the server can deduplicate them.'

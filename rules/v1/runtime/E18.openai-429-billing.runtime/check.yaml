@@ -1,0 +1,23 @@
+# Detection logic for one runtime signal. Overlays the catalogue entry with the same id.
+# Wave 6 of the community rules coverage plan: the production side of the new pre-merge checks.
+# Thresholds live in params so they can be tuned without code changes. Starts in shadow.
+checks:
+  - id: E18.openai-429-billing.runtime
+    category: 'E18'
+    kind: runtime
+    version: 1
+    status: shadow
+    weight: 0.6
+    detect:
+      analyzer: cel
+      target: call
+      condition: |-
+        runtime.is_genai && runtime.provider in params.providers && runtime.calls >= params.min_calls &&
+          runtime.share_429 >= params.min_share && runtime.minutes >= params.min_minutes
+      params:
+        providers: ['openai', 'azure.ai.openai']
+        min_calls: 10
+        min_share: 0.9
+        min_minutes: 5
+    remediation:
+      summary: 'Nearly every OpenAI call has been rejected with 429 for several minutes: this is a quota or billing limit, not a rate limit. Stop retrying and fix the account''s quota.'

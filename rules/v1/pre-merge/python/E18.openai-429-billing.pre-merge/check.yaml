@@ -1,0 +1,30 @@
+# Detection logic for one check. Overlays the catalogue entry with the same id.
+# Wave 6 of the community rules coverage plan (internal/the design notes).
+# Starts in shadow: findings are counted, not shown, until it proves precise on real code.
+# Examples in tests/ are written from scratch for this repository.
+checks:
+  - id: E18.openai-429-billing.pre-merge
+    category: 'E18'
+    kind: pre-merge
+    tier: community
+    name: 'OpenAI quota errors retried like rate limits'
+    version: 1
+    status: shadow
+    weight: 0.5
+    scope: {languages: [python]}
+    detect:
+      analyzer: cel
+      target: loop
+      applies: |-
+        site.calls_model && site.handlers.exists(h, h.types.exists(t, t.matches(params.rate_limit)))
+      condition: |-
+        (site.infinite || site.iter_call in ["range", "itertools.count"]) && site.calls_model && !code.is_test &&
+          site.handlers.exists(h, h.types.exists(t, t.matches(params.rate_limit)) && !h.raises && !h.returns && !h.breaks) &&
+          !site.fn_strings.exists(s, s.matches(params.quota)) && !site.fn_names.exists(n, n.matches(params.quota))
+      params:
+        rate_limit: '(^|\.)RateLimitError$'
+        quota: '(?i)quota|billing|insufficient|credit'
+    risk: 'This loop retries every OpenAI rate-limit error, but a 429 also means ''insufficient_quota'': the account is out of credit or over its spend limit, and no amount of waiting fixes that. The loop keeps calling (forever, or until its attempts run out) instead of telling someone to fix billing.'
+    remediation:
+      summary: 'Check the error''s code: retry only rate limits, and stop at once on ''insufficient_quota'' with an alert to whoever owns the account.'
+      behavior_note: 'A billing or quota error fails fast instead of being retried.'

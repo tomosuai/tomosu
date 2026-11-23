@@ -1,0 +1,11 @@
+{
+  "runtime": {
+    "name": "postgresql.rows",
+    "attrs": {
+      "state": "dead"
+    },
+    "minutes": 60,
+    "rising_share": 0.3,
+    "last": 5000000.0
+  }
+}

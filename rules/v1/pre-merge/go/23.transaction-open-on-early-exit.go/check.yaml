@@ -1,0 +1,30 @@
+# Detection logic for one check. Overlays the catalogue entry with the same id.
+# Wave 8 of the community rules coverage plan (internal/the design notes).
+# Starts in shadow: findings are counted, not shown, until it proves precise on real code.
+# Examples in tests/ are written from scratch for this repository.
+checks:
+  - id: 23.transaction-open-on-early-exit.go
+    category: '23'
+    kind: pre-merge
+    tier: community
+    name: 'Transaction left open on early exit'
+    version: 1
+    status: shadow
+    weight: 0.7
+    pairs_with: [R08.long-transactions, R08.lock-waits]
+    scope: {languages: [go]}
+    detect:
+      analyzer: cel
+      target: call
+      applies: |-
+        site.name in params.begin && has(site.resource)
+      condition: |-
+        site.name in params.begin && !code.is_test && has(site.resource) &&
+          !site.resource.released_on_all_paths && !site.fn_defers.exists(d, d.matches(params.rollback))
+      params:
+        begin: ['Begin', 'BeginTx', 'Beginx', 'BeginTxx']
+        rollback: '(^|\.)Rollback$'
+    risk: 'This begins a transaction without a deferred Rollback, so an error return between Begin and Commit leaves it open. The connection stays checked out with its locks held until the process exits, and the pool drains one early return at a time.'
+    remediation:
+      summary: 'Add `defer tx.Rollback()` right after a successful Begin; it does nothing once Commit has succeeded.'
+      behavior_note: 'Failed transactions are rolled back and their connection returned.'

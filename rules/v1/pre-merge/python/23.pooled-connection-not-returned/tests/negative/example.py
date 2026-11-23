@@ -1,3 +1,4 @@
+# allow-finding: 18.lock-not-released (add_listener releases the lock without try/finally)
 def load_user(pool, user_id):
     conn = pool.getconn()
     try:

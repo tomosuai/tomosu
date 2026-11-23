@@ -1,0 +1,10 @@
+{
+  "runtime": {
+    "calls": 100,
+    "status_shares": {
+      "499": 50
+    },
+    "error_type_shares": {},
+    "repeat_share": 0.5
+  }
+}

@@ -1,0 +1,27 @@
+# Detection logic for one check. Overlays the catalogue entry with the same id.
+# Wave 8 of the community rules coverage plan (internal/the design notes).
+# Starts in shadow: findings are counted, not shown, until it proves precise on real code.
+# Examples in tests/ are written from scratch for this repository.
+checks:
+  - id: 22.bulk-result-not-checked.js
+    category: '22'
+    kind: pre-merge
+    tier: community
+    name: 'Batch call''s per-item failures ignored'
+    version: 1
+    status: shadow
+    weight: 0.6
+    scope: {languages: [javascript, typescript]}
+    detect:
+      analyzer: cel
+      target: call
+      applies: |-
+        site.name == "send" && site.args.exists(a, a.matches(params.batch_command))
+      condition: |-
+        site.name == "send" && site.discarded && !code.is_test && site.args.exists(a, a.matches(params.batch_command))
+      params:
+        batch_command: '^new (SendMessageBatch|DeleteMessageBatch|ChangeMessageVisibilityBatch|BatchWriteItem|BatchGetItem|PutRecords|PutRecordBatch|DeleteObjects|PutEvents|PublishBatch)Command\('
+    risk: 'This batch call reports failures per item in its result instead of raising: SQS and EventBridge return Failed entries, DynamoDB returns UnprocessedItems, Kinesis a FailedRecordCount, S3 delete_objects its Errors. The result is thrown away, so items that failed are silently lost while the call looks successful.'
+    remediation:
+      summary: 'Read the result: retry the failed or unprocessed items (with backoff) and log or raise for any that still fail.'
+      behavior_note: 'Failed items are retried or reported instead of dropped.'

@@ -23,9 +23,11 @@ checks:
       applies: |-
         "model" in site.try_effects || site.try_calls.exists(c, c.matches(params.model))
       condition: |-
-        site.only_pass && ("model" in site.try_effects || site.try_calls.exists(c, c.matches(params.model))) &&
+        site.only_pass && !site.function.matches(params.cleanup_fn) && ("model" in site.try_effects || site.try_calls.exists(c, c.matches(params.model))) &&
           !(size(site.types) > 0 && site.types.all(t, t.matches(params.control_flow)))
       params:
+        # Stopping or cleaning up: a failure there is expected and has nothing to recover.
+        cleanup_fn: '(?i)(^|_)(stop|close|aclose|cleanup|teardown|shutdown|terminate|dispose|__exit__|__aexit__|__del__)'
         model: '^(openai|anthropic|google\.genai|google\.generativeai|litellm|mistralai|groq|cohere)\.(.*\.)?(chat\.completions\.(create|parse|stream)|completions\.create|responses\.(create|parse|stream)|messages\.(create|stream)|embeddings\.create|chat\.(complete|stream)(_async)?|embeddings\.create(_async)?|chat|embed|generate_content(_async|_stream)?|completion|acompletion|embedding|aembedding|text_completion|atext_completion)$'
         control_flow: '(^|\.)(StopIteration|StopAsyncIteration|GeneratorExit|CancelledError|WebSocketDisconnect)$'
     risk: 'This handler silently swallows any failure of a model call. When the provider errors, times out or rate-limits, the run carries on with a default value and nothing records what happened, so wrong results look like real ones and nobody can trace them.'

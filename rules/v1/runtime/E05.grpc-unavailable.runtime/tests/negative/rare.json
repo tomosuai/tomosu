@@ -1,0 +1,10 @@
+{
+  "runtime": {
+    "calls": 100,
+    "grpc_shares": {
+      "UNAVAILABLE": 0.005
+    },
+    "error_type_shares": {},
+    "fast_retries": 8
+  }
+}

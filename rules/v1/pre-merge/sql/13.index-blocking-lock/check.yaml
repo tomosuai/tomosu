@@ -19,6 +19,7 @@ checks:
       applies: |-
         code.is_migration && has(site.statement_kind) && site.statement_kind in ["create_index", "drop_index"]
       condition: |-
+        code.dialect != "mysql" && code.dialect != "sqlite" &&
         code.is_migration && has(site.statement_kind) && site.statement_kind in ["create_index", "drop_index"] &&
           has(site.concurrently) && !site.concurrently &&
           !(has(site.table_created_in_file) && site.table_created_in_file)

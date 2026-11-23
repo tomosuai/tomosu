@@ -27,12 +27,14 @@ checks:
         (site.name in params.panicking && site.chain.exists(c, c.matches(params.remote_call))) ||
           site.name in ["send", "send_json", "recv", "query", "query_one", "query_as", "fetch_all", "fetch_one", "execute", "connect", "publish", "commit"]
       condition: |-
-        site.name in params.panicking && !code.is_test &&
+        site.name in params.panicking && !code.is_test && !site.function.matches(params.startup) &&
           site.chain.exists(c, c.matches(params.remote_call)) &&
           (site.receiver.matches(params.http_send) ||
             site.receiver.matches(params.remote_await) ||
             site.receiver.matches(params.http_helper))
       params:
+        # Start-up code fails fast on purpose: there is nothing to serve without its dependencies.
+        startup: '(?i)^(main|init\w*|\w*_init|setup\w*|connect\w*|new|build\w*|start\w*)$'
         panicking: ['unwrap', 'expect']
         remote_call: '^(send|send_json|recv|query|query_one|query_as|fetch_all|fetch_one|execute|connect|get|post|put|patch|delete|publish|commit)$'
         # The receiver (the expression unwrapped) must end in the remote call

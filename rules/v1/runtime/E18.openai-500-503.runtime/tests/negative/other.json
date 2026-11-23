@@ -1,0 +1,8 @@
+{
+  "runtime": {
+    "is_genai": true,
+    "provider": "anthropic",
+    "calls": 200,
+    "share_5xx": 0.12
+  }
+}

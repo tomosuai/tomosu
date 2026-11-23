@@ -1,0 +1,30 @@
+# Detection logic for one check. Overlays the catalogue entry with the same id.
+# Wave 9 of the community rules coverage plan (internal/the design notes).
+# Starts in shadow: findings are counted, not shown, until it proves precise on real code.
+# Examples in tests/ are written from scratch for this repository.
+checks:
+  - id: 24.blocking-cache-command.js
+    category: '24'
+    kind: pre-merge
+    tier: community
+    name: 'Whole Redis database flushed from application code'
+    version: 1
+    status: shadow
+    weight: 0.6
+    pairs_with: [R10.keyspace-blocking-commands, R10.slow-commands-big-keys]
+    scope: {languages: [javascript, typescript]}
+    detect:
+      analyzer: cel
+      target: call
+      applies: |-
+        site.name in params.flush
+      condition: |-
+        site.name in params.flush && !code.is_test && !code.path.matches(params.not_app) && site.callee.matches(params.client)
+      params:
+        flush: ['flushdb', 'flushall', 'flushDb', 'flushAll']
+        client: '^(ioredis|redis)(\.|$)'
+        not_app: '(?i)(^|/)(bench(marks?)?|scripts?|tools|examples?|fixtures|e2e)/|bench(mark)?[^/]*\.\w+$'
+    risk: 'This application code empties the whole Redis database. FLUSHDB/FLUSHALL block the server while they run and delete every key, including other services'' sessions, locks and queues that share it; one wrong call or a code path run in production wipes them all.'
+    remediation:
+      summary: 'Delete only this feature''s keys (by a key prefix with SCAN and UNLINK, or a versioned prefix), and keep full flushes to tests and admin scripts.'
+      behavior_note: 'Only this feature''s keys are removed.'

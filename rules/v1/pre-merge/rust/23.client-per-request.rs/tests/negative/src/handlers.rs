@@ -1,3 +1,4 @@
+// allow-finding: 01.external-call-timeouts.rs (this example is clean for its own rule; the code also has this other problem)
 use actix_web::{get, web, HttpResponse};
 use reqwest::Client;
 

@@ -147,3 +147,20 @@ CREATE INDEX "Account_u_idx" ON public."Account"("u");
 		}
 	}
 }
+
+func TestDialect(t *testing.T) {
+	cases := []struct{ path, src, want string }{
+		{"internal/database/migrations/mysql/0009_index.up.sql", "CREATE INDEX i ON b (c);", "mysql"},
+		{"migrations/postgres/0002.up.sql", "CREATE INDEX i ON b (c);", "postgres"},
+		{"db/sqlite/0001.sql", "CREATE TABLE t (id INTEGER);", "sqlite"},
+		{"prisma/migrations/x/migration.sql", `CREATE TABLE "A" ("id" SERIAL NOT NULL);`, "postgres"},
+		{"migrations/0003.sql", "CREATE TABLE t (id INT AUTO_INCREMENT) ENGINE=InnoDB;", "mysql"},
+		{"migrations/0004.sql", "ALTER TABLE t ADD COLUMN c text;", ""},
+		{"migrations/0005_pgbouncer.sql", "SELECT 1;", ""},
+	}
+	for _, c := range cases {
+		if got := dialect(c.path, []byte(c.src)); got != c.want {
+			t.Errorf("dialect(%q) = %q, want %q", c.path, got, c.want)
+		}
+	}
+}

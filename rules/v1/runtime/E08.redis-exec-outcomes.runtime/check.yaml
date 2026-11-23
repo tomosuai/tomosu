@@ -1,0 +1,22 @@
+# Detection logic for one runtime signal. Overlays the catalogue entry with the same id.
+# Wave 6 of the community rules coverage plan: the production side of the new pre-merge checks.
+# Thresholds live in params so they can be tuned without code changes. Starts in shadow.
+checks:
+  - id: E08.redis-exec-outcomes.runtime
+    category: 'E08'
+    kind: runtime
+    version: 1
+    status: shadow
+    weight: 0.6
+    detect:
+      analyzer: cel
+      target: call
+      condition: |-
+        (params.codes.exists(c, c in runtime.db_codes && runtime.db_codes[c] >= params.min_count) ||
+            runtime.error_types.exists(t, t.matches(params.types) && runtime.error_types[t] >= params.min_count))
+      params:
+        codes: ['EXECABORT']
+        min_count: 1
+        types: '^ExecAbortError$'
+    remediation:
+      summary: 'Transactions are aborted (EXECABORT): check every queued command''s result and handle a transaction that ran partly or not at all.'

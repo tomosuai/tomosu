@@ -21,6 +21,7 @@ checks:
       applies: |-
         code.is_migration && has(site.statement_kind) && site.statement_kind == "alter_table"
       condition: |-
+        code.dialect != "mysql" && code.dialect != "sqlite" &&
         code.is_migration && has(site.statement_kind) && site.statement_kind == "alter_table" && (
           ("add_column" in site.actions && has(site.not_null) && site.not_null && has(site.has_default) && !site.has_default &&
             site.text.matches(params.add_column_not_null)) ||

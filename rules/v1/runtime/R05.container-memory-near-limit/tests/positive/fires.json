@@ -1,0 +1,8 @@
+{
+  "runtime": {
+    "name": "k8s.container.memory_limit_utilization",
+    "minutes": 30,
+    "avg": 0.93,
+    "max": 0.97
+  }
+}

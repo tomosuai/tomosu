@@ -1,0 +1,8 @@
+{
+  "runtime": {
+    "db_codes": {
+      "CLUSTERDOWN": 2
+    },
+    "error_types": {}
+  }
+}

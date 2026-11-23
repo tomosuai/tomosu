@@ -26,7 +26,7 @@ checks:
       analyzer: cel
       target: regex
       condition: |-
-        site.engine == "backtracking" && site.star_height >= params.min_star_height &&
+        site.engine == "backtracking" && site.star_height >= params.min_star_height && site.ambiguous_repeat &&
           site.pattern.matches(params.ambiguous_repeat)
       params:
         # A repeated group whose body itself starts with an unbounded class

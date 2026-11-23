@@ -1,0 +1,36 @@
+# Detection logic for one check. Overlays the catalogue entry with the same id.
+# Wave 3 of the community rules coverage plan (internal/the design notes).
+# Starts in shadow: findings are counted, not shown, until it proves precise on real code.
+# Examples in tests/ are written from scratch for this repository.
+checks:
+  - id: 24.cache-call-per-item
+    category: '24'
+    kind: pre-merge
+    tier: community
+    name: 'Cache call per item in a loop'
+    version: 1
+    status: shadow
+    weight: 0.5
+    pairs_with: [R10.repeated-cache-call-per-request, R02.p99-far-slower]
+    scope: {languages: [python]}
+    detect:
+      analyzer: cel
+      target: call
+      applies: |-
+        site.loop_depth > 0 && site.name in params.per_key
+      condition: |-
+        site.loop_depth > 0 && !(has(site.loop_infinite) && site.loop_infinite) && !code.is_test &&
+          site.name in params.per_key &&
+          (site.callee.matches(params.cache_client) ||
+            (site.receiver.matches(params.cache_receiver) && code.imports.exists(i, i.matches(params.cache_import)))) &&
+          !site.callee.matches(params.batched) && !site.receiver.matches(params.batched)
+      params:
+        per_key: ['get', 'set', 'setex', 'getex', 'hget', 'hset', 'hgetall', 'exists', 'incr', 'delete', 'expire', 'sismember', 'zscore']
+        cache_client: '^(redis|redis\.asyncio|aioredis|pymemcache|django\.core\.cache|django_redis|aiocache)\.'
+        cache_receiver: '(?i)(^|[._])(redis|rds|cache|memcache|memcached|mc)(_client|_conn)?$'
+        cache_import: '^(redis|aioredis|pymemcache|django\.core\.cache|django_redis|aiocache)(\.|$)'
+        batched: '(?i)pipe(line)?'
+    risk: 'This makes one cache round trip per item inside a loop. Each call waits on the network, so a request that handles a few hundred items spends most of its time waiting on the cache, and the cache sees a burst of tiny commands per request.'
+    remediation:
+      summary: 'Fetch or write all the keys in one round trip: MGET / MSET, or a pipeline that sends every command at once.'
+      behavior_note: 'One round trip replaces one per item; results are the same.'

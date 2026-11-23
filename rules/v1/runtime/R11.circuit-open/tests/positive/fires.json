@@ -1,0 +1,6 @@
+{
+  "runtime": {
+    "template": "circuit breaker open for payments; using fallback",
+    "count": 20
+  }
+}

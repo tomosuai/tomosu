@@ -1,0 +1,22 @@
+# Detection logic for one runtime signal. Overlays the catalogue entry with the same id.
+# Wave 10 of the community rules coverage plan: the production side of the new pre-merge checks.
+# Thresholds live in params so they can be tuned without code changes. Starts in shadow.
+checks:
+  - id: R03.concurrency-limit-rejections
+    category: 'R03'
+    kind: runtime
+    version: 1
+    status: shadow
+    weight: 0.6
+    detect:
+      analyzer: cel
+      target: endpoint
+      condition: |-
+        runtime.count >= params.min_count &&
+          params.codes.exists(c, c in runtime.status_shares && runtime.status_shares[c] >= params.min_share)
+      params:
+        min_count: 50
+        codes: ['429', '503']
+        min_share: 0.05
+    remediation:
+      summary: 'The service turns its own callers away (429 or 503) at its concurrency limit: raise the limit if the hosts have room, add capacity, or shed lower-priority work first.'

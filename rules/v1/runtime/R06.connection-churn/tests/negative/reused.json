@@ -1,0 +1,10 @@
+{
+  "runtime": {
+    "name": "system.network.connections",
+    "attrs": {
+      "state": "TIME_WAIT"
+    },
+    "minutes": 30,
+    "avg": 80.0
+  }
+}

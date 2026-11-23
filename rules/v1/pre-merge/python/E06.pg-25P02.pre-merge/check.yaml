@@ -1,0 +1,35 @@
+# Detection logic for one check. Overlays the catalogue entry with the same id.
+# Wave 6 of the community rules coverage plan (internal/the design notes).
+# Starts in shadow: findings are counted, not shown, until it proves precise on real code.
+# Examples in tests/ are written from scratch for this repository.
+checks:
+  - id: E06.pg-25P02.pre-merge
+    category: 'E06'
+    kind: pre-merge
+    tier: community
+    name: 'Database error caught without rolling back the transaction'
+    version: 1
+    status: shadow
+    weight: 0.6
+    scope: {languages: [python]}
+    detect:
+      analyzer: cel
+      target: except
+      applies: |-
+        "db" in site.try_effects && site.try_calls.exists(c, c.matches(params.raw_execute))
+      condition: |-
+        !code.is_test && !site.raises && "db" in site.try_effects &&
+          code.imports.exists(i, i.matches(params.driver)) &&
+          site.try_calls.exists(c, c.matches(params.raw_execute)) &&
+          !site.try_calls.exists(c, c.matches(params.cleanup)) &&
+          !site.calls.exists(c, c.matches(params.cleanup)) &&
+          (site.broad || site.types.exists(t, t.matches(params.db_error)))
+      params:
+        driver: '^(psycopg|psycopg2|pg8000)$'
+        raw_execute: '(?i)(^|\.)(conn|connection|cur|cursor|db|tx)\w*\.(execute|executemany)$'
+        cleanup: '(?i)(^|\.)(rollback|close|reset)$'
+        db_error: '(?i)(^|\.)(Error|DatabaseError|OperationalError|IntegrityError|DataError|ProgrammingError|UniqueViolation|\w+Violation)$'
+    risk: 'A database error inside this try is caught and the function carries on without rolling back. PostgreSQL has aborted the transaction, so every later statement on this connection fails with ''current transaction is aborted'' (25P02) until someone rolls back, and a pooled connection hands that broken state to the next request.'
+    remediation:
+      summary: 'Roll back in the handler (conn.rollback()), or run the statements in a with-transaction block that rolls back on error.'
+      behavior_note: 'The failed transaction is rolled back, so the connection is usable again.'

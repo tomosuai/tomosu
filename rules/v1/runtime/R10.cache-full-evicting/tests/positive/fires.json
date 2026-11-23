@@ -1,0 +1,7 @@
+{
+  "runtime": {
+    "name": "redis.keys.evicted",
+    "minutes": 30,
+    "delta_avg": 2500.0
+  }
+}

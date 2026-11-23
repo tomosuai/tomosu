@@ -10,6 +10,8 @@ package python
 
 import (
 	"errors"
+	"github.com/tomosuai/tomosu/engine/indexer/errcheck"
+	"github.com/tomosuai/tomosu/engine/indexer/spans"
 	"path"
 	"path/filepath"
 	"regexp"
@@ -105,10 +107,49 @@ func (ix *Indexer) Index(p string, src []byte) (indexer.File, error) {
 	indexer.AnnotateExitPaths(&f, true, false)
 	indexer.AnnotateService(&f, indexer.PythonService)
 	indexer.AnnotateAgents(&f)
+	errcheck.Annotate(&f, root, src, "python")
+	spans.Annotate(&f, root, src, "python")
 	return f, nil
 }
 
 func isTestPath(p string) bool { return indexer.IsTestPath(p) }
+
+// inFormat reports whether a call's value goes into text: an f-string, a
+// str.format or %-format, print, or a logging call. Such a value is shown,
+// not stored or compared.
+func (w *walker) inFormat(n *node) bool {
+	for p := n.Parent(); p != nil; p = p.Parent() {
+		switch p.Kind() {
+		case "interpolation":
+			return true
+		case "binary_operator":
+			if op := p.ChildByFieldName("operator"); op != nil && w.text(op) == "%" {
+				if l := p.ChildByFieldName("left"); l != nil && l.Kind() == "string" {
+					return true
+				}
+			}
+		case "call":
+			fn := p.ChildByFieldName("function")
+			if fn == nil {
+				continue
+			}
+			name := w.text(fn)
+			if fn.Kind() == "attribute" {
+				if a := fn.ChildByFieldName("attribute"); a != nil {
+					name = w.text(a)
+				}
+			}
+			switch name {
+			case "format", "format_map", "print", "debug", "info", "warning", "warn", "error", "exception", "critical", "log", "secho", "echo":
+				return true
+			}
+		case "expression_statement", "return_statement", "assignment", "augmented_assignment",
+			"block", "function_definition", "class_definition", "module", "lambda":
+			return false
+		}
+	}
+	return false
+}
 
 type fnCtx struct {
 	name, qual string
@@ -653,12 +694,14 @@ func (w *walker) function(n *node, decs []*node) {
 		if expr == nil {
 			continue
 		}
-		df := map[string]any{"kwargs": []any{}, "kwarg": map[string]any{}, "nargs": int64(0)}
+		df := map[string]any{"kwargs": []any{}, "kwarg": map[string]any{}, "nargs": int64(0), "kwargs_splat": false}
 		target := expr
 		if expr.Kind() == "call" {
 			target = expr.ChildByFieldName("function")
 			a := w.args(expr.ChildByFieldName("arguments"))
 			df["kwargs"], df["kwarg"], df["nargs"] = a.kwargs, a.kwarg, a.nargs
+			// @retry(**config): settings we cannot see.
+			df["kwargs_splat"] = a.kwSplat
 			if target != nil && target.Kind() == "attribute" {
 				verb := w.text(target.ChildByFieldName("attribute"))
 				if m, ok := routeVerbs[verb]; ok && strings.HasPrefix(a.firstString, "/") {
@@ -671,6 +714,7 @@ func (w *walker) function(n *node, decs []*node) {
 		decFacts = append(decFacts, df)
 	}
 	var params []any
+	mutableDefaults := []any{}
 	if ps := n.ChildByFieldName("parameters"); ps != nil {
 		for _, p := range named(ps) {
 			id := p
@@ -682,6 +726,10 @@ func (w *walker) function(n *node, decs []*node) {
 				}
 			}
 			params = append(params, w.text(id))
+			// def f(items=[]): one list shared by every call.
+			if v := p.ChildByFieldName("value"); v != nil && isMutableLiteral(w, v) {
+				mutableDefaults = append(mutableDefaults, w.text(id))
+			}
 		}
 	}
 
@@ -698,9 +746,18 @@ func (w *walker) function(n *node, decs []*node) {
 	ex := w.exits(body)
 	facts := map[string]any{
 		"name": name, "qualname": qual, "async": async, "is_method": len(w.classes) > 0,
+		// nested: defined inside another function, so it (and any cache on it)
+		// lives only as long as that call.
+		"nested":     len(w.fns) > 2,
 		"decorators": orEmpty(decFacts), "params": orEmpty(params), "calls": orEmpty(ctx.calls),
 		"call_args": orEmpty(ctx.callArgs),
-		"exits":     orEmpty(ex.Exits), "finally": orEmpty(ex.Finally),
+		// names and strings: identifiers and string literals in the body, as
+		// loops already carry them (fn_names / fn_strings).
+		"names": orEmpty(ctx.names), "strings": orEmpty(ctx.strings),
+		// mutable_defaults: parameters whose default is a list, dict or set
+		// literal (or list(), dict(), set()), created once and shared.
+		"mutable_defaults": mutableDefaults,
+		"exits":            orEmpty(ex.Exits), "finally": orEmpty(ex.Finally),
 	}
 	if route != nil {
 		facts["route"] = route
@@ -1322,6 +1379,7 @@ func (w *walker) call(n *node) {
 	f["in_async"] = fc.async
 	f["loop_depth"] = int64(w.loopDepth)
 	f["in_comprehension"] = w.compDepth > 0
+	f["in_format"] = w.inFormat(n)
 	f["in_try"] = w.tryDepth > 0
 	f["in_except"] = w.excDepth > 0
 	f["in_function"] = len(w.fns) > 1
@@ -1541,6 +1599,23 @@ func sqlVerb(s string) string {
 	return ""
 }
 
+// inCollection reports whether a string is an element of a list, set or
+// dict literal (a table of examples or prompts) rather than a query assigned
+// to a name or passed to a call.
+func inCollection(n *node) bool {
+	for p := n.Parent(); p != nil; p = p.Parent() {
+		switch p.Kind() {
+		case "list", "set", "dictionary", "pair":
+			return true
+		case "concatenated_string", "parenthesized_expression":
+			continue
+		default:
+			return false
+		}
+	}
+	return false
+}
+
 func (w *walker) sqlString(n *node) {
 	if p := n.Parent(); p != nil && p.Kind() == "concatenated_string" {
 		return
@@ -1550,7 +1625,7 @@ func (w *walker) sqlString(n *node) {
 	if verb == "" {
 		return
 	}
-	facts := map[string]any{"text": collapse(s), "verb": verb, "loop_depth": int64(w.loopDepth), "in_call": ""}
+	facts := map[string]any{"text": collapse(s), "verb": verb, "loop_depth": int64(w.loopDepth), "in_call": "", "in_collection": inCollection(n)}
 	if p := n.Parent(); p != nil && p.Kind() == "argument_list" && p.Parent() != nil && p.Parent().Kind() == "call" {
 		c, _ := w.resolve(p.Parent().ChildByFieldName("function"))
 		facts["in_call"] = c
@@ -1857,4 +1932,19 @@ func sortedKeys(m map[string]bool) []any {
 		out[i] = k
 	}
 	return out
+}
+
+// isMutableLiteral reports a list, dict or set display, a comprehension of
+// one, or a call to list(), dict(), set(), defaultdict(...) or deque(...).
+func isMutableLiteral(w *walker, v *node) bool {
+	switch v.Kind() {
+	case "list", "dictionary", "set", "list_comprehension", "dictionary_comprehension", "set_comprehension":
+		return true
+	case "call":
+		switch w.text(v.ChildByFieldName("function")) {
+		case "list", "dict", "set", "defaultdict", "collections.defaultdict", "deque", "collections.deque", "OrderedDict", "collections.OrderedDict":
+			return true
+		}
+	}
+	return false
 }

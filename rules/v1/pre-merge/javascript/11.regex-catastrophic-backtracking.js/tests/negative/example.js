@@ -5,3 +5,6 @@ function valid(name) {
 }
 
 module.exports = { SLUG, valid };
+
+// Nested repetition, but every repetition starts with its own fixed character.
+const simplePath = /^[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*|\['[^']*?']|\["[^"]*?"]|\[\d+]|\[[A-Za-z_$][\w$]*])*$/;

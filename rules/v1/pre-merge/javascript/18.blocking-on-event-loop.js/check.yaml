@@ -26,7 +26,7 @@ checks:
       params:
         # One-shot programs (build and CI scripts, seeds, examples, tool configs, test setups):
         # nothing else is waiting on their event loop.
-        not_served: '(^|/)(scripts?|examples?|tools|seeds?|playwright|e2e|\.github|benchmarks?|bench|tests?|__tests__|fixtures?|docs?)/|(^|/)seed[^/]*\.[cm]?[jt]s$|\.config\.[cm]?[jt]s$|(^|/)test-[^/]*\.[cm]?[jt]s$|-helpers?\.[cm]?[jt]s$'
+        not_served: '(^|/)(scripts?|examples?|tools|seeds?|playwright|e2e|\.github|benchmarks?|bench|tests?|__tests__|fixtures?|docs?|migrations)/|(^|/)seed[^/]*\.[cm]?[jt]s$|\.config\.[cm]?[jt]s$|(^|/)test-[^/]*\.[cm]?[jt]s$|-helpers?\.[cm]?[jt]s$|(^|/)(build|gulpfile|rollup\.config|webpack\.config|esbuild)\.[cm]?[jt]s$'
         blocking: '(?i)(^|\.)(readFileSync|writeFileSync|appendFileSync|readdirSync|statSync|lstatSync|unlinkSync|rmSync|mkdirSync|copyFileSync|renameSync|execSync|execFileSync|spawnSync|pbkdf2Sync|scryptSync|randomBytesSync|gzipSync|gunzipSync|brotliCompressSync|deflateSync|hashSync|compareSync|sleepSync|execaSync)$'
     risk: 'A synchronous call inside an async function blocks Node''s single thread, so every other request being served by this process waits until it finishes.'
     remediation:

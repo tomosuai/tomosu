@@ -27,6 +27,8 @@ package rust
 
 import (
 	"errors"
+	"github.com/tomosuai/tomosu/engine/indexer/errcheck"
+	"github.com/tomosuai/tomosu/engine/indexer/spans"
 	"regexp"
 	"sort"
 	"strconv"
@@ -135,6 +137,8 @@ func (ix *Indexer) Index(p string, src []byte) (indexer.File, error) {
 	indexer.AnnotateExitPaths(&f, false, true)
 	indexer.AnnotateService(&f, indexer.RustService)
 	indexer.AnnotateAgents(&f)
+	errcheck.Annotate(&f, root, src, Lang)
+	spans.Annotate(&f, root, src, Lang)
 	return f, nil
 }
 
@@ -1185,7 +1189,7 @@ func (w *walker) match(n *node) {
 		if pat == nil || armVal == nil {
 			continue
 		}
-		if !strings.HasPrefix(strings.TrimSpace(w.text(pat)), "Err") {
+		if !isErrPattern(w.text(pat)) {
 			w.visit(armVal)
 			continue
 		}
@@ -1201,7 +1205,7 @@ func (w *walker) ifLetErr(n *node) bool {
 		return false
 	}
 	pat := cond.ChildByFieldName("pattern")
-	if pat == nil || !strings.HasPrefix(strings.TrimSpace(w.text(pat)), "Err") {
+	if pat == nil || !isErrPattern(w.text(pat)) {
 		return false
 	}
 	body := n.ChildByFieldName("consequence")
@@ -1218,6 +1222,18 @@ func (w *walker) ifLetErr(n *node) bool {
 		}
 	}
 	return true
+}
+
+// isErrPattern reports whether a match pattern is Result's Err: Err(..),
+// Err(_) | ..., or a bare Err, but not ErrorKind::Empty(_) or any other name
+// that merely starts with "Err".
+func isErrPattern(p string) bool {
+	p = strings.TrimSpace(p)
+	if !strings.HasPrefix(p, "Err") {
+		return false
+	}
+	rest := strings.TrimLeft(p[3:], " \t")
+	return rest == "" || rest[0] == '(' || rest[0] == '|'
 }
 
 // errSite emits the except site for an Err pattern and its block.

@@ -1,0 +1,7 @@
+{
+  "runtime": {
+    "name": "aws.sqs.approximate_age_of_oldest_message",
+    "minutes": 20,
+    "last": 3600.0
+  }
+}

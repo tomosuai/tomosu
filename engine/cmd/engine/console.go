@@ -351,6 +351,9 @@ func (c *console) Rule(id string) (*ui.RuleDetail, error) {
 		origin = rf.origin
 	}
 	d := &ui.RuleDetail{RuleRow: row(ch, origin, shown, acc, rej), Risk: ch.Risk, Prevents: ch.Prevents, Fix: ch.Remediation.Summary}
+	if ch.Tier != rules.TierPro {
+		d.Notes = ch.Notes
+	}
 	d.CategoryName = c.categoryNames()[ch.Category]
 	switch {
 	case d.Pro:

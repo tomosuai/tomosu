@@ -1,0 +1,32 @@
+# Detection logic for one check. Overlays the catalogue entry with the same id.
+# Wave 3 of the community rules coverage plan (internal/the design notes).
+# Starts in shadow: findings are counted, not shown, until it proves precise on real code.
+# Examples in tests/ are written from scratch for this repository.
+checks:
+  - id: 11.unbounded-inmemory-queue
+    category: '11'
+    kind: pre-merge
+    tier: community
+    name: 'Unbounded in-memory queue'
+    version: 1
+    status: shadow
+    weight: 0.5
+    pairs_with: [R05.memory-climb, R03.queueing-before-work]
+    scope: {languages: [python]}
+    detect:
+      analyzer: cel
+      target: call
+      applies: |-
+        site.callee in params.queues
+      condition: |-
+        site.callee in params.queues && !code.is_test &&
+          (!site.in_function || site.function == "__init__") && (code.is_server || code.route_count > 0) &&
+          (site.callee == "queue.SimpleQueue" ||
+            (site.nargs == 0 && !("maxsize" in site.kwargs)) ||
+            ("maxsize" in site.kwarg_values && site.kwarg_values["maxsize"] == 0))
+      params:
+        queues: ['queue.Queue', 'queue.LifoQueue', 'queue.PriorityQueue', 'queue.SimpleQueue', 'asyncio.Queue', 'asyncio.LifoQueue', 'asyncio.PriorityQueue', 'multiprocessing.Queue']
+    risk: 'This queue has no size limit. When work arrives faster than it is handled (a slow dependency, a burst of traffic), the queue grows without bound: memory climbs, latency for queued work grows with it, and the process is eventually killed with everything still queued lost.'
+    remediation:
+      summary: 'Give the queue a maxsize, and decide what happens when it is full: wait with a timeout, or reject the work with 503 / 429.'
+      behavior_note: 'Work beyond the limit waits or is rejected instead of piling up in memory.'

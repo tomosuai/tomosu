@@ -1,0 +1,21 @@
+# Detection logic for one runtime signal. Overlays the catalogue entry with the same id.
+# Wave 10 of the community rules coverage plan: the production side of the new pre-merge checks.
+# Thresholds live in params so they can be tuned without code changes. Starts in shadow.
+checks:
+  - id: R06.connection-churn
+    category: 'R06'
+    kind: runtime
+    version: 1
+    status: shadow
+    weight: 0.6
+    detect:
+      analyzer: cel
+      target: metric
+      condition: |-
+        runtime.name == "system.network.connections" && has(runtime.attrs.state) && runtime.attrs.state.matches(params.time_wait) && runtime.minutes >= params.min_minutes && runtime.avg >= params.min_time_wait
+      params:
+        time_wait: '(?i)^time_?wait$'
+        min_minutes: 10
+        min_time_wait: 5000.0
+    remediation:
+      summary: 'Thousands of connections sit in TIME_WAIT: outbound connections are opened and closed per request instead of reused. Reuse one client (with keep-alive) per process.'

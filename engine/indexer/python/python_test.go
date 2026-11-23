@@ -726,3 +726,36 @@ func TestRelativeImportsResolveToTheirModule(t *testing.T) {
 		t.Errorf("packageOf = %q", got)
 	}
 }
+
+func TestNestedFunctions(t *testing.T) {
+	f := index(t, `
+def outer(xs):
+    def inner(x):
+        return x
+    return [inner(x) for x in xs]
+
+class C:
+    def method(self):
+        pass
+`)
+	want := map[string]bool{"outer": false, "inner": true, "method": false}
+	for _, s := range sites(f, indexer.SiteFunction) {
+		if w, ok := want[s.Facts["name"].(string)]; ok && s.Facts["nested"] != w {
+			t.Errorf("%s nested=%v, want %v", s.Facts["name"], s.Facts["nested"], w)
+		}
+	}
+}
+
+func TestMutableDefaults(t *testing.T) {
+	f := index(t, `
+def add(item, items=[], seen=set(), *, opts={}, name="x", n=None):
+    items.append(item)
+    return items
+`)
+	for _, s := range sites(f, indexer.SiteFunction) {
+		got := s.Facts["mutable_defaults"].([]any)
+		if len(got) != 3 || got[0] != "items" || got[1] != "seen" || got[2] != "opts" {
+			t.Fatalf("mutable_defaults %v", got)
+		}
+	}
+}

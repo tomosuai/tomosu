@@ -103,12 +103,46 @@ func (*Indexer) Index(p string, src []byte) (indexer.File, error) {
 		"sets_lock_timeout":      locks,
 		"sets_statement_timeout": stmtTimeouts,
 		"statements":             int64(len(stmts)),
+		"dialect":                dialect(p, src),
 	}
 	f.ParseErrors = unterminated
 	return f, nil
 }
 
 var errTooLarge = indexerError("file too large to index")
+
+var (
+	dialectDir   = regexp.MustCompile(`(?i)(^|[/_.-])(postgres|postgresql|pg|mysql|mariadb|sqlite3?)([/_.-]|$)`)
+	mysqlMarkers = regexp.MustCompile("(?i)\\bAUTO_INCREMENT\\b|\\bENGINE\\s*=|`")
+	pgMarkers    = regexp.MustCompile(`(?i)\bCONCURRENTLY\b|\bSERIAL\b|::\w|\bJSONB\b|\bNOT VALID\b|\bplpgsql\b`)
+	liteMarkers  = regexp.MustCompile(`(?i)\bAUTOINCREMENT\b|\bPRAGMA\b|\bWITHOUT ROWID\b`)
+)
+
+// dialect names the database a SQL file is written for, from its path
+// (migrations/mysql/...) or, failing that, from syntax only one database
+// uses; "" when it cannot be told. Lock behaviour differs by database: MySQL
+// and SQLite build indexes and change tables differently from PostgreSQL.
+func dialect(p string, src []byte) string {
+	if m := dialectDir.FindStringSubmatch(p); m != nil {
+		switch strings.ToLower(m[2]) {
+		case "postgres", "postgresql", "pg":
+			return "postgres"
+		case "mysql", "mariadb":
+			return "mysql"
+		default:
+			return "sqlite"
+		}
+	}
+	switch {
+	case pgMarkers.Match(src):
+		return "postgres"
+	case mysqlMarkers.Match(src):
+		return "mysql"
+	case liteMarkers.Match(src):
+		return "sqlite"
+	}
+	return ""
+}
 
 type indexerError string
 

@@ -1,0 +1,22 @@
+# Detection logic for one runtime signal. Overlays the catalogue entry with the same id.
+# Wave 6 of the community rules coverage plan: the production side of the new pre-merge checks.
+# Thresholds live in params so they can be tuned without code changes. Starts in shadow.
+checks:
+  - id: E01.http-401.runtime
+    category: 'E01'
+    kind: runtime
+    version: 1
+    status: shadow
+    weight: 0.6
+    detect:
+      analyzer: cel
+      target: call
+      condition: |-
+        runtime.calls >= params.min_calls &&
+          "401" in runtime.status_shares && runtime.status_shares["401"] >= params.min_share &&
+          "401" in runtime.base_status_shares && runtime.base_status_shares["401"] >= params.min_share
+      params:
+        min_calls: 20
+        min_share: 0.2
+    remediation:
+      summary: 'Authentication keeps failing past a refresh: stop retrying, fix the credentials (rotated secret, revoked token, wrong audience) and alert their owner.'
