@@ -82,6 +82,9 @@ type errorCodeRow struct {
 	Fix      string   `yaml:"fix"`
 	Impact   string   `yaml:"impact"`
 	Related  []string `yaml:"related"`
+	// Status lets a row say it is deferred (outside v1: another database,
+	// broker or protocol); unset rows take the file's default.
+	Status Status `yaml:"status"`
 }
 
 // Suffixes used when an error-code row expands into two checks.
@@ -259,6 +262,7 @@ func (s *Set) loadBytes(path string, b []byte) error {
 			Remediation: Remediation{Summary: r.Fix},
 		}
 		for _, c := range []*Check{pm, rt} {
+			c.Status = r.Status
 			applyDefaults(c, f.Defaults)
 			if err := add(c); err != nil {
 				return err
