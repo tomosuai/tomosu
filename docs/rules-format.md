@@ -39,12 +39,12 @@ checks:
     version: 1
     tier: community            # community | pro | unassigned (new contributions start unassigned; maintainers set it)
     pro_only: false            # true = never graduates to community
-    status: active             # candidate | shadow | active | trusted | retired | deferred
+    status: active             # candidate | shadow | active | trusted | retired | deferred (new rules start in shadow; every implemented rule in rules/v1 is active)
     pairs_with: [R11.calls-timing-out]
     scope: { languages: [python], frameworks: [requests, httpx] }
     detect:
       analyzer: cel            # cel | go:<analyzer-name>
-      target: call             # pre-merge: call | except | loop | function | if_none | sql; runtime: endpoint | call | log | service | metric
+      target: call             # pre-merge: call | except | loop | function | if_none | log | sql | regex | shared_write | spawn | model_call | tool_def; runtime: endpoint | call | log | service | metric
       condition: >-
         site.kind == "http_call" && site.client in params.clients && !("timeout" in site.kwargs)
       params: { clients: [requests, httpx] }
@@ -115,8 +115,34 @@ Project facts are absent for a file with no manifest, so guard with `has()`: `ha
 | `loop` | `kind` (`for`/`while`), `async`, `infinite` (`while True`), `iter_call`, `calls`, `try_calls`, `handlers` (each with the `except` facts above), `try_exits` (a guarded block breaks or returns), `breaks`, `returns`, `strings` (lowercased literals), `names`, `fn_strings` and `fn_names` (the same for the enclosing function), `in_async`, `loop_depth`, `function` |
 | `function` | `name`, `qualname`, `async`, `is_method`, `decorators` (each `name`, `kwargs`, `kwarg`, `nargs`), `params`, `calls`, `call_args` (each `callee` and `kwarg_values`, for calls in the function that pass literal keyword values; in JavaScript and TypeScript, literal option values; e.g. `site.call_args.exists(a, a.callee.matches('basic_consume$') && 'auto_ack' in a.kwarg_values && a.kwarg_values['auto_ack'] == true)`), `route` (`method`, `path` for web framework handlers) |
 | `if_none` | `var`, `source` (facts of the call that produced it: `callee`, `name`, `receiver`, `receiver_type`, `awaited`), `body_calls`, `function_calls`, `in_async`, `loop_depth` |
-| `sql` | `text` (whitespace collapsed, up to 300 chars), `verb`, `loop_depth`, `in_call` |
-| `regex` | `pattern` (up to 300 chars), `engine` (`backtracking`: Python `re`, JavaScript, `fancy_regex`; `linear`: Go `regexp`, Rust `regex`), `via` (the call, or `literal`), `star_height` (how deeply unbounded quantifiers nest: 2 or more means `(a+)+`-style catastrophic backtracking is possible), `length`, `flags` (JavaScript), `function`, `in_function`, `in_async`, `loop_depth` |
+| `sql` | `text` (whitespace collapsed, up to 300 chars), `verb`, `loop_depth`, `in_call`; Python adds `in_collection` (the string is an element of a list, set or dict literal, such as a table of examples, not a query); JavaScript and TypeScript add `interpolated` (a template string with `${…}`) and `select_star` |
+| `regex` | `pattern` (up to 300 chars), `engine` (`backtracking`: Python `re`, JavaScript, `fancy_regex`; `linear`: Go `regexp`, Rust `regex`), `via` (the call, or `literal`), `star_height` (how deeply unbounded quantifiers nest: 2 or more means `(a+)+`-style catastrophic backtracking is possible), `ambiguous_repeat` (a repeated group whose parts can split the same text several ways, as in `(a+)+` or `(\w+\s?)*`; groups that must match a fixed character each time, like `(?:-[a-z0-9]+)*`, are safe), `length`, `flags` (JavaScript), `function`, `in_function`, `in_async`, `loop_depth` |
+
+**More facts by language.**
+
+| Language | Where | Facts |
+|---|---|---|
+| Python | `call` | `in_format`: the value goes into text (an f-string, `.format`, `%`, `print` or a logging call), so it is shown rather than stored or compared |
+| Python | `function` | `mutable_defaults` (parameters whose default is a list, dict or set, shared by every call), `nested` (defined inside another function), `names` and `strings` (names and lowercased literals in the body) |
+| Python | `tool_def` | `fn_calls`: the calls the tool's function makes |
+| Go | `call` | `value_blank` (`_, err := f()` or `_ = f()`: the call's value is thrown away), `returned` (`return f(x)` or `return f(x), nil`), `assigned_methods` (methods later called on the variable the result is stored in), `scope_loop_depth` (loops between the call and its own function or func literal), `fn_defers` (what is deferred around the call, by its function and any enclosing func literal) |
+| Go | `function` | `param_types`, `defers` (the callees deferred in the body) |
+| Rust | `call` | `is_macro` (`println!(…)`), `propagates` (the call or its builder chain ends in `?`), `fn_defers` |
+| JavaScript, TypeScript | file `code` | `directive` (`use client` / `use server`), `is_client`, `route_kind` (`app_route`, `pages_api`, `page`, `component`, `server_action`, `middleware`), `route_path`, `http_methods` (exported handlers), `edge_runtime`, `max_duration` (the route's `maxDuration`), `env_reads` and `public_env` (environment variables read, and those exposed to the browser: `NEXT_PUBLIC_`, `VITE_`, `REACT_APP_`…) |
+| JavaScript, TypeScript | `call` | `arg_calls` (calls inside the arguments: `Promise.all(ids.map(id => axios.get(id)))` gives `ids.map` and `axios.get`), `client_kwargs` (options the receiver was created with: `axios.create({timeout})`), `in_catch` |
+| JavaScript, TypeScript | `function` | `qualified`, `is_async`, `is_route`, `in_class` |
+| JavaScript, TypeScript | `loop` | `depth`, `awaits`, `try_returns` |
+| JavaScript, TypeScript | `except` | `has_finally` |
+| SQL files | file `code` | `dialect`: the database the file is written for, from its path (`migrations/mysql/…`) or syntax only one database uses; `""` when unknown |
+
+**Regions inside a function** (every language that has them). Every site except functions gets three booleans, and function sites get one:
+
+| Fact | True when the site is |
+|---|---|
+| `in_span` | inside a trace span the code opens itself: `with tracer.start_as_current_span(...)`, a function decorated to be traced (`@tracer.start_as_current_span`, `@observe`, `@traceable`, `#[instrument]`), a callback given to `startActiveSpan`, or the rest of a Go function after `tracer.Start` |
+| `in_lock` | inside `with lock:` (a thread lock, not `async with`) in Python, or between `mu.Lock()` and `mu.Unlock()` (or after a deferred unlock) in Go |
+| `in_transaction` | inside `with transaction.atomic():`, `with conn.transaction():`, `with session.begin():` and the like (Python) |
+| `traced` (`function`) | the whole function runs in a span it opens or is decorated with |
 
 **Literal values.** `arg_values` and `kwarg_values` hold only arguments written as literals — numbers (`1_000`, `30u64`, `0x10`, `-2`), strings without interpolation, and booleans — as numbers, strings or booleans, so a check can compare them: `site.kwarg_values.timeout > 60`. An argument computed at run time is absent, so test with `has()` or `in` first. A variable counts as a literal when it holds one for certain: a name assigned once, to a literal, in the innermost scope that binds it. Examples are `TIMEOUT = 30` in Python, `const` in JavaScript, Go and Rust, `let n = 7` in Rust and `n := 7` in Go. Parameters, names assigned more than once, `let`/`var` in JavaScript, `mut` in Rust and package variables in Go stay unknown. `arg_vars` and `kwarg_vars` name the variable a value came from: `requests.get(u, timeout=TIMEOUT)` has `kwarg_values.timeout == 30` and `kwarg_vars.timeout == "TIMEOUT"`.
 
@@ -293,9 +319,10 @@ Kubernetes events (OOM kills, crash loops) reach the engine as OpenTelemetry log
 | Target | Subject | Facts |
 |---|---|---|
 | `endpoint` | an operation a service serves | `count`, `errors`, `error_rate`, `avg_ms`, `p50_ms`, `p95_ms`, `p99_ms`, `max_ms`, `err_avg_ms`, `ok_avg_ms`, `timeouts`, `timeout_share`, `refused`, `refused_share`, `dns_failures`, `throttled`, `throttled_share`, `share_5xx`, `share_4xx`, `share_429`, `share_500` … `share_504`, `slow_share_500`, `slow_share_1000`, `slow_share_2000`, `second_mode_share`, `second_mode_slower_x`, and `base_` versions |
-| `call` | one dependency as called while serving one endpoint | the latency facts above, plus `caller`, `in_request`, `callee`, `provider`, `is_db`, `is_cache`, `is_genai`, `requests`, `calls`, `calls_per_request`, `base_calls_per_request`, `repeat_share` (requests that called it more than once), `fast_retries` (repeats starting under 1 s after a failure), `max_calls_per_request`, `permanent` and `permanent_share` (failures a retry cannot fix, see below), `retries_after_permanent` (calls made right after a permanent failure of the same dependency while serving the same request), `failed_share` (calls with a 5xx, timeout, refused connection, DNS failure or rate limit, each call counted once) |
+| `call` | one dependency as called while serving one endpoint | the latency facts above, plus `caller`, `in_request`, `callee`, `callee_kind` (the span kind of the call), `system` (the span's `db.system`, `messaging.system` or `rpc.system`), `peer` (the server it called), `provider`, `is_db`, `is_cache`, `is_genai`, `requests`, `calls`, `calls_per_request`, `base_calls_per_request`, `repeat_share` (requests that called it more than once), `fast_retries` (repeats starting under 1 s after a failure), `max_calls_per_request`, `permanent` and `permanent_share` (failures a retry cannot fix, see below), `retries_after_permanent` (calls made right after a permanent failure of the same dependency while serving the same request), `failed_share` (calls with a 5xx, timeout, refused connection, DNS failure or rate limit, each call counted once) |
 | `log` | one log message template | `template`, `severity`, `is_error`, `is_warning`, `is_fatal`, `count`, `base_count`, `per_min`, `base_per_min`, `peak_per_min`, `trace_share`, `placeholders`, `exception_type` and `exception_message` (the most recent exception recorded with the template, its message redacted like a template; empty when none) |
 | `service` | a whole service | `name`, `requests`, `spans`, `rate_per_min`, `error_rate`, `logs`, `log_rate_per_min`, `error_logs`, `error_log_share`, and `base_` versions |
+| `code` (every target) | the service the subject belongs to | `service`, `env`, `cluster`, `versions` (versions seen running) |
 | `metric` | one series of a metric of a service instance, over the long window | `name`, `series`, `attrs`, `unit`, `kind`, `monotonic`, `instance`, `avg`, `last`, `max`, `first`, `growth`, `rising_share`, `minutes`, and for counters `delta_avg` and `delta_max` (the average and largest one-minute increase; a drop counts as a reset) and `burst_x` (`delta_max` / `delta_avg`) |
 
 **Call errors.** `share_5xx`, `share_4xx` and `share_500` … `share_504` are shares of calls answered with that HTTP status; `share_429` also counts rate-limit errors named in the error text. A 504 is also a timeout, so `share_5xx + timeout_share` counts it twice; `failed_share` counts each failed call once. A call is a **permanent** failure when its status is 400, 401, 403, 404, 413 or 422, its gRPC code is INVALID_ARGUMENT, NOT_FOUND, PERMISSION_DENIED or UNAUTHENTICATED, or its error type, status message or exception names a bad or invalid request, authentication, permission, not found, unprocessable, `context_length_exceeded` or `invalid_api_key`; a failure already counted as a timeout, refused connection, DNS failure or rate limit never is. (Before engine schema 4, call subjects had `share_4xx` and `share_500` … `share_504` always 0.)
@@ -443,3 +470,5 @@ A fact read without `has()` must exist for **every** language in `scope.language
 - **Runtime examples.** A runtime example may only give facts the graph really gives its target.
 
 `make evals` (`tomosu rules eval --corpus`) adds the **corpus**: every rule, judged as active, on pinned open-source repositories ([`bench/evals`](../bench/evals)). It reports findings per thousand lines of the rule's languages, compares counts per rule and repository with a snapshot, and requires labelled verdicts on up to five findings of every rule that fires, with **at least 80% real**. A change that moves the counts is accepted with `--update` once it is intended.
+
+The corpus run also measures **performance**: time to index, time to check the rules (both calibrated against a fixed workload, so different machines compare) and peak memory. Any of them more than 15% worse than [`bench/evals/performance.json`](../bench/evals/performance.json) fails; update the baseline with `--update` only when the slowdown is intended (for example, many new rules).
