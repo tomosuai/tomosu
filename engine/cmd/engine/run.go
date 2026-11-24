@@ -506,7 +506,8 @@ func runEngineCtx(ctx context.Context, args []string, out, errw io.Writer) error
 	if err != nil {
 		return err
 	}
-	evaluator := rt.New(store, ev, live, rt.Config{Interval: *evalEvery, Recent: *evalWindow, Baseline: *evalBaseline})
+	evaluator := rt.New(store, ev, live, rt.Config{Interval: *evalEvery, Recent: *evalWindow, Baseline: *evalBaseline,
+		Unlinked: func(service, version string) string { return unlinkedReason(code, service, version) }})
 	go evaluator.Run(ctx)
 
 	view := &runtimeView{store: store, code: code, rcv: rcv, writer: writer, started: time.Now(), window: *window, eval: evaluator, rules: live, puller: puller,

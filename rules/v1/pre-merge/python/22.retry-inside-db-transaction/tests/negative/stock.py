@@ -1,3 +1,4 @@
+# allow-finding: E06.pg-23502-23503-23514.pre-merge (clean for its own rule; retrying an IntegrityError with the same items is rejected the same way)
 import time
 
 from django.db import IntegrityError, transaction

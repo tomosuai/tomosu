@@ -1,0 +1,31 @@
+# Detection logic for one check. Overlays the catalogue entry with the same id.
+# Runtime fix routes, phase 4 (internal/the design notes): the code side of the
+# database and Redis errors production reports, so the investigation can name a rule as the cause.
+# Examples in tests/ are written from scratch for this repository.
+checks:
+  - id: E08.redis-tryagain.pre-merge
+    category: 'E08'
+    kind: pre-merge
+    tier: community
+    name: 'Redis cluster error retried with no pause'
+    version: 1
+    status: active
+    weight: 0.5
+    scope: {languages: [python]}
+    detect:
+      analyzer: cel
+      target: loop
+      applies: |-
+        site.handlers.exists(h, h.types.exists(t, t.matches(params.error)))
+      condition: |-
+        !code.is_test && (site.infinite || site.iter_call in ["range", "itertools.count"]) &&
+          site.handlers.exists(h, h.types.exists(t, t.matches(params.error)) && !h.raises && !h.returns && !h.breaks) &&
+          !site.calls.exists(c, c.matches(params.wait)) &&
+          !site.handlers.exists(h, h.calls.exists(c, c.matches(params.wait)))
+      params:
+        error: '(?i)(^|\.)(TryAgainError|ClusterDownError|ClusterError|MovedError|AskError|MasterDownError|SlotNotCoveredError)$'
+        wait: '(?i)(^|\.)(sleep|wait|backoff|compute)$'
+    risk: 'Redis cluster errors (TRYAGAIN during resharding, CLUSTERDOWN, a moved slot) are retried immediately in a loop. While the cluster is rebalancing every attempt fails the same way, so the loop hammers the cluster at full speed and makes the rebalancing slower.'
+    remediation:
+      summary: 'Wait before retrying, with a short exponential backoff and a cap on attempts or total time (redis-pys Retry(ExponentialBackoff(), 3) on the client does this), then fail clearly.'
+      behavior_note: 'Retries are spaced out and give up after a bounded time instead of spinning.'

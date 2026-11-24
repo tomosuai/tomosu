@@ -1,0 +1,36 @@
+# Detection logic for one check. Overlays the catalogue entry with the same id.
+# Runtime fix routes, phase 4 (internal/the design notes): the code side of the
+# database and Redis errors production reports, so the investigation can name a rule as the cause.
+# Examples in tests/ are written from scratch for this repository.
+checks:
+  - id: E06.pg-23505.pre-merge
+    category: 'E06'
+    kind: pre-merge
+    tier: community
+    name: 'Duplicate-key error on a write treated as success'
+    version: 1
+    status: active
+    weight: 0.6
+    scope: {languages: [python]}
+    detect:
+      analyzer: cel
+      target: except
+      applies: |-
+        site.types.exists(t, t.matches(params.unique_error))
+      condition: |-
+        !code.is_test && !site.raises &&
+          ("db" in site.try_effects || site.types.exists(t, t.matches(params.db_module))) &&
+          site.types.exists(t, t.matches(params.unique_error)) &&
+          site.try_calls.exists(c, c.matches(params.write)) &&
+          !site.calls.exists(c, c.matches(params.lookup)) &&
+          (site.only_pass || site.return_kinds.exists(k, k in params.success_returns))
+      params:
+        unique_error: '(?i)(^|\.)(IntegrityError|UniqueViolation|UniqueViolationError)$'
+        write: '(?i)(^|\.)(execute|executemany|add|add_all|insert|insert_one|create|save|bulk_create|commit|flush)$'
+        lookup: '(?i)(^|\.)(execute|get|first|one|one_or_none|scalar|scalars|fetchone|fetchrow|fetchval|filter|filter_by|select|query|find_one|exists)$'
+        db_module: '^(sqlalchemy|psycopg|psycopg2|asyncpg|pg8000|django\.db)\.'
+        success_returns: ['bare', 'none', 'true', 'string', 'number', 'dictionary', 'tuple']
+    risk: 'A write that hits a unique constraint (SQLSTATE 23505) is caught and the function reports success, without checking that the row already there is the same request. A genuine conflict, such as two customers claiming one username or a second order with a reused key, is silently linked to or lost behind the first record.'
+    remediation:
+      summary: 'In the handler, roll back and read the existing row by its unique key: return it when it matches this request (a safe repeat), and raise or return a conflict when it does not.'
+      behavior_note: 'A real conflict is reported to the caller instead of looking like success; an exact repeat still succeeds.'

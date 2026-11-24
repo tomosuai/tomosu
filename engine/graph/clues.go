@@ -138,8 +138,13 @@ func (s *Store) exceptionClues(svc, op, from int64, add addClue) error {
 // callClues points at the code making the outbound calls that account for
 // most of an operation's failed calls or time spent waiting on calls.
 func (s *Store) callClues(op, from int64, add addClue) error {
-	rows, err := s.db.Query(`SELECT e.callee_op, d.name, d.peer, sum(e.calls), sum(e.errors), sum(e.sum_ms) FROM edge_minutes e
-		JOIN operations d ON d.id = e.callee_op WHERE e.caller_op = ? AND e.minute >= ? GROUP BY e.callee_op`, op, from)
+	// A callee operation reached from several callers ("INSERT → postgresql"
+	// from two endpoints) has one stored link, from whichever caller linked it
+	// best, so it cannot say where this caller's calls are made: point at the
+	// caller instead, whose code the investigation follows down its callees.
+	rows, err := s.db.Query(`SELECT e.callee_op, d.name, d.peer, sum(e.calls), sum(e.errors), sum(e.sum_ms),
+		(SELECT count(DISTINCT x.caller_op) FROM edge_minutes x WHERE x.callee_op = e.callee_op AND x.minute >= ?) FROM edge_minutes e
+		JOIN operations d ON d.id = e.callee_op WHERE e.caller_op = ? AND e.minute >= ? GROUP BY e.callee_op`, from, op, from)
 	if err != nil {
 		return err
 	}
@@ -149,6 +154,7 @@ func (s *Store) callClues(op, from int64, add addClue) error {
 		calls, errs       int64
 		ms                float64
 		errShare, msShare float64
+		shared            bool
 	}
 	var cs []call
 	var errs int64
@@ -156,13 +162,15 @@ func (s *Store) callClues(op, from int64, add addClue) error {
 	for rows.Next() {
 		var c call
 		var peer string
-		if err := rows.Scan(&c.op, &c.name, &peer, &c.calls, &c.errs, &c.ms); err != nil {
+		var callers int64
+		if err := rows.Scan(&c.op, &c.name, &peer, &c.calls, &c.errs, &c.ms, &callers); err != nil {
 			rows.Close()
 			return err
 		}
 		if peer != "" {
 			c.name += " → " + peer
 		}
+		c.shared = callers > 1
 		cs, errs, ms = append(cs, c), errs+c.errs, ms+c.ms
 	}
 	rows.Close()
@@ -179,7 +187,11 @@ func (s *Store) callClues(op, from int64, add addClue) error {
 		if c.errs > 0 {
 			d = fmt.Sprintf("calls %s: %d of %d calls failed (%.0f%% of failed calls)", c.name, c.errs, c.calls, c.errShare*100)
 		}
-		if err := add(finding.ClueCall, fmt.Sprintf("op:%d", c.op), 0.3+0.6*share(c), d); err != nil {
+		target := c.op
+		if c.shared {
+			target = op
+		}
+		if err := add(finding.ClueCall, fmt.Sprintf("op:%d", target), 0.3+0.6*share(c), d); err != nil {
 			return err
 		}
 	}

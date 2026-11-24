@@ -29,7 +29,11 @@ import (
 //	POST /charge   payment calls time out      -> 01.external-call-timeouts, Pre-merge + Runtime, the rule's fix
 //	GET  /items    25 queries per request      -> 13.n-plus-one, Pre-merge + Runtime, guidance, then a fix drafted by the agent
 //	POST /orders   duplicate-key database errors, no rule for it
-//	                                            -> R08.database-errors, Runtime, then a cause found by the agent
+//	                                            -> E06.pg-23505.runtime, Runtime, then a cause found by the agent
+//	POST /signup   duplicate keys hidden as success
+//	                                            -> E06.pg-23505.pre-merge, Pre-merge + Runtime, guidance, then a draft
+//	POST /cart     Redis TRYAGAIN, retried with no pause
+//	                                            -> E08.redis-tryagain.pre-merge, Pre-merge + Runtime
 //	GET  /status   a new version fails a lot   -> R12 deploy regressions
 //
 // The model is a stand-in that answers like a provider would.
@@ -128,6 +132,36 @@ func TestRuntimePipelineAllRoutes(t *testing.T) {
 		}
 		spans = append(spans, c)
 	}
+	// POST /signup: 10 requests, 5 hit a duplicate key that register() hides.
+	for i := 0; i < 10; i++ {
+		tr, sid := otlptest.ID(16), otlptest.ID(8)
+		start := now.Add(time.Duration(i) * time.Second)
+		spans = append(spans, server("POST /signup", "/signup", "POST", tr, sid, start, false, nil))
+		c := otlptest.SpanSpec{TraceID: tr, ParentID: sid, Name: "INSERT shop.accounts", Kind: tracepb.Span_SPAN_KIND_CLIENT, Start: start.Add(time.Millisecond), Dur: 3 * time.Millisecond,
+			Attrs: []*commonpb.KeyValue{otlptest.KV("db.system", "postgresql"), otlptest.KV("db.operation.name", "INSERT"), otlptest.KV("db.collection.name", "accounts")}}
+		if i < 5 {
+			c.Error = true
+			c.Exception = &otlptest.ExceptionSpec{Type: "psycopg2.errors.UniqueViolation", Message: `duplicate key value violates unique constraint "accounts_email_key"`}
+			c.Attrs = append(c.Attrs, otlptest.KV("db.response.status_code", "23505"))
+		}
+		spans = append(spans, c)
+	}
+	// POST /cart: 8 requests; during resharding Redis answers TRYAGAIN.
+	for i := 0; i < 8; i++ {
+		tr, sid := otlptest.ID(16), otlptest.ID(8)
+		start := now.Add(time.Duration(i) * time.Second)
+		spans = append(spans, server("POST /cart", "/cart", "POST", tr, sid, start, false, nil))
+		for a := 0; a < 3; a++ {
+			c := otlptest.SpanSpec{TraceID: tr, ParentID: sid, Name: "HINCRBY", Kind: tracepb.Span_SPAN_KIND_CLIENT, Start: start.Add(time.Duration(a+1) * time.Millisecond), Dur: time.Millisecond,
+				Attrs: []*commonpb.KeyValue{otlptest.KV("db.system", "redis"), otlptest.KV("db.operation.name", "HINCRBY")}}
+			if a < 2 {
+				c.Error = true
+				c.Exception = &otlptest.ExceptionSpec{Type: "redis.exceptions.TryAgainError", Message: "TRYAGAIN Multiple keys request during rehashing of slot"}
+				c.Attrs = append(c.Attrs, otlptest.KV("db.response.status_code", "TRYAGAIN"))
+			}
+			spans = append(spans, c)
+		}
+	}
 	send("v1", spans)
 	// GET /status: v1 served the baseline cleanly; v2, deployed in the recent
 	// window, fails one request in three with an error v1 never raised.
@@ -224,17 +258,35 @@ func TestRuntimePipelineAllRoutes(t *testing.T) {
 		return f != nil && f.Origin == "pre-merge+runtime" && hasSignal(*f, "R08.repeated-query-per-request") && f.Fix != nil && f.Fix.Kind == "guidance" &&
 			f.Investigation != nil && strings.Contains(f.Investigation.Agent, "draft")
 	})
-	// The database error has no rule: it stays Runtime and is investigated.
+	// The duplicate keys on /orders have no rule in save_order: the specific
+	// signal (not the fallback) stays Runtime and is investigated.
+	const dbSig = "E06.pg-23505.runtime"
 	waitUntil("the database error as a Runtime finding", func(fs []item) bool {
-		return find(fs, func(i item) bool { return i.CheckID == "R08.database-errors" && i.Origin == "runtime" }) != nil ||
-			find(fs, func(i item) bool { return strings.HasPrefix(i.CheckID, "ai.") && hasSignal(i, "R08.database-errors") }) != nil
+		return find(fs, func(i item) bool { return i.CheckID == dbSig && i.Origin == "runtime" }) != nil ||
+			find(fs, func(i item) bool { return strings.HasPrefix(i.CheckID, "ai.") && hasSignal(i, dbSig) }) != nil
 	})
-	// The database error must not be pinned on an unrelated rule.
+	// The duplicate keys on /signup are explained by the rule for errors
+	// hidden as success, in register(): Pre-merge + Runtime.
+	waitUntil("the hidden duplicate keys routed to their rule", func(fs []item) bool {
+		f := find(fs, func(i item) bool { return i.CheckID == "E06.pg-23505.pre-merge" })
+		return f != nil && f.Origin == "pre-merge+runtime" && hasSignal(*f, dbSig)
+	})
+	// A database error is never pinned on an unrelated rule, and the more
+	// specific signal replaced the fallback.
 	for _, f := range fs {
-		if !strings.HasPrefix(f.CheckID, "ai.") && f.CheckID != "R08.database-errors" && hasSignal(f, "R08.database-errors") {
+		if !strings.HasPrefix(f.CheckID, "ai.") && !strings.HasPrefix(f.CheckID, "E06.") && hasSignal(f, dbSig) {
 			t.Errorf("the database error was taken by an unrelated rule: %s", f.CheckID)
 		}
+		if f.CheckID == "R08.database-errors" {
+			t.Errorf("the fallback signal should step aside for %s", dbSig)
+		}
 	}
+	// The Redis errors are routed to the rule for cluster errors retried with
+	// no pause, in add_to_cart.
+	waitUntil("the Redis errors routed to their rule", func(fs []item) bool {
+		f := find(fs, func(i item) bool { return i.CheckID == "E08.redis-tryagain.pre-merge" })
+		return f != nil && f.Origin == "pre-merge+runtime" && hasSignal(*f, "E08.redis-tryagain.runtime")
+	})
 	// Deploy regressions are spotted.
 	waitUntil("the deploy regression", func(fs []item) bool {
 		return find(fs, func(i item) bool {
@@ -253,9 +305,9 @@ func TestRuntimePipelineAllRoutes(t *testing.T) {
 	})
 	// 4. Found by the agent: the database error's cause in save_order.
 	waitUntil("the agent's cause for the database error", func(fs []item) bool {
-		return find(fs, func(i item) bool { return strings.HasPrefix(i.CheckID, "ai.") && hasSignal(i, "R08.database-errors") }) != nil
+		return find(fs, func(i item) bool { return strings.HasPrefix(i.CheckID, "ai.") && hasSignal(i, dbSig) }) != nil
 	})
-	f := find(fs, func(i item) bool { return strings.HasPrefix(i.CheckID, "ai.") && hasSignal(i, "R08.database-errors") })
+	f := find(fs, func(i item) bool { return strings.HasPrefix(i.CheckID, "ai.") && hasSignal(i, dbSig) })
 	r, _ := http.Get(ui + "/api/findings/" + f.ID)
 	b, _ := io.ReadAll(r.Body)
 	if !bytes.Contains(b, []byte(`"symbol": "save_order"`)) || f.Origin != "runtime" || f.Fix == nil || f.Fix.Kind != "ai-draft" {
@@ -330,6 +382,8 @@ func pipelineModel(body string, release chan struct{}) string {
 		switch {
 		case strings.Contains(b, "def load_items"):
 			fmt.Fprintf(&out, "=== FUNCTION %s ===\n```python\ndef load_items(order_ids):\n    cur = conn.cursor()\n    cur.execute(\"SELECT id, order_id, name FROM items WHERE order_id = ANY(%%s)\", (list(order_ids),))\n    return cur.fetchall()\n```\n", id)
+		case strings.Contains(b, "def register"):
+			fmt.Fprintf(&out, "=== FUNCTION %s ===\n```python\ndef register(email):\n    cur = conn.cursor()\n    try:\n        cur.execute(\"INSERT INTO accounts (email) VALUES (%%s)\", (email,))\n        conn.commit()\n    except psycopg2.errors.UniqueViolation:\n        conn.rollback()\n        raise\n    return {\"email\": email}\n```\n", id)
 		case strings.Contains(b, "def save_order"):
 			fmt.Fprintf(&out, "=== FUNCTION %s ===\n```python\ndef save_order(order_id):\n    cur = conn.cursor()\n    try:\n        cur.execute(\"INSERT INTO orders (id) VALUES (%%s) ON CONFLICT (id) DO NOTHING\", (order_id,))\n        conn.commit()\n    except psycopg2.Error:\n        conn.rollback()\n        raise\n```\n", id)
 		}

@@ -1,0 +1,35 @@
+# Detection logic for one check. Overlays the catalogue entry with the same id.
+# Runtime fix routes, phase 4 (internal/the design notes): the code side of the
+# database and Redis errors production reports, so the investigation can name a rule as the cause.
+# Examples in tests/ are written from scratch for this repository.
+checks:
+  - id: E06.pg-23502-23503-23514.pre-merge
+    category: 'E06'
+    kind: pre-merge
+    tier: community
+    name: 'Constraint violation retried with the same data'
+    version: 1
+    status: active
+    weight: 0.55
+    scope: {languages: [python]}
+    detect:
+      analyzer: cel
+      target: loop
+      applies: |-
+        site.handlers.exists(h, h.types.exists(t, t.matches(params.error)))
+      condition: |-
+        !code.is_test && (site.infinite || site.iter_call in ["range", "itertools.count"]) &&
+          site.handlers.exists(h, h.types.exists(t, t.matches(params.error)) && !h.raises && !h.returns && !h.breaks &&
+            h.calls.all(c, c.matches(params.unchanged)) &&
+            h.statements <= size(h.calls) + (h.continues || h.only_pass ? 1 : 0)) &&
+          site.try_calls.exists(c, c.matches(params.write))
+      params:
+        error: '(?i)(^|\.)(IntegrityError|NotNullViolation|ForeignKeyViolation|CheckViolation|UniqueViolation|NotNullViolationError|ForeignKeyViolationError|CheckViolationError|UniqueViolationError)$'
+        # A handler that only rolls back, waits or logs leaves the data as it was;
+        # one that changes it (a new slug, a fresh key) is a different attempt.
+        unchanged: '(?i)(^|\.)(rollback|close|sleep|debug|info|warning|warn|error|exception|print)$'
+        write: '(?i)(^|\.)(execute|executemany|add|add_all|insert|insert_one|create|save|bulk_create|commit|flush)$'
+    risk: 'A write that the database rejects for a constraint (a missing required value 23502, a missing parent row 23503, a failed check 23514, or a duplicate key) is retried with exactly the same data. The database will reject it every time, so the loop only adds load and delay, and the real data problem stays hidden until the attempts run out.'
+    remediation:
+      summary: 'Do not retry constraint violations: validate required values and parent rows before writing, and on the error roll back and return or raise a clear validation error with the field that failed.'
+      behavior_note: 'A rejected write fails at once with a clear reason instead of after several identical attempts.'
