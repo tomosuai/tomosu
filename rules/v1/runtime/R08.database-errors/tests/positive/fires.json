@@ -1,0 +1,9 @@
+{
+  "runtime": {
+    "is_db": true,
+    "is_cache": false,
+    "calls": 40,
+    "errors": 6,
+    "error_rate": 0.15
+  }
+}

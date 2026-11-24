@@ -1,0 +1,23 @@
+# Detection logic for one runtime signal. Overlays the catalogue entry with the same id.
+# Production coverage (2026-11-24, the design notes): Catches queue or stream consumers failing messages for any reason. Steps aside when a specific signal fires on the same
+# operation (fallback).
+checks:
+  - id: R09.consumer-failing
+    category: 'R09'
+    kind: runtime
+    version: 1
+    status: active
+    weight: 0.7
+    fallback: true
+    detect:
+      analyzer: cel
+      target: endpoint
+      condition: |-
+        runtime.kind == "consumer" && runtime.count >= params.min_count &&
+          runtime.errors >= params.min_errors && runtime.error_rate >= params.min_rate
+      params:
+        min_count: 5
+        min_errors: 3
+        min_rate: 0.02
+    remediation:
+      summary: 'A consumer failing messages will redeliver or drop them: make the handler idempotent, retry with a limit and send messages that keep failing to a holding queue, and fix the error the evidence names.'

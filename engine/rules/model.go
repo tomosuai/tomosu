@@ -97,6 +97,10 @@ type Check struct {
 	Weight      float64     `yaml:"weight,omitempty" json:"weight,omitempty"`
 	Inputs      []string    `yaml:"inputs,omitempty" json:"inputs,omitempty"`
 	Notes       string      `yaml:"notes,omitempty" json:"notes,omitempty"`
+	// Fallback marks a broad runtime signal that catches any failure of its
+	// kind (any database error, say) so nothing goes unseen; when a more
+	// specific signal fires on the same subject, the fallback is not shown.
+	Fallback bool `yaml:"fallback,omitempty" json:"fallback,omitempty"`
 	// Source records which file the check came from (not serialized into bundles).
 	Source string `yaml:"-" json:"-"`
 }

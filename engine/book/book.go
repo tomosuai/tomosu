@@ -65,6 +65,14 @@ type Config struct {
 	// budget on the same signals again. An agent/runtime-causes.json from an
 	// older version is imported once.
 	DataDir string
+	// Draft, when set, drafts fixes for rule findings a runtime signal was
+	// routed to that have no drop-in fix (CLAUDE.md §6.4d case 2 at
+	// runtime), with the production evidence. Like Investigate it runs in the
+	// background and its answers replace the findings' fixes.
+	Draft func(ctx context.Context, e *codestore.Entry, root string, fs []finding.Finding) []finding.Finding
+	// AgentOff, when Investigate or Draft is not set, says why (shown on the
+	// findings as why Tomosu Agent did not look).
+	AgentOff string
 	// Branches, when set, returns findings from on-demand branch scans.
 	// They are listed with the others but never joined with production
 	// signals, which come from the deployed code.
@@ -83,8 +91,9 @@ type Book struct {
 	assisting map[string]bool
 	// agentRT holds model assist's answers for runtime findings, by
 	// investigation key; agentBusy is set while one is being worked on.
-	agentRT   map[string]agentAnswer
-	agentBusy bool
+	agentRT map[string]agentAnswer
+	// inflight marks the investigation and draft keys being worked on.
+	inflight map[string]bool
 }
 
 // agentAnswer is what model assist returned for one runtime finding.
@@ -153,7 +162,7 @@ func New(cfg Config) *Book {
 	if cfg.Now == nil {
 		cfg.Now = time.Now
 	}
-	return &Book{cfg: cfg, cache: map[string]cached{}, assisting: map[string]bool{}, agentRT: loadAgentCache(cfg.DataDir)}
+	return &Book{cfg: cfg, cache: map[string]cached{}, assisting: map[string]bool{}, agentRT: loadAgentCache(cfg.DataDir), inflight: map[string]bool{}}
 }
 
 // Item is a recommendation with its latest reaction.
@@ -269,60 +278,8 @@ func (b *Book) investigate(fs []finding.Finding, checks map[string]*rules.Check)
 		}
 	}
 	out := investigate.Run(in)
-	if b.cfg.Investigate != nil {
-		out = b.agentCauses(out)
-	}
-	return out
-}
-
-// agentCauses replaces each runtime finding no rule explains with what model
-// assist found for it, and starts model assist on the first one not yet
-// asked about. Only repositories with a source folder are investigated.
-func (b *Book) agentCauses(fs []finding.Finding) []finding.Finding {
-	var out []finding.Finding
-	started := false
-	now := b.cfg.Now()
-	for _, f := range fs {
-		if f.Origin != finding.OriginRuntime || f.AISuggested() || f.Investigation == nil || len(f.Investigation.Suspects) == 0 || f.Fix.HasChange() {
-			out = append(out, f)
-			continue
-		}
-		repo := f.Location.Repo
-		root := b.cfg.Sources[repo]
-		key := agentKey(f)
-		b.mu.Lock()
-		ans, asked := b.agentRT[key]
-		busy := b.agentBusy
-		b.mu.Unlock()
-		if asked && len(ans.Findings) > 0 {
-			for _, a := range ans.Findings {
-				a.Evidence = refreshEvidence(a.Evidence, f.Evidence)
-				out = append(out, a)
-			}
-			continue
-		}
-		out = append(out, f)
-		if root == "" || b.cfg.Code == nil || busy || started || (asked && now.Sub(ans.At) < agentRetry) {
-			continue
-		}
-		e, _ := b.cfg.Code.Deployed(repo, f.Location.Commit)
-		if e == nil {
-			continue
-		}
-		started = true
-		b.mu.Lock()
-		b.agentBusy = true
-		b.mu.Unlock()
-		go func(f finding.Finding) {
-			got := b.cfg.Investigate(context.Background(), e, root, f)
-			b.mu.Lock()
-			defer b.mu.Unlock()
-			b.agentBusy = false
-			b.agentRT[key] = agentAnswer{At: b.cfg.Now(), Findings: got}
-			b.saveAgentCache()
-		}(f)
-	}
-	return mergeAgentCauses(out)
+	out = b.agentCauses(out)
+	return b.draftCauses(out)
 }
 
 // mergeAgentCauses folds causes model assist named for different signals in
@@ -417,6 +374,7 @@ func (b *Book) List(ctx context.Context, f Filter) ([]Item, error) {
 	if err != nil {
 		return nil, err
 	}
+	rt = dropFallbacks(rt, checks)
 	all := b.investigate(correlate.Join(code, rt, checks), checks)
 	if b.cfg.Branches != nil {
 		all = append(all, b.cfg.Branches()...)

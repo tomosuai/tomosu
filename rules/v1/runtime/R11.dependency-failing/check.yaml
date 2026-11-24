@@ -1,0 +1,24 @@
+# Detection logic for one runtime signal. Overlays the catalogue entry with the same id.
+# Production coverage (2026-11-24, the design notes): Catches outbound calls failing for any reason (exceptions, gRPC errors, model provider errors) that the specific
+# R11 and error-code signals do not name. Client errors (4xx) are left out: they are usually the caller's request.
+# Steps aside when a specific signal fires on the same call (fallback).
+checks:
+  - id: R11.dependency-failing
+    category: 'R11'
+    kind: runtime
+    version: 1
+    status: active
+    weight: 0.6
+    fallback: true
+    detect:
+      analyzer: cel
+      target: call
+      condition: |-
+        !runtime.is_db && !runtime.is_cache && runtime.calls >= params.min_calls &&
+          runtime.errors >= params.min_errors && runtime.error_rate - runtime.share_4xx >= params.min_rate
+      params:
+        min_calls: 10
+        min_errors: 3
+        min_rate: 0.05
+    remediation:
+      summary: 'Read the failure types in the evidence: bound the call with a timeout, retry only failures that can succeed (with backoff and a limit), and give callers a fallback when the dependency is down.'

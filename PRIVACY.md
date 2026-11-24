@@ -20,7 +20,7 @@ Everything below can be inspected before it is sent:
 | Tomosu cloud: **who and where** (part of the learning signals) | With the learning signals | Logins, user ids and names of the people who use the engine, their organizations, and public repository names | `cloud.channels.identity: false` |
 | Tomosu cloud: **PRI** | Only after someone signs in to Tomosu cloud | Measurements under opaque handles, and numbers | `cloud.channels.pri: false`, or don't sign in |
 | Tomosu cloud: **Pro rules** | Only for a signed-in Pro account | This engine's public key and the version it has | Don't sign in |
-| **Your own model provider** | Only if you turn model assist on (`llm.enabled`) | The functions involved, the file's imports, the rule's public text, credential-looking values hidden first | Off by default |
+| **Your own model provider** | Only if you turn model assist on (`llm.enabled`) | The functions involved, the file's imports, the rule's public text, credential-looking values hidden first; for a production problem, also a redacted summary of its numbers (signal, endpoint, error share, error types) | Off by default |
 | Tomosu cloud: **Tomosu free account** (a model provider) | Only if you turn model assist on **and** choose `llm.provider: tomosu` while signed in to Tomosu cloud | The same as for your own model provider; Tomosu cloud runs the model and keeps nothing | Choose another provider, or leave model assist off |
 | **Your own code host** (GitHub, GitLab, Bitbucket) | Only when a person presses Accept, Auto Fix's Apply plan, or Contribute | The fix or contribution that person reviewed | Don't press it |
 

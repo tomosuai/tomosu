@@ -1,0 +1,10 @@
+{
+  "runtime": {
+    "is_db": false,
+    "is_cache": false,
+    "calls": 200,
+    "errors": 30,
+    "error_rate": 0.15,
+    "share_4xx": 0.15
+  }
+}

@@ -313,6 +313,9 @@ func merge(dst, src *Check) {
 	if src.ProOnly {
 		dst.ProOnly = true
 	}
+	if src.Fallback {
+		dst.Fallback = true
+	}
 	if src.Contributor != "" {
 		dst.Contributor = src.Contributor
 	}

@@ -14,11 +14,11 @@ defaults:
   status: candidate
 
 categories:
-  - {id: R02, name: "Latency & Tail Behaviour", tagline: "Slowness that averages hide", scope: "Tail latency, the share of slow requests and the shape of response times, not just the average.", investigates: ["01", "13", "17", "11", "18", "22"]}
+  - {id: R02, name: "Latency & Tail Behaviour", tagline: "Slowness that averages hide", scope: "Tail latency, the share of slow requests and the shape of response times, not just the average.", investigates: ["01", "13", "17", "11", "18", "22", "24"]}
   - {id: R03, name: "Traffic & Overload", tagline: "Too much traffic, or none at all", scope: "Surges, drops, queueing and rejection at the edge of the service.", investigates: ["11", "19", "01"]}
   - {id: R05, name: "Compute & Memory Saturation", tagline: "Running out of memory, threads or processor", scope: "Memory, thread and processor pressure on servers, containers and the application itself.", investigates: ["18", "23", "15"]}
   - {id: R06, name: "Disk, Network & File-Handle Exhaustion", tagline: "The limits nobody watches", scope: "Disk space, file slots, file handles, connection tables and outbound ports.", investigates: ["23", "18"]}
-  - {id: R08, name: "Database Runtime Health", tagline: "The database under real load", scope: "Connections, locks, replication, storage and query behaviour as observed in production.", investigates: ["13", "23", "08"]}
+  - {id: R08, name: "Database Runtime Health", tagline: "The database under real load", scope: "Connections, locks, replication, storage and query behaviour as observed in production.", investigates: ["13", "23", "08", "24"]}
   - {id: R09, name: "Queue & Stream Health", tagline: "Work that is queued but not done", scope: "Consumers, backlog, message age, redelivery and the holding queue for failed messages.", investigates: ["12", "22"]}
   - {id: R10, name: "Cache Runtime Health", tagline: "When the cache stops absorbing load", scope: "Hit rate, eviction, restarts, refused connections and expiry patterns.", investigates: ["24"]}
   - {id: R11, name: "Downstream Dependency Health", tagline: "The services you depend on", scope: "Resolution failures, timeouts, refused connections, throttling and retry amplification against dependencies.", investigates: ["01", "17", "22", "11", "19", "30"]}
@@ -118,6 +118,7 @@ signals:
   - {id: R08.conflict-rollbacks, category: R08, name: "Transactions often rolled back on conflict", means: "Writes fail and database work is wasted, worse under load.", inputs: [logs, metrics]}
   - {id: R08.table-bloat, category: R08, name: "Tables bloated as cleanup falls behind", means: "Queries slow down gradually and storage keeps growing.", inputs: [metrics]}
   - {id: R08.repeated-query-per-request, category: R08, name: "Same query repeated many times per request", means: "Pages slow down as data grows, often only for the largest customers.", inputs: [traces]}
+  - {id: R08.database-errors, category: R08, name: "Database calls failing", means: "Requests fail or return partial results; errors the code does not handle reach customers or are silently lost.", inputs: [traces]}
 
   # ---------------- R09 Queue & Stream Health ----------------
   - {id: R09.consumer-stalled, category: R09, name: "Queue consumer stalled or missing", means: "Processing has halted for that queue and the backlog grows at the full arrival rate.", inputs: [metrics, traces]}
@@ -129,6 +130,7 @@ signals:
   - {id: R09.backlog-drain-time, category: R09, name: "Backlog would take too long to clear", means: "A short spike has left hours of queued work; delays persist long after the cause is gone.", inputs: [metrics]}
   - {id: R09.consumer-rebalancing, category: R09, name: "Consumers repeatedly reshuffling their work", means: "Processing pauses during each reshuffle and some messages are handled twice.", inputs: [logs, metrics]}
   - {id: R09.unacked-messages-piling-up, category: R09, name: "Delivered but unacknowledged messages piling up on consumers", means: "Consumers have taken more work than they can finish; memory grows and the messages are redelivered when a consumer restarts.", inputs: [metrics]}
+  - {id: R09.consumer-failing, category: R09, name: "Queue consumer failing messages", means: "Messages are redelivered, delayed or dropped, and the work they carry is not done.", inputs: [traces]}
 
   # ---------------- R10 Cache Runtime Health ----------------
   - {id: R10.hit-rate-collapse, category: R10, name: "Cache hit rate collapses", means: "Database load multiplies and can tip into an outage that does not recover on its own.", inputs: [metrics, traces]}
@@ -140,11 +142,13 @@ signals:
   - {id: R10.keyspace-blocking-commands, category: R10, name: "Whole-keyspace commands issued against the cache", means: "Commands such as KEYS or FLUSHALL freeze the cache for every service sharing it while they run.", inputs: [traces]}
   - {id: R10.repeated-cache-call-per-request, category: R10, name: "Many single-key cache calls within one request", means: "Requests make a cache round trip per item, so response time grows with the amount of data.", inputs: [traces]}
   - {id: R10.memory-growth-without-expiry, category: R10, name: "Cache memory grows steadily with almost nothing expiring", means: "Entries are written without an expiry; the cache will fill up and start evicting popular keys.", inputs: [metrics]}
+  - {id: R10.cache-errors, category: R10, name: "Cache calls failing", means: "Requests fall through to the database or fail outright, and latency rises.", inputs: [traces]}
 
   # ---------------- R11 Downstream Dependency Health ----------------
   - {id: R11.dns-resolution-failing, category: R11, name: "Service addresses failing to resolve", means: "Every call to that address fails at once, so everything depending on it fails together.", inputs: [traces, logs]}
   - {id: R11.metastable-overload, category: R11, name: "Overload persists after its cause is gone", means: "The outage sustains itself through retries and empty caches until load is deliberately shed.", inputs: [traces, metrics]}
   - {id: R11.dependency-error-share, category: R11, name: "A dependency failing a share of calls", means: "Customers see errors wherever there is no fallback; retries can make it worse.", inputs: [traces]}
+  - {id: R11.dependency-failing, category: R11, name: "A dependency failing calls for any reason", means: "Customers see errors wherever there is no fallback; the failures the specific signals do not name still reach them.", inputs: [traces]}
   - {id: R11.retry-amplification, category: R11, name: "Retries multiplying load on a struggling service", means: "Retries amplify load and stop the service from recovering even after the fault is fixed.", inputs: [traces]}
   - {id: R11.calls-timing-out, category: R11, name: "Calls to a dependency keep timing out", means: "Failed requests hold capacity for the full wait, and the retries add more load.", inputs: [traces]}
   - {id: R11.circuit-open, category: R11, name: "Safety cutoff tripped for a dependency", means: "Calls are blocked on purpose, so the feature is unavailable or on a fallback.", inputs: [logs, metrics, traces]}
@@ -223,10 +227,10 @@ signals:
   - {id: R07.over-provisioned, category: R07, name: "Service given far more resources than it uses", means: "Money is spent on unused capacity, which also crowds out other services.", inputs: [metrics]}
 
   # ---------------- R12 Post-Deploy Regression (needs deploy history) ----------------
-  - {id: R12.error-rate-up-after-deploy, category: R12, name: "Error rate rises after a deploy", means: "The release introduced failures that customers are seeing, and every minute without a rollback costs transactions.", inputs: [deploy-events, metrics, traces], status: deferred, notes: "Needs deploy history for before/after comparison; not scored in v1."}
-  - {id: R12.latency-up-after-deploy, category: R12, name: "Response times worsen after a deploy", means: "The release made requests slower, causing timeouts for callers and lost conversions.", inputs: [deploy-events, metrics, traces], status: deferred, notes: "Needs deploy history for before/after comparison; not scored in v1."}
+  - {id: R12.error-rate-up-after-deploy, category: R12, name: "Error rate rises after a deploy", means: "The release introduced failures that customers are seeing, and every minute without a rollback costs transactions.", inputs: [deploy-events, metrics, traces]}
+  - {id: R12.latency-up-after-deploy, category: R12, name: "Response times worsen after a deploy", means: "The release made requests slower, causing timeouts for callers and lost conversions.", inputs: [deploy-events, metrics, traces]}
   - {id: R12.fixed-error-returned, category: R12, name: "Previously fixed error comes back", means: "A fix was reverted, incomplete or never deployed, so customers hit a repeat incident.", inputs: [deploy-events, logs], status: deferred, notes: "Needs deploy and error history; not scored in v1."}
-  - {id: R12.new-error-type-after-deploy, category: R12, name: "New error type appears after a deploy", means: "A new failure has reached production; often the earliest sign, before error rates move or tickets arrive.", inputs: [deploy-events, logs], status: deferred, notes: "Needs deploy history and an error-signature baseline; not scored in v1."}
+  - {id: R12.new-error-type-after-deploy, category: R12, name: "New error type appears after a deploy", means: "A new failure has reached production; often the earliest sign, before error rates move or tickets arrive.", inputs: [deploy-events, logs]}
   - {id: R12.resource-use-up-after-deploy, category: R12, name: "Processor or memory use jumps after deploy", means: "The release costs more per request or leaks memory, risking crashes hours later and higher spend.", inputs: [deploy-events, metrics], status: deferred, notes: "Needs deploy history for before/after comparison; not scored in v1."}
   - {id: R12.log-shape-shift-after-deploy, category: R12, name: "Log volume or error share shifts after deploy", means: "A noisy new failure, debug logging left on, or a component gone quiet is hiding problems and raising log costs.", inputs: [deploy-events, logs], status: deferred, notes: "Needs deploy history for before/after comparison; not scored in v1."}
 

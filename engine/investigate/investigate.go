@@ -14,14 +14,18 @@
 //  3. suspects: functions scored by the clues that point at them, followed
 //     down the call graph (the score halves per hop) and raised when the
 //     function changed since the previous deploy;
-//  4. rules: every rule finding in a suspect is a candidate cause, ranked by
-//     the suspect's score and the finding's relevance to the signal (paired
-//     in the rules, a related category, the same kind of dependency, or any
-//     other check). The best candidates (at most three) take the signal's
-//     evidence and become Pre-merge + Runtime, keeping their own fix route.
+//  4. rules: every rule finding in a suspect is considered. Only a related
+//     one can be the cause: paired with the signal in the rules, in a
+//     category the signal's category investigates, in the signal's own
+//     error-code family, or flagging calls to the kind of dependency that is
+//     failing (owner 2026-11-24: an unrelated rule in the same code must not
+//     take a production problem it cannot fix). The best related candidates
+//     (at most three) take the signal's evidence and become Pre-merge +
+//     Runtime, keeping their own fix route. Unrelated findings in the
+//     suspects are listed on the signal under "also in this code".
 //
-// A signal no rule finding explains stays Runtime with its suspects and
-// written guidance; model assist may then investigate it (case 3).
+// A signal no related rule finding explains stays Runtime with its suspects
+// and written guidance; model assist may then investigate it (case 3).
 // Everything here is deterministic: the same data gives the same result.
 package investigate
 
@@ -47,6 +51,9 @@ const (
 	// deploy; ChangedPostDeploy is used for post-deploy signals (R12).
 	Changed           = 1.5
 	ChangedPostDeploy = 2.0
+	// DependencyCall raises the score of a function that itself calls the
+	// kind of dependency a signal shows failing.
+	DependencyCall = 2.5
 	// Threshold is the lowest score a rule finding needs to be taken as a
 	// signal's cause.
 	Threshold = 0.3
@@ -61,7 +68,11 @@ const (
 	RelPaired     = 1.0 // paired in the rules (pairs_with, error-code halves)
 	RelCategory   = 0.8 // its category explains the signal's (investigates)
 	RelDependency = 0.8 // flags calls to the kind of dependency failing
-	RelAny        = 0.5 // any other check: the cause can be anything
+	// RelAny is an unrelated check in the code production points at. It is
+	// never taken as the cause; it is listed under "also in this code".
+	RelAny = 0.5
+	// MaxAlso is how many unrelated findings a signal lists.
+	MaxAlso = 3
 )
 
 // Indexes returns the index a repository runs at a commit and the index of
@@ -109,15 +120,16 @@ func Run(in Input) []finding.Finding {
 			views[k] = v
 		}
 		postDeploy := r.Category == "R12"
-		sus := v.suspects(clues(r), postDeploy)
+		sus := v.suspects(clues(r), postDeploy, signalDependencies(r))
 		inv := &finding.Investigation{}
 		if r.Investigation != nil {
 			*inv = *r.Investigation
 		}
 		inv.Changes = v.changesText(repo)
 		inv.Suspects = top(sus, MaxSuspects)
-		causes := candidates(out, keep, i, repo, sus, v, r, in)
+		causes, also := candidates(out, keep, i, repo, sus, v, r, in)
 		if len(causes) == 0 {
+			inv.AlsoHere = also
 			r.Investigation = inv
 			explainUnmatched(&r, len(sus))
 			out[i] = r
@@ -192,7 +204,7 @@ func (s *suspect) add(w float64, why string) {
 
 // suspects scores functions by the clues pointing at them, then normalises
 // the scores so the strongest suspect is 1.
-func (v *view) suspects(cs []finding.Clue, postDeploy bool) []*suspect {
+func (v *view) suspects(cs []finding.Clue, postDeploy bool, deps []string) []*suspect {
 	by := map[string]*suspect{}
 	get := func(fn *fnInfo, key string) *suspect {
 		s := by[key]
@@ -255,6 +267,18 @@ func (v *view) suspects(cs []finding.Clue, postDeploy bool) []*suspect {
 	}
 	var out []*suspect
 	for _, s := range by {
+		// The code that makes the kind of call production shows failing (a
+		// database error: the function running the query) is the likelier
+		// cause than the handler above it or a helper beside it.
+		if s.fn != nil {
+			for _, d := range deps {
+				if s.fn.kinds[d] {
+					s.score *= DependencyCall
+					s.add(0, "makes the "+d+" calls production shows failing")
+					break
+				}
+			}
+		}
 		if v.changed[s.key] {
 			s.score *= mult
 			s.add(0, "changed since the previous deploy ("+short(v.prevCommit)+")")
@@ -311,12 +335,15 @@ type cause struct {
 }
 
 // candidates ranks the rule findings in suspect functions as causes.
-func candidates(fs []finding.Finding, keep []bool, self int, repo string, sus []*suspect, v *view, r finding.Finding, in Input) []cause {
+// candidates are the related rule findings that can be the signal's cause,
+// best first, and the unrelated ones in the same suspects (listed, never
+// routed).
+func candidates(fs []finding.Finding, keep []bool, self int, repo string, sus []*suspect, v *view, r finding.Finding, in Input) ([]cause, []finding.AlsoHere) {
 	byKey := map[string]*suspect{}
 	for _, s := range sus {
 		byKey[s.key] = s
 	}
-	var out []cause
+	var out, unrelated []cause
 	for i, f := range fs {
 		if i == self || !keep[i] || f.Origin == finding.OriginRuntime || f.Location.Branch != "" || f.Location.File == "" {
 			continue
@@ -334,24 +361,45 @@ func candidates(fs []finding.Finding, keep []bool, self int, repo string, sus []
 		if score < Threshold {
 			continue
 		}
-		out = append(out, cause{idx: i, score: score, suspect: s, relevance: why})
-	}
-	sort.SliceStable(out, func(a, b int) bool {
-		if out[a].score != out[b].score {
-			return out[a].score > out[b].score
+		c := cause{idx: i, score: score, suspect: s, relevance: why}
+		if rel == RelAny {
+			unrelated = append(unrelated, c)
+			continue
 		}
-		return fs[out[a].idx].Weight > fs[out[b].idx].Weight
-	})
+		out = append(out, c)
+	}
+	byScore := func(cs []cause) {
+		sort.SliceStable(cs, func(a, b int) bool {
+			if cs[a].score != cs[b].score {
+				return cs[a].score > cs[b].score
+			}
+			return fs[cs[a].idx].Weight > fs[cs[b].idx].Weight
+		})
+	}
+	byScore(out)
+	byScore(unrelated)
 	if len(out) > MaxCauses {
 		out = out[:MaxCauses]
 	}
-	return out
+	var also []finding.AlsoHere
+	for _, c := range unrelated {
+		if len(also) == MaxAlso {
+			break
+		}
+		f := fs[c.idx]
+		also = append(also, finding.AlsoHere{FindingID: f.ID, CheckID: f.CheckID, File: f.Location.File, Line: f.Location.StartLine, Symbol: f.Location.Symbol})
+	}
+	return out, also
 }
 
-// relevance is how well a rule finding's check explains a signal.
+// relevance is how well a rule finding's check explains a signal. RelAny
+// means it does not: such a finding is never the signal's cause.
 func relevance(f, r finding.Finding, in Input) (float64, string) {
 	if correlate.Paired(f.CheckID, r.CheckID, in.Checks) {
 		return RelPaired, "its check is paired with " + r.CheckID + " in the rules"
+	}
+	if f.Category != "" && f.Category == r.Category && strings.HasPrefix(r.Category, "E") {
+		return RelCategory, fmt.Sprintf("it handles the same %s error codes production shows failing", r.Category)
 	}
 	if c, ok := in.Categories[r.Category]; ok {
 		for _, id := range c.Investigates {
@@ -360,14 +408,41 @@ func relevance(f, r finding.Finding, in Input) (float64, string) {
 			}
 		}
 	}
-	for _, e := range r.Evidence {
+	for _, dep := range signalDependencies(r) {
 		for _, d := range f.Dependencies {
-			if e.Dependency != "" && d == e.Dependency {
+			if d == dep {
 				return RelDependency, "it flags the " + d + " calls production shows failing"
 			}
 		}
 	}
 	return RelAny, "a rule matched code the production data points at"
+}
+
+// familyKinds are the dependency kinds an error-code family or a runtime
+// category is about, for signals whose evidence does not name one (a
+// database error on an operation the instrumentation did not label).
+var familyKinds = map[string]string{
+	"E01": correlate.KindHTTP, "E02": correlate.KindHTTP, "E03": correlate.KindHTTP, "E04": correlate.KindHTTP,
+	"E05": correlate.KindRPC, "E06": correlate.KindDB, "E07": correlate.KindDB, "E08": correlate.KindCache,
+	"E09": correlate.KindMessaging, "E10": correlate.KindMessaging, "E18": correlate.KindGenAI,
+	"R08": correlate.KindDB, "R09": correlate.KindMessaging, "R10": correlate.KindCache,
+}
+
+// signalDependencies are the kinds of dependency a signal is about: those its
+// evidence names, else its family's.
+func signalDependencies(r finding.Finding) []string {
+	var out []string
+	for _, e := range r.Evidence {
+		if e.Dependency != "" {
+			out = append(out, e.Dependency)
+		}
+	}
+	if len(out) == 0 {
+		if k := familyKinds[r.Category]; k != "" {
+			out = append(out, k)
+		}
+	}
+	return out
 }
 
 // route gives a rule finding the signal's evidence and says why its code is
@@ -410,8 +485,11 @@ func explainUnmatched(r *finding.Finding, suspects int) {
 	if suspects == 0 {
 		return
 	}
-	r.Reasoning.WhatMatched = append(append([]string{}, r.Reasoning.WhatMatched...),
-		fmt.Sprintf("runtime investigation: %d suspect function(s); no rule matched them", suspects))
+	msg := fmt.Sprintf("runtime investigation: %d suspect function(s); no rule matched them", suspects)
+	if r.Investigation != nil && len(r.Investigation.AlsoHere) > 0 {
+		msg = fmt.Sprintf("runtime investigation: %d suspect function(s); no related rule matched them (%d unrelated finding(s) in the same code are listed, not taken as the cause)", suspects, len(r.Investigation.AlsoHere))
+	}
+	r.Reasoning.WhatMatched = append(append([]string{}, r.Reasoning.WhatMatched...), msg)
 	if r.Fix != nil {
 		return
 	}
@@ -423,8 +501,9 @@ func explainUnmatched(r *finding.Finding, suspects int) {
 type fnInfo struct {
 	file, symbol string
 	line, end    int
-	calls        []string // keys of the functions it calls in this index
-	sig          string   // a fingerprint of its body's facts, for changes
+	calls        []string        // keys of the functions it calls in this index
+	kinds        map[string]bool // kinds of dependency it calls directly (db, cache, http…)
+	sig          string          // a fingerprint of its body's facts, for changes
 }
 
 // view is an index arranged for investigation.
@@ -513,6 +592,14 @@ func functions(idx *indexer.Index) (map[string]*fnInfo, map[string][]*fnInfo) {
 					continue
 				}
 				parts = append(parts, s.Kind+"="+fmt.Sprint(s.Facts["callee"], s.Facts["kind"], s.Facts["message"], s.Facts["verb"]))
+				if s.Kind == indexer.SiteCall {
+					if k := correlate.CalleeKind(fmt.Sprint(s.Facts["callee"])); k != "" {
+						if fn.kinds == nil {
+							fn.kinds = map[string]bool{}
+						}
+						fn.kinds[k] = true
+					}
+				}
 			}
 			fn.sig = strings.Join(parts, "|")
 		}

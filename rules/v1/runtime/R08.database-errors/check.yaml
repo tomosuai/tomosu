@@ -1,0 +1,23 @@
+# Detection logic for one runtime signal. Overlays the catalogue entry with the same id.
+# Production coverage (2026-11-24, the design notes): Catches any database error so none goes unseen, even below the specific E06 signals' thresholds or with a code
+# they do not name. Steps aside when a specific signal fires on the same call (fallback).
+checks:
+  - id: R08.database-errors
+    category: 'R08'
+    kind: runtime
+    version: 1
+    status: active
+    weight: 0.7
+    fallback: true
+    detect:
+      analyzer: cel
+      target: call
+      condition: |-
+        runtime.is_db && !runtime.is_cache && runtime.calls >= params.min_calls &&
+          runtime.errors >= params.min_errors && runtime.error_rate >= params.min_rate
+      params:
+        min_calls: 5
+        min_errors: 3
+        min_rate: 0.01
+    remediation:
+      summary: 'Read the error types and database codes in the evidence: handle each one the code can recover from (a duplicate key as "already done", a serialization failure by retrying the transaction), fix the query or schema for the ones it cannot, and never swallow the error silently.'

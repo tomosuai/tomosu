@@ -272,6 +272,9 @@ func (s *Store) endpointSubjects(w Window) ([]Subject, error) {
 		kind, system, name string
 		recent, base       *latency
 		byVersion          map[string][2]int64 // recent count, errors
+		// Per version, for deploy comparisons: recent and baseline count,
+		// errors and summed milliseconds, and the error types seen.
+		verRecent, verBase verStats
 	}
 	by := map[int64]*acc{}
 	for rows.Next() {
@@ -283,15 +286,19 @@ func (s *Store) endpointSubjects(w Window) ([]Subject, error) {
 		}
 		a := by[id]
 		if a == nil {
-			a = &acc{svc: svc, kind: kind, system: system, name: name, recent: newLatency(), base: newLatency(), byVersion: map[string][2]int64{}}
+			a = &acc{svc: svc, kind: kind, system: system, name: name, recent: newLatency(), base: newLatency(), byVersion: map[string][2]int64{},
+				verRecent: verStats{}, verBase: verStats{}}
 			by[id] = a
 		}
 		l := a.base
+		vs := a.verBase
 		if minute >= recentFrom {
 			l = a.recent
+			vs = a.verRecent
 			v := a.byVersion[version]
 			a.byVersion[version] = [2]int64{v[0] + count, v[1] + errs}
 		}
+		vs.add(version, count, errs, sum, cs)
 		l.count += count
 		l.errors += errs
 		l.sum += sum
@@ -324,6 +331,9 @@ func (s *Store) endpointSubjects(w Window) ([]Subject, error) {
 		}
 		f["name"], f["kind"], f["system"] = a.name, a.kind, a.system
 		for k, v := range versionFacts(a.byVersion) {
+			f[k] = v
+		}
+		for k, v := range deployFacts(a.verRecent, a.verBase) {
 			f[k] = v
 		}
 		for k, v := range instanceFacts(inst[id], instances[a.svc]) {
@@ -765,6 +775,108 @@ func versionFacts(by map[string][2]int64) map[string]any {
 	}
 	return map[string]any{"versions_seen": int64(len(rates)), "version_error_rates": rates,
 		"worst_version": worstV, "worst_version_error_rate": worst, "best_version_error_rate": best}
+}
+
+// verStat is one version's traffic in one window of an endpoint.
+type verStat struct {
+	count, errors int64
+	sumMS         float64
+	types         map[string]int64 // error types (type:<name> keys, without the prefix)
+}
+
+type verStats map[string]*verStat
+
+func (m verStats) add(version string, count, errs int64, sum float64, codes string) {
+	v := m[version]
+	if v == nil {
+		v = &verStat{types: map[string]int64{}}
+		m[version] = v
+	}
+	v.count += count
+	v.errors += errs
+	v.sumMS += sum
+	if codes == "" {
+		return
+	}
+	var c map[string]int64
+	if json.Unmarshal([]byte(codes), &c) != nil {
+		return
+	}
+	for k, n := range c {
+		if t, ok := strings.CutPrefix(k, "type:"); ok {
+			v.types[t] += n
+		}
+	}
+}
+
+// deployFacts compare a version that started serving in the recent window
+// with the versions that served the baseline: what a deploy changed (R12).
+// A "new" version is one with recent traffic and none in the baseline while
+// the baseline had other versions; with several, the busiest. The facts are
+// empty strings and zeros when nothing new is serving.
+//
+//	new_version               the new version, or ""
+//	new_version_count         its recent requests
+//	new_version_error_rate    its recent error rate
+//	new_version_avg_ms        its recent average duration
+//	old_version_error_rate    the baseline versions' error rate
+//	old_version_avg_ms        the baseline versions' average duration
+//	new_error_types           error types the new version raised that no
+//	                          baseline version did
+func deployFacts(recent, base verStats) map[string]any {
+	f := map[string]any{"new_version": "", "new_version_count": int64(0), "new_version_error_rate": 0.0, "new_version_avg_ms": 0.0,
+		"old_version_error_rate": 0.0, "old_version_avg_ms": 0.0, "new_error_types": []any{}}
+	var oldCount, oldErr int64
+	var oldSum float64
+	oldTypes := map[string]bool{}
+	for v, st := range base {
+		if v == "" || st.count == 0 {
+			continue
+		}
+		oldCount += st.count
+		oldErr += st.errors
+		oldSum += st.sumMS
+		for t := range st.types {
+			oldTypes[t] = true
+		}
+	}
+	if oldCount == 0 {
+		return f
+	}
+	var nv string
+	var best *verStat
+	for v, st := range recent {
+		if v == "" || st.count == 0 {
+			continue
+		}
+		if b := base[v]; b != nil && b.count > 0 {
+			continue
+		}
+		if best == nil || st.count > best.count || (st.count == best.count && v < nv) {
+			nv, best = v, st
+		}
+	}
+	f["old_version_error_rate"] = ratio(float64(oldErr), float64(oldCount))
+	f["old_version_avg_ms"] = ratio(oldSum, float64(oldCount))
+	if best == nil {
+		return f
+	}
+	f["new_version"], f["new_version_count"] = nv, best.count
+	f["new_version_error_rate"] = ratio(float64(best.errors), float64(best.count))
+	f["new_version_avg_ms"] = ratio(best.sumMS, float64(best.count))
+	var types []string
+	for t := range best.types {
+		if !oldTypes[t] {
+			types = append(types, t)
+		}
+	}
+	sort.Strings(types)
+	nt := []any{}
+	for _, t := range types {
+		nt = append(nt, t)
+	}
+	f["new_error_types"] = nt
+	return f
 }
 
 // instanceFacts say whether an endpoint's errors come from one instance.

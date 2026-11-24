@@ -1,0 +1,8 @@
+{
+  "runtime": {
+    "kind": "server",
+    "count": 50,
+    "errors": 8,
+    "error_rate": 0.16
+  }
+}

@@ -1,0 +1,25 @@
+# Detection logic for one runtime signal. Overlays the catalogue entry with the same id.
+# Production coverage (2026-11-24, the design notes): A version that started serving in the recent window fails clearly more than the versions that served the baseline.
+# Needs service.version on the telemetry; no deploy events are required.
+checks:
+  - id: R12.error-rate-up-after-deploy
+    category: 'R12'
+    kind: runtime
+    version: 1
+    status: active
+    weight: 0.9
+    detect:
+      analyzer: cel
+      target: endpoint
+      condition: |-
+        runtime.new_version != "" && runtime.new_version_count >= params.min_count &&
+          runtime.new_version_error_rate >= params.min_rate &&
+          runtime.new_version_error_rate >= params.factor * runtime.old_version_error_rate &&
+          runtime.new_version_error_rate - runtime.old_version_error_rate >= params.min_increase
+      params:
+        min_count: 20
+        min_rate: 0.02
+        factor: 2.0
+        min_increase: 0.02
+    remediation:
+      summary: 'The new version fails more often than the versions before it: roll it back or stop the rollout, then fix the change the investigation names before deploying again.'

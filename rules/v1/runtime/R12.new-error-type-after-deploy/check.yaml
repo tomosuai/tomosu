@@ -1,0 +1,20 @@
+# Detection logic for one runtime signal. Overlays the catalogue entry with the same id.
+# Production coverage (2026-11-24, the design notes): A version that started serving in the recent window raises error types the baseline versions never raised.
+checks:
+  - id: R12.new-error-type-after-deploy
+    category: 'R12'
+    kind: runtime
+    version: 1
+    status: active
+    weight: 0.8
+    detect:
+      analyzer: cel
+      target: endpoint
+      condition: |-
+        runtime.new_version != "" && size(runtime.new_error_types) > 0 &&
+          runtime.new_version_count >= params.min_count && runtime.new_version_error_rate >= params.min_rate
+      params:
+        min_count: 10
+        min_rate: 0.01
+    remediation:
+      summary: 'The new version raises an error type no earlier version did: it is almost always the change itself. Fix the code the investigation names, or roll back.'

@@ -1,0 +1,22 @@
+# Detection logic for one runtime signal. Overlays the catalogue entry with the same id.
+# Production coverage (2026-11-24, the design notes): Catches any cache error so none goes unseen. Steps aside when a specific signal fires on the same call (fallback).
+checks:
+  - id: R10.cache-errors
+    category: 'R10'
+    kind: runtime
+    version: 1
+    status: active
+    weight: 0.6
+    fallback: true
+    detect:
+      analyzer: cel
+      target: call
+      condition: |-
+        runtime.is_cache && runtime.calls >= params.min_calls &&
+          runtime.errors >= params.min_errors && runtime.error_rate >= params.min_rate
+      params:
+        min_calls: 5
+        min_errors: 3
+        min_rate: 0.01
+    remediation:
+      summary: 'Read the error replies in the evidence: treat the cache as optional where it can be (fall back to the source on an error), and fix cluster-aware routing, memory limits or key sizes for the replies that say so.'
