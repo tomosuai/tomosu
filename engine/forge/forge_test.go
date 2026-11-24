@@ -134,7 +134,12 @@ func bitbucketServer(t *testing.T, f *fake) *httptest.Server {
 			js(map[string]any{"access_token": "tok", "refresh_token": "ref", "expires_in": 7200})
 		case p == "/2.0/user":
 			js(map[string]string{"username": "ben", "display_name": "Ben"})
+		case p == "/2.0/user/workspaces":
+			js(map[string]any{"values": []map[string]any{{"workspace": map[string]string{"slug": "ws"}}}})
 		case p == "/2.0/user/permissions/repositories":
+			// Retired by Bitbucket: it answers 404, so the engine must not call it.
+			w.WriteHeader(404)
+		case p == "/2.0/user/workspaces/ws/permissions/repositories":
 			js(map[string]any{"values": []map[string]any{
 				{"permission": "write", "repository": map[string]string{"full_name": "ws/shop"}},
 				{"permission": "read", "repository": map[string]string{"full_name": "ws/docs"}},
