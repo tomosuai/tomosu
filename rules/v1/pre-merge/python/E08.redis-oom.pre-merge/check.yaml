@@ -1,0 +1,29 @@
+# Detection logic for one check. Overlays the catalogue entry with the same id.
+# Runtime fix routes, phase 4 (internal/the design notes): the code side of the
+# database and Redis errors production reports, so the investigation can name a rule as the cause.
+# Examples in tests/ are written from scratch for this repository.
+checks:
+  - id: E08.redis-oom.pre-merge
+    category: 'E08'
+    kind: pre-merge
+    tier: community
+    name: 'Redis stream grows without a length limit'
+    version: 1
+    status: active
+    weight: 0.5
+    scope: {languages: [python]}
+    detect:
+      analyzer: cel
+      target: call
+      applies: |-
+        site.name == "xadd" && site.callee.matches(params.redis)
+      condition: |-
+        !code.is_test && site.name == "xadd" && site.callee.matches(params.redis) &&
+          !site.has_kwargs_splat && site.nargs <= 3 &&
+          !("maxlen" in site.kwarg) && !("minid" in site.kwarg)
+      params:
+        redis: '^redis\.|(?i)(^|\.)(redis|r|cache|client|stream|streams|conn)\w*\.xadd$'
+    risk: 'Entries are appended to a Redis stream with no MAXLEN or MINID, so the stream keeps every entry forever. It grows until Redis reaches its memory limit, and then every write to that Redis, not only this stream, fails with OOM.'
+    remediation:
+      summary: 'Cap the stream when adding: xadd(name, fields, maxlen=100_000, approximate=True), or MINID by age, sized to how far back consumers need to read; or trim it on a schedule with XTRIM.'
+      behavior_note: 'The oldest entries beyond the cap are removed; consumers that fall further behind than the cap miss them.'

@@ -12,13 +12,19 @@ checks:
       analyzer: cel
       target: call
       condition: |-
-        runtime.calls >= params.min_calls &&
-          (params.codes.exists(c, c in runtime.db_shares && runtime.db_shares[c] >= params.min_share) ||
-            runtime.error_type_shares.exists(t, t.matches(params.types) && runtime.error_type_shares[t] >= params.min_share))
+        (runtime.calls >= params.min_calls &&
+            (params.codes.exists(c, c in runtime.db_shares && runtime.db_shares[c] >= params.min_share) ||
+              runtime.error_type_shares.exists(t, t.matches(params.types) && runtime.error_type_shares[t] >= params.min_share))) ||
+          (runtime.calls < params.min_calls &&
+            (params.codes.exists(c, c in runtime.db_codes && runtime.db_codes[c] >= params.min_count) ||
+              runtime.error_types.exists(t, t.matches(params.types) && runtime.error_types[t] >= params.min_count)))
       params:
         codes: ['40001', '40P01']
         min_share: 0.01
         min_calls: 50
+        # Below min_calls, a few errors of this code are already a problem: the
+        # share test alone would never fire on a quiet service.
+        min_count: 5
         types: '^(SerializationFailure|SerializationError|TransactionRollbackError|DeadlockDetected|DeadlockDetectedError)$'
     remediation:
       summary: 'Transactions abort on serialization failures or deadlocks: retry the whole transaction from the start with backoff, and keep transactions short.'

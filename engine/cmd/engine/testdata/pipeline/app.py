@@ -36,3 +36,40 @@ def list_items(ids: str):
 def charge(amount: int):
     resp = requests.post("https://pay.example/charge", json={"amount": amount})
     return resp.json()
+
+
+def register(email):
+    cur = conn.cursor()
+    try:
+        cur.execute("INSERT INTO accounts (email) VALUES (%s)", (email,))
+        conn.commit()
+    except psycopg2.errors.UniqueViolation:
+        conn.rollback()
+        return {"email": email}
+    return {"email": email}
+
+
+@app.post("/signup")
+def signup(email: str):
+    return register(email)
+
+
+from redis.cluster import RedisCluster
+from redis.exceptions import TryAgainError
+
+cache = RedisCluster(host="cache", port=6379)
+
+
+def add_to_cart(cart_id, sku):
+    while True:
+        try:
+            cache.hincrby("cart:" + cart_id, sku, 1)
+            return
+        except TryAgainError:
+            continue
+
+
+@app.post("/cart")
+def cart(cart_id: str, sku: str):
+    add_to_cart(cart_id, sku)
+    return {"ok": True}

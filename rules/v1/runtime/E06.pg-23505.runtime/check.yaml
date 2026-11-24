@@ -12,14 +12,20 @@ checks:
       analyzer: cel
       target: call
       condition: |-
-        runtime.calls >= params.min_calls &&
-          (params.codes.exists(c, c in runtime.db_shares && runtime.db_shares[c] >= params.min_share) ||
-            runtime.error_type_shares.exists(t, t.matches(params.types) && runtime.error_type_shares[t] >= params.min_share)) &&
-          runtime.repeat_share >= params.min_repeat
+        (runtime.calls >= params.min_calls &&
+            (params.codes.exists(c, c in runtime.db_shares && runtime.db_shares[c] >= params.min_share) ||
+              runtime.error_type_shares.exists(t, t.matches(params.types) && runtime.error_type_shares[t] >= params.min_share)) &&
+            runtime.repeat_share >= params.min_repeat) ||
+          (runtime.calls < params.min_calls &&
+            (params.codes.exists(c, c in runtime.db_codes && runtime.db_codes[c] >= params.min_count) ||
+              runtime.error_types.exists(t, t.matches(params.types) && runtime.error_types[t] >= params.min_count)))
       params:
         codes: ['23505']
         min_share: 0.02
         min_calls: 50
+        # Below min_calls, a few errors of this code are already a problem: the
+        # share test alone would never fire on a quiet service.
+        min_count: 5
         types: '^(UniqueViolation|UniqueViolationError|IntegrityError)$'
         min_repeat: 0.1
     remediation:

@@ -1,0 +1,30 @@
+# Detection logic for one check. Overlays the catalogue entry with the same id.
+# Runtime fix routes, phase 4 (internal/the design notes): the code side of the
+# database and Redis errors production reports, so the investigation can name a rule as the cause.
+# Examples in tests/ are written from scratch for this repository.
+checks:
+  - id: E06.pg-53100-53200-53300.pre-merge
+    category: 'E06'
+    kind: pre-merge
+    tier: community
+    name: 'Database connections opened without a limit'
+    version: 1
+    status: active
+    weight: 0.6
+    scope: {languages: [python]}
+    detect:
+      analyzer: cel
+      target: call
+      applies: |-
+        site.callee.matches(params.engine)
+      condition: |-
+        !code.is_test && site.callee.matches(params.engine) &&
+          (("max_overflow" in site.kwarg_values && site.kwarg_values.max_overflow < 0) ||
+            ("poolclass" in site.kwarg && site.kwarg.poolclass.matches(params.no_pool) && (code.is_server || site.in_route_path)))
+      params:
+        engine: '^sqlalchemy(\.ext\.asyncio)?\.(create_engine|create_async_engine)$'
+        no_pool: '(^|\.)NullPool$'
+    risk: 'This database engine has no ceiling on connections: max_overflow=-1 lets the pool grow without limit, and NullPool in a server opens a fresh connection for every unit of work. Under a traffic spike the service opens more connections than PostgreSQL allows, and the database refuses everyone with too many connections (53300), including other services that share it.'
+    remediation:
+      summary: 'Use a bounded pool (pool_size and a small non-negative max_overflow, with pool_timeout), sized so every replica together stays under the database''s max_connections; keep NullPool only behind an external pooler such as PgBouncer.'
+      behavior_note: 'Under a spike, requests wait briefly for a free connection instead of exhausting the database.'

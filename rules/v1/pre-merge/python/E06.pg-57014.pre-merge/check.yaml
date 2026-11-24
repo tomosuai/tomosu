@@ -1,0 +1,30 @@
+# Detection logic for one check. Overlays the catalogue entry with the same id.
+# Runtime fix routes, phase 4 (internal/the design notes): the code side of the
+# database and Redis errors production reports, so the investigation can name a rule as the cause.
+# Examples in tests/ are written from scratch for this repository.
+checks:
+  - id: E06.pg-57014.pre-merge
+    category: 'E06'
+    kind: pre-merge
+    tier: community
+    name: 'Cancelled or timed-out query retried as is'
+    version: 1
+    status: active
+    weight: 0.5
+    scope: {languages: [python]}
+    detect:
+      analyzer: cel
+      target: loop
+      applies: |-
+        site.handlers.exists(h, h.types.exists(t, t.matches(params.error)))
+      condition: |-
+        !code.is_test && (site.infinite || site.iter_call in ["range", "itertools.count"]) &&
+          site.handlers.exists(h, h.types.exists(t, t.matches(params.error)) && !h.raises && !h.returns && !h.breaks) &&
+          site.try_calls.exists(c, c.matches(params.query))
+      params:
+        error: '(?i)(^|\.)(QueryCanceled|QueryCanceledError|QueryCancelledError)$'
+        query: '(?i)(^|\.)(execute|executemany|fetch|fetchrow|fetchval|fetchall|fetchone|scalar|scalars|all|first)$'
+    risk: 'A query that PostgreSQL cancelled (57014, usually its statement timeout) is run again unchanged. A query that hit the timeout once will hit it again under the same load, so each retry holds a connection and database time for the full timeout and slows every other query.'
+    remediation:
+      summary: 'Do not retry a statement timeout blindly: return a clear error, and make the query cheaper (an index, a LIMIT, smaller batches). If the caller cancelled it, stop instead of retrying.'
+      behavior_note: 'A query that times out fails once instead of tying up the database for several timeouts.'

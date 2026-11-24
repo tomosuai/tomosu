@@ -45,6 +45,10 @@ type Config struct {
 	Baseline     time.Duration // the window before it, for comparison
 	Long         time.Duration // trend window for metrics
 	ResolveAfter int           // evaluations without a match before a finding resolves
+	// Unlinked says why a service running a version has no code to tie a
+	// signal to (which index is missing), for findings that stay unlinked.
+	// Optional.
+	Unlinked func(service, version string) string
 }
 
 // DefaultConfig returns defaults.
@@ -337,6 +341,11 @@ func (e *Evaluator) fire(c *rules.Check, s *graph.Subject, win graph.Window, ver
 	}
 	if l == nil {
 		ev.LinkDetail = "not linked to code: no code index covers this service, or nothing in the data points at a function"
+		if e.cfg.Unlinked != nil {
+			if why := e.cfg.Unlinked(s.Service.Name, firstNonEmpty(s.Versions...)); why != "" {
+				ev.LinkDetail = "not linked to code: " + why
+			}
+		}
 	}
 	f.Evidence = []finding.Evidence{ev}
 	js, err := json.Marshal(f)

@@ -1,0 +1,14 @@
+{
+  "runtime": {
+    "calls": 20,
+    "db_codes": {
+      "MOVED": 2
+    },
+    "db_shares": {
+      "MOVED": 0.1
+    },
+    "error_types": {},
+    "error_type_shares": {},
+    "repeat_share": 0
+  }
+}

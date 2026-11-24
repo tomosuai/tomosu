@@ -298,6 +298,14 @@ func AnnotateAgents(f *File) {
 		if loop := innermostLoop(f.Sites, s.Line); loop != nil && s.Line > loop.Line {
 			inf, _ := loop.Facts["infinite"].(bool)
 			s.Facts["loop_infinite"] = inf
+			// A retry loop runs its body again only when the guarded block
+			// fails: `for attempt in range(3): try: ...; return`. A call in that
+			// block runs once per success, not once per item.
+			if exits, ok := loop.Facts["try_exits"].(bool); ok {
+				iter, _ := loop.Facts["iter_call"].(string)
+				inTry, _ := s.Facts["in_try"].(bool)
+				s.Facts["loop_retry"] = exits && inTry && (inf || iter == "range" || iter == "itertools.count")
+			}
 		}
 	}
 	if f.Facts == nil {
