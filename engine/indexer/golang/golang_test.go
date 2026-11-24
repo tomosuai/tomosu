@@ -526,3 +526,39 @@ func TestGoPackageName(t *testing.T) {
 		}
 	}
 }
+
+// may_continue: an error check that continues its loop on some path (one
+// kind of error is retried), not only as its own statement.
+func TestErrCheckMayContinue(t *testing.T) {
+	_, sites := index(t, `package shop
+
+func save(rows []string) error {
+	for i := 0; i < 3; i++ {
+		err := put(rows)
+		if err != nil {
+			if isTransient(err) {
+				continue
+			}
+			return err
+		}
+		return nil
+	}
+	for _, r := range rows {
+		err := put([]string{r})
+		if err != nil {
+			for j := 0; j < 2; j++ {
+				continue
+			}
+			return err
+		}
+	}
+	return nil
+}
+`)
+	if s := find(sites, "except", 6); s == nil || s["may_continue"] != true || s["continues"] != false {
+		t.Errorf("nested continue: %v", s)
+	}
+	if s := find(sites, "except", 16); s == nil || s["may_continue"] != false {
+		t.Errorf("continue of an inner loop: %v", s)
+	}
+}

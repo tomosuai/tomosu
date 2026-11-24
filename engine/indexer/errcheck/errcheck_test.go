@@ -233,3 +233,38 @@ func TestFileLevelUnion(t *testing.T) {
 		t.Fatalf("file error_checks %v", got)
 	}
 }
+
+// A Redis reply is told apart by its message's first word, so a prefix or
+// substring check names it, in every language; other text names nothing.
+func TestMessageChecks(t *testing.T) {
+	js := `
+export async function add(c, k) {
+  try { await c.incr(k); } catch (err) {
+    if (String(err.message).startsWith("TRYAGAIN")) return;
+    if (err.message.includes("CLUSTERDOWN")) return;
+    if (err.message.includes("not found")) return;
+    throw err;
+  }
+}
+`
+	want(t, checks(t, "javascript", "a.js", js, "add"), "redis:TRYAGAIN", "redis:CLUSTERDOWN")
+	py := `
+def add(c, k):
+    try:
+        c.incr(k)
+    except Exception as e:
+        if str(e).startswith("MOVED"):
+            return
+        raise
+`
+	want(t, checks(t, "python", "a.py", py, "add"), "redis:MOVED", "type:Exception")
+	goSrc := `package x
+
+import "strings"
+
+func Add(err error) bool {
+	return strings.HasPrefix(err.Error(), "TRYAGAIN")
+}
+`
+	want(t, checks(t, "go", "a.go", goSrc, "Add"), "redis:TRYAGAIN")
+}

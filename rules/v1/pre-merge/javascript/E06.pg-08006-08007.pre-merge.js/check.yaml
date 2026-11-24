@@ -1,0 +1,34 @@
+# Detection logic for one check. Overlays the catalogue entry with the same id.
+# Runtime fix routes, phase 4 (internal/the design notes): the code side of the
+# database and Redis errors production reports, in this language.
+# Examples in tests/ are written from scratch for this repository.
+checks:
+  - id: E06.pg-08006-08007.pre-merge.js
+    category: 'E06'
+    kind: pre-merge
+    tier: community
+    name: 'Committed write replayed after a lost connection'
+    version: 1
+    status: active
+    weight: 0.65
+    scope: {languages: [javascript, typescript]}
+    detect:
+      analyzer: cel
+      target: loop
+      applies: |-
+        site.fn_error_checks.exists(c, c in params.lost)
+      condition: |-
+        (site.infinite || site.counted) && !code.is_test &&
+          site.fn_error_checks.exists(c, c in params.lost) &&
+          (site.strings.exists(s, s.matches(params.commit_sql)) || site.try_calls.exists(c, c.matches(params.commit_call))) &&
+          site.handlers.exists(h, h.continues || (!h.returns && !h.breaks && !h.raises)) &&
+          !site.fn_strings.exists(s, s.matches(params.reconcile)) && !site.fn_names.exists(n, n.matches(params.reconcile))
+      params:
+        lost: ['sqlstate:08006', 'sqlstate:08007', 'sqlstate:08003', 'sqlstate:57P01', 'errno:ECONNRESET', 'errno:EPIPE']
+        commit_sql: '(?i)^\s*commit\b'
+        commit_call: '(?i)(^|\.)commit$'
+        reconcile: '(?i)idempot|on conflict|request_?id|dedup|reconcile'
+    risk: 'A transaction that commits is retried whenever the connection drops. A connection can be lost after PostgreSQL has committed but before the reply arrives (08006, 08007), so the retry runs the same writes a second time: a second charge, a second order, a doubled counter.'
+    remediation:
+      summary: 'Before replaying, check whether the first attempt committed (look the row up by a request id or idempotency key), or make the write idempotent (INSERT ... ON CONFLICT DO NOTHING keyed by a request id) so a replay is harmless.'
+      behavior_note: 'A write whose first attempt already committed is not applied twice.'

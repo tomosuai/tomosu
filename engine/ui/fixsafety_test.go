@@ -2,6 +2,7 @@ package ui
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -9,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tomosuai/tomosu/engine/fixpr"
+	"github.com/tomosuai/tomosu/engine/fixsafety"
 	"github.com/tomosuai/tomosu/engine/internal/booktest"
 	"github.com/tomosuai/tomosu/engine/outcome"
 )
@@ -134,5 +137,62 @@ func TestFixesInFlightPanel(t *testing.T) {
 	}
 	if (&server{}).flight() != nil || (&server{cfg: Config{Fixes: fakeFixes{}}}).flight() != nil {
 		t.Error("no panel without a tracker or fixes")
+	}
+}
+
+type fakeSafety struct {
+	v       fixsafety.Verdict
+	reverts []string
+}
+
+func (f *fakeSafety) Entitled() bool { return true }
+func (f *fakeSafety) Verdict(id string) (fixsafety.Verdict, bool) {
+	return f.v, f.v.Verdict != ""
+}
+func (f *fakeSafety) Revert(_ context.Context, id, token, actor string) (*fixpr.Record, error) {
+	f.reverts = append(f.reverts, id+" "+actor)
+	return &fixpr.Record{FindingID: id, Number: 13, URL: "https://github.com/acme/shop/pull/13"}, nil
+}
+
+// With the paid plan, the production step shows Tomosu cloud's verdict;
+// a regression says so on the finding with a button for the revert pull
+// request. The unlock page says the feature is early access.
+func TestRegressedFixOnTheFinding(t *testing.T) {
+	b, _, _ := booktest.Setup(t, "../..", true)
+	probe, err := Handler(Config{Recs: b, Runtime: stubRuntime{}, Token: testToken})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ps := httptest.NewServer(probe)
+	id := findingID(t, ps, "01.retry-backoff", "checkout")
+	ps.Close()
+	merged := time.Now().Add(-5 * time.Hour)
+	fs := &fakeSafety{v: fixsafety.Verdict{Fix: "f_x", At: time.Now(), Verdict: fixsafety.VerdictRegressed, Summary: map[string]string{"error_rate_change": "+40%"}}}
+	h, err := Handler(Config{Recs: b, Runtime: stubRuntime{}, Token: testToken, FixSafety: fs,
+		Fixes: fakeFixes{[]outcome.Timeline{{FindingID: id, CheckID: "01.retry-backoff", Repo: "acme/shop", Number: 12, Stage: outcome.StageDeployed,
+			OpenedAt: merged.Add(-time.Hour), MergedAt: &merged, PresentAt: &merged, DeployedAt: &merged, Services: []string{"prod / shop"}}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(h)
+	defer srv.Close()
+	page := get(t, srv.URL+"/findings/"+id)
+	for _, want := range []string{"Regressed: the service got worse after this fix was deployed (error rate &#43;40%)", "The finding is open again", "Open a revert pull request", "coming in a later version"} {
+		if !strings.Contains(page, want) {
+			t.Errorf("finding page lacks %q", want)
+		}
+	}
+	if strings.Contains(page, "Unlock to get this feature") {
+		t.Error("the paid steps are unlocked for this plan")
+	}
+	if !strings.Contains(get(t, srv.URL+"/fix-safety"), "Early access") {
+		t.Error("unlock page lacks the early access label")
+	}
+	// Opening the revert needs a GitHub sign-in: the machine key alone is refused.
+	req, _ := http.NewRequest("POST", srv.URL+"/api/findings/"+id+"/revert", nil)
+	req.Header.Set("Authorization", "Bearer "+testToken)
+	r, err := http.DefaultClient.Do(req)
+	if err != nil || r.StatusCode != http.StatusUnauthorized || len(fs.reverts) != 0 {
+		t.Fatalf("revert without GitHub: %v %v %v", err, r.StatusCode, fs.reverts)
 	}
 }

@@ -1520,7 +1520,7 @@ func (w *walker) errCheck(n *node) bool {
 			"alias": errVar, "uses_alias": alias.MatchString(w.text(body)),
 			"only_pass": stmts == 0, "statements": int64(stmts),
 			"raises": returnsErr || hasPanic, "returns": hasReturn,
-			"return_kinds": orEmpty(returnKinds), "continues": hasContinue, "breaks": hasBreak,
+			"return_kinds": orEmpty(returnKinds), "continues": hasContinue, "breaks": hasBreak, "may_continue": hasContinue || mayContinue(body),
 			"calls": orEmpty(calls), "comments": orEmpty(comments),
 			"assigns_outer": assignsOuter, "has_goto": hasGoto, "zero_values": orEmpty(zeroValues),
 			"alias_used_after": w.usedAfter(n, errVar, alias),
@@ -1847,4 +1847,24 @@ func (w *walker) valueBlank(call *node) bool {
 	}
 	ls := named(left)
 	return len(ls) > 0 && w.text(ls[0]) == "_"
+}
+
+// mayContinue reports whether a block can continue the loop around it on
+// some path: a continue anywhere inside it (if err is one kind, continue),
+// not inside a nested loop or function literal of its own.
+func mayContinue(n *node) bool {
+	for _, c := range named(n) {
+		switch c.Kind() {
+		case "continue_statement":
+			if c.NamedChildCount() == 0 {
+				return true
+			}
+		case "for_statement", "func_literal":
+			continue
+		}
+		if mayContinue(c) {
+			return true
+		}
+	}
+	return false
 }

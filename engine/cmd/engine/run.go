@@ -11,6 +11,7 @@ import (
 	"github.com/tomosuai/tomosu/engine/accesskeys"
 	"github.com/tomosuai/tomosu/engine/bundle"
 	"github.com/tomosuai/tomosu/engine/fixpr"
+	"github.com/tomosuai/tomosu/engine/fixsafety"
 	"github.com/tomosuai/tomosu/engine/ghapp"
 	"github.com/tomosuai/tomosu/engine/ghscan"
 	"github.com/tomosuai/tomosu/engine/indexsync"
@@ -847,6 +848,18 @@ func runEngineCtx(ctx context.Context, args []string, out, errw io.Writer) error
 			return kept, reverted
 		}
 		go watchFixes(ctx, fixes, 5*time.Minute)
+		// Fix safety's paid steps (the design notes, phase 3): only
+		// with a Tomosu cloud sign-in whose plan includes them.
+		if cloud != nil {
+			fsvc := &fixSafetyService{store: fixsafety.OpenStore(dataDir), tracker: fixes, link: cloud, graph: store, recs: recs, prs: prs.store,
+				gh: ghapp.OpenStore(dataDir), cfg: con.current, now: time.Now, evlog: evlog,
+				logf: func(format string, a ...any) { fmt.Fprintf(errw, "warning: "+format+"\n", a...) }}
+			if *uiAddr != "" {
+				fsvc.console = consoleURL(*uiAddr)
+			}
+			cfg.FixSafety = fsvc
+			go fsvc.run(ctx, 10*time.Minute)
+		}
 		cfg.Graph = &graphSource{code: code, view: view, recs: recs, prs: prs.store, ttl: 10 * time.Second, areasFile: filepath.Join(dataDir, "areas.yaml")}
 		cfg.UnlockCode = ui.NewUnlockCode()
 		cfg.Restart = func() {

@@ -10,3 +10,4 @@ opentelemetry-instrumentation-httpx==0.50b0
 opentelemetry-instrumentation-sqlite3==0.50b0
 opentelemetry-instrumentation-logging==0.50b0
 opentelemetry-instrumentation-openai-v2==2.1b0
+pika==1.3.2

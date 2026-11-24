@@ -124,6 +124,13 @@ var errUnsafe = errors.New("unsafe fix")
 // source alone (project and third-party facts) from the original file, so a
 // fix is judged against the same versions and labels as the finding.
 func inheritFacts(dst, from *indexer.File) {
+	// The facts the call graph adds (what a try block does through the local
+	// functions it calls, whether a function is reached from a route), as a
+	// scan has them: without them a rule reading them cannot be re-run on a
+	// fix, and the fix could never be confirmed.
+	ix := &indexer.Index{Files: []indexer.File{*dst}}
+	indexer.LinkCalls(ix)
+	*dst = ix.Files[0]
 	if dst.Facts == nil {
 		dst.Facts = map[string]any{}
 	}

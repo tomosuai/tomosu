@@ -50,6 +50,11 @@ Open <http://localhost:7600/findings>. The page refreshes by itself.
 | `R08.repeated-query-per-request` on `GET /orders → SELECT → sqlite` | `orders` | **21 calls per request**: one query per order, the classic "N+1" |
 | `R02.extreme-tail` on `GET /quote/{sku}` | `quote` | the slowest requests take seconds, far more than the typical one |
 
+The shop has three more planted problems (since 2026-11-24). Each shows up joined to its rule, under **Pre-merge + Runtime** or **Pre-merge review**:
+- **A duplicate email at sign-up is reported as success.** Function `signup`, rule `E06.pg-23505.pre-merge`, with the database's duplicate-key errors as evidence.
+- **A bad order message is put back on the queue forever.** Function `on_message`, rule `12.bad-message-redelivered-forever`, with the consumer's failures as evidence.
+- **A price cache has no size limit.** Function `price_for`, rule `23.unbounded-inmemory-cache`. This one shows under **Pre-merge review**: the memory it costs takes longer than a demo run to show.
+
 You'll also see findings on the **partners** service, such as `E02.http-500.runtime` on `POST /charge`. That's correct: the stand-in payment provider is set up to fail sometimes.
 
 **Each service's page** (Services tab, then click a service) also lists that service's active findings.

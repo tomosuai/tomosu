@@ -252,7 +252,19 @@ func Annotate(f *indexer.File, root *tsnode.Node, src []byte, lang string) {
 	}
 }
 
+// messageCheck is a call that tests an error's message text: a Redis reply
+// starts with its code ("TRYAGAIN ..."), so code tells those errors apart
+// by prefix or substring. Only known codes in the literal become tokens.
+var messageCheck = regexp.MustCompile(`\.(startsWith|includes|startswith|starts_with|contains)\(\s*['"]|^strings\.(HasPrefix|Contains)\(`)
+
 func callChecks(t string) bool {
+	head := t
+	if i := strings.IndexByte(head, '\n'); i > 0 {
+		head = head[:i]
+	}
+	if messageCheck.MatchString(head) {
+		return true
+	}
 	return strings.HasPrefix(t, "errors.Is(") || strings.HasPrefix(t, "errors.As(") ||
 		strings.HasPrefix(t, "isinstance(") || raiseStatus.MatchString(t) ||
 		strings.Contains(t, ".is_status(") || strings.Contains(t, ".error_for_status(") ||

@@ -329,7 +329,7 @@ func (s *server) recPage(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	data := map[string]any{"Product": brand.DisplayName, "Item": it, "Error": errString(err), "Reasons": graph.RejectReasons,
 		"Done": q.Get("done"), "Problem": q.Get("problem"), "Binary": brand.BinaryName, "GitHubOn": s.app() != nil,
-		"PRURL": safeURL(q.Get("pr")), "PRNote": q.Get("prnote")}
+		"PRURL": safeURL(q.Get("pr")), "PRNote": q.Get("prnote"), "Reverted": safeURL(q.Get("reverted"))}
 	if s.cfg.FixPRs != nil && it != nil {
 		data["FixPR"] = s.cfg.FixPRs.ForFinding(it.ID)
 	}
@@ -702,6 +702,7 @@ var recsHTML = `{{define "diff"}}<pre class="diff">{{range diffrows .}}<span cla
 <p><a href="/findings">← All findings</a></p>
 {{with .Error}}<div class="banner bad">{{.}}</div>{{end}}
 {{with .Problem}}<div class="banner bad">{{.}}</div>{{end}}
+{{with .Reverted}}<div class="banner">Revert pull request opened: <a href="{{.}}">{{.}}</a>. It merges once the repository's checks and reviews pass.</div>{{end}}
 {{with .Item}}
 {{if eq $.Done "accepted"}}<div class="banner good"><strong>Accepted.</strong> {{if $.PRURL}}<a href="{{$.PRURL}}">Pull request opened</a>{{with $.PRNote}}: {{.}}{{end}}.{{else if .Fix.DropIn}}Apply the change in your checkout with <span class="code">{{$.Binary}} fix accept {{.ID}}</span>, or <a href="/api/findings/{{.ID}}/patch">download the patch</a>.{{else}}Follow the guidance below.{{end}}</div>{{end}}
 {{with $.FixPR}}<div class="banner">Fix pull request <a href="{{.URL}}">{{.Repo}}#{{.Number}}</a>: <strong>{{.State}}</strong>{{if eq .State "open"}}{{if .AutoMerge}}, merges by itself once the repository's checks pass{{else}}, waiting for review{{end}}{{end}}{{with .OpenedBy}} · opened by {{.}}{{end}}.</div>{{end}}{{with $.Safety}}{{template "safetytl" .}}{{end}}

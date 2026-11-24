@@ -84,6 +84,17 @@ tomosu fix timeline [<finding-id>] [--engine URL] [--index-dir D] [--json]  # fi
 
 **Fix safety** (free): after a fix pull request merges, the engine follows it. The fix marker (`# tomosu: <check-id>`) is recorded in every code index CI builds, so the engine sees the fix *in the code* at a later commit, *deployed* when a running service reports a commit that contains it, *kept* 14 days after the merge, or *reverted* when a later index no longer has it. The timeline is on the finding's page, in **Fixes in flight** on the Dashboard, at `GET /api/fixes/timelines` and `GET /api/fixes/<id>/timeline`, and from `fix timeline`. Without `--engine` the command reads this data folder (and `--index-dir`, when given) and cannot see running services. Following the pull request's checks, checking production after the deploy and acting on a regression are part of the paid plan and show as locked (**Unlock to get this feature**, page `/fix-safety`).
 
+**Fix safety after the deploy** (paid, early access): with a Tomosu cloud sign-in whose plan includes fix safety, the engine sends each accepted fix's stages and its service's requests, error rate and average time per minute, two hours before the deploy and then hour by hour while the fix is live, all as codes (never code, names or paths; [PRIVACY.md](../PRIVACY.md)). Tomosu cloud answers with a verdict, shown on the timeline's **Production checked after the deploy** step: fixed in production, no change, or regressed. On a regression the finding is open again, an alert goes to your Slack webhook or mail server, and the finding offers **Open a revert pull request**: the fix's own change taken out of the code as it is now, opened as you, merging only once your repository's checks pass (when the lines around the fix changed since, use the Revert button on the fix's pull request). Settings:
+
+| Setting | Default | Effect |
+|---|---|---|
+| `cloud.channels.outcomes` | on | `false` sends nothing; the paid steps stay locked |
+| `fix_safety.auto_revert` | off | On: a fix that regressed gets its revert pull request opened with auto-merge, with your GitHub App. Turning it on is your Accept in advance for that revert |
+| `notify.slack_webhook` | — | Slack incoming webhook for alerts (secret) |
+| `notify.email_to`, `notify.email_from`, `notify.smtp_url` | — | Alert emails through your mail server, `smtp://user:password@host:587` (secret) |
+
+Setup health has a **Fix safety** line. A rule whose fixes held up in production gains confidence; one whose fixes regressed loses some.
+
 To let pull requests merge by themselves, turn on **Settings → General → Allow auto-merge** in the repository and protect the default branch with required status checks. The code index must name the repository as on GitHub (`owner/name`).
 
 ## Pre-Merge: scan a branch

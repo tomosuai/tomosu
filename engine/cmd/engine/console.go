@@ -10,6 +10,7 @@ import (
 	"github.com/tomosuai/tomosu/engine/accesskeys"
 	"github.com/tomosuai/tomosu/engine/finding"
 	"github.com/tomosuai/tomosu/engine/fixpr"
+	"github.com/tomosuai/tomosu/engine/fixsafety"
 	"github.com/tomosuai/tomosu/engine/ghscan"
 	"os"
 	"path/filepath"
@@ -737,6 +738,15 @@ func (c *console) Health() []ui.HealthCheck {
 		add("Fix pull requests", true, false, fmt.Sprintf("%d open, %d merged (one per repository and branch)", open, merged), "")
 	} else if gh != nil {
 		add("Fix pull requests", true, false, "none yet: Accept a finding with a fix while signed in with GitHub", "")
+	}
+	switch fs := fixsafety.OpenStore(c.dataDir).Status(); fs.Entitled {
+	case fixsafety.EntitledYes:
+		detail := fmt.Sprintf("on: watching production after each fix is deployed; %d verdict(s)", fs.Verdicts)
+		add("Fix safety", fs.LastErr == "", true, firstNonEmpty(fs.LastErr, detail), "check the Tomosu cloud connection on Profile")
+	case fixsafety.EntitledNo:
+		add("Fix safety", true, false, "not in this account's plan: production after a fix's deploy is not watched", "")
+	case fixsafety.EntitledOff:
+		add("Fix safety", true, false, "off (cloud.channels.outcomes)", "")
 	}
 	if scans := ghscan.OpenStore(c.dataDir).List(); len(scans) > 0 {
 		last := scans[0].At

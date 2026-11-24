@@ -205,8 +205,19 @@
           }
         }
       }
+      // Say plainly when the provider or model on screen is not the saved one, so a remembered
+      // choice is never mistaken for the setting the engine uses.
+      var hint = document.createElement("div");
+      hint.className = "muted";
+      hint.id = "llm-unsaved";
+      hint.setAttribute("role", "status");
+      hint.textContent = "Not saved yet: press Validate and save to use this provider and model.";
+      (prov.closest("td") || prov.parentNode).appendChild(hint);
+      var showHint = function () { hint.hidden = prov.value === saved.provider && curModel() === saved.model; };
+      showHint();
       var remember = function () {
         try { localStorage.setItem(DRAFT, JSON.stringify({ provider: prov.value, model: curModel() })); } catch (e) {}
+        showHint();
       };
       prov.addEventListener("change", remember);
       model.addEventListener("input", remember);

@@ -67,6 +67,10 @@ type Config struct {
 	Index        Index        `yaml:"index"`
 	Run          Run          `yaml:"run"`
 	Cloud        Cloud        `yaml:"cloud"`
+	// FixSafety and Notify are fix safety's paid steps after a fix is
+	// deployed (the design notes).
+	FixSafety FixSafety `yaml:"fix_safety"`
+	Notify    Notify    `yaml:"notify"`
 
 	// File is the path the config was read from; Dir is its folder.
 	File string `yaml:"-"`
@@ -297,6 +301,33 @@ type CloudChannels struct {
 	// and the names of public repositories (owner, 2026-11-21). Never private
 	// repository names, code, paths or secrets. Default true.
 	Identity *bool `yaml:"identity"`
+	// Outcomes sends what happened to accepted fixes and how their services
+	// behaved before and after the deploy (codes and numbers only), for fix
+	// safety's verdicts. Only with a Tomosu cloud plan that includes fix
+	// safety; otherwise nothing is sent. Default true.
+	Outcomes *bool `yaml:"outcomes"`
+}
+
+// FixSafety sets what the engine does with Tomosu cloud's verdicts.
+type FixSafety struct {
+	// AutoRevert opens the revert pull request of a fix that regressed
+	// production with auto-merge on, so it merges once the repository's
+	// checks pass. Turning it on is the person's Accept in advance for that
+	// revert (owner, 2026-11-16). Default false: every revert needs a click.
+	AutoRevert bool `yaml:"auto_revert"`
+}
+
+// Notify is where alerts go when a person is needed (a fix regressed
+// production). Slack and email only.
+type Notify struct {
+	// SlackWebhook is a Slack incoming webhook URL. Secret.
+	SlackWebhook string `yaml:"slack_webhook"`
+	// EmailTo is who gets alert emails, comma-separated.
+	EmailTo []string `yaml:"email_to"`
+	// EmailFrom is the sender address.
+	EmailFrom string `yaml:"email_from"`
+	// SMTPURL is the mail server, smtp://user:password@host:587. Secret.
+	SMTPURL string `yaml:"smtp_url"`
 }
 
 // Defaults for the cloud link when the file leaves them out.

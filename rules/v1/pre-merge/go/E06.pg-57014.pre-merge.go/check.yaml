@@ -1,0 +1,29 @@
+# Detection logic for one check. Overlays the catalogue entry with the same id.
+# Runtime fix routes, phase 4 (internal/the design notes): the code side of the
+# database and Redis errors production reports, in this language.
+# Examples in tests/ are written from scratch for this repository.
+checks:
+  - id: E06.pg-57014.pre-merge.go
+    category: 'E06'
+    kind: pre-merge
+    tier: community
+    name: 'Cancelled or timed-out query retried as is'
+    version: 1
+    status: active
+    weight: 0.5
+    scope: {languages: [go]}
+    detect:
+      analyzer: cel
+      target: except
+      applies: |-
+        site.fn_error_checks.exists(c, c in params.codes)
+      condition: |-
+        !code.is_test && site.may_continue && site.fn_error_checks.exists(c, c in params.codes) &&
+          !site.fn_error_checks.exists(c, c in params.transient)
+      params:
+        codes: ['sqlstate:57014']
+        transient: ['sqlstate:40001', 'sqlstate:40P01', 'sqlstate:55P03']
+    risk: 'A query that PostgreSQL cancelled (57014, usually its statement timeout) is run again unchanged. A query that hit the timeout once will hit it again under the same load, so each retry holds a connection and database time for the full timeout and slows every other query.'
+    remediation:
+      summary: 'Do not retry a statement timeout blindly: on pgErr.Code "57014" return a clear error, and make the query cheaper (an index, a LIMIT, smaller batches). If the context was cancelled, stop.'
+      behavior_note: 'A query that times out fails once instead of tying up the database for several timeouts.'

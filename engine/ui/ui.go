@@ -98,6 +98,10 @@ type Config struct {
 	// production (fix safety, phase 1): a timeline on the finding page and
 	// Fixes in flight on the Dashboard. Nil hides both.
 	Fixes FixTimelines
+	// FixSafety, when set, unlocks fix safety's paid steps for an account
+	// whose plan includes them: verdicts on the timeline and the revert
+	// pull request.
+	FixSafety FixSafety
 	// Graph, when set, is the free Production Context Graph (/graph and
 	// the "How this connects" card on findings). Nil hides both.
 	Graph ContextGraph

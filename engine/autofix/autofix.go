@@ -31,6 +31,12 @@ type History struct {
 	Rejected int
 	// Reasons counts the reject reasons.
 	Reasons map[string]int
+	// Kept and Reverted count this rule's merged fixes still in the code
+	// after 14 days, or taken out (free). HeldUp and Regressed count Tomosu
+	// cloud's verdicts on them after the deploy (fix safety, paid): better
+	// or unchanged, or worse.
+	Kept, Reverted    int
+	HeldUp, Regressed int
 }
 
 // Decided is how many decisions there are.
@@ -182,6 +188,16 @@ func Score(f finding.Finding, h History) Confidence {
 		if h.Reasons["false-positive"] >= 2 {
 			add(-0.1, "rejected as a false positive before")
 		}
+	}
+	// Fixes from this rule held up in production (fix safety): the paid
+	// verdicts when there are any, else the team's own kept and reverted
+	// record.
+	switch n := h.HeldUp + h.Regressed; {
+	case n >= 1:
+		add(round2((float64(h.HeldUp)/float64(n)-0.5)*0.2), fmt.Sprintf("%d of %d fixes from this rule held up in production", h.HeldUp, n))
+	case h.Kept+h.Reverted >= 2:
+		k := h.Kept + h.Reverted
+		add(round2((float64(h.Kept)/float64(k)-0.5)*0.1), fmt.Sprintf("%d of %d fixes from this rule were kept", h.Kept, k))
 	}
 	c.Score = math.Max(0.02, math.Min(0.99, round2(c.Score)))
 	c.Fix, c.FixNote = readiness(f)

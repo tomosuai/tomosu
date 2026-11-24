@@ -401,12 +401,23 @@ func relevance(f, r finding.Finding, in Input) (float64, string) {
 	if f.Category != "" && f.Category == r.Category && strings.HasPrefix(r.Category, "E") {
 		return RelCategory, fmt.Sprintf("it handles the same %s error codes production shows failing", r.Category)
 	}
+	inv := []string(nil)
 	if c, ok := in.Categories[r.Category]; ok {
-		for _, id := range c.Investigates {
-			if id == f.Category {
-				return RelCategory, fmt.Sprintf("category %s problems commonly cause %s signals", f.Category, r.Category)
-			}
+		inv = c.Investigates
+	}
+	// A signal may narrow its category's list (rules: investigates).
+	if c := in.Checks[r.CheckID]; c != nil && len(c.Investigates) > 0 {
+		inv = c.Investigates
+	}
+	for _, id := range inv {
+		if id == f.Category {
+			return RelCategory, fmt.Sprintf("category %s problems commonly cause %s signals", f.Category, r.Category)
 		}
+	}
+	// An error code names its causes precisely through its family's list: a
+	// rule that merely touches the same kind of dependency is not one.
+	if strings.HasPrefix(r.Category, "E") {
+		return RelAny, "a rule matched code the production data points at"
 	}
 	for _, dep := range signalDependencies(r) {
 		for _, d := range f.Dependencies {

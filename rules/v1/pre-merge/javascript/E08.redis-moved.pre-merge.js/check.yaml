@@ -1,0 +1,31 @@
+# Detection logic for one check. Overlays the catalogue entry with the same id.
+# Runtime fix routes, phase 4 (internal/the design notes): the code side of the
+# database and Redis errors production reports, in this language.
+# Examples in tests/ are written from scratch for this repository.
+checks:
+  - id: E08.redis-moved.pre-merge.js
+    category: 'E08'
+    kind: pre-merge
+    tier: community
+    name: 'Single-node Redis client pointed at a cluster'
+    version: 1
+    status: active
+    weight: 0.55
+    scope: {languages: [javascript, typescript]}
+    detect:
+      analyzer: cel
+      target: call
+      applies: |-
+        site.callee.matches(params.single)
+      condition: |-
+        !code.is_test && site.callee.matches(params.single) &&
+          (site.first_string.matches(params.cluster_host) ||
+            params.host_keys.exists(k, k in site.kwarg_values && string(site.kwarg_values[k]).matches(params.cluster_host)))
+      params:
+        single: '^(ioredis|ioredis\.Redis|redis\.createClient)$'
+        host_keys: ['host', 'url', 'path']
+        cluster_host: '(?i)clustercfg\.|cluster\.cache\.amazonaws\.com|\.memorydb\.|(^|[/.@-])redis-cluster([.:/-]|$)'
+    risk: 'A plain Redis client is connected to a Redis Cluster endpoint (an ElastiCache or MemoryDB configuration endpoint, or a host named redis-cluster). A single-node client does not follow MOVED redirects, so every key that lives on another shard fails with a MOVED error, and more of them fail after each resharding or failover.'
+    remediation:
+      summary: 'Use the cluster-aware client for cluster endpoints: new Redis.Cluster([...]) in ioredis, or createCluster({ rootNodes: [...] }) in node-redis; they follow MOVED and ASK redirects and refresh the slot map.'
+      behavior_note: 'Commands are routed to the shard that owns each key.'

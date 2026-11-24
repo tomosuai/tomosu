@@ -1,0 +1,26 @@
+# Detection logic for one check. Overlays the catalogue entry with the same id.
+# Runtime fix routes, phase 4 (internal/the design notes): the code side of the
+# database and Redis errors production reports, in this language.
+# Examples in tests/ are written from scratch for this repository.
+checks:
+  - id: E08.redis-oom.pre-merge.rs
+    category: 'E08'
+    kind: pre-merge
+    tier: community
+    name: 'Redis stream grows without a length limit'
+    version: 1
+    status: active
+    weight: 0.5
+    scope: {languages: [rust]}
+    detect:
+      analyzer: cel
+      target: call
+      applies: |-
+        site.name == "xadd"
+      condition: |-
+        !code.is_test && site.name == "xadd" && site.nargs >= 3
+      params:
+    risk: 'Entries are appended to a Redis stream with no MAXLEN or MINID, so the stream keeps every entry forever. It grows until Redis reaches its memory limit, and then every write to that Redis, not only this stream, fails with OOM.'
+    remediation:
+      summary: 'Cap the stream when adding: use xadd_maxlen(key, StreamMaxlen::Approx(100_000), "*", items), sized to how far back consumers need to read; or trim it on a schedule with xtrim.'
+      behavior_note: 'The oldest entries beyond the cap are removed; consumers that fall further behind than the cap miss them.'

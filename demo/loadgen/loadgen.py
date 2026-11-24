@@ -19,6 +19,9 @@ calls = [
     (6, lambda s: s.get(SHOP + "/products/top", timeout=30)),
     (3, lambda s: s.post(SHOP + "/notify", json={"event": "order_paid"}, timeout=30)),
     (2, lambda s: s.post(SHOP + "/summarize", json={"text": "Customer asked about delivery times."}, timeout=60)),
+    (3, lambda s: s.post(SHOP + "/signup", json={"email": "user-%d@example.com" % random.randint(1, 20)}, timeout=30)),
+    (3, lambda s: s.get(SHOP + "/price/sku-%d" % random.randint(1, 5), params={"customer": "c-%d" % random.randint(1, 10**6)}, timeout=30)),
+    (2, lambda s: s.post(SHOP + "/orders/queue", json={"tag": "ok-%d" % random.randint(1, 10**6)}, timeout=30)),
 ]
 weights = [w for w, _ in calls]
 sent = {"ok": 0, "error": 0}
