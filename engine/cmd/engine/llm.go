@@ -127,6 +127,9 @@ type llmStage struct {
 	// mem is the local agent memory (nil: none); mode is "scan" or "run".
 	mem  *agentmem.Memory
 	mode string
+	// prodEvidence, by finding id, is the redacted production summary sent
+	// with a draft request for a rule finding production points at.
+	prodEvidence map[string]string
 
 	// Set by apply.
 	memIx  *agentmem.Index
@@ -475,6 +478,9 @@ func (s *llmStage) groupPlans(ctx context.Context, fs []finding.Finding, idxs []
 		if err != nil {
 			fmt.Fprintf(s.errw, "note: no model draft for %s: %s\n", f.ID, message(err))
 			continue
+		}
+		if ev := s.prodEvidence[f.ID]; ev != "" {
+			p.input.Guidance = strings.TrimSpace(p.input.Guidance + "\n\nSeen in production (redacted):\n" + ev)
 		}
 		key := fmt.Sprintf("%s|%d|%d", p.path, p.region.StartLine, p.region.EndLine)
 		g := groups[key]

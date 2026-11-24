@@ -1,0 +1,8 @@
+{
+  "runtime": {
+    "new_version": "v2",
+    "new_version_count": 5,
+    "new_version_error_rate": 0.4,
+    "old_version_error_rate": 0.0
+  }
+}

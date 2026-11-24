@@ -537,28 +537,60 @@ func runEngineCtx(ctx context.Context, args []string, out, errw io.Writer) error
 				}
 				return out
 			}
+			// Rule findings production points at with no drop-in fix: the
+			// agent drafts one first, with the production evidence (§6.4d
+			// case 2 at runtime).
+			bookCfg.DataDir = dataDir
+			if config.On(cfg.LLM.Draft) {
+				bookCfg.Draft = func(actx context.Context, e *codestore.Entry, root string, fs []finding.Finding) []finding.Finding {
+					src := live.p.Load()
+					if src == nil {
+						return nil
+					}
+					checks := map[string]*rules.Check{}
+					for _, c := range src.checks {
+						checks[c.ID] = c
+					}
+					st := &llmStage{cfg: cfg, src: src, ev: ev, checks: checks, idx: e.Index, root: root, errw: errw, mode: "run", mem: mem}
+					out := st.applyRuntimeDrafts(actx, fs)
+					if sum := st.Summary(); sum != nil {
+						fmt.Fprintf(errw, "%s: runtime drafts: %s\n", e.Repo, sum.Line())
+						addEvents(modelRunEvent(e.Repo, "run", sum))
+					}
+					return out
+				}
+			} else {
+				bookCfg.AgentOff = "llm.draft is off (Settings → " + finding.Agent() + ")"
+			}
 			// Production signals no rule explains: the agent reads the
 			// investigation's suspects with the evidence (§6.3a).
-			bookCfg.DataDir = dataDir
-			bookCfg.Investigate = func(actx context.Context, e *codestore.Entry, root string, r finding.Finding) []finding.Finding {
-				src := live.p.Load()
-				if src == nil {
-					return nil
+			if !config.On(cfg.LLM.Review) {
+				bookCfg.AgentOff = "llm.review is off (Settings → " + finding.Agent() + ")"
+			} else {
+				bookCfg.Investigate = func(actx context.Context, e *codestore.Entry, root string, r finding.Finding) []finding.Finding {
+					src := live.p.Load()
+					if src == nil {
+						return nil
+					}
+					checks := map[string]*rules.Check{}
+					for _, c := range src.checks {
+						checks[c.ID] = c
+					}
+					st := &llmStage{cfg: cfg, src: src, ev: ev, checks: checks, idx: e.Index, root: root, errw: errw, mode: "run", mem: mem}
+					found := st.applyRuntime(actx, r)
+					if sum := st.Summary(); sum != nil {
+						fmt.Fprintf(errw, "%s: %s: %s\n", e.Repo, r.CheckID, sum.Line())
+						addEvents(modelRunEvent(e.Repo, "run", sum))
+					}
+					return found
 				}
-				checks := map[string]*rules.Check{}
-				for _, c := range src.checks {
-					checks[c.ID] = c
-				}
-				st := &llmStage{cfg: cfg, src: src, ev: ev, checks: checks, idx: e.Index, root: root, errw: errw, mode: "run", mem: mem}
-				found := st.applyRuntime(actx, r)
-				if sum := st.Summary(); sum != nil {
-					fmt.Fprintf(errw, "%s: %s: %s\n", e.Repo, r.CheckID, sum.Line())
-					addEvents(modelRunEvent(e.Repo, "run", sum))
-				}
-				return found
 			}
 			fmt.Fprintf(out, "model      %s (runtime assist for repositories with --source)\n", cfg.ModelsConfig().Name())
+		} else {
+			bookCfg.AgentOff = "llm.runtime is off (Settings → " + finding.Agent() + ")"
 		}
+	} else {
+		bookCfg.AgentOff = "model assist is off (Settings → " + finding.Agent() + ")"
 	}
 	// Set below, before the console starts taking Accepts.
 	var cloud *cloudclient.Link

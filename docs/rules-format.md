@@ -40,6 +40,7 @@ checks:
     tier: community            # community | pro | unassigned (new contributions start unassigned; maintainers set it)
     pro_only: false            # true = never graduates to community
     status: active             # candidate | shadow | active | trusted | retired | deferred (new rules start in shadow; every implemented rule in rules/v1 is active)
+    fallback: true             # runtime only, optional: a broad signal (any database error) that steps aside when a specific signal fires on the same subject
     pairs_with: [R11.calls-timing-out]
     scope: { languages: [python], frameworks: [requests, httpx] }
     detect:
@@ -323,6 +324,7 @@ Kubernetes events (OOM kills, crash loops) reach the engine as OpenTelemetry log
 | `log` | one log message template | `template`, `severity`, `is_error`, `is_warning`, `is_fatal`, `count`, `base_count`, `per_min`, `base_per_min`, `peak_per_min`, `trace_share`, `placeholders`, `exception_type` and `exception_message` (the most recent exception recorded with the template, its message redacted like a template; empty when none) |
 | `service` | a whole service | `name`, `requests`, `spans`, `rate_per_min`, `error_rate`, `logs`, `log_rate_per_min`, `error_logs`, `error_log_share`, and `base_` versions |
 | `code` (every target) | the service the subject belongs to | `service`, `env`, `cluster`, `versions` (versions seen running) |
+| `endpoint`, deploy comparison | a version that started serving in the recent window, against the versions that served the baseline | `new_version` (`""` when nothing new is serving), `new_version_count`, `new_version_error_rate`, `new_version_avg_ms`, `old_version_error_rate`, `old_version_avg_ms`, `new_error_types` (error types the new version raised that no baseline version did) |
 | `metric` | one series of a metric of a service instance, over the long window | `name`, `series`, `attrs`, `unit`, `kind`, `monotonic`, `instance`, `avg`, `last`, `max`, `first`, `growth`, `rising_share`, `minutes`, and for counters `delta_avg` and `delta_max` (the average and largest one-minute increase; a drop counts as a reset) and `burst_x` (`delta_max` / `delta_avg`) |
 
 **Call errors.** `share_5xx`, `share_4xx` and `share_500` … `share_504` are shares of calls answered with that HTTP status; `share_429` also counts rate-limit errors named in the error text. A 504 is also a timeout, so `share_5xx + timeout_share` counts it twice; `failed_share` counts each failed call once. A call is a **permanent** failure when its status is 400, 401, 403, 404, 413 or 422, its gRPC code is INVALID_ARGUMENT, NOT_FOUND, PERMISSION_DENIED or UNAUTHENTICATED, or its error type, status message or exception names a bad or invalid request, authentication, permission, not found, unprocessable, `context_length_exceeded` or `invalid_api_key`; a failure already counted as a timeout, refused connection, DNS failure or rate limit never is. (Before engine schema 4, call subjects had `share_4xx` and `share_500` … `share_504` always 0.)

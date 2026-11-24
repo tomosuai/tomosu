@@ -720,6 +720,10 @@ func (c *console) Health() []ui.HealthCheck {
 	default:
 		add(agent, true, false, "on: "+m.Name(), "")
 	}
+	if cfg.LLM.Enabled {
+		ok, detail, fix := runtimeAgentReadiness(cfg, c.code, c.recs)
+		add("Runtime fixes from "+agent, ok, true, detail, fix)
+	}
 	if prs, err := fixpr.OpenStore(c.dataDir).List(); err == nil && len(prs) > 0 {
 		open, merged := 0, 0
 		for _, p := range fixpr.ByPull(prs) {

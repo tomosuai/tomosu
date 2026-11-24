@@ -1,0 +1,23 @@
+# Detection logic for one runtime signal. Overlays the catalogue entry with the same id.
+# Production coverage (2026-11-24, the design notes): A version that started serving in the recent window is clearly slower on average than the baseline versions.
+checks:
+  - id: R12.latency-up-after-deploy
+    category: 'R12'
+    kind: runtime
+    version: 1
+    status: active
+    weight: 0.7
+    detect:
+      analyzer: cel
+      target: endpoint
+      condition: |-
+        runtime.new_version != "" && runtime.new_version_count >= params.min_count &&
+          runtime.old_version_avg_ms > 0.0 &&
+          runtime.new_version_avg_ms >= params.factor * runtime.old_version_avg_ms &&
+          runtime.new_version_avg_ms - runtime.old_version_avg_ms >= params.min_increase_ms
+      params:
+        min_count: 50
+        factor: 1.5
+        min_increase_ms: 50.0
+    remediation:
+      summary: 'The new version answers clearly slower than the versions before it: compare what the change added to the request path (new queries, calls or loops) and fix or roll back.'

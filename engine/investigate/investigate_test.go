@@ -105,8 +105,9 @@ func TestRoutesSignalToRuleFindingDownTheCallGraph(t *testing.T) {
 	}
 }
 
-// Rule findings in any category can be the cause; pairing and related
-// categories only rank them.
+// Only related rule findings can be the cause, paired first, then related
+// categories; an unrelated finding in the same code is not taken (owner
+// 2026-11-24).
 func TestRanksPairedAndRelatedCategoriesAboveOthers(t *testing.T) {
 	rt := runtimeFinding("r1", "R11.calls-timing-out", "R11",
 		finding.Clue{Kind: finding.ClueLinked, File: "pay.py", Line: 7, Symbol: "charge", Weight: 1, Detail: "where the call is made"})
@@ -114,11 +115,66 @@ func TestRanksPairedAndRelatedCategoriesAboveOthers(t *testing.T) {
 	related := ruleFinding("b", "22.retry-repeats-one-time-action", "22", "pay.py", "charge", 8, template)
 	paired := ruleFinding("c", "01.external-call-timeouts", "01", "pay.py", "charge", 7, template)
 	out := Run(input(rt, any, related, paired))
-	want := map[string]string{"c": "Cause 1 of 3", "b": "Cause 2 of 3", "a": "Cause 3 of 3"}
-	for _, f := range out {
-		if w, ok := want[f.ID]; ok && (f.Investigation == nil || !strings.HasPrefix(f.Investigation.Cause, w)) {
-			t.Errorf("%s: cause = %+v, want %q", f.ID, f.Investigation, w)
+	want := map[string]string{"c": "Cause 1 of 2", "b": "Cause 2 of 2"}
+	got := byID(out)
+	for id, w := range want {
+		if f := got[id]; f.Investigation == nil || !strings.HasPrefix(f.Investigation.Cause, w) {
+			t.Errorf("%s: cause = %+v, want %q", id, f.Investigation, w)
 		}
+	}
+	if a := got["a"]; a.Origin != finding.OriginPreMerge || a.Investigation != nil {
+		t.Errorf("an unrelated finding must not take the signal: %+v", a)
+	}
+}
+
+// A production database error in a handler whose only rule finding is about
+// something else (here, logging) stays a Runtime finding, open to Tomosu
+// Agent, and lists that finding as "also in this code".
+func TestUnrelatedRuleDoesNotTakeASignal(t *testing.T) {
+	db := runtimeFinding("rt1", "E06.pg-23505.runtime", "E06",
+		finding.Clue{Kind: finding.ClueLinked, File: "app.py", Line: 10, Symbol: "checkout", Weight: 0.9, Detail: "where POST /checkout is handled"})
+	db.Evidence[0].Dependency = "db"
+	logging := ruleFinding("pm1", "02.error-path-not-logged", "02", "app.py", "checkout", 12, nil)
+	got := byID(Run(input(db, logging)))
+	r, ok := got["rt1"]
+	if !ok || r.Origin != finding.OriginRuntime {
+		t.Fatalf("the database signal must stay Runtime, got %+v", got)
+	}
+	if r.Investigation == nil || len(r.Investigation.AlsoHere) != 1 || r.Investigation.AlsoHere[0].FindingID != "pm1" {
+		t.Fatalf("the unrelated finding should be listed under also in this code: %+v", r.Investigation)
+	}
+	if r.Fix == nil || r.Fix.Kind != finding.FixGuidance {
+		t.Errorf("the signal keeps its guidance: %+v", r.Fix)
+	}
+	if p := got["pm1"]; p.Origin != finding.OriginPreMerge || p.Investigation != nil {
+		t.Errorf("the logging finding must stay as it was: %+v", p)
+	}
+	if !strings.Contains(strings.Join(r.Reasoning.WhatMatched, " "), "no related rule matched") {
+		t.Errorf("the reasoning should say why: %v", r.Reasoning.WhatMatched)
+	}
+}
+
+// A database signal relates to rule findings on database calls even when its
+// evidence names no dependency (the family says what it is about), and to
+// findings of its own error-code family.
+func TestDatabaseSignalTakesDatabaseRules(t *testing.T) {
+	db := runtimeFinding("rt1", "E06.pg-23505.runtime", "E06",
+		finding.Clue{Kind: finding.ClueLinked, File: "app.py", Line: 10, Symbol: "checkout", Weight: 0.9, Detail: "where POST /checkout is handled"})
+	db.Evidence[0].Dependency = ""
+	nplus := ruleFinding("n", "13.n-plus-one", "13", "app.py", "checkout", 13, nil, "db")
+	family := ruleFinding("f", "E06.pg-40001-40P01.pre-merge", "E06", "app.py", "checkout", 14, nil, "db")
+	http := ruleFinding("h", "01.external-call-timeouts", "01", "app.py", "checkout", 12, template, "http")
+	got := byID(Run(input(db, nplus, family, http)))
+	if _, still := got["rt1"]; still {
+		t.Fatalf("the signal should be routed to the database findings")
+	}
+	for _, id := range []string{"n", "f"} {
+		if f := got[id]; f.Origin != finding.OriginBoth {
+			t.Errorf("%s should take the database signal: %+v", id, f.Origin)
+		}
+	}
+	if h := got["h"]; h.Origin != finding.OriginPreMerge {
+		t.Errorf("an HTTP timeout finding must not take a database error: %v", h.Origin)
 	}
 }
 
@@ -189,5 +245,32 @@ func TestThresholdAndNoIndex(t *testing.T) {
 	}
 	if out["r1"].Investigation == nil || len(out["r1"].Investigation.Suspects) != 2 {
 		t.Fatalf("suspects = %+v", out["r1"].Investigation)
+	}
+}
+
+// A database error on the checkout handler ranks the function that runs the
+// query above the handler itself: it makes the calls production shows
+// failing.
+func TestFunctionMakingTheFailingCallsRanksFirst(t *testing.T) {
+	idx := &indexer.Index{Repo: "acme/shop", Commit: "c2", Files: []indexer.File{
+		{Path: "app.py", SHA256: "a", Sites: []indexer.Site{
+			fn("checkout", 10, 20, "db.py:save_order"),
+			call("checkout", 12, "save_order"),
+		}},
+		{Path: "db.py", SHA256: "d", Sites: []indexer.Site{
+			fn("save_order", 5, 15),
+			call("save_order", 7, "psycopg2.extensions.cursor.execute"),
+		}},
+	}}
+	in := input(runtimeFinding("rt1", "R08.database-errors", "R08",
+		finding.Clue{Kind: finding.ClueLinked, File: "app.py", Line: 10, Symbol: "checkout", Weight: 0.9, Detail: "where POST /checkout is handled"}))
+	in.Indexes = func(string, string) (*indexer.Index, *indexer.Index) { return idx, nil }
+	in.Findings[0].Evidence[0].Dependency = "db"
+	got := byID(Run(in))["rt1"]
+	if got.Investigation == nil || len(got.Investigation.Suspects) < 2 || got.Investigation.Suspects[0].Symbol != "save_order" {
+		t.Fatalf("suspects = %+v", got.Investigation)
+	}
+	if !strings.Contains(strings.Join(got.Investigation.Suspects[0].Why, " "), "makes the db calls") {
+		t.Errorf("why = %v", got.Investigation.Suspects[0].Why)
 	}
 }

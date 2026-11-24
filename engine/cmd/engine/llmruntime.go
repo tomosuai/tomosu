@@ -142,6 +142,53 @@ func (s *llmStage) runtimeCause(ctx context.Context, r finding.Finding) []findin
 	return out
 }
 
+// applyRuntimeDrafts drafts fixes, first and with the redacted production
+// summary, for rule findings production points at that have no drop-in fix
+// (CLAUDE.md §6.4d case 2 at runtime): the runtime investigation named them
+// as a signal's cause, so a fix for them is a fix for what production shows.
+// It returns the findings with the drafts that passed verification attached.
+func (s *llmStage) applyRuntimeDrafts(ctx context.Context, fs []finding.Finding) []finding.Finding {
+	if s.cfg == nil || !s.cfg.LLM.Enabled || !config.On(s.cfg.LLM.Draft) || s.root == "" || s.idx == nil || len(fs) == 0 {
+		return fs
+	}
+	limit := s.begin()
+	runCtx, cancel := context.WithTimeout(ctx, limit)
+	defer cancel()
+	work := append([]finding.Finding(nil), fs...)
+	s.prodEvidence = map[string]string{}
+	for _, f := range work {
+		if sum := s.findingEvidence(f); sum != "" {
+			s.prodEvidence[f.ID] = sum
+		}
+	}
+	s.notify("drafting fixes for code production points at", 1, len(work))
+	s.draft(runCtx, work, nil)
+	s.remember(work)
+	return work
+}
+
+// findingEvidence is the production summary of the signals routed to a rule
+// finding.
+func (s *llmStage) findingEvidence(f finding.Finding) string {
+	var parts []string
+	seen := map[string]bool{}
+	for _, e := range f.Evidence {
+		if e.SignalID == "" || seen[e.SignalID] {
+			continue
+		}
+		seen[e.SignalID] = true
+		r := finding.Finding{CheckID: e.SignalID, Evidence: []finding.Evidence{e}}
+		if c := s.checks[e.SignalID]; c != nil {
+			r.Risk = firstNonEmpty(c.Prevents, c.Risk)
+		}
+		parts = append(parts, s.evidenceSummary(r))
+		if len(parts) == 2 {
+			break
+		}
+	}
+	return strings.Join(parts, "\n")
+}
+
 // suspectTarget finds a suspect's function in the index.
 func suspectTarget(idx *indexer.Index, sp finding.Suspect) (target, bool) {
 	for i := range idx.Files {

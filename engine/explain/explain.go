@@ -95,6 +95,12 @@ func Trail(f finding.Finding, c *rules.Check) []Step {
 			}
 			link.Lines = append(link.Lines, fmt.Sprintf("  suspect %d: %s (score %.0f%%): %s", i+1, where, s.Score*100, strings.Join(s.Why, "; ")))
 		}
+		if inv.Agent != "" {
+			link.Lines = append(link.Lines, "  "+inv.Agent)
+		}
+		for _, a := range inv.AlsoHere {
+			link.Lines = append(link.Lines, fmt.Sprintf("  also in this code, not the cause: %s at %s:%d %s", a.CheckID, a.File, a.Line, a.Symbol))
+		}
 		if inv.Changes != "" {
 			link.Lines = append(link.Lines, "  "+inv.Changes)
 		}

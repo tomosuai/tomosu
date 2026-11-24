@@ -229,6 +229,23 @@ type Investigation struct {
 	Cause string `json:"cause,omitempty"`
 	// Signals are the runtime signals routed to this finding.
 	Signals []string `json:"signals,omitempty"`
+	// AlsoHere, on a runtime finding no related rule explains, lists rule
+	// findings in the same suspect code that are about something else: worth
+	// knowing, never taken as this signal's cause.
+	AlsoHere []AlsoHere `json:"also_here,omitempty"`
+	// Agent says what Tomosu Agent did with this production problem, or why
+	// it did not look ("no source folder for acme/shop: set run.sources").
+	Agent string `json:"agent,omitempty"`
+}
+
+// AlsoHere is a rule finding in a signal's suspect code that does not
+// explain the signal.
+type AlsoHere struct {
+	FindingID string `json:"finding_id"`
+	CheckID   string `json:"check_id"`
+	File      string `json:"file"`
+	Line      int    `json:"line,omitempty"`
+	Symbol    string `json:"symbol,omitempty"`
 }
 
 // Clue kinds.

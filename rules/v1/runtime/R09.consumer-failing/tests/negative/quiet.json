@@ -1,0 +1,8 @@
+{
+  "runtime": {
+    "kind": "consumer",
+    "count": 500,
+    "errors": 2,
+    "error_rate": 0.004
+  }
+}

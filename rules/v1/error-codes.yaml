@@ -5,6 +5,8 @@
 #   <id>.runtime    -> what it looks like in production (traces/logs/metrics)
 # Rows apply only when the code or traffic actually uses that protocol, database or provider.
 # related: optional links to runtime-signals.yaml (suggested, owner to review).
+# investigates: the pre-merge categories whose checks can explain a production error of this family
+# (the runtime investigation takes their findings as a cause; owner 2026-11-24).
 # v1 families: E01–E03 HTTP, E05 gRPC, E06 PostgreSQL only, E08 Redis, E13 network/OS, E18 AI providers.
 
 schema_version: 1
@@ -15,14 +17,14 @@ defaults:
   languages: [python]
 
 families:
-  - {id: E01, name: "HTTP Client Errors", tagline: "Reading a 4xx for what it says"}
-  - {id: E02, name: "HTTP Server and Network Errors", tagline: "Recovering from 5xx without doing damage"}
-  - {id: E03, name: "HTTP Completion Semantics", tagline: "A 2xx or 3xx is not always done"}
-  - {id: E05, name: "RPC Status Handling", tagline: "Every gRPC status has its own recovery"}
-  - {id: E06, name: "Relational Database Errors (PostgreSQL subset)", tagline: "Transactions that fail honestly"}
-  - {id: E08, name: "Cache and Cluster Errors (Redis)", tagline: "Redis Cluster redirects and partial transactions"}
-  - {id: E13, name: "Network and Operating System Errors", tagline: "Socket and filesystem errors read correctly", notes: "Source catalogue uses Node.js error names; for Python map to the equivalent exceptions/errno (ConnectionRefusedError/ECONNREFUSED, ConnectionResetError/BrokenPipeError, TimeoutError/socket.timeout, socket.gaierror, OSError errno EMFILE/ENOSPC, PermissionError)."}
-  - {id: E18, name: "AI Provider Errors", tagline: "Model-provider throttling, overload and spend limits"}
+  - {id: E01, name: "HTTP Client Errors", tagline: "Reading a 4xx for what it says", investigates: ["01", "22", "21"]}
+  - {id: E02, name: "HTTP Server and Network Errors", tagline: "Recovering from 5xx without doing damage", investigates: ["01", "17", "22"]}
+  - {id: E03, name: "HTTP Completion Semantics", tagline: "A 2xx or 3xx is not always done", investigates: ["21", "22"]}
+  - {id: E05, name: "RPC Status Handling", tagline: "Every gRPC status has its own recovery", investigates: ["01", "17", "22"]}
+  - {id: E06, name: "Relational Database Errors (PostgreSQL subset)", tagline: "Transactions that fail honestly", investigates: ["13", "23", "22", "08"]}
+  - {id: E08, name: "Cache and Cluster Errors (Redis)", tagline: "Redis Cluster redirects and partial transactions", investigates: ["24", "22"]}
+  - {id: E13, name: "Network and Operating System Errors", tagline: "Socket and filesystem errors read correctly", notes: "Source catalogue uses Node.js error names; for Python map to the equivalent exceptions/errno (ConnectionRefusedError/ECONNREFUSED, ConnectionResetError/BrokenPipeError, TimeoutError/socket.timeout, socket.gaierror, OSError errno EMFILE/ENOSPC, PermissionError).", investigates: ["01", "23", "17"]}
+  - {id: E18, name: "AI Provider Errors", tagline: "Model-provider throttling, overload and spend limits", investigates: ["A04", "A21", "17", "22"]}
 
   - {id: E04, name: "Proxy and CDN Statuses", tagline: "Failures that only the edge sees"}
   - {id: E07, name: "Document Database Errors (MongoDB)", tagline: "MongoDB conflicts and uncertain commits"}

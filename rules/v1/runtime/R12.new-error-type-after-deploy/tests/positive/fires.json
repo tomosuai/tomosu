@@ -1,0 +1,10 @@
+{
+  "runtime": {
+    "new_version": "v2",
+    "new_error_types": [
+      "KeyError"
+    ],
+    "new_version_count": 200,
+    "new_version_error_rate": 0.05
+  }
+}
