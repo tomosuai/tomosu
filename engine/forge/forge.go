@@ -436,14 +436,16 @@ const maxPages = 20
 func (c *Client) Repos(ctx context.Context, tok string) ([]Repo, error) {
 	var out []Repo
 	if c.App.Host == Bitbucket {
-		next := "/user/permissions/repositories?pagelen=100"
+		// Bitbucket retired /user/permissions/repositories (it answers 404), so ask for the workspaces the
+		// person belongs to, then for their own permission on the repositories of each.
+		var slugs []string
+		next := "/user/workspaces?pagelen=100"
 		for page := 0; next != "" && page < maxPages; page++ {
 			var res struct {
 				Values []struct {
-					Permission string `json:"permission"`
-					Repository struct {
-						FullName string `json:"full_name"`
-					} `json:"repository"`
+					Workspace struct {
+						Slug string `json:"slug"`
+					} `json:"workspace"`
 				} `json:"values"`
 				Next string `json:"next"`
 			}
@@ -451,10 +453,36 @@ func (c *Client) Repos(ctx context.Context, tok string) ([]Repo, error) {
 				return nil, err
 			}
 			for _, v := range res.Values {
-				p := v.Permission
-				out = append(out, Repo{FullName: v.Repository.FullName, Private: true, Push: p == "write" || p == "admin", Admin: p == "admin"})
+				if v.Workspace.Slug != "" {
+					slugs = append(slugs, v.Workspace.Slug)
+				}
 			}
 			next = res.Next
+		}
+		for _, slug := range slugs {
+			next := "/user/workspaces/" + url.PathEscape(slug) + "/permissions/repositories?pagelen=100"
+			for page := 0; next != "" && page < maxPages; page++ {
+				var res struct {
+					Values []struct {
+						Permission string `json:"permission"`
+						Repository struct {
+							FullName string `json:"full_name"`
+						} `json:"repository"`
+					} `json:"values"`
+					Next string `json:"next"`
+				}
+				if err := c.call(ctx, tok, "GET", next, nil, &res); err != nil {
+					return nil, err
+				}
+				for _, v := range res.Values {
+					p := v.Permission
+					if v.Repository.FullName == "" || p == "none" {
+						continue
+					}
+					out = append(out, Repo{FullName: v.Repository.FullName, Private: true, Push: p == "write" || p == "admin", Admin: p == "admin"})
+				}
+				next = res.Next
+			}
 		}
 		sort.Slice(out, func(i, j int) bool { return out[i].FullName < out[j].FullName })
 		return out, nil
@@ -667,7 +695,10 @@ func (b Bound) RepoInfo(ctx context.Context, repo string) (Info, error) {
 		}
 		q := url.Values{"q": {`repository.full_name="` + repo + `"`}}
 		push := false
-		if b.C.call(ctx, b.Tok, "GET", "/user/permissions/repositories?"+q.Encode(), nil, &perm) == nil {
+		// The workspace is the part of "workspace/repo" before the slash (the old
+		// /user/permissions/repositories route is gone from Bitbucket).
+		ws, _, _ := strings.Cut(repo, "/")
+		if b.C.call(ctx, b.Tok, "GET", "/user/workspaces/"+url.PathEscape(ws)+"/permissions/repositories?"+q.Encode(), nil, &perm) == nil {
 			for _, v := range perm.Values {
 				push = push || v.Permission == "write" || v.Permission == "admin"
 			}
