@@ -49,6 +49,9 @@ func (s *Store) Clues(subj Subject, w Window) ([]finding.Clue, error) {
 		if err := s.callClues(op, from, add); err != nil {
 			return nil, err
 		}
+		if err := s.childExceptionClues(op, from, add); err != nil {
+			return nil, err
+		}
 	}
 	// Log statements cannot be tied to one operation without trace ids, so
 	// the service's error logs are clues only for service- and metric-wide
@@ -57,8 +60,144 @@ func (s *Store) Clues(subj Subject, w Window) ([]finding.Clue, error) {
 		if err := s.logClues(svc, from, add); err != nil {
 			return nil, err
 		}
+		// The service's most frequent exceptions on any operation: a failure
+		// raised in a span that names its own code (code.* attributes) is not
+		// one of the endpoints above, but it is where the endpoints fail.
+		if err := s.serviceExceptionClues(svc, from, add); err != nil {
+			return nil, err
+		}
 	}
 	return dedupeClues(out), nil
+}
+
+// childExceptionClues points at the code of exceptions raised in the spans
+// directly under an operation's own that are internal to the service: the
+// function the request handler called and that named its own code (code.*
+// attributes). Calls to other services keep their own clues. Its exceptions belong to
+// an operation of their own, so the request's own exceptions miss them.
+func (s *Store) childExceptionClues(op, from int64, add addClue) error {
+	rows, err := s.db.Query(`SELECT c.op_id, c.exc_type, max(c.exc_message), count(*) FROM spans c
+		JOIN spans p ON p.trace_id = c.trace_id AND p.span_id = c.parent_id
+		JOIN operations o ON o.id = c.op_id AND o.kind = 'internal'
+		WHERE p.op_id = ? AND p.start >= ? AND c.op_id <> p.op_id AND c.exc_type <> ''
+		GROUP BY c.op_id, c.exc_type ORDER BY 4 DESC LIMIT 3`, op, from*1000)
+	if err != nil {
+		return err
+	}
+	type exc struct {
+		op       int64
+		typ, msg string
+		n        int64
+	}
+	var es []exc
+	var total int64
+	for rows.Next() {
+		var e exc
+		if err := rows.Scan(&e.op, &e.typ, &e.msg, &e.n); err != nil {
+			rows.Close()
+			return err
+		}
+		es, total = append(es, e), total+e.n
+	}
+	rows.Close()
+	for _, e := range es {
+		d := fmt.Sprintf("raised %s in code the request ran (%d times)", e.typ, e.n)
+		if m := strings.TrimSpace(e.msg); m != "" {
+			d = fmt.Sprintf("raised %s: %s in code the request ran (%d times)", e.typ, clip(m, 120), e.n)
+		}
+		if err := add(finding.ClueException, fmt.Sprintf("exc:%d:%s", e.op, e.typ), 0.5+0.5*ratio(float64(e.n), float64(total)), d); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// serviceExceptionClues points at the code of the service's most frequent
+// exceptions, whatever operation raised them.
+func (s *Store) serviceExceptionClues(svc, from int64, add addClue) error {
+	rows, err := s.db.Query(`SELECT op_id, type, message, count FROM exceptions WHERE service_id = ? AND last_seen >= ?
+		ORDER BY count DESC LIMIT 3`, svc, from*1000)
+	if err != nil {
+		return err
+	}
+	type exc struct {
+		op       int64
+		typ, msg string
+		n        int64
+	}
+	var es []exc
+	var total int64
+	for rows.Next() {
+		var e exc
+		if err := rows.Scan(&e.op, &e.typ, &e.msg, &e.n); err != nil {
+			rows.Close()
+			return err
+		}
+		es, total = append(es, e), total+e.n
+	}
+	rows.Close()
+	for _, e := range es {
+		d := fmt.Sprintf("raised %s (%d times)", e.typ, e.n)
+		if m := strings.TrimSpace(e.msg); m != "" {
+			d = fmt.Sprintf("raised %s: %s (%d times)", e.typ, clip(m, 120), e.n)
+		}
+		if err := add(finding.ClueException, fmt.Sprintf("exc:%d:%s", e.op, e.typ), 0.5+0.5*ratio(float64(e.n), float64(total)), d); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// ErrorTexts are the exceptions production shows for a subject, as redacted
+// templates ("MongoServerError: Unrecognized pipeline stage name: <str>"),
+// most frequent first: what the investigation tells the model alongside the
+// code it reads. For a service-wide or log signal they are the service's.
+func (s *Store) ErrorTexts(subj Subject, w Window) []string {
+	_, from, _, _ := w.minutes()
+	ops, worst, err := s.clueOps(subj, from)
+	if err != nil {
+		return nil
+	}
+	q := `SELECT type, message, sum(count) FROM exceptions WHERE service_id = ? AND last_seen >= ?`
+	args := []any{subj.Service.ID, from * 1000}
+	if len(worst) == 0 {
+		if len(ops) == 0 {
+			return nil
+		}
+		in := `(?` + strings.Repeat(",?", len(ops)-1) + `)`
+		// The operations themselves, and those of the spans directly under
+		// them (the function a request handler called).
+		q += ` AND (op_id IN ` + in + ` OR op_id IN (SELECT c.op_id FROM spans c JOIN spans p
+			ON p.trace_id = c.trace_id AND p.span_id = c.parent_id JOIN operations o ON o.id = c.op_id AND o.kind = 'internal'
+			WHERE p.op_id IN ` + in + ` AND p.start >= ?))`
+		for _, o := range ops {
+			args = append(args, o)
+		}
+		for _, o := range ops {
+			args = append(args, o)
+		}
+		args = append(args, from*1000)
+	}
+	q += ` GROUP BY type, message ORDER BY 3 DESC LIMIT 3`
+	rows, err := s.db.Query(q, args...)
+	if err != nil {
+		return nil
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var typ, msg string
+		var n int64
+		if rows.Scan(&typ, &msg, &n) != nil {
+			return out
+		}
+		t := strings.TrimSpace(typ)
+		if m := strings.TrimSpace(msg); m != "" {
+			t += ": " + clip(m, 160)
+		}
+		out = append(out, fmt.Sprintf("%s (%d times)", t, n))
+	}
+	return out
 }
 
 type clueOp struct {
@@ -80,7 +219,9 @@ func (s *Store) clueOps(subj Subject, from int64) (ops []int64, worst []clueOp, 
 			return []int64{a, b}, nil, nil
 		}
 		return []int64{b}, nil, nil
-	case strings.HasPrefix(subj.Key, "service:"), strings.HasPrefix(subj.Key, "metric:"):
+	case strings.HasPrefix(subj.Key, "service:"), strings.HasPrefix(subj.Key, "metric:"), strings.HasPrefix(subj.Key, "log:"):
+		// A log signal ("Unhandled error.") has no operation of its own; the
+		// endpoints failing in the same service are where its cause shows.
 		rows, err := s.db.Query(`SELECT o.id, o.name FROM operations o JOIN op_minutes m ON m.op_id = o.id
 			WHERE o.service_id = ? AND o.kind IN ('server', 'consumer') AND m.minute >= ?
 			GROUP BY o.id ORDER BY sum(m.errors) DESC, sum(m.sum_ms) DESC LIMIT 3`, subj.Service.ID, from)

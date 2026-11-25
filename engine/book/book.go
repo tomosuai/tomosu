@@ -73,6 +73,13 @@ type Config struct {
 	// AgentOff, when Investigate or Draft is not set, says why (shown on the
 	// findings as why Tomosu Agent did not look).
 	AgentOff string
+	// ListCache, when positive, is how long the joined and investigated list
+	// of findings is reused between calls. Building it walks every index and
+	// every runtime signal, and a page asks for it several times (a service
+	// page lists open, accepted and rejected findings), so without a cache
+	// each click repeats seconds of work. Reactions are never cached: they
+	// are read fresh on every call. Zero (the default) caches nothing.
+	ListCache time.Duration
 	// Branches, when set, returns findings from on-demand branch scans.
 	// They are listed with the others but never joined with production
 	// signals, which come from the deployed code.
@@ -94,6 +101,14 @@ type Book struct {
 	agentRT map[string]agentAnswer
 	// inflight marks the investigation and draft keys being worked on.
 	inflight map[string]bool
+	// joined is the last joined and investigated list, for ListCache. Its
+	// own mutex is held while building it, so calls that arrive meanwhile
+	// wait for that build and reuse it instead of repeating the work.
+	joinMu    sync.Mutex
+	joinedAt  time.Time
+	joined    []finding.Finding
+	joinedErr error
+	joinedOK  bool
 }
 
 // agentAnswer is what model assist returned for one runtime finding.
@@ -332,6 +347,17 @@ func agentKey(f finding.Finding) string {
 	for _, s := range f.Investigation.Suspects {
 		b.WriteString("|" + s.File + ":" + s.Symbol)
 	}
+	// A new kind of error is new evidence: ask again rather than reuse (or
+	// wait out the retry time of) an answer given for other errors. Only the
+	// error's type is part of the key, not its count, which changes always.
+	for _, e := range f.Investigation.Errors {
+		if i := strings.Index(e, ":"); i > 0 {
+			e = e[:i]
+		} else if i := strings.LastIndex(e, " ("); i > 0 {
+			e = e[:i]
+		}
+		b.WriteString("|err:" + e)
+	}
 	return b.String()
 }
 
@@ -369,15 +395,9 @@ func (b *Book) List(ctx context.Context, f Filter) ([]Item, error) {
 		rt, err := b.cfg.Runtime("resolved")
 		return wrap(rt, reacts, checks, b.categoryNames(), nil), err
 	}
-	code, cerr := b.Code(ctx)
-	rt, err := b.cfg.Runtime("active")
+	all, cerr, err := b.joinedList(ctx, checks)
 	if err != nil {
 		return nil, err
-	}
-	rt = dropFallbacks(rt, checks)
-	all := b.investigate(correlate.Join(code, rt, checks), checks)
-	if b.cfg.Branches != nil {
-		all = append(all, b.cfg.Branches()...)
 	}
 	keep := func(it Item) bool {
 		rejected := it.Reaction != nil && it.Reaction.Reaction == graph.ReactionRejected
@@ -398,6 +418,39 @@ func (b *Book) List(ctx context.Context, f Filter) ([]Item, error) {
 		return !rejected
 	}
 	return wrap(all, reacts, checks, b.categoryNames(), keep), cerr
+}
+
+// joinedList is every finding the console lists: the code's findings joined
+// with the runtime signals, investigated, and the branch scans. With
+// Config.ListCache set, a list built within that time is reused.
+func (b *Book) joinedList(ctx context.Context, checks map[string]*rules.Check) ([]finding.Finding, error, error) {
+	build := func() ([]finding.Finding, error, error) {
+		code, cerr := b.Code(ctx)
+		rt, err := b.cfg.Runtime("active")
+		if err != nil {
+			return nil, nil, err
+		}
+		rt = dropFallbacks(rt, checks)
+		all := b.investigate(correlate.Join(code, rt, checks), checks)
+		if b.cfg.Branches != nil {
+			all = append(all, b.cfg.Branches()...)
+		}
+		return all, cerr, nil
+	}
+	if b.cfg.ListCache <= 0 {
+		return build()
+	}
+	b.joinMu.Lock()
+	defer b.joinMu.Unlock()
+	if !b.joinedOK || time.Since(b.joinedAt) > b.cfg.ListCache {
+		all, cerr, err := build()
+		if err != nil {
+			return nil, nil, err
+		}
+		b.joined, b.joinedErr, b.joinedAt, b.joinedOK = all, cerr, time.Now(), true
+	}
+	// A copy, so a caller sorting or extending it cannot change the cache.
+	return append([]finding.Finding(nil), b.joined...), b.joinedErr, nil
 }
 
 // categoryNames maps category ids to names, when the rules know them.

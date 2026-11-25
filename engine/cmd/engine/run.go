@@ -515,7 +515,10 @@ func runEngineCtx(ctx context.Context, args []string, out, errw io.Writer) error
 		otlp: ui.OTLPInfo{Listen: *listen, GRPCPort: *grpcPort, HTTPPort: *httpPort, TokenRequired: ingestToken != ""}}
 	branchScans := ghscan.OpenStore(dataDir)
 	bookCfg := book.Config{Code: code, Rules: live, Eval: ev, Store: store, Sources: sources, Branches: func() []finding.Finding { return reweighAgent(branchScans.Findings(), live) },
-		Runtime: func(status string) ([]finding.Finding, error) { return evaluator.Findings(rt.Filter{Status: status}) }}
+		Runtime: func(status string) ([]finding.Finding, error) { return evaluator.Findings(rt.Filter{Status: status}) },
+		// A page asks for the list several times; building it walks every index
+		// and signal, so reuse it for a few seconds.
+		ListCache: 5 * time.Second}
 	var mem *agentmem.Memory
 	if cfg != nil && cfg.LLM.Enabled {
 		mem = agentmem.Open(dataDir, cfg.LLM.MemoryDays)

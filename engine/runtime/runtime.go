@@ -331,7 +331,7 @@ func (e *Evaluator) fire(c *rules.Check, s *graph.Subject, win graph.Window, ver
 	// Where else the production data points (CLAUDE.md §6.3a): exceptions,
 	// outbound calls and error logs, the start of the investigation.
 	if clues, err := e.st.Clues(*s, win); err == nil && len(clues) > 0 {
-		f.Investigation = &finding.Investigation{Clues: clues}
+		f.Investigation = &finding.Investigation{Clues: clues, Errors: e.st.ErrorTexts(*s, win)}
 		if l == nil {
 			c := clues[0]
 			f.Location = finding.Location{Repo: c.Repo, Commit: c.Commit, File: c.File, StartLine: c.Line, EndLine: c.Line, Symbol: c.Symbol}
