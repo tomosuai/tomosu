@@ -219,6 +219,9 @@ type Finding struct {
 type Investigation struct {
 	// Clues are the places in code the production data points at.
 	Clues []Clue `json:"clues,omitempty"`
+	// Errors are the exceptions production shows, as redacted templates with
+	// their counts, most frequent first. The model reads them with the code.
+	Errors []string `json:"errors,omitempty"`
 	// Suspects are the functions ranked as likely causes, best first.
 	Suspects []Suspect `json:"suspects,omitempty"`
 	// Changes says what changed since the previous deploy, or that there was

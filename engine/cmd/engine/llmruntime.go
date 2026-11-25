@@ -13,10 +13,15 @@ import (
 )
 
 // maxRuntimeSuspects is how many of an investigation's suspects Tomosu Agent
-// reads, and maxRuntimeCauses how many causes it may name for one signal.
+// reads. It names every cause it finds in them: there is no limit on causes,
+// since a limit lets the first function read use it all and hides the one
+// the error came from.
 const (
 	maxRuntimeSuspects = 3
-	maxRuntimeCauses   = 2
+	// minSuspectShare is how strong a suspect must be, against the best one,
+	// to be read too: the agent reads the function production points at, not
+	// every function around it. Suspect scores are scaled so the best is 1.
+	minSuspectShare = 0.6
 )
 
 // applyRuntime asks Tomosu Agent about a runtime signal no rule finding
@@ -49,6 +54,9 @@ func (s *llmStage) runtimeCause(ctx context.Context, r finding.Finding) []findin
 		if len(targets) == maxRuntimeSuspects {
 			break
 		}
+		if !worthReading(len(targets), sp) {
+			continue
+		}
 		t, ok := suspectTarget(s.idx, sp)
 		if !ok || seen[t.site] {
 			continue
@@ -74,6 +82,7 @@ func (s *llmStage) runtimeCause(ctx context.Context, r finding.Finding) []findin
 	var out []finding.Finding
 	origin := map[string]reviewItem{}
 	rated := map[string]string{}
+	perFunction := map[int]int{}
 	for _, b := range batches {
 		in := models.ReviewBatchInput{Categories: cats, Evidence: evidence}
 		byID := map[int]reviewItem{}
@@ -86,16 +95,21 @@ func (s *llmStage) runtimeCause(ctx context.Context, r finding.Finding) []findin
 			s.stop(err)
 			break
 		}
+		// The line production reports the error from is never left out.
+		sugg = append(sugg, loggedLineCauses(b, r.Investigation.Clues, sugg, cats)...)
 		for _, g := range sugg {
-			if len(out) == maxRuntimeCauses {
-				break
+			it, known := byID[g.Function]
+			if !known {
+				continue
 			}
-			it := byID[g.Function]
 			grounds, ok := ground(it, g.Suggestion)
 			if !ok {
 				s.sum.Ungrounded++
+				fmt.Fprintf(s.errw, "note: runtime investigation of %s: the model named a cause in %s (category %s, lines %d-%d) but the quoted code is not there, so it was dropped\n",
+					r.CheckID, describeFunc(it.t), g.Category, g.Line, g.EndLine)
 				continue
 			}
+			perFunction[g.Function]++
 			f := s.suggestion(it.t, it.region, it.lines, g.Suggestion)
 			f.Origin = finding.OriginRuntime
 			for _, e := range r.Evidence {
@@ -125,6 +139,13 @@ func (s *llmStage) runtimeCause(ctx context.Context, r finding.Finding) []findin
 			origin[f.ID] = it
 			rated[f.ID] = g.Severity
 			s.setExample(f, it)
+		}
+	}
+	for _, b := range batches {
+		for _, it := range b {
+			if perFunction[it.fn.ID] == 0 {
+				fmt.Fprintf(s.errw, "note: runtime investigation of %s: read %s and the model named no cause in it\n", r.CheckID, describeFunc(it.t))
+			}
 		}
 	}
 	out = dedupe(out)
@@ -187,6 +208,25 @@ func (s *llmStage) findingEvidence(f finding.Finding) string {
 		}
 	}
 	return strings.Join(parts, "\n")
+}
+
+// worthReading says whether the agent should read a suspect, given how many
+// it has taken already. The best suspect always; any other only when it is
+// nearly as strong, or when production saw an exception raised in it: the
+// function that logs or reports an error (an error handler) often outranks
+// the function the error came from, and that one must not be left unread.
+func worthReading(taken int, sp finding.Suspect) bool {
+	if taken == 0 || sp.Score >= minSuspectShare {
+		return true
+	}
+	for _, why := range sp.Why {
+		// An exception raised there, or an error logged there (the clue's own
+		// wording; a warning is not enough).
+		if strings.HasPrefix(why, "raised ") || strings.HasPrefix(why, "logged error ") {
+			return true
+		}
+	}
+	return false
 }
 
 // suspectTarget finds a suspect's function in the index.
@@ -258,6 +298,18 @@ func (s *llmStage) evidenceSummary(r finding.Finding) string {
 		}
 	}
 	if inv := r.Investigation; inv != nil {
+		if len(inv.Errors) > 0 {
+			// What was raised, with values removed: "Unrecognized pipeline
+			// stage name: <str>" tells the model what kind of mistake to look
+			// for in the code it is given.
+			b.WriteString("Errors raised in production (values removed):\n")
+			for i, e := range inv.Errors {
+				if i == 3 {
+					break
+				}
+				fmt.Fprintf(&b, "- %s\n", e)
+			}
+		}
 		if len(inv.Clues) > 0 {
 			b.WriteString("Evidence pointing at code:\n")
 			for i, c := range inv.Clues {
@@ -269,6 +321,12 @@ func (s *llmStage) evidenceSummary(r finding.Finding) string {
 		}
 		if inv.Changes != "" {
 			fmt.Fprintf(&b, "Changes: %s\n", inv.Changes)
+		}
+		if len(inv.Errors) > 0 || len(inv.Clues) > 0 {
+			// Without this the model reviews a function like any other and
+			// lists whatever is weakest in it, often code that cannot run.
+			b.WriteString("Priority: first name the code that produces the errors and error logs above (where it throws, logs or fails). " +
+				"Report any other weakness only after that, and never in code that cannot run (after a return or throw).\n")
 		}
 	}
 	return b.String()

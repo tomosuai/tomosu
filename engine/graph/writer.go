@@ -619,9 +619,13 @@ func (w *Writer) linkSpan(svc, op int64, kind string, s *telemetry.Span) {
 	code := telemetry.CodeRef{File: s.Attr("code.file.path", "code.filepath"), Function: s.Attr("code.function.name", "code.function"),
 		Namespace: s.Attr("code.namespace")}
 	fmt.Sscan(s.Attr("code.line.number", "code.lineno"), &code.Line)
+	// codeLink is where the span says its own code is (code.* attributes).
+	var codeLink *link.Link
 	if !code.Empty() {
 		if l, ok := v.ForCode(code, link.CodeAttributes); ok {
 			w.offer(svc, s.Res.Version, subject, l, res)
+			cl := l
+			codeLink = &cl
 		}
 	}
 	if kind == "server" {
@@ -630,6 +634,17 @@ func (w *Writer) linkSpan(svc, op int64, kind string, s *telemetry.Span) {
 		}
 	}
 	for _, e := range s.Exceptions {
+		if _, ok := v.ForFrames(e.Frames); !ok && codeLink != nil {
+			// An exception whose stack has no frame in the code (a driver
+			// raising it from its own callback) is still the failure of the
+			// span that names its code: point it there, a little less surely
+			// than the attributes themselves.
+			l := *codeLink
+			l.Confidence *= 0.95
+			l.Detail = "raised in a span that names this code: " + l.Detail
+			w.offer(svc, s.Res.Version, fmt.Sprintf("exc:%d:%s", op, e.Type), l, res)
+			continue
+		}
 		if l, ok := v.ForFrames(e.Frames); ok {
 			w.offer(svc, s.Res.Version, fmt.Sprintf("exc:%d:%s", op, e.Type), l, res)
 			if kind == "server" {

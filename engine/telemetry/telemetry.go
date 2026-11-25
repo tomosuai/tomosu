@@ -10,6 +10,7 @@ package telemetry
 import (
 	"regexp"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -154,12 +155,21 @@ func (b *Batch) Split() (prio, normal *Batch) {
 
 var pyFrame = regexp.MustCompile(`File "([^"]+)", line (\d+), in ([^\s]+)`)
 
-// ParseStack extracts frames from a stack trace. Python tracebacks are
-// supported; other formats yield no frames.
+// nodeFrame is one line of a Node.js (V8) stack: "at fn (file:line:col)",
+// "at async fn (file:line:col)" or "at file:line:col". Frames without a file
+// and position ("at Array.map (<anonymous>)") do not match.
+var nodeFrame = regexp.MustCompile(`(?m)^\s*at\s+(?:async\s+)?(?:new\s+)?(?:(.*?)\s+\()?(?:file://)?([^()\s][^()]*?):(\d+):\d+\)?\s*$`)
+
+// asAlias is the " [as name]" V8 adds to a method called through an alias.
+var asAlias = regexp.MustCompile(`\s*\[as [^\]]*\]`)
+
+// ParseStack extracts frames from a stack trace, innermost last, whatever
+// the language: Python tracebacks, and Node.js stacks. Other formats yield no
+// frames.
 func ParseStack(st string) []Frame {
 	ms := pyFrame.FindAllStringSubmatch(st, 64)
 	if len(ms) == 0 {
-		return nil
+		return parseNodeStack(st)
 	}
 	out := make([]Frame, 0, len(ms))
 	for _, m := range ms {
@@ -167,4 +177,38 @@ func ParseStack(st string) []Frame {
 		out = append(out, Frame{File: m[1], Line: n, Function: m[3]})
 	}
 	return out
+}
+
+// parseNodeStack reads a V8 stack. V8 lists the innermost frame first, so the
+// frames are reversed to keep the order Python's tracebacks have (innermost
+// last), which is the order the linker walks them in. Node's own frames
+// ("node:internal/...") and installed packages (node_modules) are dropped: a
+// library file that shares a name with one of the application's must never be
+// taken for it.
+func parseNodeStack(st string) []Frame {
+	ms := nodeFrame.FindAllStringSubmatch(st, 64)
+	var out []Frame
+	for i := len(ms) - 1; i >= 0; i-- {
+		m := ms[i]
+		file := strings.ReplaceAll(m[2], "\\", "/")
+		if strings.HasPrefix(file, "node:") || strings.Contains(file, "/node_modules/") {
+			continue
+		}
+		n, _ := strconv.Atoi(m[3])
+		out = append(out, Frame{File: m[2], Line: n, Function: nodeFunction(m[1])})
+	}
+	return out
+}
+
+// nodeFunction is the function's own name from V8's "Class.method [as alias]"
+// or "Object.<anonymous>".
+func nodeFunction(s string) string {
+	s = strings.TrimSpace(asAlias.ReplaceAllString(s, ""))
+	if i := strings.LastIndex(s, "."); i >= 0 {
+		s = s[i+1:]
+	}
+	if s == "<anonymous>" || strings.ContainsAny(s, " <>") {
+		return ""
+	}
+	return s
 }

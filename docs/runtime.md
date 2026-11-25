@@ -63,6 +63,17 @@ If no index covers a service, nothing is linked. The UI says so instead of guess
 
 | `trace-parent` | a call to a dependency (HTTP, database, cache, AI provider) linked to the function serving the request that made it, by walking the trace | the request's link × 0.85 |
 
+**Pointing an error at its function.** An error that passes through one shared place (an error handler, a logger) loses where it began, and a database driver raises its errors from its own callback, so the stack may hold no frame in your code. Wrap the function in a span that names its code and the engine links the failure to that exact function, at 95%:
+
+```js
+const span = tracer.startSpan("employeeList", { attributes: { "code.filepath": "lib/module/employee/employeeDao.js", "code.function": "employeeList" } });
+// ... run the function; on an error:
+span.recordException(err); span.setStatus({ code: SpanStatusCode.ERROR });
+span.end();
+```
+
+An exception recorded on a span with `code.*` attributes is linked to that code even when its stack has no frame in your code. The investigation then reads that function, and not the whole repository. The error's type and message (values removed at ingest, so `Unrecognized pipeline stage name: <str>`) go to the model with it.
+
 Confidence is multiplied by 0.7 when the running version could not be matched to an indexed commit. Ambiguous matches are refused rather than guessed, for example two files named `app.py`, or the same route in two places.
 
 ## Runtime signals

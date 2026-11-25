@@ -167,7 +167,9 @@ func OpenBatch(ctx context.Context, rs []Request) (*BatchResult, error) {
 	public := !info.Private && info.Visibility != "internal"
 	title := fmt.Sprintf("%s: %d reliability fixes in %s", brand.DisplayName, len(landed), repo)
 	if len(landed) == 1 {
-		title = fmt.Sprintf("%s: %s", brand.DisplayName, firstNonEmpty(landed[0].Check.Name, landed[0].Finding.CheckID))
+		// A finding the agent raised has no rule loaded (Check is nil); fixName
+		// reads the rule's name when there is one, else the finding's title.
+		title = fmt.Sprintf("%s: %s", brand.DisplayName, fixName(landed[0]))
 	}
 	var p pull
 	if err := cl.API(ctx, "POST", "/repos/"+repo+"/pulls", rs[0].Token, map[string]any{
