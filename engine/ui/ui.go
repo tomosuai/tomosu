@@ -177,6 +177,7 @@ func Handler(cfg Config) (http.Handler, error) {
 	mux.HandleFunc("GET /api/tasks", s.apiTasks)
 	s.autofixRoutes(mux)
 	s.bulkReactRoutes(mux)
+	s.gateRoutes(mux)
 	s.priRoutes(mux)
 	s.profileRoutes(mux)
 	s.proRulesRoutes(mux)
@@ -211,6 +212,9 @@ type server struct {
 	restart pendingRestart
 	// plans are Auto Fix plans waiting to be applied.
 	plans planStore
+	// gates are CI/CD check results waiting to be shown (a pull request
+	// that was held back).
+	gates gateStore
 	// tasks are console actions running in the background (tasks.go).
 	tasks taskStore
 }
@@ -433,7 +437,7 @@ var pageTmpl = template.Must(template.New("page").Funcs(template.FuncMap{
 		b, _ := json.Marshal(v)
 		return string(b)
 	},
-}).Parse(navHTML + pagerHTML + repoPickerHTML + ghStatusHTML + pageHTML + styleHTML + servicesHTML + serviceHTML + findingsHTML + recsHTML + restartingHTML + codeCardsHTML + autofixHTML + bulkReactHTML + whyHTML + priHTML + priBannerHTML + profileHTML + cloudStripHTML + proRulesHTML + forgeHTML + fixSafetyHTML + ctxGraphHTML + teaserHTML + glanceHTML))
+}).Parse(navHTML + pagerHTML + repoPickerHTML + ghStatusHTML + pageHTML + styleHTML + servicesHTML + serviceHTML + findingsHTML + recsHTML + restartingHTML + codeCardsHTML + autofixHTML + bulkReactHTML + gateHTML + whyHTML + priHTML + priBannerHTML + profileHTML + cloudStripHTML + proRulesHTML + forgeHTML + fixSafetyHTML + ctxGraphHTML + teaserHTML + glanceHTML))
 
 const pageHTML = `{{define "rules"}}<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">

@@ -169,7 +169,7 @@ func (s *server) recsPage(w http.ResponseWriter, r *http.Request) {
 		"RepoPicker": picker, "Pending": pending,
 		"Origin": origin, "Origins": origins, "ByOrigin": byOrigin, "Repo": repo, "Branch": branch, "Scanned": q.Get("n"), "SkippedN": q.Get("skipped"), "All": len(all), "GitHubOn": s.app() != nil, "Reasons": graph.RejectReasons,
 		"Checks": s.cfg.Recs.Checks(), "Error": errString(err), "Done": q.Get("done"), "DoneID": q.Get("id"),
-		"Problem": q.Get("problem"), "PR": safeURL(q.Get("pr")), "PRNote": q.Get("prnote"),
+		"Problem": q.Get("problem"), "PR": safeURL(q.Get("pr")), "PRNote": q.Get("prnote"), "Gate": s.gates.get(q.Get("gate")),
 		"NA": q.Get("na"), "NR": q.Get("nr"), "Glance": glanceRow}
 	// Both bulk buttons are live by default; the one that undoes what was
 	// just done is grayed out after Accept all or Reject all.
@@ -329,7 +329,7 @@ func (s *server) recPage(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	data := map[string]any{"Product": brand.DisplayName, "Item": it, "Error": errString(err), "Reasons": graph.RejectReasons,
 		"Done": q.Get("done"), "Problem": q.Get("problem"), "Binary": brand.BinaryName, "GitHubOn": s.app() != nil,
-		"PRURL": safeURL(q.Get("pr")), "PRNote": q.Get("prnote"), "Reverted": safeURL(q.Get("reverted"))}
+		"PRURL": safeURL(q.Get("pr")), "PRNote": q.Get("prnote"), "Reverted": safeURL(q.Get("reverted")), "Gate": s.gates.get(q.Get("gate"))}
 	if s.cfg.FixPRs != nil && it != nil {
 		data["FixPR"] = s.cfg.FixPRs.ForFinding(it.ID)
 	}
@@ -479,6 +479,30 @@ func (s *server) react(reaction string) http.HandlerFunc {
 		// Accept with GitHub connected and the person signed in: open the
 		// fix pull request as them first. If it cannot be opened, say why
 		// and record nothing, so they can try again.
+		// failPR says why no pull request was opened. When the CI/CD check held
+		// it back, the person gets its banner (issues, corrected fix, button)
+		// like Accept all, not a line of text.
+		failPR := func(prefix string, err error) {
+			gb := gateOf(err)
+			if gb == nil {
+				fail(http.StatusConflict, prefix+err.Error())
+				return
+			}
+			gate := s.gates.put(gb)
+			s.event("ci/cd check", actor, "held back the pull request for "+id+": "+gb.Error())
+			if !html {
+				writeJSON(w, http.StatusConflict, map[string]any{"error": gb.Error(), "gate": gb})
+				return
+			}
+			dest, sep := "/findings/"+url.PathEscape(id), "?"
+			if b := safeBack(r.FormValue("back")); b != "" {
+				dest = b
+				if strings.Contains(b, "?") {
+					sep = "&"
+				}
+			}
+			http.Redirect(w, r, dest+sep+"gate="+url.QueryEscape(gate), http.StatusSeeOther)
+		}
 		var pr *fixpr.Record
 		if reaction == graph.ReactionAccepted && s.cfg.FixPRs != nil {
 			cur, _ := s.cfg.Recs.Get(r.Context(), id)
@@ -499,7 +523,7 @@ func (s *server) react(reaction string) http.HandlerFunc {
 				}
 				opened, err := s.cfg.FixPRs.OpenOn(r.Context(), cur, forge.Bound{C: forge.New(s.forgeApp(fse.host)), Tok: tok}, fse.user.Login, baseURL(r)+"/findings/"+url.PathEscape(id))
 				if err != nil {
-					fail(http.StatusConflict, "no "+forge.RequestWord(fse.host)+" was opened: "+err.Error())
+					failPR("no "+forge.RequestWord(fse.host)+" was opened: ", err)
 					return
 				}
 				pr = opened
@@ -511,7 +535,7 @@ func (s *server) react(reaction string) http.HandlerFunc {
 				}
 				opened, err := s.cfg.FixPRs.Open(r.Context(), cur, tok, user.Login, baseURL(r)+"/findings/"+url.PathEscape(id))
 				if err != nil {
-					fail(http.StatusConflict, "no pull request was opened: "+err.Error())
+					failPR("no pull request was opened: ", err)
 					return
 				}
 				pr = opened
@@ -680,6 +704,7 @@ var recsHTML = `{{define "diff"}}<pre class="diff">{{range diffrows .}}<span cla
 {{if eq .Done "batch"}}<div class="banner good"><strong>One pull request for {{.Scanned}} accepted fix(es) in {{.Repo}}.</strong> {{with .PR}}<a href="{{.}}">Open it on GitHub →</a>{{end}}{{if .SkippedN}} {{.SkippedN}} did not apply any more and were left out; each says why on its own page.{{end}}</div>{{end}}
 {{template "autofixdone" .}}
 {{template "bulkdone" .}}
+{{template "gateblocked" .Gate}}
 {{if eq .Done "scanned"}}<div class="banner good"><strong>Scanned {{.Repo}} at {{.Branch}}:</strong> {{.Scanned}} finding(s). The code was deleted after the scan.</div>{{end}}
 {{template "repopicker" .RepoPicker}}
 {{with .Glance}}{{template "glance" .}}{{end}}
@@ -702,6 +727,7 @@ var recsHTML = `{{define "diff"}}<pre class="diff">{{range diffrows .}}<span cla
 <p><a href="/findings">← All findings</a></p>
 {{with .Error}}<div class="banner bad">{{.}}</div>{{end}}
 {{with .Problem}}<div class="banner bad">{{.}}</div>{{end}}
+{{template "gateblocked" .Gate}}
 {{with .Reverted}}<div class="banner">Revert pull request opened: <a href="{{.}}">{{.}}</a>. It merges once the repository's checks and reviews pass.</div>{{end}}
 {{with .Item}}
 {{if eq $.Done "accepted"}}<div class="banner good"><strong>Accepted.</strong> {{if $.PRURL}}<a href="{{$.PRURL}}">Pull request opened</a>{{with $.PRNote}}: {{.}}{{end}}.{{else if .Fix.DropIn}}Apply the change in your checkout with <span class="code">{{$.Binary}} fix accept {{.ID}}</span>, or <a href="/api/findings/{{.ID}}/patch">download the patch</a>.{{else}}Follow the guidance below.{{end}}</div>{{end}}
@@ -721,15 +747,19 @@ var recsHTML = `{{define "diff"}}<pre class="diff">{{range diffrows .}}<span cla
 {{with .Suspects}}<div class="muted" style="margin-bottom:4px">Likely causes, best first</div><table><tr><th>Function</th><th class="num">Score</th><th>Why</th></tr>{{range .}}<tr><td><span class="code">{{.File}}{{if .Line}}:{{.Line}}{{end}}</span>{{with .Symbol}} <strong>{{.}}</strong>{{end}}</td><td class="num">{{pct .Score}}</td><td>{{range $i, $w := .Why}}{{if $i}}; {{end}}{{$w}}{{end}}</td></tr>{{end}}</table>{{end}}
 {{with .AlsoHere}}<div class="muted" style="margin:8px 0 4px">Also in this code, not the cause: these findings are about something else, so they are not offered as this problem's fix</div><ul style="margin-top:0">{{range .}}<li><a href="/findings/{{.FindingID}}">{{.CheckID}}</a> · <span class="code">{{.File}}{{if .Line}}:{{.Line}}{{end}}</span>{{with .Symbol}} in <strong>{{.}}</strong>{{end}}</li>{{end}}</ul>{{end}}
 {{with .Changes}}<p class="muted" style="margin-bottom:0">{{.}}</p>{{end}}</div>{{end}}{{end}}
+{{$fid := .ID}}{{with .Review}}<h2 id="cicd">CI/CD check</h2><div class="card gatereview"><p style="margin-top:0"><strong>The check scored the changes {{.Score}}% (it needs {{.Threshold}}%).</strong>{{with .Summary}} {{.}}{{end}}</p>
+{{if .Issues}}<ul class="gateissues">{{range .Issues}}<li><span class="tag">{{.Severity}}</span> <span class="code">{{.File}}{{if .Line}}:{{.Line}}{{end}}</span> {{.Problem}}{{with .Recommendation}}<br><em>Recommendation:</em> {{.}}{{end}}</li>{{end}}</ul>{{end}}
+{{if .CorrectedPatch}}<div class="muted">Corrected fix · {{if .CorrectedChecked}}checked against the file{{else}}not checked against the file{{with .CorrectedNote}}: {{.}}{{end}}{{end}}{{if .Chosen}} · <strong>in use</strong>{{end}}</div>{{template "diff" .CorrectedPatch}}
+<form method="post" action="/api/findings/{{$fid}}/gate-fix" class="inline"><input type="hidden" name="format" value="html">{{if .Chosen}}<input type="hidden" name="use" value="original"><button class="secondary" type="submit">Use the original fix instead</button>{{else}}<input type="hidden" name="use" value="corrected"><button type="submit">Use the corrected fix</button>{{end}}</form>{{end}}</div>{{end}}
 {{if .Fix.DropIn}}<h2>The change</h2>{{template "diff" .Fix.Patch}}<p class="muted">Unverified until your build and tests run with it. <a href="/api/findings/{{.ID}}/patch">Download patch</a></p>{{end}}
-{{if and .Fix (eq .Fix.Kind "ai-draft")}}<h2>Change drafted by {{product}} Agent</h2>{{template "diff" .Fix.Patch}}<p class="muted">Passed the same checks as a rule's fix; run your tests before merging.</p>{{end}}
+{{if and .Fix (eq .Fix.Kind "ai-draft")}}{{if and .Review .Review.Chosen}}<h2>The corrected change</h2>{{template "diff" .Fix.Patch}}<p class="muted">Written by the CI/CD check; it is checked again before a pull request opens.</p>{{else}}<h2>Change drafted by {{product}} Agent</h2>{{template "diff" .Fix.Patch}}<p class="muted">Passed the same checks as a rule's fix; run your tests before merging.</p>{{end}}{{end}}
 {{with .Model}}{{with .AlternativeFix}}<h2>Alternative change by {{product}} Agent</h2>{{template "diff" .Patch}}<p class="muted">{{product}} Agent judged the rule's fix a poor match here; that fix is unchanged.</p>{{end}}{{end}}
 {{with $.Connects}}{{template "connects" .}}{{end}}<h2>Why</h2>
 {{template "whycards" $.Why}}
 <details class="card fulltrail"><summary>Full reasoning trail</summary><ol class="trail">{{range $.Trail}}<li><strong>{{.Title}}</strong>{{range .Lines}}<div>{{.}}</div>{{end}}</li>{{end}}</ol></details>
 {{if not .Reaction}}<h2>Your decision</h2>
 <div class="card"><div class="muted" style="margin-bottom:10px">{{if .Fix.HasChange}}{{if $.GitHubOn}}Accept opens a pull request with the fix. It merges once your checks pass.{{else}}Accept gives you the change to apply.{{end}}{{else}}Accept and follow the guidance.{{end}}</div>
-<div class="icons" style="gap:8px"><form method="post" action="/api/findings/{{.ID}}/accept"><input type="hidden" name="format" value="html"><button type="submit">{{if and $.GitHubOn .Fix.DropIn}}Accept and open pull request{{else}}Accept{{end}}</button></form>
+<div class="icons" style="gap:8px"><form method="post" action="/api/findings/{{.ID}}/accept"><input type="hidden" name="format" value="html"><button type="submit">{{if and $.GitHubOn .Fix.HasChange}}Accept and open pull request{{else}}Accept{{end}}</button></form>
 <details class="pop"><summary class="btn secondary" style="cursor:pointer">Reject…</summary>
 <form method="post" action="/api/findings/{{.ID}}/reject" class="menu" style="left:0;right:auto"><input type="hidden" name="format" value="html"><div class="h">Reject because…</div>{{range $.Reasons}}<button type="submit" name="reason" value="{{.}}">{{reasonlabel .}}</button>{{end}}
 <input type="text" name="note" maxlength="500" placeholder="Note (optional, stays here)" aria-label="Note"></form></details></div></div>{{end}}
@@ -807,7 +837,7 @@ func findingsBack(q url.Values) string {
 	v := url.Values{}
 	for k, vals := range q {
 		switch k {
-		case "done", "problem", "id", "pr", "prnote", "n", "skipped", "na", "nr":
+		case "done", "problem", "id", "pr", "prnote", "n", "skipped", "na", "nr", "gate":
 			continue
 		}
 		v[k] = append([]string{}, vals...)

@@ -37,6 +37,9 @@ type fixPRService struct {
 	// failed is told when a fix pull request could not be opened (counted
 	// for the learning signals, never with the reason's text).
 	failed func()
+	// gate is the Pro CI/CD check that runs before a pull request opens. Nil
+	// or off: nothing changes.
+	gate *ciGate
 }
 
 func (s *fixPRService) fail() {
@@ -59,6 +62,9 @@ func (s *fixPRService) Open(ctx context.Context, it *book.Item, token, login, li
 			check = c
 		}
 	}
+	if err := s.check(ctx, []*book.Item{it}, s.githubFiles(a, token)); err != nil {
+		return nil, err
+	}
 	ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
 	defer cancel()
 	src := "template"
@@ -74,6 +80,90 @@ func (s *fixPRService) Open(ctx context.Context, it *book.Item, token, login, li
 	return rec, s.Record(*rec)
 }
 
+// check runs the Pro CI/CD check and keeps its answer on the findings: when it
+// blocks, each finding gets its issues and the corrected fix (so the finding's
+// page shows them and the person can choose the corrected fix); when the
+// changes pass, the offered answers are cleared.
+func (s *fixPRService) check(ctx context.Context, items []*book.Item, files gateFiles) error {
+	err := s.gate.review(ctx, items, files)
+	if s.recs == nil {
+		return err
+	}
+	var gb *fixpr.GateBlocked
+	switch {
+	case err == nil:
+		ids := make([]string, 0, len(items))
+		for _, it := range items {
+			if it != nil {
+				ids = append(ids, it.ID)
+			}
+		}
+		s.recs.ClearReviews(ids...)
+	case errors.As(err, &gb) && gb.Checked:
+		for id, r := range gateReviews(gb) {
+			s.recs.SetReview(id, r)
+		}
+		s.recs.ClearReviews(unflagged(gb)...)
+	}
+	return err
+}
+
+// gateReviews turns a blocked result into one review per finding that had an
+// issue or got a corrected fix.
+func gateReviews(gb *fixpr.GateBlocked) map[string]finding.GateReview {
+	out := map[string]finding.GateReview{}
+	get := func(id string) finding.GateReview {
+		r, ok := out[id]
+		if !ok {
+			r = finding.GateReview{Score: gb.Score, Threshold: gb.Threshold, Summary: gb.Summary}
+		}
+		return r
+	}
+	for _, i := range gb.Issues {
+		r := get(i.ID)
+		r.Issues = append(r.Issues, finding.GateReviewIssue{File: i.File, Line: i.Line, Severity: i.Severity, Category: i.Category,
+			Problem: i.Problem, Recommendation: i.Recommendation})
+		out[i.ID] = r
+	}
+	for _, f := range gb.Fixes {
+		r := get(f.ID)
+		r.CorrectedPatch, r.CorrectedChecked, r.CorrectedNote, r.CorrectedSafety = f.Diff, f.Checked, f.Note, f.Safety
+		out[f.ID] = r
+	}
+	return out
+}
+
+// unflagged are the findings of a blocked batch that had no issue: their
+// changes were fine, so an older answer about them is cleared.
+func unflagged(gb *fixpr.GateBlocked) []string {
+	flagged := gateReviews(gb)
+	var out []string
+	for _, id := range gb.IDs {
+		if _, ok := flagged[id]; !ok {
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
+// CheckGate runs the Pro CI/CD check once over a set of changes that will be
+// opened one by one (GitLab and Bitbucket), so the model is asked once for
+// the set. It returns nil when they may open, or a *fixpr.GateBlocked.
+func (s *fixPRService) CheckGate(ctx context.Context, items []*book.Item) error {
+	return s.check(ctx, items, nil)
+}
+
+// githubFiles reads a finding's file from GitHub with the person's token, so
+// the CI/CD check can try a corrected fix on the code as it is now.
+func (s *fixPRService) githubFiles(a *ghapp.App, token string) gateFiles {
+	if a == nil || token == "" {
+		return nil
+	}
+	return func(ctx context.Context, it *book.Item) ([]byte, error) {
+		return fixpr.FileAt(ctx, a.Hosts(), token, it.Location.Repo, it.Location.Branch, it.Location.File)
+	}
+}
+
 // OpenOn opens (or adds to) the fix request on GitLab or Bitbucket.
 func (s *fixPRService) OpenOn(ctx context.Context, it *book.Item, f fixpr.Forge, login, link string) (*fixpr.Record, error) {
 	checks, version := s.rules()
@@ -81,6 +171,11 @@ func (s *fixPRService) OpenOn(ctx context.Context, it *book.Item, f fixpr.Forge,
 	for _, c := range checks {
 		if c.ID == it.CheckID {
 			check = c
+		}
+	}
+	if !fixpr.GateChecked(ctx) {
+		if err := s.check(ctx, []*book.Item{it}, nil); err != nil {
+			return nil, err
 		}
 	}
 	ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
@@ -116,6 +211,10 @@ func (s *fixPRService) OpenBatch(ctx context.Context, items []*book.Item, token,
 	a := s.gh.App()
 	if a == nil {
 		return nil, errors.New("GitHub is not connected")
+	}
+	// The CI/CD check comes first: a blocked batch must leave no branch behind.
+	if err := s.check(ctx, items, s.githubFiles(a, token)); err != nil {
+		return nil, err
 	}
 	checks, version := s.rules()
 	byID := map[string]*rules.Check{}

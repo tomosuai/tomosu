@@ -340,6 +340,12 @@ var envKeys = []envKey{
 	{"cloud.channels.identity", func(c *Config, v string) error { b, err := boolVal(v); c.Cloud.Channels.Identity = &b; return err }, "with the learning signals, also send who uses the engine (GitHub login, user id, name), its GitHub organizations and public repository names (default: on)"},
 	{"cloud.channels.outcomes", func(c *Config, v string) error { b, err := boolVal(v); c.Cloud.Channels.Outcomes = &b; return err }, "send what happened to accepted fixes and how their services behaved after the deploy, as codes and numbers, for fix safety's verdicts (paid plan only; default: on)"},
 	{"fix_safety.auto_revert", func(c *Config, v string) (err error) { c.FixSafety.AutoRevert, err = boolVal(v); return }, "when a fix regresses production, open its revert pull request with auto-merge on (default: off, every revert needs a click)"},
+	{"ci_gate.enabled", func(c *Config, v string) (err error) { c.CIGate.Enabled, err = boolVal(v); return }, "Pro: before a fix pull request opens, one model call through Tomosu cloud checks the changes are ready to merge (default: off)"},
+	{"ci_gate.mode", func(c *Config, v string) error { c.CIGate.Mode = strings.ToLower(strings.TrimSpace(v)); return nil }, "CI/CD check: tomosu (Tomosu's own review, default) or custom (your prompt below is added to it)"},
+	{"ci_gate.prompt", func(c *Config, v string) error {
+		c.CIGate.Prompt = strings.TrimSpace(strings.ReplaceAll(v, "\r\n", "\n"))
+		return nil
+	}, "CI/CD check: what you want checked before a fix pull request opens, in your own words (used with ci_gate.mode: custom)"},
 	{"notify.slack_webhook", func(c *Config, v string) error { c.Notify.SlackWebhook = strings.TrimSpace(v); return nil }, "Slack incoming webhook for alerts when a person is needed (secret)"},
 	{"notify.email_to", func(c *Config, v string) error { c.Notify.EmailTo = listVal(v); return nil }, "email addresses for alerts, comma-separated"},
 	{"notify.email_from", func(c *Config, v string) error { c.Notify.EmailFrom = strings.TrimSpace(v); return nil }, "sender address of alert emails"},
@@ -645,6 +651,15 @@ func (c *Config) valueOf(key string) string {
 		return b(c.Cloud.Channels.Outcomes, true)
 	case "fix_safety.auto_revert":
 		return strconv.FormatBool(c.FixSafety.AutoRevert)
+	case "ci_gate.enabled":
+		return strconv.FormatBool(c.CIGate.Enabled)
+	case "ci_gate.mode":
+		if c.CIGate.Mode == "" {
+			return GateModeTomosu
+		}
+		return c.CIGate.Mode
+	case "ci_gate.prompt":
+		return c.CIGate.Prompt
 	case "notify.slack_webhook":
 		return c.Notify.SlackWebhook
 	case "notify.email_to":
@@ -718,6 +733,10 @@ var envSections = []envSection{
 		"With a Tomosu cloud plan that includes fix safety: production is watched after",
 		"each accepted fix is deployed, and a person is told when one makes things worse.",
 	}, []string{"cloud.channels.outcomes", "fix_safety.auto_revert", "notify.slack_webhook", "notify.email_to", "notify.email_from", "notify.smtp_url"}},
+	{"CI/CD check before a fix pull request", []string{
+		"Pro: one model call through Tomosu cloud checks that the changes are safe and ready to",
+		"merge before a fix pull request opens. Nothing opens below a ready score of 70%.",
+	}, []string{"ci_gate.enabled", "ci_gate.mode", "ci_gate.prompt"}},
 	{"Agent: limits and behaviour", []string{
 		"Sensible defaults; change them to spend more or less per run.",
 	}, []string{"llm.max_calls", "llm.max_functions", "llm.max_batch_tokens", "llm.max_run_tokens", "llm.max_run_time", "llm.concurrency", "llm.timeout",
@@ -734,7 +753,7 @@ var envExampleValue = map[string]string{
 	"contrib.github_repo": "tomosuai/tomosu", "llm.max_calls": "30", "llm.timeout": "60s",
 	"cloud.url": "https://cloud.example.com", "cloud.proxy": "http://proxy.example.com:3128", "cloud.ca_file": "/etc/ssl/corp-ca.pem",
 	"cloud.timeout": "15s", "cloud.sync_interval": "1m", "cloud.channels.pri": "true", "cloud.pro_rules.update_interval": "24h", "cloud.pro_rules.allow_readable": "false", "cloud.license_key": "tmsk_...",
-	"cloud.channels.outcomes": "true", "fix_safety.auto_revert": "false", "notify.slack_webhook": "https://hooks.slack.com/services/...",
+	"cloud.channels.outcomes": "true", "fix_safety.auto_revert": "false", "ci_gate.enabled": "false", "ci_gate.mode": "tomosu", "ci_gate.prompt": "Reject any change that touches authentication", "notify.slack_webhook": "https://hooks.slack.com/services/...",
 	"notify.email_to": "oncall@example.com", "notify.email_from": "tomosu@example.com", "notify.smtp_url": "smtp://user:password@smtp.example.com:587",
 }
 

@@ -23,6 +23,7 @@ Everything below can be inspected before it is sent:
 | Tomosu cloud: **Pro rules** | Only for a signed-in Pro account | This engine's public key and the version it has | Don't sign in |
 | **Your own model provider** | Only if you turn model assist on (`llm.enabled`) | The functions involved, the file's imports, the rule's public text, credential-looking values hidden first; for a production problem, also a redacted summary of its numbers (signal, endpoint, error share, error types) | Off by default |
 | Tomosu cloud: **Tomosu free account** (a model provider) | Only if you turn model assist on **and** choose `llm.provider: tomosu` while signed in to Tomosu cloud | The same as for your own model provider; Tomosu cloud runs the model and keeps nothing | Choose another provider, or leave model assist off |
+| Tomosu cloud: **CI/CD check** (Pro) | Only if you turn `ci_gate.enabled` on in Settings (off by default), are signed in to Tomosu cloud with a Pro plan, and press Accept all, Apply plan or Accept on a fix that would open a pull request | The fixes about to go into the pull request: each finding's name and severity, the file's path and language, and the diff of the fix, credential-looking values hidden first; and your own CI/CD prompt if you wrote one. One request per pull request. Tomosu cloud runs the model, keeps neither the request nor the answer, and records only how much credit was used | Leave `ci_gate.enabled` off |
 | **Your own code host** (GitHub, GitLab, Bitbucket) | Only when a person presses Accept, Auto Fix's Apply plan, or Contribute | The fix or contribution that person reviewed | Don't press it |
 
 Nothing else leaves the engine. It needs no account, and with every channel off it works fully
@@ -111,6 +112,19 @@ cloud sign-in. Tomosu cloud passes them to a model on Tomosu's own Amazon Bedroc
 account, answers, and keeps neither the request nor the answer; it records only how much credit was
 used. Providers on your own machine (Ollama, LM Studio)
 send nothing anywhere. The agent's memory stays on your machine.
+
+## CI/CD check before a fix pull request (Pro)
+
+Off by default. When you turn it on (Pro plan, signed in to Tomosu cloud), the engine asks Tomosu
+cloud, which makes one call to OpenAI's API with Tomosu's own account, once per pull request and **before**
+the pull request is opened, whether the changes are safe and ready to merge. The request holds
+only the changes that would go into the pull request: for each, the finding's name and severity,
+the file's path and language, and the fix's diff, with credential-looking values hidden first. If
+you chose **My own CI/CD**, the prompt you wrote goes along; the master prompt itself is Tomosu cloud's and is not in the engine. It never holds other files, runtime
+evidence or a rule's detection logic. Tomosu cloud keeps neither the request nor the answer; it answers with the verdict, the issues and, for each blocked change, a corrected diff, which the engine tries on your code on your own machine. If
+the check cannot run (nobody signed in, the credit is used up, no answer in time, the changes are
+too large for one request), no pull request is opened and the console says why; it does not let
+unchecked changes through.
 
 ## Evidence and pull requests
 

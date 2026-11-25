@@ -3,6 +3,8 @@ package fixpr
 import (
 	"strings"
 	"testing"
+
+	"github.com/tomosuai/tomosu/engine/finding"
 )
 
 // The branch a batch goes on is derived from the findings, so asking twice
@@ -43,5 +45,29 @@ func TestBatchBodySaysWhatIsInIt(t *testing.T) {
 	}
 	if strings.Contains(public, "left out") {
 		t.Error("nothing was left out, so do not say so")
+	}
+}
+
+func TestDraftsGoFirstInABatchAndTheCallersListIsKept(t *testing.T) {
+	mk := func(id string, draft bool) Request {
+		f := finding.Finding{ID: id}
+		if draft {
+			f.Fix = &finding.Fix{Kind: finding.FixAIDraft, Patch: "@@ -1 +1 @@\n-a\n+b\n"}
+		} else {
+			f.Fix = &finding.Fix{Kind: finding.FixTemplate}
+		}
+		return Request{Finding: f}
+	}
+	in := []Request{mk("t1", false), mk("d1", true), mk("t2", false), mk("d2", true)}
+	got := draftsFirst(in)
+	order := ""
+	for _, r := range got {
+		order += r.Finding.ID + " "
+	}
+	if order != "d1 d2 t1 t2 " {
+		t.Fatalf("drafts first, each group in its own order: %s", order)
+	}
+	if in[0].Finding.ID != "t1" || in[1].Finding.ID != "d1" {
+		t.Fatal("the caller's list must not be reordered")
 	}
 }

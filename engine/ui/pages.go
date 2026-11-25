@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/tomosuai/tomosu/engine/cloudclient"
 	"github.com/tomosuai/tomosu/engine/finding"
 	"github.com/tomosuai/tomosu/engine/ghapp"
 	"github.com/tomosuai/tomosu/engine/internal/brand"
@@ -149,7 +150,8 @@ func (s *server) settingsPage(w http.ResponseWriter, r *http.Request) {
 		"ProviderInfo": providerInfoJSON(), "FixedModels": fixedModelsJSON(), "CurrentFixed": fixedModels()[s.currentProvider()], "CurrentNote": currentNote(s.currentProvider()), "CurrentBase": currentBase(s.currentProvider()), "CanListModels": s.modelLister() != nil,
 		"LegacyKey": s.settingValue("llm.api_key") != "", "LegacyFor": "llm." + s.currentProvider() + "_api_key",
 		"IndexGroup": indexGroup, "IndexStore": firstNonEmptyStr(s.settingValue("run.index_store"), "local"), "IndexStores": indexStoreChoices,
-		"CanTestIndex": s.indexTester() != nil})
+		"CanTestIndex": s.indexTester() != nil,
+		"Pro":          s.isPro(), "GateOn": s.settingValue("ci_gate.enabled"), "GateMode": s.settingValue("ci_gate.mode")})
 }
 
 // essentialSettings are the settings the Settings page shows by default;
@@ -193,6 +195,9 @@ var essentialSettings = map[string]struct {
 	"cloud.license_key":       {cloudGroup, "License key for Pro rules where nobody signs in (servers, CI). Create one in " + brand.DisplayName + " cloud. A sign-in wins.", 6},
 	"cloud.channels.outcomes": {cloudGroup, "Fix safety (paid plan): send what happened to accepted fixes and how their services behaved after the deploy, as codes and numbers only.", 7},
 	"fix_safety.auto_revert":  {cloudGroup, "When a fix makes production worse, open its revert pull request with auto-merge on. Off: every revert needs a click.", 8},
+	"ci_gate.enabled":         {ciGateGroup, "Before a fix pull request opens, one model call through " + brand.DisplayName + " cloud checks that the changes are safe and ready to merge. Nothing opens below 70%. Pro.", 1},
+	"ci_gate.mode":            {ciGateGroup, "Use " + brand.DisplayName + "'s own review, or add a prompt of your own that says what to check.", 2},
+	"ci_gate.prompt":          {ciGateGroup, "What you want checked, in your own words. It is added to " + brand.DisplayName + "'s security and safety checks, which always run.", 3},
 	"notify.slack_webhook":    {"Alerts", "Slack incoming webhook: a message when a person is needed (a fix made production worse).", 1},
 	"notify.email_to":         {"Alerts", "Email addresses for the same alerts, comma-separated.", 2},
 	"notify.email_from":       {"Alerts", "Sender address of alert emails.", 3},
@@ -207,13 +212,16 @@ var agentGroup = finding.Agent() + " · your own model (optional)"
 // cloudGroup is the Settings section for what is sent to the cloud for PRI.
 var cloudGroup = brand.DisplayName + " cloud"
 
+// ciGateGroup is the Settings section for the Pro CI/CD check.
+const ciGateGroup = "CI/CD check · before a fix pull request"
+
 // otelGroup is the Settings section for receiving OpenTelemetry data.
 const otelGroup = "OpenTelemetry · production data"
 
 // indexGroup is the Settings section for where the code indexes come from.
 const indexGroup = "Code indexes · link production to code"
 
-var groupRank = map[string]int{otelGroup: 1, indexGroup: 2, "People": 3, agentGroup: 4, cloudGroup: 5, "Contributions": 6, "History": 7}
+var groupRank = map[string]int{otelGroup: 1, indexGroup: 2, "People": 3, agentGroup: 4, cloudGroup: 5, ciGateGroup: 6, "Contributions": 7, "History": 8}
 
 // indexFieldStores are the storages each code index field applies to; the
 // page hides the others' fields (a field not listed is always shown).
@@ -328,6 +336,22 @@ func (s *server) settingValue(key string) string {
 	return ""
 }
 
+// isPro reports whether this install is on a Pro plan: signed in to Tomosu
+// cloud with one, or, with nobody signed in, a license key. It decides what
+// the console shows; Tomosu cloud has the last word on the check itself.
+func (s *server) isPro() bool {
+	if s.cfg.PRI != nil {
+		if st := s.cfg.PRI.Status(); st.SignedIn {
+			return st.Plan == cloudclient.PlanPro
+		}
+	}
+	if s.cfg.ProRules != nil {
+		st := s.cfg.ProRules.Status()
+		return st.Source == cloudclient.ProSourceLicense && st.Entitled
+	}
+	return false
+}
+
 // currentProvider is the configured provider (openai when unset, as the
 // engine assumes).
 func (s *server) currentProvider() string {
@@ -369,6 +393,10 @@ func (s *server) saveSettings(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if changes["ci_gate.enabled"] == "true" && !s.isPro() {
+		redirectOr(w, r, "/settings", http.StatusForbidden, "Nothing saved: the CI/CD check is a Pro feature.", nil)
+		return
+	}
 	res, err := s.cfg.Console.SaveSettings(changes, s.actor(r))
 	if err != nil {
 		redirectOr(w, r, "/settings", http.StatusBadRequest, err.Error(), nil)
@@ -389,6 +417,8 @@ func (s *server) saveSettings(w http.ResponseWriter, r *http.Request) {
 		if res.Restart {
 			s.restart.needed.Store(true)
 			msg += " Restart the engine to apply it."
+		} else {
+			msg += " It applies at once."
 		}
 	}
 	redirectOr(w, r, "/settings", http.StatusOK, msg, res)
@@ -1129,12 +1159,15 @@ var pagesTmpl = template.Must(template.Must(pageTmpl.Clone()).Parse(`
 <div class="seg" role="radiogroup" aria-label="Theme"><button type="button" role="radio" data-theme-choice="system">System default</button><button type="button" role="radio" data-theme-choice="light">Light</button><button type="button" role="radio" data-theme-choice="dark">Dark</button></div></div>
 <form method="post" action="/api/settings"><input type="hidden" name="format" value="html">
 {{range .Groups}}{{$isIdx := eq .Name $.IndexGroup}}<h2{{if $isIdx}} id="code-indexes"{{end}}>{{.Name}}</h2><div class="card table"><table><tr><th>Setting</th><th>Value</th>{{if $.All}}<th>From</th>{{end}}</tr>
-{{range .Settings}}<tr{{if and .Stores (not $.All)}} data-store="{{.Stores}}"{{if not (hasword .Stores $.IndexStore)}} hidden{{end}}{{end}}{{if and .Providers (not $.All)}} data-providers="{{.Providers}}"{{if not (hasword .Providers $.CurrentProvider)}} hidden{{end}}{{end}}><td><strong>{{.Key}}</strong><div class="muted" style="font-size:12px">{{.About}}</div>{{if $.All}}<div class="code muted">{{.Variable}}</div>{{end}}</td>
+{{range .Settings}}<tr{{if eq .Key "ci_gate.mode"}} data-gate="mode"{{if or (not $.Pro) (ne $.GateOn "true")}} hidden{{end}}{{end}}{{if eq .Key "ci_gate.prompt"}} data-gate="prompt"{{if or (not $.Pro) (ne $.GateOn "true") (ne $.GateMode "custom")}} hidden{{end}}{{end}}{{if and .Stores (not $.All)}} data-store="{{.Stores}}"{{if not (hasword .Stores $.IndexStore)}} hidden{{end}}{{end}}{{if and .Providers (not $.All)}} data-providers="{{.Providers}}"{{if not (hasword .Providers $.CurrentProvider)}} hidden{{end}}{{end}}><td><strong>{{.Key}}</strong><div class="muted" style="font-size:12px">{{.About}}</div>{{if $.All}}<div class="code muted">{{.Variable}}</div>{{end}}</td>
 <td>{{if .FromEnv}}<span class="code">{{.Value}}</span><div class="chip" title="Set by an environment variable; change it where the engine is started">environment override</div>
 {{else if .Secret}}<input type="password" name="set.{{.Key}}" placeholder="{{if .Value}}{{.Value}} (leave empty to keep){{else if and $.LegacyKey (eq .Key $.LegacyFor)}}using the key saved before (leave empty to keep){{else}}not set{{end}}" autocomplete="off"><input type="hidden" name="secret.{{.Key}}" value="1">
 {{else if eq .Key "llm.enabled"}}<select name="set.{{.Key}}" id="agent" data-was="{{.Value}}" data-off-warn="Turn {{product}} Intelligence off? Scans will use rules only: you won't get {{product}} Intelligence for broader reliability categories, checked findings or drafted fixes."><option value="false"{{if ne .Value "true"}} selected{{end}}>Off</option><option value="true"{{if eq .Value "true"}} selected{{end}}>On</option></select>{{if ne .Value "true"}}<div class="offwarn">Off: scans use rules only. You won't get {{product}} Intelligence for broader reliability categories.</div>{{end}}
 {{else if eq .Key "cloud.signals_interval"}}<select name="set.{{.Key}}">{{$v := .Value}}{{$known := false}}{{range $o := list "15m" "30m" "1h" "6h" "24h"}}<option value="{{$o}}"{{if eq $o $v}} selected{{$known = true}}{{end}}>{{if eq $o "15m"}}Every 15 minutes{{else if eq $o "30m"}}Every 30 minutes{{else if eq $o "1h"}}Every hour{{else if eq $o "6h"}}Every 6 hours{{else}}Every day{{end}}</option>{{end}}{{if not $known}}<option value="{{$v}}" selected>Every {{$v}}</option>{{end}}</select>
 {{else if or (eq .Key "cloud.channels.pri") (eq .Key "cloud.channels.signals") (eq .Key "cloud.channels.identity") (eq .Key "cloud.channels.outcomes")}}<select name="set.{{.Key}}"><option value="true"{{if ne .Value "false"}} selected{{end}}>On</option><option value="false"{{if eq .Value "false"}} selected{{end}}>Off</option></select>
+{{else if eq .Key "ci_gate.enabled"}}{{if $.Pro}}<select name="set.{{.Key}}" id="cigate-on"><option value="false"{{if ne .Value "true"}} selected{{end}}>Off</option><option value="true"{{if eq .Value "true"}} selected{{end}}>On</option></select>{{else}}<div class="muted">{{template "lockicon"}} A Pro feature · <a href="/prorules">Unlock to get this feature</a></div>{{end}}
+{{else if eq .Key "ci_gate.mode"}}{{if $.Pro}}<select name="set.{{.Key}}" id="cigate-mode" class="fixedsel"><option value="tomosu"{{if ne .Value "custom"}} selected{{end}}>{{product}}'s intelligent CI/CD</option><option value="custom"{{if eq .Value "custom"}} selected{{end}}>My own CI/CD (a prompt I write)</option></select>{{end}}
+{{else if eq .Key "ci_gate.prompt"}}{{if $.Pro}}<textarea name="set.{{.Key}}" id="cigate-prompt" rows="6" maxlength="4000" style="width:100%;max-width:640px" placeholder="For example: Reject any change that touches authentication or payments. Every change that adds a network call must set a timeout. Do not add new dependencies.">{{.Value}}</textarea><div class="muted" style="font-size:12px">Up to 4,000 characters. Only used when "My own CI/CD" is chosen.</div>{{end}}
 {{else if eq .Key "fix_safety.auto_revert"}}<select name="set.{{.Key}}"><option value="false"{{if ne .Value "true"}} selected{{end}}>Off</option><option value="true"{{if eq .Value "true"}} selected{{end}}>On</option></select>
 {{else if and (eq .Key "run.index_store") (not $.All)}}<select name="set.{{.Key}}" id="index-store" class="fixedsel">{{$v := $.IndexStore}}{{$known := false}}{{range $.IndexStores}}<option value="{{.Value}}"{{if eq .Value $v}} selected{{$known = true}}{{end}}>{{.Label}}</option>{{end}}{{if not $known}}<option value="{{$v}}" selected>{{$v}}</option>{{end}}</select>
 {{else if and (eq .Key "run.index_pull_interval") (not $.All)}}<select name="set.{{.Key}}">{{$v := or .Value "1m0s"}}{{$known := false}}{{range $o := list "30s" "1m0s" "5m0s" "15m0s" "1h0m0s"}}<option value="{{$o}}"{{if eq $o $v}} selected{{$known = true}}{{end}}>{{if eq $o "30s"}}Every 30 seconds{{else if eq $o "1m0s"}}Every minute{{else if eq $o "5m0s"}}Every 5 minutes{{else if eq $o "15m0s"}}Every 15 minutes{{else}}Every hour{{end}}</option>{{end}}{{if not $known}}<option value="{{$v}}" selected>Every {{$v}}</option>{{end}}</select>

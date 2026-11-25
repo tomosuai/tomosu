@@ -235,6 +235,21 @@
       store.addEventListener("change", syncStore);
       syncStore();
     }
+    // CI/CD check: the mode is asked for once the check is on, and the
+    // person's own prompt once they chose to write one.
+    var gateOn = document.getElementById("cigate-on"), gateMode = document.getElementById("cigate-mode");
+    if (gateOn && gateMode) {
+      var syncGate = function () {
+        var on = gateOn.value === "true";
+        document.querySelectorAll("tr[data-gate]").forEach(function (tr) {
+          var kind = tr.getAttribute("data-gate");
+          tr.hidden = !on || (kind === "prompt" && gateMode.value !== "custom");
+        });
+      };
+      gateOn.addEventListener("change", syncGate);
+      gateMode.addEventListener("change", syncGate);
+      syncGate();
+    }
     // The restarting page waits for the engine to answer again (a new
     // process, so nothing is pending any more), then goes back.
     var wait = document.querySelector("[data-restart-wait]");

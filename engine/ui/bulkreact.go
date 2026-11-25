@@ -135,7 +135,7 @@ func (s *server) acceptAll(w http.ResponseWriter, r *http.Request, repo string, 
 	}
 	res := s.applyPlan(context.WithoutCancel(r.Context()), ar, nil)
 	if !wantsHTML(r) {
-		writeJSON(w, http.StatusOK, map[string]any{"accepted": res.Accepted, "skipped": res.Skipped, "problems": res.Problems, "pull_request": res.PR, "note": res.PRNote})
+		writeJSON(w, http.StatusOK, map[string]any{"accepted": res.Accepted, "skipped": res.Skipped, "problems": res.Problems, "pull_request": res.PR, "note": res.PRNote, "gate": res.Gate})
 		return
 	}
 	http.Redirect(w, r, res.Dest, http.StatusSeeOther)

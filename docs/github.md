@@ -95,6 +95,27 @@ tomosu fix timeline [<finding-id>] [--engine URL] [--index-dir D] [--json]  # fi
 
 Setup health has a **Fix safety** line. A rule whose fixes held up in production gains confidence; one whose fixes regressed loses some.
 
+## CI/CD check before a fix pull request (Pro)
+
+With a Pro plan, **Settings → CI/CD check** adds a gate in front of every fix pull request: Accept all, Auto Fix's Apply plan, the batch button and a single Accept. Before the pull request is opened, the engine makes **one** request through Tomosu cloud's model and asks whether the changes are safe and ready to merge. It answers with a ready score from 0 to 100. At **70 or more** the pull request opens as usual. Below 70, **no pull request is opened** (no branch, no commit), the findings stay accepted, and the page lists what is wrong and what to change, each with its file and line.
+
+Turn it on in Settings, then choose:
+
+| Mode | What is checked |
+|---|---|
+| **Tomosu's intelligent CI/CD** (default) | Tomosu's own review: security (injection, secrets, weakened authentication or validation, disabled TLS checks), behaviour (does the change do what its finding says and nothing else), scope and correctness |
+| **My own CI/CD** | The same review, plus your prompt: say in your own words what you want checked ("reject any change that touches authentication", "every new network call needs a timeout"). Up to 4,000 characters. The security and safety checks always run; your prompt adds to them and cannot switch them off |
+
+| Setting | Default | Effect |
+|---|---|---|
+| `ci_gate.enabled` | off | Pro only: turn the check on |
+| `ci_gate.mode` | `tomosu` | `tomosu` or `custom` |
+| `ci_gate.prompt` | — | Your own CI/CD prompt, used with `custom` |
+
+**After a block you get corrected fixes, not just advice.** The same request that finds the problems also returns a corrected version of each blocked fix. The engine tries each one on your code as it is now (it must apply, still parse and keep every function signature) and shows it under the issue, marked "checked against the file" or "not checked against the file". Nothing is applied until you press **Use the corrected fixes, check again and open the pull request**: it accepts the findings, swaps in the corrected fixes, runs the CI/CD check again on them, and opens the pull request only if they now pass. If they still do not, you get a new banner with the new issues and new corrected fixes. The finding's own page has a **CI/CD check** section with the same, and a switch between the original and the corrected fix. A corrected fix is kept for 30 days and goes away if you reject the finding.
+
+These are read each time, so a change applies at once with no restart. If the check cannot run (nobody signed in to Tomosu cloud, the free credit is used up, no answer in time, or the changes are too large for one request), no pull request is opened and the page says why; turn the check off in Settings to open them without it. What is sent is in [PRIVACY.md](../PRIVACY.md).
+
 To let pull requests merge by themselves, turn on **Settings → General → Allow auto-merge** in the repository and protect the default branch with required status checks. The code index must name the repository as on GitHub (`owner/name`).
 
 ## Pre-Merge: scan a branch

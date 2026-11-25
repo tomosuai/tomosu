@@ -126,6 +126,7 @@ func (s *server) servicePage(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
 		data["Done"], data["NA"], data["NR"], data["SkippedN"] = q.Get("done"), q.Get("na"), q.Get("nr"), q.Get("skipped")
 		data["PR"], data["PRNote"], data["Problem"] = safeURL(q.Get("pr")), q.Get("prnote"), q.Get("problem")
+		data["Gate"] = s.gates.get(q.Get("gate"))
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	_ = pageTmpl.ExecuteTemplate(w, "service", data)
@@ -337,7 +338,7 @@ var serviceHTML = `{{define "optable"}}{{if .}}<table><tr><th>Operation</th><th 
 </div></div>
 {{template "pribanner" (pricard $.PRI $s.ServiceKeyString "service" (printf "/services/%d" $s.ID))}}
 {{end}}
-{{if .RecsOn}}{{with .Problem}}<div class="banner bad">{{.}}</div>{{end}}{{template "autofixdone" .}}<div class="fixhead"><h2 id="fix">What to fix</h2>{{if .Fixes}}{{template "autofixsvc" .AutoFix}}{{end}}</div>
+{{if .RecsOn}}{{with .Problem}}<div class="banner bad">{{.}}</div>{{end}}{{template "autofixdone" .}}{{template "gateblocked" .Gate}}<div class="fixhead"><h2 id="fix">What to fix</h2>{{if .Fixes}}{{template "autofixsvc" .AutoFix}}{{end}}</div>
 <p class="muted" style="margin-top:0">Production signals on this service, traced to the code most likely causing them. {{.FixCount}} of {{.FixTotal}} have a fix.</p>
 {{if .Fixes}}<div class="rcards">{{range .Fixes}}{{template "rulecard" .}}{{end}}</div>{{else}}<div class="card muted">No signal is firing on this service.</div>{{end}}
 {{with .D}}<div class="lockrow">{{template "lockcard" (fixlock (printf "/services/%d" .Summary.ID) "Fixes on this service checked after each deploy")}}</div>{{end}}

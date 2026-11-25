@@ -112,6 +112,9 @@ func valueNode(key, value string) *yaml.Node {
 		return n
 	}
 	n := &yaml.Node{Kind: yaml.ScalarNode, Value: value}
+	if strings.Contains(value, "\n") {
+		n.Style = yaml.LiteralStyle
+	}
 	if value == "" {
 		n.Tag, n.Style = "!!str", yaml.DoubleQuotedStyle
 	}
