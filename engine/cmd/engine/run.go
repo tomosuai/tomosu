@@ -827,6 +827,15 @@ func runEngineCtx(ctx context.Context, args []string, out, errw io.Writer) error
 		}
 		prs := &fixPRService{store: fixpr.OpenStore(dataDir), gh: ghapp.OpenStore(dataDir), recs: recs, eval: ev, rules: live.Current, evlog: evlog, changed: cloud.Trigger,
 			failed: func() { sig.Use("err.pr_open_failed") }}
+		// The Pro CI/CD check before a pull request opens: its settings are
+		// read at each use, so Settings takes effect without a restart.
+		prs.gate = newCIGate(func() (config.CIGate, models.Config) {
+			c := con.current()
+			if c == nil {
+				return config.CIGate{}, models.Config{}
+			}
+			return c.CIGate, c.ModelsConfig()
+		}, func() bool { return cloud != nil && cloud.ProEntitled() })
 		cfg.FixPRs = prs
 		memDays := agentmem.DefaultDays
 		if c := con.current(); c != nil && c.LLM.MemoryDays > 0 {

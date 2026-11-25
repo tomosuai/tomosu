@@ -520,6 +520,10 @@ type applyResult struct {
 	Accepted, Rejected, Skipped int
 	Problems                    []string
 	PR, PRNote                  string
+	// Gate is the CI/CD check's answer when it held the pull request back,
+	// and GateID where the page finds it.
+	Gate   *fixpr.GateBlocked
+	GateID string
 	// Dest is the page that shows the result.
 	Dest string
 }
@@ -568,7 +572,7 @@ func (s *server) autofixApply(w http.ResponseWriter, r *http.Request) {
 	}
 	res := s.applyPlan(context.WithoutCancel(r.Context()), ar, nil)
 	if !wantsHTML(r) {
-		writeJSON(w, http.StatusOK, map[string]any{"accepted": res.Accepted, "rejected": res.Rejected, "skipped": res.Skipped, "pull_request": res.PR, "note": res.PRNote, "problems": res.Problems})
+		writeJSON(w, http.StatusOK, map[string]any{"accepted": res.Accepted, "rejected": res.Rejected, "skipped": res.Skipped, "pull_request": res.PR, "note": res.PRNote, "problems": res.Problems, "gate": res.Gate})
 		return
 	}
 	http.Redirect(w, r, res.Dest, http.StatusSeeOther)
@@ -679,7 +683,12 @@ func (s *server) applyPlan(ctx context.Context, ar applyRequest, progress func(s
 	// the person.
 	if res.Accepted > 0 && s.cfg.FixPRs != nil && ar.Forge != nil {
 		progress("Opening the "+forge.RequestWord(ar.Forge.Name()), 80)
-		res.PR, res.PRNote = s.applyOnForge(ctx, ar, todo)
+		var gb *fixpr.GateBlocked
+		res.PR, res.PRNote, gb = s.applyOnForge(ctx, ar, todo)
+		if gb != nil {
+			res.Gate, res.GateID = gb, s.gates.put(gb)
+			s.event("ci/cd check", ar.Login, "held back the "+forge.RequestWord(ar.Forge.Name())+": "+gb.Error())
+		}
 	} else if res.Accepted > 0 && s.cfg.FixPRs != nil && s.app() != nil {
 		if !ar.PRs {
 			res.PRNote = ar.PRNote
@@ -694,6 +703,16 @@ func (s *server) applyPlan(ctx context.Context, ar applyRequest, progress func(s
 				progress("Opening the pull request for "+rp, 75+20*i/len(pl.Repos))
 				pr, perr := s.cfg.FixPRs.OpenBatch(ctx, items, ar.Token, ar.Login, func(id string) string { return ar.Base + "/findings/" + url.PathEscape(id) })
 				if perr != nil {
+					if gb := gateOf(perr); gb != nil {
+						s.event("ci/cd check", ar.Login, "held back the pull request for "+rp+": "+gb.Error())
+						if res.Gate == nil {
+							res.Gate, res.GateID = gb, s.gates.put(gb)
+							res.PRNote = gateText(gb)
+						} else {
+							failed = append(failed, rp+": "+gb.Error())
+						}
+						continue
+					}
 					failed = append(failed, rp+": "+perr.Error())
 					continue
 				}
@@ -731,7 +750,11 @@ func (s *server) applyPlan(ctx context.Context, ar applyRequest, progress func(s
 	if res.PR != "" {
 		q.Set("pr", res.PR)
 	}
-	if res.PRNote != "" {
+	if res.GateID != "" {
+		// The page shows the blocked notice with its list; the note would
+		// only repeat it.
+		q.Set("gate", res.GateID)
+	} else if res.PRNote != "" {
 		q.Set("prnote", res.PRNote)
 	}
 	res.Dest = "/findings?" + q.Encode()
@@ -798,10 +821,11 @@ const autofixHTML = `{{define "confpill"}}{{with .}}<span class="confpill {{.Ban
 // applyOnForge opens the fix requests for an applied plan on GitLab or
 // Bitbucket: the first accepted fix of a repository opens its request and
 // the others are added to it.
-func (s *server) applyOnForge(ctx context.Context, ar applyRequest, rows []planRow) (string, string) {
+func (s *server) applyOnForge(ctx context.Context, ar applyRequest, rows []planRow) (string, string, *fixpr.GateBlocked) {
 	host := ar.Forge.Name()
 	var urls, failed []string
 	seen := map[string]bool{}
+	var items []*book.Item
 	for _, row := range rows {
 		if row.Action != autofix.Accept {
 			continue
@@ -813,9 +837,23 @@ func (s *server) applyOnForge(ctx context.Context, ar applyRequest, rows []planR
 		if (it.Location.Host != "" && it.Location.Host != host) || (it.Location.Host == "" && !ar.ForgeRepos[strings.ToLower(it.Location.Repo)]) {
 			continue
 		}
-		rec, err := s.cfg.FixPRs.OpenOn(ctx, it, ar.Forge, ar.Login, ar.Base+"/findings/"+url.PathEscape(row.FindingID))
+		items = append(items, it)
+	}
+	// The CI/CD check looks at every change at once, so the model is asked
+	// once and not once per request.
+	if gc, ok := s.cfg.FixPRs.(GateChecker); ok && len(items) > 0 {
+		if err := gc.CheckGate(ctx, items); err != nil {
+			if gb := gateOf(err); gb != nil {
+				return "", gateText(gb), gb
+			}
+			return "", "Not opened: " + err.Error(), nil
+		}
+		ctx = fixpr.WithGateChecked(ctx)
+	}
+	for _, it := range items {
+		rec, err := s.cfg.FixPRs.OpenOn(ctx, it, ar.Forge, ar.Login, ar.Base+"/findings/"+url.PathEscape(it.ID))
 		if err != nil {
-			failed = append(failed, row.FindingID+": "+err.Error())
+			failed = append(failed, it.ID+": "+err.Error())
 			continue
 		}
 		if !seen[rec.URL] {
@@ -834,5 +872,5 @@ func (s *server) applyOnForge(ctx context.Context, ar applyRequest, rows []planR
 	if len(urls) > 0 {
 		first = urls[0]
 	}
-	return first, note
+	return first, note, nil
 }

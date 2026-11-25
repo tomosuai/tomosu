@@ -170,6 +170,19 @@ func (s *server) batchPR(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	res, err := s.cfg.FixPRs.OpenBatch(r.Context(), items, tok, user.Login, func(id string) string { return baseURL(r) + "/findings/" + url.PathEscape(id) })
+	if gb := gateOf(err); gb != nil {
+		s.event("ci/cd check", user.Login, "held back the pull request for "+repo+": "+gb.Error())
+		if wantsHTML(r) {
+			sep := "?"
+			if strings.Contains(back, "?") {
+				sep = "&"
+			}
+			http.Redirect(w, r, back+sep+url.Values{"gate": {s.gates.put(gb)}}.Encode(), http.StatusSeeOther)
+			return
+		}
+		writeJSON(w, http.StatusConflict, map[string]any{"error": gb.Error(), "gate": gb})
+		return
+	}
 	if err != nil {
 		redirectOr(w, r, back, http.StatusBadGateway, "The pull request did not open: "+err.Error(), nil)
 		return

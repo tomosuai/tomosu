@@ -109,6 +109,10 @@ type Book struct {
 	joined    []finding.Finding
 	joinedErr error
 	joinedOK  bool
+	// revs are the CI/CD check's reviews by finding id (review.go).
+	revMu     sync.Mutex
+	revs      map[string]finding.GateReview
+	revLoaded bool
 }
 
 // agentAnswer is what model assist returned for one runtime finding.
@@ -393,7 +397,7 @@ func (b *Book) List(ctx context.Context, f Filter) ([]Item, error) {
 	checks := b.Checks()
 	if f.View == "resolved" {
 		rt, err := b.cfg.Runtime("resolved")
-		return wrap(rt, reacts, checks, b.categoryNames(), nil), err
+		return wrap(rt, reacts, checks, b.categoryNames(), b.reviewsCopy(), nil), err
 	}
 	all, cerr, err := b.joinedList(ctx, checks)
 	if err != nil {
@@ -417,7 +421,7 @@ func (b *Book) List(ctx context.Context, f Filter) ([]Item, error) {
 		}
 		return !rejected
 	}
-	return wrap(all, reacts, checks, b.categoryNames(), keep), cerr
+	return wrap(all, reacts, checks, b.categoryNames(), b.reviewsCopy(), keep), cerr
 }
 
 // joinedList is every finding the console lists: the code's findings joined
@@ -487,9 +491,10 @@ func DisplayName(f finding.Finding, checks map[string]*rules.Check, cats map[str
 	return f.CheckID
 }
 
-func wrap(fs []finding.Finding, reacts map[string]graph.Reaction, checks map[string]*rules.Check, cats map[string]string, keep func(Item) bool) []Item {
+func wrap(fs []finding.Finding, reacts map[string]graph.Reaction, checks map[string]*rules.Check, cats map[string]string, revs map[string]finding.GateReview, keep func(Item) bool) []Item {
 	out := make([]Item, 0, len(fs))
 	for _, f := range fs {
+		f = withReview(f, revs)
 		f.Severity = finding.SeverityOf(f)
 		it := Item{Finding: f, Name: DisplayName(f, checks, cats)}
 		if r, ok := reacts[f.ID]; ok {
@@ -560,6 +565,9 @@ func (b *Book) React(ctx context.Context, id, reaction, reason, note, source str
 	r := graph.Reaction{FindingID: id, CheckID: it.CheckID, Reaction: reaction, Reason: reason, Note: note, Source: source, At: b.cfg.Now()}
 	if err := b.cfg.Store.AddReaction(r); err != nil {
 		return nil, err
+	}
+	if reaction == graph.ReactionRejected {
+		b.forgetReview(id)
 	}
 	it.Reaction = &r
 	if b.cfg.OnReaction != nil {

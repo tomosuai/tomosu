@@ -117,7 +117,7 @@ func OpenBatch(ctx context.Context, rs []Request) (*BatchResult, error) {
 	// two fixes in one file do not overwrite each other.
 	var landed []Request
 	var lines []string
-	for _, r := range rs {
+	for _, r := range draftsFirst(rs) {
 		f := r.Finding
 		if f.Location.File == "" || (f.Origin == finding.OriginRuntime && !f.Fix.HasChange()) {
 			out.Skipped[f.ID] = ErrNoCode.Error()
@@ -212,4 +212,29 @@ func originSuffix(label string) string {
 		return ""
 	}
 	return " · " + label
+}
+
+// draftsFirst puts fixes that are fixed diffs (a model's draft, a corrected
+// fix) before the template fixes, keeping the order otherwise. A template fix
+// is worked out again on the file as it stands, so it still fits after
+// another fix changed the lines near it; a fixed diff only fits the file it
+// was made against, so it goes first, while the file is as it was. The
+// caller's slice is not changed.
+func draftsFirst(rs []Request) []Request {
+	out := make([]Request, 0, len(rs))
+	for _, r := range rs {
+		if isFixedDiff(r.Finding) {
+			out = append(out, r)
+		}
+	}
+	for _, r := range rs {
+		if !isFixedDiff(r.Finding) {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+func isFixedDiff(f finding.Finding) bool {
+	return f.Fix != nil && f.Fix.Kind == finding.FixAIDraft && f.Fix.Patch != ""
 }

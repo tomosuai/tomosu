@@ -211,6 +211,42 @@ type Finding struct {
 	// Investigation is how a runtime signal was traced to its likely cause
 	// (CLAUDE.md §6.3a). Nil on findings no runtime signal is about.
 	Investigation *Investigation `json:"investigation,omitempty"`
+	// Review is what the Pro CI/CD check said about this finding's fix when
+	// it held the pull request back: why, and a corrected fix. Nil when the
+	// check never blocked it.
+	Review *GateReview `json:"review,omitempty"`
+}
+
+// GateReview is the CI/CD check's answer about one finding's change.
+type GateReview struct {
+	// Score is the whole batch's ready score, 0-100, and Threshold what it
+	// needed.
+	Score     int    `json:"score"`
+	Threshold int    `json:"threshold"`
+	Summary   string `json:"summary,omitempty"`
+	// Issues are the problems found in this finding's change.
+	Issues []GateReviewIssue `json:"issues,omitempty"`
+	// CorrectedPatch is a unified diff that replaces the fix, written by the
+	// check. CorrectedChecked says it was tried on the file as it was and
+	// still parsed; CorrectedNote says why not when it was not.
+	CorrectedPatch   string   `json:"corrected_patch,omitempty"`
+	CorrectedChecked bool     `json:"corrected_checked,omitempty"`
+	CorrectedNote    string   `json:"corrected_note,omitempty"`
+	CorrectedSafety  []string `json:"corrected_safety,omitempty"`
+	// Chosen is true once the person chose the corrected fix: from then on
+	// the finding's fix is the corrected one.
+	Chosen bool      `json:"chosen,omitempty"`
+	At     time.Time `json:"at"`
+}
+
+// GateReviewIssue is one problem in a change.
+type GateReviewIssue struct {
+	File           string `json:"file"`
+	Line           int    `json:"line,omitempty"`
+	Severity       string `json:"severity"`
+	Category       string `json:"category"`
+	Problem        string `json:"problem"`
+	Recommendation string `json:"recommendation,omitempty"`
 }
 
 // Investigation is the deterministic search for the code causing a runtime

@@ -71,6 +71,9 @@ type Config struct {
 	// deployed (the design notes).
 	FixSafety FixSafety `yaml:"fix_safety"`
 	Notify    Notify    `yaml:"notify"`
+	// CIGate is the Pro CI/CD check that runs before a fix pull request is
+	// opened.
+	CIGate CIGate `yaml:"ci_gate"`
 
 	// File is the path the config was read from; Dir is its folder.
 	File string `yaml:"-"`
@@ -317,6 +320,32 @@ type FixSafety struct {
 	AutoRevert bool `yaml:"auto_revert"`
 }
 
+// CI/CD gate modes: Tomosu's own review, or the person's own prompt.
+const (
+	GateModeTomosu = "tomosu"
+	GateModeCustom = "custom"
+)
+
+// MaxGatePrompt is the longest CI/CD prompt a person can save, in characters.
+const MaxGatePrompt = 4000
+
+// CIGate is the Pro CI/CD check before a fix pull request opens: one model
+// call through Tomosu cloud decides whether the changes are ready to merge.
+// Off by default. It is read live, so changing it needs no restart.
+type CIGate struct {
+	// Enabled turns the check on.
+	Enabled bool `yaml:"enabled"`
+	// Mode is "tomosu" (Tomosu's own review, the default) or "custom" (the
+	// person's prompt below is added to it).
+	Mode string `yaml:"mode"`
+	// Prompt is what the person wants checked, in their own words. Used
+	// only in "custom" mode.
+	Prompt string `yaml:"prompt"`
+}
+
+// Custom reports whether the person's own prompt is in use.
+func (g CIGate) Custom() bool { return g.Mode == GateModeCustom && strings.TrimSpace(g.Prompt) != "" }
+
 // Notify is where alerts go when a person is needed (a fix regressed
 // production). Slack and email only.
 type Notify struct {
@@ -477,7 +506,23 @@ func (c *Config) validate() error {
 			return fmt.Errorf("run.sources entry %q must look like repo=folder", s)
 		}
 	}
+	if err := c.validateGate(); err != nil {
+		return err
+	}
 	return c.validateCloud()
+}
+
+// validateGate checks the CI/CD gate settings.
+func (c *Config) validateGate() error {
+	switch c.CIGate.Mode {
+	case "", GateModeTomosu, GateModeCustom:
+	default:
+		return fmt.Errorf("ci_gate.mode %q is not valid; use %s or %s", c.CIGate.Mode, GateModeTomosu, GateModeCustom)
+	}
+	if n := len([]rune(c.CIGate.Prompt)); n > MaxGatePrompt {
+		return fmt.Errorf("ci_gate.prompt is %d characters; the most it can be is %d", n, MaxGatePrompt)
+	}
+	return nil
 }
 
 // validateCloud checks the cloud link settings. A sign-in token travels on

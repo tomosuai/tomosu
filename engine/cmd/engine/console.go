@@ -117,6 +117,10 @@ func (c *console) Digest(since time.Time) *agentmem.Digest {
 
 var settingGroups = map[string]string{"llm": finding.Agent(), "index": "Index", "run": "Runtime (run)", "integrations": "Code hosts", "contrib": "Contributions", "cloud": brand.DisplayName + " cloud"}
 
+// liveSetting reports a setting the engine reads each time it is used, so a
+// change applies at once and needs no restart.
+func liveSetting(key string) bool { return strings.HasPrefix(key, "ci_gate.") }
+
 func (c *console) Settings() []ui.Setting {
 	var out []ui.Setting
 	for _, s := range c.current().Settings() {
@@ -125,7 +129,7 @@ func (c *console) Settings() []ui.Setting {
 			g = settingGroups[s.Key[:i]]
 		}
 		out = append(out, ui.Setting{Key: s.Key, Value: s.Value, Source: s.Source, Variable: s.Variable, About: s.About, Group: g,
-			Secret: config.IsSecret(s.Key), FromEnv: strings.HasPrefix(s.Source, "env "), NeedsRestart: true})
+			Secret: config.IsSecret(s.Key), FromEnv: strings.HasPrefix(s.Source, "env "), NeedsRestart: !liveSetting(s.Key)})
 	}
 	return out
 }
@@ -153,7 +157,9 @@ func (c *console) SaveSettings(changes map[string]string, actor string) (ui.Save
 		if !ok || !config.Known(k) {
 			return ui.SaveResult{}, fmt.Errorf("unknown setting %q", k)
 		}
-		v = strings.TrimSpace(v)
+		// A browser sends the line breaks of a text box as CRLF; the saved
+		// value (and so the comparison with it) uses plain ones.
+		v = strings.TrimSpace(strings.ReplaceAll(v, "\r\n", "\n"))
 		if !b.Secret && v == b.Value {
 			continue
 		}
@@ -176,7 +182,10 @@ func (c *console) SaveSettings(changes map[string]string, actor string) (ui.Save
 	if err := next.Check(); err != nil {
 		return ui.SaveResult{}, fmt.Errorf("not saved: %v", err)
 	}
-	res := ui.SaveResult{File: c.settingsFile(), Restart: true}
+	res := ui.SaveResult{File: c.settingsFile()}
+	for _, k := range saved {
+		res.Restart = res.Restart || !liveSetting(k)
+	}
 	if len(plain) > 0 {
 		if err := config.SaveFile(res.File, plain); err != nil {
 			return ui.SaveResult{}, err

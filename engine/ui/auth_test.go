@@ -252,9 +252,30 @@ type testPRs struct {
 	gh     *ghtest.Fake
 	store  *fixpr.Store
 	checks map[string]*rules.Check
+	// gate, when set, plays the CI/CD check: it sees the findings about to
+	// open and may hold them back.
+	gate func(items []*book.Item) error
+}
+
+// CheckGate is the CI/CD check over a set that opens one by one.
+func (p *testPRs) CheckGate(ctx context.Context, items []*book.Item) error {
+	if p.gate == nil {
+		return nil
+	}
+	return p.gate(items)
+}
+
+func (p *testPRs) held(items []*book.Item) error {
+	if p.gate == nil {
+		return nil
+	}
+	return p.gate(items)
 }
 
 func (p *testPRs) Open(ctx context.Context, it *book.Item, token, login, link string) (*fixpr.Record, error) {
+	if err := p.held([]*book.Item{it}); err != nil {
+		return nil, err
+	}
 	ev, _ := rules.NewEvaluator(rules.DefaultLimits)
 	rec, err := fixpr.Open(ctx, fixpr.Request{Finding: it.Finding, Check: p.checks[it.CheckID], Eval: ev, Hosts: p.gh.Hosts(), Token: token, Login: login, Link: link, OpenPRs: p.store.OpenPulls()})
 	if err == nil {
@@ -266,6 +287,9 @@ func (p *testPRs) Open(ctx context.Context, it *book.Item, token, login, link st
 // OpenBatch opens one pull request for several accepted findings, with the
 // real fixpr package against the fake GitHub.
 func (p *testPRs) OpenBatch(ctx context.Context, items []*book.Item, token, login string, link func(id string) string) (*fixpr.BatchResult, error) {
+	if err := p.held(items); err != nil {
+		return nil, err
+	}
 	var rs []fixpr.Request
 	for _, it := range items {
 		l := ""
@@ -291,6 +315,11 @@ func (p *testPRs) Record(r fixpr.Record) error        { _, err := p.store.Put(r)
 func (p *testPRs) List() ([]fixpr.Record, error)      { return p.store.List() }
 func (p *testPRs) ForFinding(id string) *fixpr.Record { return p.store.ForFinding(id) }
 func (p *testPRs) OpenOn(ctx context.Context, it *book.Item, f fixpr.Forge, login, link string) (*fixpr.Record, error) {
+	if !fixpr.GateChecked(ctx) {
+		if err := p.held([]*book.Item{it}); err != nil {
+			return nil, err
+		}
+	}
 	ev, _ := rules.NewEvaluator(rules.DefaultLimits)
 	rec, err := fixpr.OpenOn(ctx, fixpr.Request{Finding: it.Finding, Check: p.checks[it.CheckID], Eval: ev, Login: login, Link: link, OpenPRs: p.store.OpenPulls()}, f)
 	if err == nil {
