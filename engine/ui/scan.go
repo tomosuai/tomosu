@@ -45,6 +45,48 @@ type BranchScanner interface {
 	Remove(id string) error
 }
 
+// ScanRemover is a Branches that removes a branch or a whole repository from
+// the app: every kept scan of it, and what the app kept about their findings
+// (decisions, Tomosu Agent memory, fix pull request records and, when no
+// branch of the repository is left, its PRI history). The audit log keeps a
+// record of the removal; pull requests already open stay open on the code
+// host. branch "" means every branch of the repository.
+type ScanRemover interface {
+	RemoveScans(ctx context.Context, repo, branch, host, by string) (ScanRemoval, error)
+}
+
+// ScanRemoval is what removing a branch or repository cleared.
+type ScanRemoval struct {
+	Scans     int // kept scans removed
+	Decisions int // findings whose Accept or Reject was forgotten
+	Memory    int // Tomosu Agent memory entries deleted
+	// OpenPulls are fix pull requests still open on the code host, which the
+	// app no longer tracks (their addresses).
+	OpenPulls []string
+	// PRI is true when the repository's PRI history was cleared.
+	PRI bool
+}
+
+// Message says what was removed, in words.
+func (r ScanRemoval) Message(what string) string {
+	msg := fmt.Sprintf("Removed %s: %d scan%s", what, r.Scans, plural(r.Scans))
+	if r.Decisions > 0 {
+		msg += fmt.Sprintf(", %d decision%s", r.Decisions, plural(r.Decisions))
+	}
+	if r.Memory > 0 {
+		msg += fmt.Sprintf(", %d Tomosu Agent memory entr%s", r.Memory, map[bool]string{true: "y", false: "ies"}[r.Memory == 1])
+	}
+	if r.PRI {
+		msg += " and its PRI history"
+	}
+	msg += "."
+	if n := len(r.OpenPulls); n > 0 {
+		msg += fmt.Sprintf(" %d fix pull request%s still open on the code host; close %s there if you no longer want %s: %s",
+			n, plural(n), map[bool]string{true: "it", false: "them"}[n == 1], map[bool]string{true: "it", false: "them"}[n == 1], strings.Join(r.OpenPulls, ", "))
+	}
+	return msg
+}
+
 // ScanStart is one scan to start.
 type ScanStart struct {
 	Token, Repo, Branch, By string
@@ -77,13 +119,24 @@ type scanRow struct {
 	// Routes counts the scan's findings by how each was produced, in the
 	// fixed order, so the table says what the scan actually yielded.
 	Routes []routeCount
+	// Branches is how many branches of this repository the app keeps, so
+	// Remove can offer the whole repository.
+	Branches int
 }
 
 func scanRows(sc []ghscan.Scan) []scanRow {
 	out := make([]scanRow, 0, len(sc))
 	seen := map[string]bool{}
+	branches := map[string]map[string]bool{}
 	for _, x := range sc {
-		r := scanRow{Scan: x, Latest: !seen[x.Key()]}
+		k := strings.ToLower(x.Repo) + "\x00" + x.Host
+		if branches[k] == nil {
+			branches[k] = map[string]bool{}
+		}
+		branches[k][x.Branch] = true
+	}
+	for _, x := range sc {
+		r := scanRow{Scan: x, Latest: !seen[x.Key()], Branches: len(branches[strings.ToLower(x.Repo)+"\x00"+x.Host])}
 		seen[x.Key()] = true
 		r.Routes = routeCounts(finding.RouteCounts(x.Findings))
 		for _, f := range x.Findings {
@@ -394,21 +447,44 @@ func (s *server) scanForget(w http.ResponseWriter, r *http.Request) {
 		redirectOr(w, r, "/scan", http.StatusUnauthorized, msg, nil)
 		return
 	}
-	if s.cfg.Branches != nil {
-		id := r.FormValue("id")
-		if id == "" { // older links name the branch: its newest scan
-			for _, x := range s.cfg.Branches.Scans() {
-				if strings.EqualFold(x.Repo, r.FormValue("repo")) && x.Branch == r.FormValue("branch") {
-					id = x.ID
-					break
-				}
-			}
+	repo, branch, host, id := r.FormValue("repo"), r.FormValue("branch"), r.FormValue("host"), r.FormValue("id")
+	// scope: "scan" removes one earlier scan (its findings were never the
+	// branch's current ones); "branch" removes the branch from the app;
+	// "repo" removes every branch of the repository. Older links send an id
+	// and no scope: that one scan.
+	scope := r.FormValue("scope")
+	if scope == "" {
+		scope = map[bool]string{true: "scan", false: "branch"}[id != ""]
+	}
+	if s.cfg.Branches == nil {
+		redirectOr(w, r, "/scan", http.StatusOK, "Nothing to remove.", nil)
+		return
+	}
+	if scope == "scan" {
+		_ = s.cfg.Branches.Remove(id)
+		redirectOr(w, r, "/scan", http.StatusOK, "Removed an earlier scan of "+repo+" at "+branch+".", nil)
+		return
+	}
+	what := repo + " at " + branch
+	if scope == "repo" {
+		branch, what = "", repo+" (every branch)"
+	}
+	if rm, ok := s.cfg.Branches.(ScanRemover); ok {
+		res, err := rm.RemoveScans(r.Context(), repo, branch, host, s.actor(r))
+		if err != nil {
+			redirectOr(w, r, "/scan", http.StatusInternalServerError, "Could not remove "+what+": "+err.Error(), nil)
+			return
 		}
-		if id != "" {
-			_ = s.cfg.Branches.Remove(id)
+		redirectOr(w, r, "/scan", http.StatusOK, res.Message(what), nil)
+		return
+	}
+	n := 0
+	for _, x := range s.cfg.Branches.Scans() {
+		if strings.EqualFold(x.Repo, repo) && x.Host == host && (branch == "" || x.Branch == branch) && s.cfg.Branches.Remove(x.ID) == nil {
+			n++
 		}
 	}
-	redirectOr(w, r, "/scan", http.StatusOK, "Removed the scan of "+r.FormValue("repo")+" at "+r.FormValue("branch")+".", nil)
+	redirectOr(w, r, "/scan", http.StatusOK, ScanRemoval{Scans: n}.Message(what), nil)
 }
 
 func (s *server) apiScans(w http.ResponseWriter, r *http.Request) {
@@ -421,7 +497,14 @@ func (s *server) apiScans(w http.ResponseWriter, r *http.Request) {
 
 var scanTmpl = template.Must(template.Must(pageTmpl.Clone()).Funcs(template.FuncMap{
 	"stamp": func(t time.Time) string { return t.Local().Format("2006-01-02 15:04") },
-}).Parse(`{{define "scan"}}<!doctype html>
+}).Parse(`{{define "scanfields"}}<input type="hidden" name="format" value="html"><input type="hidden" name="id" value="{{.ID}}"><input type="hidden" name="repo" value="{{.Repo}}"><input type="hidden" name="branch" value="{{.Branch}}"><input type="hidden" name="host" value="{{.Host}}">{{end}}
+{{define "xicon"}}<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>{{end}}
+{{define "scanremove"}}{{if not .Latest}}<form method="post" action="/scan/forget" data-confirm="Remove this earlier scan of {{.Repo}} at {{.Branch}}? The branch's current findings are not affected.">{{template "scanfields" .}}<input type="hidden" name="scope" value="scan"><button class="ib no" type="submit" title="Remove this earlier scan" aria-label="Remove">{{template "xicon"}}</button></form>
+{{else if gt .Branches 1}}<details class="pop"><summary class="ib no" title="Remove from {{product}}" aria-label="Remove">{{template "xicon"}}</summary><div class="menu"><div class="h">Remove from {{product}}…</div>
+<form method="post" action="/scan/forget" data-confirm="Remove {{.Branch}} of {{.Repo}} from {{product}}? Its scans, findings, decisions and {{product}} Agent memory are deleted. Fix pull requests already opened stay open on the code host. The audit log keeps a record of the removal.">{{template "scanfields" .}}<input type="hidden" name="scope" value="branch"><button type="submit">This branch ({{.Branch}})</button></form>
+<form method="post" action="/scan/forget" data-confirm="Remove {{.Repo}} and all {{.Branches}} of its branches from {{product}}? Every scan, finding, decision, {{product}} Agent memory entry and its PRI history are deleted. Fix pull requests already opened stay open on the code host. The audit log keeps a record of the removal.">{{template "scanfields" .}}<input type="hidden" name="scope" value="repo"><button type="submit">The whole repository ({{.Branches}} branches)</button></form></div></details>
+{{else}}<form method="post" action="/scan/forget" data-confirm="Remove {{.Repo}} from {{product}}? Its scans, findings, decisions, {{product}} Agent memory and PRI history are deleted. Fix pull requests already opened stay open on the code host. The audit log keeps a record of the removal.">{{template "scanfields" .}}<input type="hidden" name="scope" value="repo"><button class="ib no" type="submit" title="Remove {{.Repo}} from {{product}}" aria-label="Remove">{{template "xicon"}}</button></form>{{end}}{{end}}
+{{define "scan"}}<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Pre-Merge · {{.Product}}</title>{{template "style"}}</head><body><main class="wide">
 {{template "nav" "scan"}}
 <div class="pagehead"><div><h1>Pre-Merge</h1><div class="sub">Check any branch before it merges. Code is checked on this machine and deleted; only findings are kept.</div></div></div>
@@ -449,7 +532,7 @@ var scanTmpl = template.Must(template.Must(pageTmpl.Clone()).Funcs(template.Func
 {{$row := .}}{{with .Routes}}<div class="routes">{{range .}}<a class="tag route {{.Key}}" href="/findings?repo={{$row.Repo}}&branch={{$row.Branch}}&how={{.Key}}">{{.Name}} {{.N}}</a>{{end}}</div>{{end}}</td>
 <td><a class="rbtn" href="/scan/report?id={{.ID}}" target="_blank" rel="noopener" title="Open the PDF report of {{.Repo}} at {{.Branch}}; download it from the viewer"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3h7l5 5v13H7zM14 3v5h5M10 13h6M10 17h6"/></svg>Report</a></td>
 <td><div class="icons"><a class="btn secondary compact" href="{{if .Latest}}/findings?repo={{.Repo}}&branch={{.Branch}}{{else}}/scan/findings?id={{.ID}}{{end}}" title="{{if .Latest}}View the findings of {{.Repo}} at {{.Branch}}{{else}}An earlier scan: what it found (read-only). Report opens the PDF{{end}}">View</a><form method="post" action="/scan" data-scan-form><input type="hidden" name="format" value="html">{{if eq .Visibility "public"}}<input type="hidden" name="public" value="1">{{end}}<input type="hidden" name="repo" value="{{.Repo}}"><input type="hidden" name="branch" value="{{.Branch}}"><button class="ib" type="submit" title="{{if $.Assist}}Scan again, with {{product}} Intelligence{{else}}Scan again, rules only{{end}}" aria-label="Scan again"><svg viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.3-5.7M20 4v5h-5"/></svg></button></form>
-<form method="post" action="/scan/forget"><input type="hidden" name="format" value="html"><input type="hidden" name="id" value="{{.ID}}"><input type="hidden" name="repo" value="{{.Repo}}"><input type="hidden" name="branch" value="{{.Branch}}"><button class="ib no" type="submit" title="Remove this scan" aria-label="Remove"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></form></div></td></tr>
+{{template "scanremove" .}}</div></td></tr>
 {{else}}<tr><td colspan="8" class="muted">No branch scanned yet.</td></tr>{{end}}</table></div>
 <div id="scanned-pager">{{with .Pager}}{{template "pager" .}}{{end}}</div>
 <h2 id="public">Scan a public repository</h2>

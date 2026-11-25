@@ -866,7 +866,8 @@ func runEngineCtx(ctx context.Context, args []string, out, errw io.Writer) error
 			restart.Store(true)
 			cancelRun()
 		}
-		bs := branchScanner{store: branchScans, gh: ghapp.OpenStore(dataDir), eval: ev, rules: live.Current, evlog: evlog, running: newRunningScans(), changed: cloud.Trigger}
+		bs := branchScanner{store: branchScans, gh: ghapp.OpenStore(dataDir), eval: ev, rules: live.Current, evlog: evlog, running: newRunningScans(), changed: cloud.Trigger,
+			cleanup: scanCleanup{reactions: store, mem: agentmem.Open(dataDir, memDays), prs: prs.store, pri: cloud, recs: recs}}
 		if econf != nil && econf.LLM.Enabled {
 			bs.modelName = econf.ModelsConfig().Name()
 			// Model assist over a branch scan, asked for per scan on the

@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -1243,5 +1244,58 @@ func TestBatchesAreSentInParallel(t *testing.T) {
 	}
 	if d := time.Since(start); d > time.Duration(p.hits()-1)*300*time.Millisecond {
 		t.Fatalf("%d requests of 300ms took %v: they were sent one by one", p.hits(), d)
+	}
+}
+
+// A finding inside a function too large to send whole still gets a code fix:
+// only the part around it is sent, and the answer replaces just that part.
+func TestAFindingInAHugeFunctionStillGetsACodeFix(t *testing.T) {
+	rulesDir, _ := scanFixture(t)
+	src := t.TempDir()
+	var b strings.Builder
+	b.WriteString("import requests\n\n\ndef huge(u, items):\n")
+	for j := 0; j < 150; j++ {
+		fmt.Fprintf(&b, "    value_%d = len(items) + %d  # a long line that adds tokens to the function\n", j, j)
+	}
+	b.WriteString("    resp = requests.get(u)\n")
+	for j := 150; j < 300; j++ {
+		fmt.Fprintf(&b, "    value_%d = len(items) + %d  # a long line that adds tokens to the function\n", j, j)
+	}
+	b.WriteString("    return resp\n")
+	file := filepath.Join(src, "mod.py")
+	os.WriteFile(file, []byte(b.String()), 0o644)
+	excerpt := regexp.MustCompile("(?s)The code to fix is (lines [^;]+);.*?```\n(.*?)\n```")
+	p := fakeProviderSeq(t, func(body string) string {
+		var req struct {
+			Messages []struct{ Content string } `json:"messages"`
+		}
+		json.Unmarshal([]byte(body), &req)
+		user := req.Messages[len(req.Messages)-1].Content
+		m := excerpt.FindStringSubmatch(user)
+		if m == nil {
+			return "no excerpt"
+		}
+		return "=== FUNCTION 1 ===\n```python\n" + strings.Replace(m[2], "requests.get(u)", "requests.get(u, timeout=10)", 1) + "\n```"
+	})
+	cfg := configFor(t, src, rulesDir, "", llmBatch(p.URL, "  max_batch_tokens: 3000\n  review: false\n  validate: false\n"))
+	out, err := cli(t, "scan", "--config", cfg)
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if p.hits() != 1 {
+		t.Fatalf("want one draft request, got %d\n%s", p.hits(), out)
+	}
+	rep := parseReport(t, out)
+	if len(rep.Findings) != 1 || rep.Findings[0].Fix.Kind != "ai-draft" || !strings.Contains(rep.Findings[0].Fix.Patch, "timeout=10") {
+		t.Fatalf("the finding must carry a verified draft of the part around it:\n%s", out)
+	}
+	if strings.Count(rep.Findings[0].Fix.Patch, "\n+") > 2 {
+		t.Errorf("the patch should change only the flagged line:\n%s", rep.Findings[0].Fix.Patch)
+	}
+	if !strings.Contains(out, "too large to send whole, so only lines") {
+		t.Errorf("the finding's steps should say only part of the function was sent:\n%s", out[:min(len(out), 3000)])
+	}
+	if strings.Contains(p.body(0), "value_0 =") && strings.Contains(p.body(0), "value_299 =") {
+		t.Error("the whole function was sent")
 	}
 }

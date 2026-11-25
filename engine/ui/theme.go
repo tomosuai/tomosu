@@ -83,8 +83,8 @@ select.fixedsel{width:260px;max-width:100%}
 .rdesc{padding:2px 16px 12px;font-size:14px;color:var(--fg);max-width:90ch;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 .rdesc.open{display:block}.rmoretext{padding:0 16px 10px;font-size:13px;background:none;border:0;color:var(--accent);cursor:pointer;justify-self:start}
 .rlocs{border-top:1px solid var(--line)}
-.loc{display:grid;grid-template-columns:minmax(0,1fr) auto 104px 104px;gap:14px;align-items:center;padding:9px 16px;border-top:1px solid var(--line)}
-.loc .lstate{justify-self:start}.loc .icons{justify-content:flex-end}
+.loc{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(104px,auto) auto;gap:14px;align-items:center;padding:9px 16px;border-top:1px solid var(--line)}
+.loc .lstate{justify-self:start;flex-wrap:wrap;row-gap:4px;min-width:0}.loc .icons{justify-content:flex-end}
 .rlocs>.loc:first-child{border-top:0}.loc:hover{background:color-mix(in srgb,var(--accent) 4%,transparent)}
 .lwhere{min-width:0;display:flex;gap:8px;align-items:baseline;overflow:hidden}
 .lfile{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:13px;color:var(--accent);text-decoration:none;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}

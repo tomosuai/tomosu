@@ -421,3 +421,43 @@ type Pull struct {
 	Record
 	Findings []string
 }
+
+// Forget deletes the records of fix pull requests for the findings in ids,
+// for a repository or branch removed from the app, and returns them. Pull
+// requests still open on the code host stay open there.
+func (s *Store) Forget(ids map[string]bool) ([]Record, error) {
+	if s.err != nil {
+		return nil, s.err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	rows, err := s.db.Query(`SELECT id, finding_id, data FROM fix_prs`)
+	if err != nil {
+		return nil, err
+	}
+	var gone []Record
+	var drop []int64
+	for rows.Next() {
+		var id int64
+		var fid, d string
+		if err := rows.Scan(&id, &fid, &d); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		if !ids[fid] {
+			continue
+		}
+		var r Record
+		if json.Unmarshal([]byte(d), &r) == nil {
+			gone = append(gone, r)
+		}
+		drop = append(drop, id)
+	}
+	rows.Close()
+	for _, id := range drop {
+		if _, err := s.db.Exec(`DELETE FROM fix_prs WHERE id=?`, id); err != nil {
+			return gone, err
+		}
+	}
+	return gone, nil
+}

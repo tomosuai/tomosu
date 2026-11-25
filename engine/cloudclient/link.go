@@ -504,3 +504,24 @@ func firstNonEmptyStr(v ...string) string {
 	}
 	return ""
 }
+
+// Forget drops this engine's cached score and score history of one target
+// (kind and name as measured), for a repository removed from the app. The
+// next sync no longer measures it, so the cloud stops scoring it too.
+func (l *Link) Forget(kind, name string) error {
+	id, err := l.store.Identity()
+	if err != nil {
+		return nil // never set up: nothing kept
+	}
+	h := pri.Handle(id.Salt, kind, name)
+	l.record(func(c *ScoreCache) {
+		kept := c.Scores[:0]
+		for _, s := range c.Scores {
+			if s.Handle != h {
+				kept = append(kept, s)
+			}
+		}
+		c.Scores = kept
+	})
+	return l.store.ForgetHandle(h)
+}
