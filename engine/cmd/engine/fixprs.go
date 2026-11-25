@@ -237,6 +237,8 @@ type branchScanner struct {
 	// sync to Tomosu cloud, can refresh. Nil when nothing needs to know. It
 	// must not block.
 	changed func()
+	// cleanup clears what the app kept about a removed branch or repository.
+	cleanup scanCleanup
 }
 
 type runningScans struct {

@@ -134,3 +134,19 @@ func (l *Link) Targets() []Target {
 	})
 	return out
 }
+
+// ForgetHandle drops one target's history, for a repository removed from
+// the app.
+func (s *Store) ForgetHandle(handle string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	h := map[string][]HistoryPoint{}
+	if s.read("history", &h) != nil {
+		return nil
+	}
+	if _, ok := h[handle]; !ok {
+		return nil
+	}
+	delete(h, handle)
+	return s.write("history", h)
+}

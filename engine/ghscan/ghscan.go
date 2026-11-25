@@ -558,6 +558,37 @@ func (s *Store) Remove(id string) error {
 	return err
 }
 
+// RemoveAll forgets every kept scan of repo on host ("" for GitHub): those of
+// branch, or of every branch when branch is "". It returns what it removed,
+// so the caller can clear what the app kept about their findings.
+func (s *Store) RemoveAll(repo, branch, host string) ([]Scan, error) {
+	if s.err != nil {
+		return nil, s.err
+	}
+	var gone []Scan
+	for _, sc := range s.List() {
+		if strings.EqualFold(sc.Repo, repo) && sc.Host == host && (branch == "" || sc.Branch == branch) {
+			gone = append(gone, sc)
+		}
+	}
+	if len(gone) == 0 {
+		return nil, nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	tx, err := s.db.Begin()
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	for _, sc := range gone {
+		if _, err := tx.Exec(`DELETE FROM branch_scans WHERE id=?`, sc.ID); err != nil {
+			return nil, err
+		}
+	}
+	return gone, tx.Commit()
+}
+
 // List returns every kept scan, newest first, each with an id.
 func (s *Store) List() []Scan {
 	s.mu.Lock()

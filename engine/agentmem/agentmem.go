@@ -401,3 +401,46 @@ func (ix *Index) Patterns(reactions []Reaction) []Pattern {
 	})
 	return out
 }
+
+// Forget deletes what the memory holds about the findings in ids, and, when
+// repo is set, the entries of that repository's scans that name no finding
+// (patterns and examples), for a repository removed from the app. Entries
+// from the running engine (mode "run") are kept: they belong to its sources.
+func (m *Memory) Forget(ids map[string]bool, repo string) (int, error) {
+	if m.err != nil {
+		return 0, m.err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	rows, err := m.db.Query(`SELECT rowid, finding_id, data FROM agent_memory`)
+	if err != nil {
+		return 0, err
+	}
+	var drop []int64
+	for rows.Next() {
+		var id int64
+		var fid, data string
+		if err := rows.Scan(&id, &fid, &data); err != nil {
+			rows.Close()
+			return 0, err
+		}
+		if ids[fid] {
+			drop = append(drop, id)
+			continue
+		}
+		if repo == "" || fid != "" {
+			continue
+		}
+		var e Entry
+		if json.Unmarshal([]byte(data), &e) == nil && strings.EqualFold(e.Repo, repo) && e.Mode != "run" {
+			drop = append(drop, id)
+		}
+	}
+	rows.Close()
+	for _, id := range drop {
+		if _, err := m.db.Exec(`DELETE FROM agent_memory WHERE rowid=?`, id); err != nil {
+			return 0, err
+		}
+	}
+	return len(drop), nil
+}

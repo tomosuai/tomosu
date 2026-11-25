@@ -108,3 +108,20 @@ func (s *Store) latest() (map[string]Reaction, error) {
 	}
 	return out, rows.Err()
 }
+
+// DeleteReactions forgets every reaction to the findings in ids, for a
+// repository or branch removed from the app. It returns how many findings
+// had reactions.
+func (s *Store) DeleteReactions(ids map[string]bool) (int, error) {
+	n := 0
+	for id := range ids {
+		res, err := s.db.Exec(`DELETE FROM reactions WHERE finding_id=?`, id)
+		if err != nil {
+			return n, err
+		}
+		if k, _ := res.RowsAffected(); k > 0 {
+			n++
+		}
+	}
+	return n, nil
+}
