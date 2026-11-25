@@ -163,7 +163,7 @@ Needs **Go 1.24+**, a **C compiler** (tree-sitter is C) and **GNU Make 4.3+** (m
 ```bash
 make deps snapshot          # resolve modules, build bin/tomosu with its rules embedded
 export PATH="$PWD/bin:$PATH"   # so `tomosu` is found; or run ./bin/tomosu
-tomosu scan demo/shop       # 12 findings
+tomosu scan demo/shop       # 17 findings
 ```
 
 `make snapshot` is not optional on a fresh checkout: it generates a throwaway dev signing key,

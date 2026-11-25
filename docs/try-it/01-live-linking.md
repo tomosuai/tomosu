@@ -77,7 +77,7 @@ Reload <http://localhost:7600> after about 20 seconds. Everything is back, histo
 docker compose -f demo/docker-compose.yml run --rm --entrypoint tomosu engine scan /src/shop
 ```
 
-It lists 12 findings in the shop's code, each with the line, the risk and how to fix it. Ten are the problems you just saw in the live numbers; the other two say the shop has no rate limiting and that it retries OpenAI quota errors as if they were rate limits. The [next guide](02-runtime-findings.md) shows the engine spotting them in the live data.
+It lists 17 findings in the shop's code, each with the line, the risk and how to fix it. Twelve are the problems you just saw in the live numbers, including a duplicate sign-up reported as success and a bad order message redelivered forever; the other five say the shop has no rate limiting, retries OpenAI quota errors as if they were rate limits, keeps a price cache and an in-memory queue with no size limit, and makes a model call outside a trace span. The [next guide](02-runtime-findings.md) shows the engine spotting them in the live data.
 
 **Optional automatic check:** on a Mac or Linux, `scripts/check-demo.sh` prints a summary of what's linked and ends with `OK`.
 
