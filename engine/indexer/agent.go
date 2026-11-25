@@ -303,8 +303,9 @@ func AnnotateAgents(f *File) {
 			// block runs once per success, not once per item.
 			if exits, ok := loop.Facts["try_exits"].(bool); ok {
 				iter, _ := loop.Facts["iter_call"].(string)
+				counted, _ := loop.Facts["counted"].(bool) // for (let i = 0; i < n; i++)
 				inTry, _ := s.Facts["in_try"].(bool)
-				s.Facts["loop_retry"] = exits && inTry && (inf || iter == "range" || iter == "itertools.count")
+				s.Facts["loop_retry"] = exits && inTry && (inf || counted || iter == "range" || iter == "itertools.count")
 			}
 		}
 	}

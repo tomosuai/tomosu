@@ -1,0 +1,29 @@
+# Detection logic for one check. Overlays the catalogue entry with the same id.
+# Runtime fix routes, phase 4 (internal/the design notes): the code side of the
+# database and Redis errors production reports, in this language.
+# Examples in tests/ are written from scratch for this repository.
+checks:
+  - id: E06.pg-23502-23503-23514.pre-merge.go
+    category: 'E06'
+    kind: pre-merge
+    tier: community
+    name: 'Constraint violation retried with the same data'
+    version: 1
+    status: active
+    weight: 0.55
+    scope: {languages: [go]}
+    detect:
+      analyzer: cel
+      target: except
+      applies: |-
+        site.fn_error_checks.exists(c, c in params.codes)
+      condition: |-
+        !code.is_test && site.may_continue && site.fn_error_checks.exists(c, c in params.codes) &&
+          !site.fn_error_checks.exists(c, c in params.transient)
+      params:
+        codes: ['sqlstate:23502', 'sqlstate:23503', 'sqlstate:23514', 'sqlstate:23505']
+        transient: ['sqlstate:40001', 'sqlstate:40P01', 'sqlstate:55P03', 'sqlstate:57P01', 'sqlstate:08006', 'errno:ECONNRESET']
+    risk: 'A write that the database rejects for a constraint (a missing required value 23502, a missing parent row 23503, a failed check 23514, or a duplicate key) is retried with exactly the same data. The database will reject it every time, so the loop only adds load and delay, and the real data problem stays hidden until the attempts run out.'
+    remediation:
+      summary: 'Do not retry constraint violations: validate required values and parent rows before writing, and on pgErr.Code 23502, 23503 or 23514 return a clear validation error with the field that failed.'
+      behavior_note: 'A rejected write fails at once with a clear reason instead of after several identical attempts.'

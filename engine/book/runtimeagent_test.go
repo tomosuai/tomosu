@@ -126,10 +126,20 @@ func TestAgentQueueOrderAndAnswers(t *testing.T) {
 		}
 	}
 	close(release)
+	// Wait for both answers: the database signal's cause and the log storm's
+	// "no cause"; they finish in either order.
+	logsAnswered := func(fs []finding.Finding) bool {
+		for _, f := range fs {
+			if f.ID == "r3" {
+				return strings.Contains(note(f), "named no cause")
+			}
+		}
+		return false
+	}
 	deadline = time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
 		out = b.agentCauses([]finding.Finding{latency, db, logs})
-		if len(out) > 0 && out[0].ID == "a1" || containsID(out, "a1") {
+		if containsID(out, "a1") && logsAnswered(out) {
 			break
 		}
 		time.Sleep(5 * time.Millisecond)

@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/tomosuai/tomosu/engine/graph"
+	"github.com/tomosuai/tomosu/engine/internal/brand"
 	"github.com/tomosuai/tomosu/engine/rules"
 	"github.com/tomosuai/tomosu/engine/ruletest"
 )
@@ -66,7 +67,12 @@ func rulesFacts(args []string, out io.Writer) error {
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	reg, err := ruletest.BuildRegistry(append(pathsOrDefault(fs.Args()), factSampleDirs()...)...)
+	roots, samples := factRoots(fs.Args())
+	if len(roots) == 0 {
+		fmt.Fprintf(out, "no rules folder found here or in any folder above it: run this from the repository, pass the rules folder, or set %s\n", brand.Env("RULES_DIR"))
+		return nil
+	}
+	reg, err := ruletest.BuildRegistry(append(roots, samples...)...)
 	if err != nil {
 		return err
 	}
@@ -112,4 +118,35 @@ func rulesFacts(args []string, out io.Writer) error {
 	}
 	fmt.Fprintln(out, "(? = only when the repository has a manifest; test it with has())")
 	return nil
+}
+
+// factRoots finds the rule folders and fact samples to learn facts from.
+// With no folder named and no rules folder in the working directory, it
+// looks in the folders above it, so the full list comes out from anywhere
+// in the repository (engine/, rules/v1/...), not only from its root.
+func factRoots(args []string) (roots, samples []string) {
+	if len(args) > 0 || os.Getenv(brand.Env("RULES_DIR")) != "" {
+		return pathsOrDefault(args), factSampleDirs()
+	}
+	dir, err := os.Getwd()
+	if err != nil {
+		return nil, nil
+	}
+	for {
+		rd := filepath.Join(dir, "rules")
+		if st, err := os.Stat(filepath.Join(rd, "v1")); err == nil && st.IsDir() {
+			roots = []string{rd}
+			for _, d := range []string{filepath.Join(dir, "engine", "indexer", "factsamples")} {
+				if st, err := os.Stat(d); err == nil && st.IsDir() {
+					samples = append(samples, d)
+				}
+			}
+			return roots, samples
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return nil, nil
+		}
+		dir = parent
+	}
 }

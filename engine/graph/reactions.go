@@ -9,6 +9,10 @@ import (
 const (
 	ReactionAccepted = "accepted"
 	ReactionRejected = "rejected"
+	// ReactionReopened is recorded by the engine, not a person: Tomosu cloud
+	// judged that the accepted fix made production worse (fix safety), so the
+	// finding is open again. It undoes the Accept for every list.
+	ReactionReopened = "reopened"
 )
 
 // RejectReasons are the reason categories a Reject may carry. Only the
@@ -42,7 +46,7 @@ type Reaction struct {
 
 // AddReaction records a reaction.
 func (s *Store) AddReaction(r Reaction) error {
-	if r.Reaction != ReactionAccepted && r.Reaction != ReactionRejected {
+	if r.Reaction != ReactionAccepted && r.Reaction != ReactionRejected && r.Reaction != ReactionReopened {
 		return fmt.Errorf("reaction must be %q or %q", ReactionAccepted, ReactionRejected)
 	}
 	if !ValidReason(r.Reason) {
@@ -56,8 +60,37 @@ func (s *Store) AddReaction(r Reaction) error {
 	return err
 }
 
-// LatestReactions returns the latest reaction per finding.
+// LatestReactions returns the latest reaction per finding. A finding whose
+// latest reaction is "reopened" has none: it is open again.
 func (s *Store) LatestReactions() (map[string]Reaction, error) {
+	all, err := s.latest()
+	if err != nil {
+		return nil, err
+	}
+	for id, r := range all {
+		if r.Reaction == ReactionReopened {
+			delete(all, id)
+		}
+	}
+	return all, nil
+}
+
+// Reopened returns the findings reopened since their last Accept or Reject,
+// with the reason in the note.
+func (s *Store) Reopened() (map[string]Reaction, error) {
+	all, err := s.latest()
+	if err != nil {
+		return nil, err
+	}
+	for id, r := range all {
+		if r.Reaction != ReactionReopened {
+			delete(all, id)
+		}
+	}
+	return all, nil
+}
+
+func (s *Store) latest() (map[string]Reaction, error) {
 	rows, err := s.db.Query(`SELECT finding_id, check_id, reaction, reason, note, source, at FROM reactions ORDER BY at, rowid`)
 	if err != nil {
 		return nil, err

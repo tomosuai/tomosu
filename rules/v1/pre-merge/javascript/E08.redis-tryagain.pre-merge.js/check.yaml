@@ -1,0 +1,30 @@
+# Detection logic for one check. Overlays the catalogue entry with the same id.
+# Runtime fix routes, phase 4 (internal/the design notes): the code side of the
+# database and Redis errors production reports, in this language.
+# Examples in tests/ are written from scratch for this repository.
+checks:
+  - id: E08.redis-tryagain.pre-merge.js
+    category: 'E08'
+    kind: pre-merge
+    tier: community
+    name: 'Redis cluster error retried with no pause'
+    version: 1
+    status: active
+    weight: 0.5
+    scope: {languages: [javascript, typescript]}
+    detect:
+      analyzer: cel
+      target: loop
+      applies: |-
+        site.fn_error_checks.exists(c, c in params.cluster)
+      condition: |-
+        (site.infinite || site.counted) && !code.is_test && site.fn_error_checks.exists(c, c in params.cluster) &&
+          site.handlers.exists(h, h.continues || (!h.returns && !h.breaks && !h.raises)) &&
+          !site.calls.exists(c, c.matches(params.wait)) && !site.handlers.exists(h, h.calls.exists(c, c.matches(params.wait)))
+      params:
+        cluster: ['redis:TRYAGAIN', 'redis:CLUSTERDOWN', 'redis:MOVED', 'redis:ASK']
+        wait: '(?i)(^|\.)(sleep|wait|delay|setTimeout|backoff)$'
+    risk: 'Redis cluster errors (TRYAGAIN during resharding, CLUSTERDOWN, a moved slot) are retried immediately in a loop. While the cluster is rebalancing every attempt fails the same way, so the loop hammers the cluster at full speed and makes the rebalancing slower.'
+    remediation:
+      summary: 'Wait before retrying, with a short exponential backoff and a cap on attempts or total time (ioredis clusterRetryStrategy, or await a delay in the loop), then fail clearly.'
+      behavior_note: 'Retries are spaced out and give up after a bounded time instead of spinning.'

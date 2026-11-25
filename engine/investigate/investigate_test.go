@@ -158,7 +158,7 @@ func TestUnrelatedRuleDoesNotTakeASignal(t *testing.T) {
 // evidence names no dependency (the family says what it is about), and to
 // findings of its own error-code family.
 func TestDatabaseSignalTakesDatabaseRules(t *testing.T) {
-	db := runtimeFinding("rt1", "E06.pg-23505.runtime", "E06",
+	db := runtimeFinding("rt1", "R08.database-errors", "R08",
 		finding.Clue{Kind: finding.ClueLinked, File: "app.py", Line: 10, Symbol: "checkout", Weight: 0.9, Detail: "where POST /checkout is handled"})
 	db.Evidence[0].Dependency = ""
 	nplus := ruleFinding("n", "13.n-plus-one", "13", "app.py", "checkout", 13, nil, "db")
@@ -175,6 +175,27 @@ func TestDatabaseSignalTakesDatabaseRules(t *testing.T) {
 	}
 	if h := got["h"]; h.Origin != finding.OriginPreMerge {
 		t.Errorf("an HTTP timeout finding must not take a database error: %v", h.Origin)
+	}
+}
+
+// An error code names its causes through its family (or its own) list: a
+// duplicate key is not explained by an N+1 query just because both are about
+// the database, while a rule of its own family still takes it.
+func TestErrorCodeSignalTakesOnlyItsCauses(t *testing.T) {
+	dup := runtimeFinding("rt1", "E06.pg-23505.runtime", "E06",
+		finding.Clue{Kind: finding.ClueLinked, File: "app.py", Line: 10, Symbol: "checkout", Weight: 0.9, Detail: "where POST /checkout is handled"})
+	dup.Evidence[0].Dependency = "db"
+	nplus := ruleFinding("n", "13.n-plus-one", "13", "app.py", "checkout", 13, nil, "db")
+	family := ruleFinding("f", "E06.pg-23505.pre-merge", "E06", "app.py", "checkout", 14, nil, "db")
+	in := input(dup, nplus, family)
+	in.Checks["E06.pg-23505.runtime"] = &rules.Check{ID: "E06.pg-23505.runtime", Investigates: []string{"21", "22"}}
+	in.Categories["E06"] = rules.Category{ID: "E06", Investigates: []string{"13", "23", "22"}}
+	got := byID(Run(in))
+	if got["f"].Origin != finding.OriginBoth {
+		t.Errorf("the family's own rule should take it: %v", got["f"].Origin)
+	}
+	if got["n"].Origin != finding.OriginPreMerge {
+		t.Errorf("an N+1 query must not take a duplicate key: %v", got["n"].Origin)
 	}
 }
 

@@ -19,6 +19,7 @@ Everything below can be inspected before it is sent:
 | Tomosu cloud: **learning signals** | Every hour by default, and once briefly when `scan` ends | Counts and fixed words about how the rules and the product are used (below) | `cloud.channels.signals: false` |
 | Tomosu cloud: **who and where** (part of the learning signals) | With the learning signals | Logins, user ids and names of the people who use the engine, their organizations, and public repository names | `cloud.channels.identity: false` |
 | Tomosu cloud: **PRI** | Only after someone signs in to Tomosu cloud | Measurements under opaque handles, and numbers | `cloud.channels.pri: false`, or don't sign in |
+| Tomosu cloud: **fix outcomes** (fix safety) | Only after someone signs in to Tomosu cloud with a plan that includes fix safety | What happened to each accepted fix (opened, merged, in the code, deployed, reverted) and its service's requests, error rate and average time per minute before and after the deploy, all under codes | `cloud.channels.outcomes: false`, or don't sign in |
 | Tomosu cloud: **Pro rules** | Only for a signed-in Pro account | This engine's public key and the version it has | Don't sign in |
 | **Your own model provider** | Only if you turn model assist on (`llm.enabled`) | The functions involved, the file's imports, the rule's public text, credential-looking values hidden first; for a production problem, also a redacted summary of its numbers (signal, endpoint, error share, error types) | Off by default |
 | Tomosu cloud: **Tomosu free account** (a model provider) | Only if you turn model assist on **and** choose `llm.provider: tomosu` while signed in to Tomosu cloud | The same as for your own model provider; Tomosu cloud runs the model and keeps nothing | Choose another provider, or leave model assist off |
@@ -77,6 +78,21 @@ or in the console under **Settings → Tomosu cloud**.
 Only after someone signs in to Tomosu cloud. The engine sends measurements per repository and
 service under opaque handles: numbers only, never names, paths or code. Scores come back and are
 kept in the engine's own database. `cloud.channels.pri: false` stops it.
+
+## Fix outcomes (fix safety)
+
+Only after someone signs in to Tomosu cloud, and only while the account's plan includes fix
+safety (without it the cloud answers "not entitled" once and nothing more is sent). For each
+accepted fix the engine sends its stages with their times (opened, merged, in the code, deployed,
+reverted), the rule's id and version, whether the fix came from a template or was drafted, the
+file's language, and, once the fix is deployed, its service's requests, error rate and average
+duration per minute for two hours before the deploy and for the latest hours since. The fix and
+the service are sent only as codes (a keyed hash with this install's secret); never code, diffs,
+file, function, service or repository names, pull request text or logs. Tomosu cloud answers with
+a verdict (improved, no change, regressed) and what to do; the engine does it here (an alert
+through your own Slack webhook or mail server, the finding reopened, a revert pull request).
+`cloud.channels.outcomes: false` stops it. Every upload is listed under **Sent to Tomosu cloud**
+in Audit reports.
 
 ## Pro rules
 

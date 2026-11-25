@@ -9,6 +9,7 @@ package ui
 // with "Unlock to get this feature" leading to /unlock/fix-safety.
 
 import (
+	"context"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -16,9 +17,21 @@ import (
 
 	"github.com/tomosuai/tomosu/engine/cloudclient"
 	"github.com/tomosuai/tomosu/engine/finding"
+	"github.com/tomosuai/tomosu/engine/fixpr"
+	"github.com/tomosuai/tomosu/engine/fixsafety"
 	"github.com/tomosuai/tomosu/engine/internal/brand"
 	"github.com/tomosuai/tomosu/engine/outcome"
 )
+
+// FixSafety is the paid side of fix safety (phase 3): whether the plan
+// includes it, Tomosu cloud's verdict on a fix, and the revert pull request.
+type FixSafety interface {
+	Entitled() bool
+	Verdict(findingID string) (fixsafety.Verdict, bool)
+	// Revert opens the revert pull request as the person (actor, for the
+	// activity log) with their GitHub token.
+	Revert(ctx context.Context, findingID, token, actor string) (*fixpr.Record, error)
+}
 
 // FixTimelines is the fix safety tracker (*outcome.Tracker).
 type FixTimelines interface {
@@ -31,6 +44,9 @@ const unlockFixSafety = "/fix-safety"
 
 func (s *server) fixSafetyRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET "+unlockFixSafety, s.fixSafetyPage)
+	if s.cfg.FixSafety != nil {
+		mux.HandleFunc("POST /api/findings/{id}/revert", s.revertFix)
+	}
 	if s.cfg.Fixes != nil {
 		mux.HandleFunc("GET /api/fixes/timelines", s.apiTimelines)
 		mux.HandleFunc("GET /api/fixes/{id}/timeline", s.apiTimeline)
@@ -92,7 +108,11 @@ type tlStep struct {
 
 // timelineSteps turns a timeline into the steps the page shows, with the
 // paid steps locked in between.
-func timelineSteps(tl *outcome.Timeline) []tlStep {
+func timelineSteps(tl *outcome.Timeline) []tlStep { return timelineStepsWith(tl, false, nil) }
+
+// timelineStepsWith is timelineSteps with the paid steps unlocked when the
+// plan includes fix safety, and Tomosu cloud's verdict on the fix (or nil).
+func timelineStepsWith(tl *outcome.Timeline, entitled bool, v *fixsafety.Verdict) []tlStep {
 	if tl == nil {
 		return nil
 	}
@@ -105,7 +125,11 @@ func timelineSteps(tl *outcome.Timeline) []tlStep {
 	if tl.Number > 0 {
 		op.Detail = "#" + itoa(tl.Number)
 	}
-	steps := []tlStep{op, {Name: "Checks followed and repaired", Locked: true}}
+	checks := tlStep{Name: "Checks followed and repaired", Locked: true}
+	if entitled {
+		checks = tlStep{Name: "Checks followed and repaired", Detail: "coming in a later version"}
+	}
+	steps := []tlStep{op, checks}
 	if tl.Stage == outcome.StageClosed {
 		return append(steps, tlStep{Name: "Closed without merging", Bad: true, At: tl.ClosedAt, Detail: tl.Note})
 	}
@@ -119,8 +143,18 @@ func timelineSteps(tl *outcome.Timeline) []tlStep {
 	if len(tl.Services) > 0 {
 		dep.Detail = joinMax(tl.Services, 2)
 	}
+	watch := tlStep{Name: "Production checked after the deploy", Locked: true}
+	if entitled {
+		watch = tlStep{Name: "Production checked after the deploy"}
+		switch {
+		case v != nil:
+			watch.Done, watch.Bad, watch.At, watch.Detail = v.Verdict != fixsafety.VerdictInsufficient, v.Verdict == fixsafety.VerdictRegressed, &v.At, fixsafety.Words(*v)
+		case tl.DeployedAt != nil:
+			watch.Detail = "watching production"
+		}
+	}
 	steps = append(steps, dep,
-		tlStep{Name: "Production checked after the deploy", Locked: true},
+		watch,
 		tlStep{Name: "Kept 14 days", Done: tl.KeptAt != nil, At: tl.KeptAt})
 	return steps
 }
@@ -153,6 +187,11 @@ type safetyView struct {
 	Note  string
 	Steps []tlStep
 	Lock  fixSafetyLock
+	// Regressed is Tomosu cloud's verdict that the fix made production
+	// worse, in words; CanRevert offers the revert pull request.
+	Regressed string
+	CanRevert bool
+	FindingID string
 }
 
 func (s *server) safety(findingID string) *safetyView {
@@ -163,7 +202,20 @@ func (s *server) safety(findingID string) *safetyView {
 	if tl == nil {
 		return nil
 	}
-	return &safetyView{Note: tl.Note, Steps: timelineSteps(tl), Lock: fixSafetyLock{Back: "/findings/" + url.PathEscape(findingID), What: "Production checked after the deploy"}}
+	sv := &safetyView{Note: tl.Note, Lock: fixSafetyLock{Back: "/findings/" + url.PathEscape(findingID), What: "Production checked after the deploy"}, FindingID: findingID}
+	var v *fixsafety.Verdict
+	entitled := s.cfg.FixSafety != nil && s.cfg.FixSafety.Entitled()
+	if entitled {
+		if x, ok := s.cfg.FixSafety.Verdict(findingID); ok {
+			v = &x
+			if x.Verdict == fixsafety.VerdictRegressed {
+				sv.Regressed = fixsafety.Words(x)
+				sv.CanRevert = tl.MergedAt != nil && tl.RevertedAt == nil && tl.Host == ""
+			}
+		}
+	}
+	sv.Steps = timelineStepsWith(tl, entitled, v)
+	return sv
 }
 
 // flightData is the Dashboard's Fixes in flight panel.
@@ -232,7 +284,7 @@ func stageLabel(stage string) string {
 
 const fixSafetyHTML = `{{define "lockicon"}}<svg class="minilock" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>{{end}}
 {{define "lockcard"}}<a class="lockcard" href="{{.Link}}" title="Part of the paid plan: unlock it with {{product}} cloud"><span class="prilock" aria-label="Locked">{{template "lockicon"}}</span><span class="lockbody"><strong>{{.What}}</strong><span class="muted">Following the pull request's checks, watching production after the deploy, and acting on a regression.</span></span><span class="pricta">Unlock to get this feature →</span></a>{{end}}
-{{define "safetytl"}}<div class="card safetytl"><div class="sthead"><h3>Fix safety</h3><span class="muted">{{.Note}}</span></div><ol class="ststeps">{{range .Steps}}<li class="{{if .Locked}}locked{{else if .Bad}}bad{{else if .Done}}done{{else}}todo{{end}}">{{if .Locked}}<a href="{{$.Lock.Link}}" title="Unlock to get this feature">{{end}}<span class="stdot">{{if .Locked}}{{template "lockicon"}}{{else if .Bad}}!{{else if .Done}}✓{{end}}</span><span class="stname">{{.Name}}</span>{{if .Locked}}<span class="stsub">Unlock to get this feature</span></a>{{else}}<span class="stsub">{{with .At}}{{.Local.Format "Jan 2, 15:04"}}{{end}}{{with .Detail}} · {{.}}{{end}}</span>{{end}}</li>{{end}}</ol></div>{{end}}
+{{define "safetytl"}}{{with .Regressed}}<div class="banner bad" role="alert"><strong>{{.}}.</strong> The finding is open again.{{if $.CanRevert}}<form method="post" action="/api/findings/{{$.FindingID}}/revert" style="display:inline;margin-left:8px"><input type="hidden" name="format" value="html"><button class="compact" type="submit" data-busy="Opening…">Open a revert pull request</button></form>{{else}} Use the Revert button on the fix's pull request.{{end}}</div>{{end}}<div class="card safetytl"><div class="sthead"><h3>Fix safety</h3><span class="muted">{{.Note}}</span></div><ol class="ststeps">{{range .Steps}}<li class="{{if .Locked}}locked{{else if .Bad}}bad{{else if .Done}}done{{else}}todo{{end}}">{{if .Locked}}<a href="{{$.Lock.Link}}" title="Unlock to get this feature">{{end}}<span class="stdot">{{if .Locked}}{{template "lockicon"}}{{else if .Bad}}!{{else if .Done}}✓{{end}}</span><span class="stname">{{.Name}}</span>{{if .Locked}}<span class="stsub">Unlock to get this feature</span></a>{{else}}<span class="stsub">{{with .At}}{{.Local.Format "Jan 2, 15:04"}}{{end}}{{with .Detail}} · {{.}}{{end}}</span>{{end}}</li>{{end}}</ol></div>{{end}}
 {{define "flight"}}<h2>Fixes in flight</h2>
 <div class="tiles">
 <div class="tile"><b>{{.Counts.Open}}</b><span>pull requests open</span></div>
@@ -252,7 +304,7 @@ const fixSafetyHTML = `{{define "lockicon"}}<svg class="minilock" viewBox="0 0 2
 <title>Fix safety · {{.Product}}</title>{{template "style"}}</head><body><main>
 {{template "nav" "findings"}}
 {{with .Back}}<p><a href="{{.}}">← Back</a></p>{{end}}
-<div class="pagehead"><div><h1>Fix safety</h1><div class="sub">After you accept a fix, {{product}} follows it to production and calls you back only when something needs a person.</div></div></div>
+<div class="pagehead"><div><h1>Fix safety <span class="chip" title="This feature is new: it works, and may change as we learn from early users">Early access</span></h1><div class="sub">After you accept a fix, {{product}} follows it to production and calls you back only when something needs a person.</div></div></div>
 <div class="prigrid"><div class="card"><h2 style="margin-top:0">Free</h2><ul class="wticks">
 <li>Each fix is checked before its pull request (parses, keeps the function's signature, stops the rule matching)</li>
 <li>The pull request merges only after your repository's own checks and reviews</li>
@@ -291,3 +343,53 @@ ol.ststeps li.todo{opacity:.65}
 .stage{font-size:12px;font-weight:620;padding:1px 8px;border-radius:999px;border:1px solid var(--line)}
 .stage.s-kept,.stage.s-deployed{color:var(--ok)}.stage.s-reverted,.stage.s-closed{color:var(--bad)}
 `
+
+// revertFix opens the revert pull request of a finding's merged fix, as the
+// signed-in person (POST /api/findings/{id}/revert).
+func (s *server) revertFix(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	html := wantsHTML(r)
+	done := func(code int, msg, prURL string) {
+		if html {
+			q := url.Values{}
+			if msg != "" {
+				q.Set("problem", msg)
+			} else {
+				q.Set("reverted", prURL)
+			}
+			http.Redirect(w, r, "/findings/"+url.PathEscape(id)+"?"+q.Encode(), http.StatusSeeOther)
+			return
+		}
+		if msg != "" {
+			writeJSON(w, code, map[string]string{"error": msg})
+			return
+		}
+		writeJSON(w, code, map[string]string{"url": prURL})
+	}
+	repo := ""
+	if s.cfg.Recs != nil {
+		if it, err := s.cfg.Recs.Get(r.Context(), id); err == nil && it != nil {
+			repo = it.Location.Repo
+		}
+	}
+	actor, msg, ok := s.allow(r, scopeWrite, repo)
+	if !ok {
+		done(http.StatusUnauthorized, msg, "")
+		return
+	}
+	if s.githubSession(r) == nil {
+		done(http.StatusUnauthorized, "sign in with GitHub to open the revert pull request as yourself", "")
+		return
+	}
+	tok, _, err := s.GitHubToken(r.Context(), r)
+	if err != nil {
+		done(http.StatusUnauthorized, "sign in with GitHub again: "+err.Error(), "")
+		return
+	}
+	rec, err := s.cfg.FixSafety.Revert(r.Context(), id, tok, actor)
+	if err != nil {
+		done(http.StatusConflict, "no revert pull request was opened: "+err.Error(), "")
+		return
+	}
+	done(http.StatusOK, "", rec.URL)
+}

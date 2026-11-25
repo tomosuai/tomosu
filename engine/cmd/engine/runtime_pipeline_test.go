@@ -310,8 +310,10 @@ func TestRuntimePipelineAllRoutes(t *testing.T) {
 	f := find(fs, func(i item) bool { return strings.HasPrefix(i.CheckID, "ai.") && hasSignal(i, dbSig) })
 	r, _ := http.Get(ui + "/api/findings/" + f.ID)
 	b, _ := io.ReadAll(r.Body)
-	if !bytes.Contains(b, []byte(`"symbol": "save_order"`)) || f.Origin != "runtime" || f.Fix == nil || f.Fix.Kind != "ai-draft" {
-		t.Errorf("the agent's cause should be in save_order, origin runtime, with a verified draft:\n%s", b)
+	// Runtime when the agent found it from the signal; Pre-merge + Runtime
+	// when its review of the code had already found it and the signal joined.
+	if !bytes.Contains(b, []byte(`"symbol": "save_order"`)) || (f.Origin != "runtime" && f.Origin != "pre-merge+runtime") || f.Fix == nil || f.Fix.Kind != "ai-draft" {
+		t.Errorf("the agent's cause should be in save_order, with a verified draft:\n%s", b)
 	}
 	// What was sent to the model carried the production evidence, never the
 	// rules' logic.

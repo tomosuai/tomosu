@@ -1,3 +1,4 @@
+// allow-finding: E06.pg-53100-53200-53300.pre-merge.go (clean for its own rule; the pool has no SetMaxOpenConns)
 package shop
 
 import (

@@ -46,6 +46,14 @@ func Validate(s *Set, ev *Evaluator) []Problem {
 	}
 
 	for _, c := range s.Sorted() {
+		for _, inv := range c.Investigates {
+			if _, ok := s.Categories[inv]; !ok {
+				errf(c.ID, "investigates unknown category %q", inv)
+			}
+		}
+		if c.Investigates != nil && c.Kind != KindRuntime {
+			errf(c.ID, "investigates is for runtime signals")
+		}
 		if c.ID == "" {
 			errf("", "check without id in %s", c.Source)
 			continue

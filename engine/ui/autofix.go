@@ -30,10 +30,12 @@ import (
 	"github.com/tomosuai/tomosu/engine/book"
 	"github.com/tomosuai/tomosu/engine/finding"
 	"github.com/tomosuai/tomosu/engine/fixpr"
+	"github.com/tomosuai/tomosu/engine/fixsafety"
 	"github.com/tomosuai/tomosu/engine/forge"
 	"github.com/tomosuai/tomosu/engine/graph"
 	"github.com/tomosuai/tomosu/engine/internal/brand"
 	"github.com/tomosuai/tomosu/engine/models"
+	"github.com/tomosuai/tomosu/engine/outcome"
 )
 
 const (
@@ -159,6 +161,28 @@ func (s *server) histories(ctx context.Context) map[string]autofix.History {
 				h.Reasons[firstOr(it.Reaction.Reason, "other")]++
 			}
 			out[it.CheckID] = h
+		}
+	}
+	if s.cfg.Fixes != nil {
+		for _, t := range s.cfg.Fixes.All() {
+			h := out[t.CheckID]
+			switch t.Stage {
+			case outcome.StageKept:
+				h.Kept++
+			case outcome.StageReverted:
+				h.Reverted++
+			}
+			if s.cfg.FixSafety != nil && s.cfg.FixSafety.Entitled() {
+				if v, ok := s.cfg.FixSafety.Verdict(t.FindingID); ok {
+					switch v.Verdict {
+					case fixsafety.VerdictImproved, fixsafety.VerdictNoChange:
+						h.HeldUp++
+					case fixsafety.VerdictRegressed:
+						h.Regressed++
+					}
+				}
+			}
+			out[t.CheckID] = h
 		}
 	}
 	return out

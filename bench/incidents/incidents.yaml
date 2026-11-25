@@ -1,0 +1,106 @@
+# Labelled production incidents (the design notes, phase 5):
+# measures whether the runtime investigation names the right cause. Each
+# incident is a small app (apps/), one production signal on one handler, and
+# the cause a person marked as right:
+#   expect: the rule (or rules) that should take the signal, in the function
+#           named; "none" when no rule in the code explains it, so the signal
+#           must stay open for Tomosu Agent.
+#   reject: rules that must not take it (plausible but wrong).
+# engine/book/incidents_test.go runs them with the real rules and requires at
+# least 80% right in every family.
+incidents:
+  - name: duplicate key hidden as success
+    family: database
+    app: dup_hidden.py
+    signal: {check: E06.pg-23505.runtime, handler: signup, dependency: db}
+    expect: {checks: [E06.pg-23505.pre-merge], function: register}
+    reject: [23.client-per-request, 11.rate-limiting-middleware]
+  - name: duplicate key with no handling at all
+    family: database
+    app: dup_plain.py
+    signal: {check: E06.pg-23505.runtime, handler: create_order, dependency: db}
+    expect: none
+    reject: [23.client-per-request, 11.rate-limiting-middleware]
+  - name: any database error, the code hides duplicates
+    family: database
+    app: dup_hidden.py
+    signal: {check: R08.database-errors, handler: signup, dependency: db}
+    expect: {checks: [E06.pg-23505.pre-merge], function: register}
+  - name: one query per item
+    family: database
+    app: nplus1.py
+    signal: {check: R08.repeated-query-per-request, handler: list_items, dependency: db}
+    expect: {checks: [13.n-plus-one], function: load_items}
+    reject: [11.rate-limiting-middleware]
+  - name: constraint violation retried
+    family: database
+    app: constraint_retry.py
+    signal: {check: E06.pg-23502-23503-23514.runtime, handler: add_line, dependency: db}
+    expect: {checks: [E06.pg-23502-23503-23514.pre-merge], function: save_line}
+    reject: [23.client-per-request]
+  - name: statement timeout retried
+    family: database
+    app: query_timeout.py
+    signal: {check: E06.pg-57014.runtime, handler: report, dependency: db}
+    expect: {checks: [E06.pg-57014.pre-merge], function: monthly_totals}
+    reject: [23.client-per-request]
+  - name: payment calls time out
+    family: http
+    app: http_timeout.py
+    signal: {check: R11.calls-timing-out, handler: checkout, dependency: http}
+    expect: {checks: [01.external-call-timeouts], function: charge}
+  - name: shipping partner failing, nothing in the code to blame
+    family: http
+    app: http_failing_norule.py
+    signal: {check: R11.dependency-failing, handler: ship, dependency: http}
+    expect: none
+    reject: [13.n-plus-one, 13.select-star]
+  - name: partner errors, no timeout set
+    family: http
+    app: http_timeout.py
+    signal: {check: R11.dependency-failing, handler: checkout, dependency: http}
+    expect: {checks: [01.external-call-timeouts], function: charge}
+  - name: Redis resharding retried in a tight loop
+    family: cache
+    app: redis_tryagain.py
+    signal: {check: E08.redis-tryagain.runtime, handler: cart, dependency: cache}
+    expect: {checks: [E08.redis-tryagain.pre-merge, 01.retry-backoff, 22.retry-no-cap-or-deadline], function: add_to_cart}
+    reject: [11.rate-limiting-middleware]
+  - name: Redis out of memory from an uncapped stream
+    family: cache
+    app: redis_stream.py
+    signal: {check: E08.redis-oom.runtime, handler: events, dependency: cache}
+    expect: {checks: [E08.redis-oom.pre-merge], function: publish}
+  - name: any cache error, uncapped stream
+    family: cache
+    app: redis_stream.py
+    signal: {check: R10.cache-errors, handler: events, dependency: cache}
+    expect: {checks: [E08.redis-oom.pre-merge], function: publish}
+  - name: poison message redelivered
+    family: queue
+    app: queue_poison.py
+    signal: {check: R09.consumer-failing, handler: on_message, dependency: messaging}
+    expect: {checks: [12.bad-message-redelivered-forever], function: on_message}
+  - name: AI provider rate limits
+    family: genai
+    app: genai_429.py
+    signal: {check: E18.openai-429-rate.runtime, handler: summary, dependency: genai}
+    expect: {checks: [E18.openai-429-rate.pre-merge, 01.retry-backoff], function: summarize}
+    reject: [11.rate-limiting-middleware, A01.failures-swallowed]
+  - name: gRPC calls hit their deadline
+    family: rpc
+    app: grpc_deadline.py
+    signal: {check: E05.grpc-deadline-exceeded.runtime, handler: quote, dependency: rpc}
+    expect: {checks: [E05.grpc-deadline-exceeded.pre-merge], function: get_quote}
+    reject: [11.rate-limiting-middleware]
+  - name: AI provider rate limits, the code only hides failures
+    family: genai
+    app: genai_swallow.py
+    signal: {check: E18.openai-429-rate.runtime, handler: summary, dependency: genai}
+    expect: none
+    reject: [A01.failures-swallowed, 11.rate-limiting-middleware]
+  - name: partner answers 500, no timeout set
+    family: http
+    app: http_timeout.py
+    signal: {check: E02.http-500.runtime, handler: checkout, dependency: http}
+    expect: {checks: [01.external-call-timeouts], function: charge}

@@ -101,6 +101,11 @@ type Check struct {
 	// kind (any database error, say) so nothing goes unseen; when a more
 	// specific signal fires on the same subject, the fallback is not shown.
 	Fallback bool `yaml:"fallback,omitempty" json:"fallback,omitempty"`
+	// Investigates lists the pre-merge categories whose checks can explain
+	// this runtime signal. When set it narrows its category's (or error-code
+	// family's) list: a duplicate key is explained by error handling and
+	// retry safety, not by every database rule.
+	Investigates []string `yaml:"investigates,omitempty" json:"investigates,omitempty"`
 	// Source records which file the check came from (not serialized into bundles).
 	Source string `yaml:"-" json:"-"`
 }

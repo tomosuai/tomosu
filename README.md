@@ -126,7 +126,7 @@ Walkthrough: [`docs/try-it/06-console.md`](docs/try-it/06-console.md).
 - **Older repositories:** "PRI unavailable" offers **Rescan**, or **Score past scans** (saved scans scored with their dates, marked as calculated later).
 - **Private:** only opaque handles and numbers leave the engine; see them at `/api/pri/preview`. Audit reports list everything sent to Tomosu cloud (**Sent to Tomosu cloud**: measurements, past scans, sign-ins, Pro rules requests), page by page. Auto Fix plans say how many fixes the PRI will count once applied.
 
-**Fix safety.** Every accepted fix is followed after its pull request: merged, in the code at a later commit (its fix marker is recorded in each code index), deployed (a running service reports that commit), kept 14 days, or reverted. The timeline is on the finding, in **Fixes in flight** on the Dashboard and from `tomosu fix timeline`. Following the pull request's checks and checking production after the deploy are part of Tomosu cloud and show as locked. Walkthrough: [`docs/try-it/17-fix-safety.md`](docs/try-it/17-fix-safety.md).
+**Fix safety.** Every accepted fix is followed after its pull request: merged, in the code at a later commit (its fix marker is recorded in each code index), deployed (a running service reports that commit), kept 14 days, or reverted. The timeline is on the finding, in **Fixes in flight** on the Dashboard and from `tomosu fix timeline`. Following the pull request's checks is part of Tomosu cloud and shows as locked. Checking production after the deploy (early access) is part of Tomosu cloud too: with it, a fix that made things worse reopens its finding, alerts you on Slack or by email, and offers a revert pull request ([docs/github.md](docs/github.md)). Walkthrough: [`docs/try-it/17-fix-safety.md`](docs/try-it/17-fix-safety.md).
 
 **Context graph.** Starts from what your system does: business areas (worked out from endpoint paths, folders and call relationships; rename them with `areas.yaml`), the services that serve them and what they depend on, with a **Needs you** column of ranked actions (fix now, prevent, in flight, unblock, rules, contribute) drawn to what each affects. Click an area for its endpoints and code, then any function for the detailed view of how code and production connect, for up to five repositories (scanning and linking stay unlimited), with cards for services, endpoints, dependencies, findings and code below it. Drag, zoom or go full screen; export it for Gephi or your own Neo4j; or `tomosu graph`. Code and production are open; infrastructure, history, community knowledge and learnings from other customers are layers of Tomosu cloud behind one **Unlock Pro** link. Walkthrough: [`docs/try-it/18-context-graph.md`](docs/try-it/18-context-graph.md).
 
@@ -163,7 +163,7 @@ Needs **Go 1.24+**, a **C compiler** (tree-sitter is C) and **GNU Make 4.3+** (m
 ```bash
 make deps snapshot          # resolve modules, build bin/tomosu with its rules embedded
 export PATH="$PWD/bin:$PATH"   # so `tomosu` is found; or run ./bin/tomosu
-tomosu scan demo/shop       # 12 findings
+tomosu scan demo/shop       # 17 findings
 ```
 
 `make snapshot` is not optional on a fresh checkout: it generates a throwaway dev signing key,

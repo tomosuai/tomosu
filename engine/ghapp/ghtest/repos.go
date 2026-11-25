@@ -108,7 +108,8 @@ func (f *Fake) repo(name string) *Repo {
 
 func (f *Fake) pullJSON(repo string, p *Pull) map[string]any {
 	m := map[string]any{"number": p.Number, "html_url": fmt.Sprintf("%s/%s/pull/%d", f.base(), repo, p.Number), "node_id": fmt.Sprintf("PR_%s_%d", repo, p.Number),
-		"state": p.State, "merged": p.Merged, "merged_at": p.MergedAt, "title": p.Title, "head": map[string]any{"ref": p.Head}, "auto_merge": nil}
+		"state": p.State, "merged": p.Merged, "merged_at": p.MergedAt, "title": p.Title, "head": map[string]any{"ref": p.Head, "sha": p.Head},
+		"base": map[string]any{"ref": p.Base, "sha": fmt.Sprintf("pr-%d-base", p.Number)}, "auto_merge": nil}
 	if p.AutoMerge != "" {
 		m["auto_merge"] = map[string]any{"merge_method": strings.ToLower(p.AutoMerge)}
 	}
@@ -172,6 +173,8 @@ func (f *Fake) repoAPI(w http.ResponseWriter, r *http.Request, rest string) {
 		}
 		p := &Pull{Number: len(f.pulls[name]) + 1, Title: in.Title, Head: in.Head, Base: in.Base, Body: in.Body, State: "open", Author: f.User.Login}
 		f.pulls[name] = append(f.pulls[name], p)
+		// The base as it was when the pull request opened, for its files.
+		f.copyBranch(name, in.Base, fmt.Sprintf("pr-%d-base", p.Number))
 		w.WriteHeader(http.StatusCreated)
 		writeJSON(w, f.pullJSON(name, p))
 	case strings.HasPrefix(sub, "pulls/") && r.Method == "PATCH":
@@ -190,6 +193,33 @@ func (f *Fake) repoAPI(w http.ResponseWriter, r *http.Request, rest string) {
 			}
 		}
 		http.NotFound(w, r)
+	case strings.HasPrefix(sub, "pulls/") && strings.HasSuffix(sub, "/files") && r.Method == "GET":
+		n, _ := strconv.Atoi(strings.TrimSuffix(strings.TrimPrefix(sub, "pulls/"), "/files"))
+		var out []any
+		for _, p := range f.pulls[name] {
+			if p.Number != n {
+				continue
+			}
+			base := f.files[name][fmt.Sprintf("pr-%d-base", n)]
+			var paths []string
+			for k, v := range f.files[name][p.Head] {
+				if old, ok := base[k]; !ok || old != v {
+					paths = append(paths, k)
+				}
+			}
+			sort.Strings(paths)
+			for _, k := range paths {
+				st := "modified"
+				if _, ok := base[k]; !ok {
+					st = "added"
+				}
+				out = append(out, map[string]any{"filename": k, "status": st})
+			}
+		}
+		if out == nil {
+			out = []any{}
+		}
+		writeJSON(w, out)
 	case strings.HasPrefix(sub, "pulls/") && r.Method == "GET":
 		n, _ := strconv.Atoi(strings.TrimPrefix(sub, "pulls/"))
 		for _, p := range f.pulls[name] {

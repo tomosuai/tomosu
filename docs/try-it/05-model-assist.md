@@ -44,12 +44,12 @@ docker compose -f demo/docker-compose.yml -f demo/docker-compose.model.yml run -
 
 - **The first line** says model assist is on, which model receives code, that likely secrets are hidden first, and the budget for this run.
 - **Lines starting `note: model assist,`** say what each request is for. They give counts only, never code: checking the rules' findings, drafting fixes, and repairing a draft that failed its checks.
-- **The 12 findings are the same 12 as without a model** (guide 3). Under each one you'll see:
+- **The 17 findings are the same 17 as without a model** (guide 3). Under each one you'll see:
   - `Tomosu Agent: verified`. The model agrees with the rule, and the ready-made fix stays as it was.
   - `Tomosu Agent: doubts it, ranked lower: …` on one finding. The model thinks it may not be a real problem here, so it moved down the list. It is still shown.
   - `Rule updated by Tomosu Agent` on the N+1 query, the AI rate-limit and the AI quota findings. The rules have no ready-made fix for these, so the model wrote one. It passed the same checks as a ready-made fix: the file still parses, nothing outside the function changed, and the rule no longer matches. It is still marked unverified until your own tests run.
 - The **cache stampede** finding has no drafted fix. The practice model's draft failed the checks, was sent back twice with the reason, and still failed. So the written advice stays. A note says so.
-- **The last line** counts what happened, for example: `model (openai-compatible practice): 10 confirmed, 1 doubted, 4 fixes drafted, 0 new patterns, 5 of 30 requests used`.
+- **The last line** counts what happened, for example: `model (openai-compatible practice): 14 confirmed, 1 doubted, 7 fixes drafted, 0 new patterns, 5 of 30 requests used`.
 
 ## 4. A problem no rule covers
 

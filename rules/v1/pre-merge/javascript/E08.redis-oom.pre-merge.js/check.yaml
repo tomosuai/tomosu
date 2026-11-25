@@ -1,0 +1,30 @@
+# Detection logic for one check. Overlays the catalogue entry with the same id.
+# Runtime fix routes, phase 4 (internal/the design notes): the code side of the
+# database and Redis errors production reports, in this language.
+# Examples in tests/ are written from scratch for this repository.
+checks:
+  - id: E08.redis-oom.pre-merge.js
+    category: 'E08'
+    kind: pre-merge
+    tier: community
+    name: 'Redis stream grows without a length limit'
+    version: 1
+    status: active
+    weight: 0.5
+    scope: {languages: [javascript, typescript]}
+    detect:
+      analyzer: cel
+      target: call
+      applies: |-
+        site.name in params.xadd
+      condition: |-
+        !code.is_test && site.name in params.xadd && site.callee.matches(params.redis) && !site.has_args_splat &&
+          !site.args.exists(a, a.matches(params.capped))
+      params:
+        xadd: ['xadd', 'xAdd']
+        redis: '(?i)^(ioredis|redis)\.|(^|\.)(redis|client|cache|stream|streams|cluster)\w*\.(xadd|xAdd)$'
+        capped: '(?i)MAXLEN|MINID|TRIM'
+    risk: 'Entries are appended to a Redis stream with no MAXLEN or MINID, so the stream keeps every entry forever. It grows until Redis reaches its memory limit, and then every write to that Redis, not only this stream, fails with OOM.'
+    remediation:
+      summary: 'Cap the stream when adding: xadd(key, "MAXLEN", "~", 100000, "*", ...) in ioredis, or the TRIM option in node-redis, sized to how far back consumers need to read; or trim it on a schedule with XTRIM.'
+      behavior_note: 'The oldest entries beyond the cap are removed; consumers that fall further behind than the cap miss them.'

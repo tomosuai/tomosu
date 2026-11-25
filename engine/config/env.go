@@ -338,6 +338,12 @@ var envKeys = []envKey{
 	{"cloud.channels.pri", func(c *Config, v string) error { b, err := boolVal(v); c.Cloud.Channels.PRI = &b; return err }, "send PRI data to the cloud (default: on)"},
 	{"cloud.channels.signals", func(c *Config, v string) error { b, err := boolVal(v); c.Cloud.Channels.Signals = &b; return err }, "send anonymous learning signals to the cloud (default: on; see `signals show`)"},
 	{"cloud.channels.identity", func(c *Config, v string) error { b, err := boolVal(v); c.Cloud.Channels.Identity = &b; return err }, "with the learning signals, also send who uses the engine (GitHub login, user id, name), its GitHub organizations and public repository names (default: on)"},
+	{"cloud.channels.outcomes", func(c *Config, v string) error { b, err := boolVal(v); c.Cloud.Channels.Outcomes = &b; return err }, "send what happened to accepted fixes and how their services behaved after the deploy, as codes and numbers, for fix safety's verdicts (paid plan only; default: on)"},
+	{"fix_safety.auto_revert", func(c *Config, v string) (err error) { c.FixSafety.AutoRevert, err = boolVal(v); return }, "when a fix regresses production, open its revert pull request with auto-merge on (default: off, every revert needs a click)"},
+	{"notify.slack_webhook", func(c *Config, v string) error { c.Notify.SlackWebhook = strings.TrimSpace(v); return nil }, "Slack incoming webhook for alerts when a person is needed (secret)"},
+	{"notify.email_to", func(c *Config, v string) error { c.Notify.EmailTo = listVal(v); return nil }, "email addresses for alerts, comma-separated"},
+	{"notify.email_from", func(c *Config, v string) error { c.Notify.EmailFrom = strings.TrimSpace(v); return nil }, "sender address of alert emails"},
+	{"notify.smtp_url", func(c *Config, v string) error { c.Notify.SMTPURL = strings.TrimSpace(v); return nil }, "mail server for alerts, smtp://user:password@host:587 (secret)"},
 	{"cloud.signals_interval", func(c *Config, v string) (err error) { c.Cloud.SignalsInterval, err = time.ParseDuration(v); return }, "how often learning signals are sent, e.g. 1h (at least 10m)"},
 	{"cloud.pro_rules.update_interval", func(c *Config, v string) (err error) {
 		c.Cloud.ProRules.UpdateInterval, err = time.ParseDuration(v)
@@ -363,7 +369,7 @@ func absFromCwd(p string) string {
 
 // secretKeys are never printed.
 var secretKeys = map[string]bool{"llm.api_key": true, "llm.anthropic_api_key": true, "llm.openai_api_key": true, "integrations.github.token": true, "integrations.gitlab.token": true,
-	"integrations.bitbucket.token": true, "contrib.token": true, "cloud.license_key": true,
+	"integrations.bitbucket.token": true, "contrib.token": true, "cloud.license_key": true, "notify.slack_webhook": true, "notify.smtp_url": true,
 	"run.index_access_key_id": true, "run.index_secret_key": true, "run.index_azure_key": true, "run.index_azure_sas": true}
 
 // IsSecret reports whether a key holds a secret (stored in .env, masked).
@@ -635,6 +641,18 @@ func (c *Config) valueOf(key string) string {
 		return b(c.Cloud.Channels.Signals, true)
 	case "cloud.channels.identity":
 		return b(c.Cloud.Channels.Identity, true)
+	case "cloud.channels.outcomes":
+		return b(c.Cloud.Channels.Outcomes, true)
+	case "fix_safety.auto_revert":
+		return strconv.FormatBool(c.FixSafety.AutoRevert)
+	case "notify.slack_webhook":
+		return c.Notify.SlackWebhook
+	case "notify.email_to":
+		return strings.Join(c.Notify.EmailTo, ",")
+	case "notify.email_from":
+		return c.Notify.EmailFrom
+	case "notify.smtp_url":
+		return c.Notify.SMTPURL
 	case "cloud.signals_interval":
 		if c.Cloud.SignalsInterval == 0 {
 			return shortDuration(DefaultSignalsInterval)
@@ -696,6 +714,10 @@ var envSections = []envSection{
 	{"Tomosu cloud", []string{
 		"Where Tomosu cloud is, how to reach it, and whether to send PRI data.",
 	}, []string{"cloud.url", "cloud.proxy", "cloud.ca_file", "cloud.timeout", "cloud.sync_interval", "cloud.channels.pri", "cloud.pro_rules.update_interval", "cloud.pro_rules.allow_readable", "cloud.license_key"}},
+	{"Fix safety and alerts", []string{
+		"With a Tomosu cloud plan that includes fix safety: production is watched after",
+		"each accepted fix is deployed, and a person is told when one makes things worse.",
+	}, []string{"cloud.channels.outcomes", "fix_safety.auto_revert", "notify.slack_webhook", "notify.email_to", "notify.email_from", "notify.smtp_url"}},
 	{"Agent: limits and behaviour", []string{
 		"Sensible defaults; change them to spend more or less per run.",
 	}, []string{"llm.max_calls", "llm.max_functions", "llm.max_batch_tokens", "llm.max_run_tokens", "llm.max_run_time", "llm.concurrency", "llm.timeout",
@@ -712,6 +734,8 @@ var envExampleValue = map[string]string{
 	"contrib.github_repo": "tomosuai/tomosu", "llm.max_calls": "30", "llm.timeout": "60s",
 	"cloud.url": "https://cloud.example.com", "cloud.proxy": "http://proxy.example.com:3128", "cloud.ca_file": "/etc/ssl/corp-ca.pem",
 	"cloud.timeout": "15s", "cloud.sync_interval": "1m", "cloud.channels.pri": "true", "cloud.pro_rules.update_interval": "24h", "cloud.pro_rules.allow_readable": "false", "cloud.license_key": "tmsk_...",
+	"cloud.channels.outcomes": "true", "fix_safety.auto_revert": "false", "notify.slack_webhook": "https://hooks.slack.com/services/...",
+	"notify.email_to": "oncall@example.com", "notify.email_from": "tomosu@example.com", "notify.smtp_url": "smtp://user:password@smtp.example.com:587",
 }
 
 // directVar is a variable a command reads itself rather than a setting:

@@ -82,6 +82,8 @@ type errorCodeRow struct {
 	Fix      string   `yaml:"fix"`
 	Impact   string   `yaml:"impact"`
 	Related  []string `yaml:"related"`
+	// Investigates narrows the family's list for this code's runtime signal.
+	Investigates []string `yaml:"investigates"`
 	// Status lets a row say it is deferred (outside v1: another database,
 	// broker or protocol); unset rows take the file's default.
 	Status Status `yaml:"status"`
@@ -259,7 +261,7 @@ func (s *Set) loadBytes(path string, b []byte) error {
 		rt := &Check{
 			ID: r.ID + ErrorCodeRuntimeSuffix, Category: r.Family, Kind: KindRuntime,
 			Name: r.Code + ": seen in production", Risk: r.Runtime, Prevents: r.Impact,
-			Remediation: Remediation{Summary: r.Fix},
+			Remediation: Remediation{Summary: r.Fix}, Investigates: r.Investigates,
 		}
 		for _, c := range []*Check{pm, rt} {
 			c.Status = r.Status
@@ -312,6 +314,9 @@ func merge(dst, src *Check) {
 	}
 	if src.ProOnly {
 		dst.ProOnly = true
+	}
+	if len(src.Investigates) > 0 {
+		dst.Investigates = src.Investigates
 	}
 	if src.Fallback {
 		dst.Fallback = true

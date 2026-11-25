@@ -29,9 +29,12 @@ cleanup() {
 trap cleanup EXIT
 
 [ -x "$bin" ] || { echo "build first: make build"; exit 1; }
-if [ ! -x "$venv/bin/opentelemetry-instrument" ]; then
-  python3 -m venv "$venv"
+# (Re)install when the demo's requirements change.
+req_sum="$(sha256sum "$root/demo/requirements.txt" | cut -d' ' -f1)"
+if [ ! -x "$venv/bin/opentelemetry-instrument" ] || [ "$(cat "$venv/.requirements" 2>/dev/null)" != "$req_sum" ]; then
+  [ -x "$venv/bin/pip" ] || python3 -m venv "$venv"
   "$venv/bin/pip" install -q -r "$root/demo/requirements.txt"
+  echo "$req_sum" >"$venv/.requirements"
 fi
 
 mkdir -p "$data/indexes"
@@ -70,6 +73,8 @@ kill -0 "${pids[0]}" 2>/dev/null || { echo "engine stopped while the demo ran"; 
 
 curl -s --noproxy '*' -H "Authorization: Bearer $token" 'http://127.0.0.1:7600/api/findings?view=all' >"$data/findings.json"
 curl -s --noproxy '*' -H "Authorization: Bearer $token" http://127.0.0.1:7600/api/runtime/status >"$data/status.json"
+# DEMO_KEEP=<folder> keeps the findings for a look afterwards.
+[ -n "${DEMO_KEEP:-}" ] && mkdir -p "$DEMO_KEEP" && cp "$data/findings.json" "$data/status.json" "$data/engine.log" "$DEMO_KEEP/"
 python3 - "$data" "$root/bench/evals/demo-expected.yaml" <<'PY'
 import json, sys, yaml
 data, expected = sys.argv[1], sys.argv[2]

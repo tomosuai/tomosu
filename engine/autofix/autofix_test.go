@@ -149,3 +149,23 @@ func TestOrderAndSummary(t *testing.T) {
 		t.Fatalf("summary: %+v", s)
 	}
 }
+
+// Fixes from a rule that held up in production raise its findings'
+// confidence; regressions lower it. Without verdicts, the team's kept and
+// reverted record counts, more lightly.
+func TestHeldUpInProduction(t *testing.T) {
+	f := finding.Finding{CheckID: "01.x", Origin: finding.OriginPreMerge}
+	base := Score(f, History{}).Score
+	if up := Score(f, History{HeldUp: 3}).Score; up <= base {
+		t.Errorf("held up: %v vs %v", up, base)
+	}
+	if down := Score(f, History{Regressed: 2}).Score; down >= base {
+		t.Errorf("regressed: %v vs %v", down, base)
+	}
+	if kept := Score(f, History{Kept: 4}).Score; kept <= base || kept >= Score(f, History{HeldUp: 4}).Score {
+		t.Errorf("kept: %v", kept)
+	}
+	if one := Score(f, History{Kept: 1}).Score; one != base {
+		t.Errorf("a single kept fix is not a record yet: %v", one)
+	}
+}
