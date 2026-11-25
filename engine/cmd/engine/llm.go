@@ -631,7 +631,7 @@ func (s *llmStage) draft(ctx context.Context, fs []finding.Finding, alt []int) {
 	jobs := make([]*draftJob, 0, len(groups))
 	for _, g := range groups {
 		g := g
-		job := &draftJob{fn: g.fn, src: g.plans[0].src, region: g.plans[0].region, where: fmt.Sprintf("%s:%d", g.plans[0].path, g.plans[0].region.StartLine)}
+		job := &draftJob{fn: g.fn, src: g.plans[0].src, file: g.plans[0].file, region: g.plans[0].region, where: fmt.Sprintf("%s:%d", g.plans[0].path, g.plans[0].region.StartLine)}
 		for k, p := range g.plans {
 			p, i := p, g.idxs[k]
 			job.members = append(job.members, draftMember{
@@ -648,6 +648,7 @@ func (s *llmStage) draft(ctx context.Context, fs []finding.Finding, alt []int) {
 type draftJob struct {
 	fn      models.DraftFunction
 	src     []byte
+	file    *indexer.File // for narrowing a function too large to send whole
 	region  fixes.Region
 	where   string // file:line, for notes
 	members []draftMember
@@ -664,7 +665,7 @@ type draftMember struct {
 // runDrafts sends jobs, verifies each answer per finding and repairs failed
 // drafts within the budget.
 func (s *llmStage) runDrafts(ctx context.Context, fs []finding.Finding, jobs []*draftJob, what string) {
-	pending := jobs
+	pending := s.narrowJobs(fs, jobs)
 	for attempt := 0; attempt <= s.cfg.LLM.RepairAttempts && len(pending) > 0 && !s.stopped(); attempt++ {
 		for n, j := range pending {
 			j.fn.ID = n + 1
@@ -765,6 +766,91 @@ func (s *llmStage) runDrafts(ctx context.Context, fs []finding.Finding, jobs []*
 		pending = next
 	}
 }
+
+// narrowJobs makes every job small enough to send, so a large function never
+// costs its findings a code fix and nobody has to raise llm.max_batch_tokens.
+// A job that fits is kept as it is. A larger one sends only the part of the
+// function around its findings (an inner callback, a test's `it` block, or a
+// balanced window of lines), with room left for a repair round; when its
+// findings are too far apart for one part, each finding gets its own job. A
+// finding that still cannot be sent says so in its steps.
+func (s *llmStage) narrowJobs(fs []finding.Finding, jobs []*draftJob) []*draftJob {
+	overhead, budget := models.DraftOverhead(), s.cfg.LLM.MaxBatchTokens
+	// fits leaves room for the repair prompt, which repeats the earlier draft.
+	fits := func(j *draftJob, text string) bool {
+		fn := j.fn
+		fn.Function, fn.Previous = text, text
+		if j.fn.Excerpt == "" {
+			fn.Excerpt = "lines 00000-00000 of a larger function"
+		}
+		return overhead+models.DraftFunctionCost(fn)+draftFeedbackRoom <= budget
+	}
+	span := func(ms []draftMember) (lo, hi int) {
+		for k, m := range ms {
+			l := fs[m.idx].Location
+			a, b := l.StartLine, max(l.EndLine, l.StartLine)
+			if k == 0 || a < lo {
+				lo = a
+			}
+			if b > hi {
+				hi = b
+			}
+		}
+		return lo, hi
+	}
+	// narrow sends only the part of j around members ms; probs are their
+	// problems, in the same order (a problem's number is its member's).
+	narrow := func(j *draftJob, ms []draftMember, probs []models.Problem) (*draftJob, bool) {
+		lo, hi := span(ms)
+		r, ok := fixes.NarrowRegion(j.file, j.src, j.region, lo, hi, func(r fixes.Region) bool { return fits(j, r.Text) })
+		if !ok {
+			return nil, false
+		}
+		n := *j
+		n.members = ms
+		n.fn.Problems = probs
+		n.region = r
+		n.fn.Function = r.Text
+		n.fn.Excerpt = fmt.Sprintf("lines %d-%d of a larger function (lines %d-%d)", r.StartLine, r.EndLine, j.region.StartLine, j.region.EndLine)
+		n.where = fmt.Sprintf("%s:%d", strings.SplitN(j.where, ":", 2)[0], r.StartLine)
+		for _, m := range ms {
+			nt := s.note(&fs[m.idx])
+			nt.Steps = append(nt.Steps, fmt.Sprintf(
+				"draft: the enclosing function (lines %d-%d) is too large to send whole, so only lines %d-%d around the finding were sent",
+				j.region.StartLine, j.region.EndLine, r.StartLine, r.EndLine))
+		}
+		return &n, true
+	}
+	var out []*draftJob
+	for _, j := range jobs {
+		if j.file == nil || overhead+models.DraftFunctionCost(j.fn) <= budget {
+			out = append(out, j)
+			continue
+		}
+		if n, ok := narrow(j, j.members, j.fn.Problems); ok {
+			out = append(out, n)
+			continue
+		}
+		for k, m := range j.members {
+			if len(j.members) > 1 && k < len(j.fn.Problems) {
+				if n, ok := narrow(j, []draftMember{m}, []models.Problem{j.fn.Problems[k]}); ok {
+					out = append(out, n)
+					continue
+				}
+			}
+			s.sum.DraftsFailed++
+			nt := s.note(&fs[m.idx])
+			nt.Steps = append(nt.Steps, fmt.Sprintf(
+				"no code fix drafted: the enclosing function (lines %d-%d) is too large to send, and no self-contained part around the finding is small enough; the written guidance stands",
+				j.region.StartLine, j.region.EndLine))
+		}
+	}
+	return out
+}
+
+// draftFeedbackRoom is room kept in a narrowed request for the verification
+// message a repair round adds.
+const draftFeedbackRoom = 200
 
 // recordVerdicts stores the verdicts a draft answer carried (case 2).
 func (s *llmStage) recordVerdicts(fs []finding.Finding, j *draftJob, verdicts map[models.ValidateKey]models.Verdict) {
@@ -1207,7 +1293,7 @@ func (s *llmStage) draftSuggestions(ctx context.Context, fs []finding.Finding, o
 		if j == nil {
 			j = &draftJob{
 				fn:  models.DraftFunction{Language: it.t.file.Language, Imports: it.fn.Imports, Function: it.region.Text},
-				src: it.src, region: it.region, where: fmt.Sprintf("%s:%d", it.t.file.Path, it.region.StartLine),
+				src: it.src, file: it.t.file, region: it.region, where: fmt.Sprintf("%s:%d", it.t.file.Path, it.region.StartLine),
 			}
 			byFunc[key] = j
 			jobs = append(jobs, j)

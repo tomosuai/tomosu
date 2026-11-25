@@ -40,6 +40,10 @@ type DraftFunction struct {
 	Language string
 	Imports  string // the file's import lines
 	Function string // the function to fix, verbatim
+	// Excerpt is set when Function is only part of a function too large to
+	// send whole, and says which part (for example "lines 1420-1460 of a
+	// larger function"). The answer then replaces exactly those lines.
+	Excerpt  string
 	Problems []Problem
 	// Previous and Feedback are set for a repair: the earlier draft and why
 	// it was rejected by verification.
@@ -73,7 +77,7 @@ func DraftOverhead() int {
 // DraftFunctionCost estimates, in tokens, what one function adds to a draft
 // request. The function counts twice, because the reply repeats it.
 func DraftFunctionCost(f DraftFunction) int {
-	n := 2*EstimateTokens(f.Function) + EstimateTokens(f.Imports) + draftBlockOverhead
+	n := 2*EstimateTokens(f.Function) + EstimateTokens(f.Imports) + draftBlockOverhead + EstimateTokens(f.Excerpt)
 	for _, p := range f.Problems {
 		n += EstimateTokens(p.Category+p.CategoryNote+p.CheckName+p.Risk+p.Guidance+p.BehaviorNote) + draftProblemOverhead
 	}
@@ -119,7 +123,13 @@ func DraftBatchPrompt(in DraftBatchInput, r *Redactor) (system, user string) {
 		if strings.TrimSpace(f.Imports) != "" {
 			fmt.Fprintf(&b, "\nThe file's imports:\n```\n%s\n```\n", r.Redact(f.Imports))
 		}
-		fmt.Fprintf(&b, "\nThe function to fix:\n```\n%s\n```\n", r.Redact(f.Function))
+		if f.Excerpt != "" {
+			fmt.Fprintf(&b, "\nThe code to fix is %s; the rest of the function is unchanged and not shown. "+
+				"Return only this part, corrected, as one complete block that replaces exactly these lines: keep it self-contained, "+
+				"with every bracket it opens closed inside it, and do not repeat or invent code from outside it.\n```\n%s\n```\n", f.Excerpt, r.Redact(f.Function))
+		} else {
+			fmt.Fprintf(&b, "\nThe function to fix:\n```\n%s\n```\n", r.Redact(f.Function))
+		}
 		if f.Feedback != "" {
 			if f.Previous != "" {
 				fmt.Fprintf(&b, "\nYour previous answer for this function:\n```\n%s\n```\n", r.Redact(f.Previous))
