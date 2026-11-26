@@ -60,3 +60,6 @@ engine/go.sum
 # A local `go build` inside engine/ writes this binary; never commit it
 /engine/engine
 /.cache/
+
+# Personal notes for coding agents, kept out of the repository
+CLAUDE.local.md
