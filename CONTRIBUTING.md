@@ -68,9 +68,12 @@ your GitHub no-reply address.
 
 ## License
 
-By contributing, you agree that your contribution is licensed under the
-[Apache License 2.0](LICENSE), like the rest of the project. Contributed rules stay under that
-license permanently (see [GOVERNANCE.md](docs/GOVERNANCE.md)).
+By contributing, you agree that your contribution is licensed under the license of the folder it
+changes:
+
+- `rules/`, `action/`, `demo/` and `docs/`: the [Apache License 2.0](rules/LICENSE). Contributed rules stay
+  under that license permanently (see [GOVERNANCE.md](docs/GOVERNANCE.md)).
+- `engine/` and everything else: the [GNU Affero General Public License v3](LICENSE).
 
 ## Conduct
 

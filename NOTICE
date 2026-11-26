@@ -1,8 +1,25 @@
 Tomosu
-Copyright 2026 The Tomosu Authors
+Copyright 2026 Tomosu AI Inc and the Tomosu contributors
 
-This product is licensed under the Apache License, Version 2.0 (see LICENSE).
-It includes the community rules matrix in rules/, under the same license.
+Licensing by folder:
+
+  engine/, bench/, scripts/ and everything else not listed below
+      GNU Affero General Public License, version 3 (see LICENSE)
+
+  rules/    the community rules matrix
+  action/   the GitHub Action
+  demo/     the demo stack
+  docs/     the documentation and its examples
+      Apache License, Version 2.0 (see LICENSE in each of those folders)
+
+The community rules in rules/ stay under the Apache License, Version 2.0,
+permanently (see docs/GOVERNANCE.md).
+
+Commercial licenses for the engine, for organisations that cannot use the
+AGPL, are available from Tomosu AI Inc (https://tomosu.ai).
+
+"Tomosu" and its logo are trademarks of Tomosu AI Inc. The licenses above
+cover the code, rules and documentation, not the name or logo.
 
 Third-party Go modules used by the engine are listed in engine/go.mod; each
 keeps its own license.

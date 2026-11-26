@@ -924,7 +924,17 @@ The name lives only in [`branding.yaml`](branding.yaml), so it can be changed in
 
 ## License
 
-The engine and the community rules are licensed under [Apache-2.0](LICENSE). Community rules are
-open and stay open: contributions are taken under DCO sign-off, with no contributor agreement, and
-community rules stay permanently open under a permissive license. See [`docs/GOVERNANCE.md`](docs/GOVERNANCE.md)
-and [`NOTICE`](NOTICE).
+| Part | License |
+|---|---|
+| **The engine** (`engine/`) and everything not listed below | [AGPL-3.0](LICENSE) |
+| **The community rules** (`rules/`) | [Apache-2.0](rules/LICENSE), permanently |
+| **The GitHub Action** (`action/`), **the demo** (`demo/`) and **the documentation** (`docs/`) | Apache-2.0 |
+
+- **Using Tomosu is free.** Running the engine in your own environment, unchanged or changed, for
+  your own teams, needs nothing from you. The AGPL asks for one thing only: if you change the
+  engine and let others use it over a network, you offer them the source of your changes.
+- **The rules are yours to reuse** in any tool or product, under Apache-2.0, and they stay that way.
+- **Commercial license.** If your organisation cannot use AGPL software, a commercial license for
+  the engine is available from Tomosu AI Inc.
+- Contributions are taken under DCO sign-off. See [`docs/GOVERNANCE.md`](docs/GOVERNANCE.md) and
+  [`NOTICE`](NOTICE).
