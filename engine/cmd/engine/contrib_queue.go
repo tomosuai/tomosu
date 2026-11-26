@@ -28,8 +28,11 @@ type contribFlags struct {
 }
 
 func runContrib(args []string, out, errw io.Writer) error {
+	if len(args) > 0 && (args[0] == "list" || args[0] == "correct" || args[0] == "propose" || args[0] == "apply") {
+		return runContribAction(args[0], args[1:], out)
+	}
 	if len(args) == 0 || args[0] != "queue" {
-		return usageError{"usage: contrib queue [--engine URL] [--json]"}
+		return usageError{"usage: contrib queue [--engine URL] [--json] | contrib list | contrib correct <finding-id> | contrib propose <pattern> | contrib apply <plan-id>"}
 	}
 	fs := flag.NewFlagSet("contrib queue", flag.ContinueOnError)
 	ef := addEngineFlags(fs)

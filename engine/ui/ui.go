@@ -136,7 +136,7 @@ func Handler(cfg Config) (http.Handler, error) {
 	if len(cfg.Token) < MinTokenLen {
 		return nil, errors.New("ui: token must be at least 16 characters")
 	}
-	s := &server{cfg: cfg, sess: &sessions{m: map[string]*session{}}, conn: &connecting{m: map[string]time.Time{}}, unlock: &unlockCodes{m: map[string]time.Time{}}}
+	s := &server{cfg: cfg, sess: &sessions{m: map[string]*session{}}, conn: &connecting{m: map[string]time.Time{}}, unlock: &unlockCodes{m: map[string]time.Time{}}, cli: &cliLogins{m: map[string]*cliLogin{}}}
 	if cfg.GitHub != nil && cfg.GitHub.Store != nil {
 		if db := cfg.GitHub.Store.DB(); db != nil {
 			// sessions.json is what older versions kept in <data dir>/github.
@@ -186,6 +186,7 @@ func Handler(cfg Config) (http.Handler, error) {
 	s.forgeRoutes(mux)
 	s.consoleRoutes(mux)
 	s.authRoutes(mux)
+	s.cliLoginRoutes(mux)
 	s.unlockRoutes(mux)
 	s.ruleNewRoutes(mux)
 	s.restartRoutes(mux)
@@ -208,6 +209,8 @@ type server struct {
 	sess   *sessions
 	conn   *connecting
 	unlock *unlockCodes
+	// cli are terminal sign-ins waiting for the person (clilogin.go).
+	cli *cliLogins
 	// restart says a saved change needs a restart to take effect.
 	restart pendingRestart
 	// plans are Auto Fix plans waiting to be applied.

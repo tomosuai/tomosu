@@ -289,7 +289,8 @@ One card per rule with every place it matched, each with a **confidence score**;
 - People then **Sign in with GitHub / GitLab / Bitbucket**, see the repositories they can open
   there, and scan their branches on Pre-Merge.
 - People stay signed in across restarts.
-- From a terminal: `tomosu connect github`, `tomosu login github`.
+- From a terminal: `tomosu connect github` or `tomosu connect gitlab|bitbucket --client-id ID`, then
+  `tomosu login github|gitlab|bitbucket --engine URL` to act as yourself from the terminal.
 
 Details: [`docs/github.md`](docs/github.md), [`docs/integrations.md`](docs/integrations.md).
 
@@ -482,6 +483,37 @@ tomosu rules contribute --all --engine URL   Auto Contribute: plan and send ever
 tomosu rules ...                 validate, test, new, try, propose, contribute, bundle, pull, import, watch, status, rollback
 tomosu ui                        the local UI on its own
 ```
+
+### Everything the console does, from the terminal
+
+Every button in the console has a command; a test fails if one ever lacks it. They talk to a running
+engine (`--engine URL`, or `TOMOSU_ENGINE`) and act either as you or as a key:
+
+- **As you:** sign the terminal in once with `tomosu login github|gitlab|bitbucket --engine URL`. It
+  opens the engine's page in a browser; you check the code your terminal shows and sign in with the
+  host. The terminal gets a sign-in of its own, so pull and merge requests are opened as you and branch
+  scans read what you can read. `tomosu logout --engine URL` ends it.
+- **As a key:** `--token` with an access key, for scripts and CI.
+
+```
+tomosu login github|gitlab|bitbucket --engine URL   sign this terminal in to the engine (acts as you)
+tomosu connect gitlab|bitbucket --client-id ID      connect your own GitLab or Bitbucket application (secret from stdin)
+tomosu integrations test github|gitlab|bitbucket    check a code host's connection
+tomosu findings [--repo R] [--view V]               the Findings page
+tomosu fix accept --pr <id> --engine URL            Accept: a pull or merge request as you, on GitHub, GitLab or Bitbucket
+tomosu fix accept-all|reject-all --repo R           Accept all / Reject all
+tomosu fix pr --repo R | fix revert <id>            one PR for accepted fixes; a revert PR for one fix
+tomosu autofix plan --repo R [--apply]              Auto Fix (autofix show|apply <plan-id>)
+tomosu scans start --gitlab group/app [--branch B]  Pre-Merge: scan a branch on the engine (--github, --bitbucket too)
+tomosu scans list | scans forget ...                scanned branches
+tomosu settings list|get|set KEY=VALUE              Settings (settings models, settings restart)
+tomosu rules catalog list|customize|test|save <id>  Community Rules
+tomosu contrib list|correct|propose|apply           Contributions
+tomosu cloud login|sync|backfill                    Tomosu cloud and the PRI
+tomosu prorules [update] | profile | dashboard | tasks   Pro Rules, Profile, Dashboard, background work
+```
+
+Every feature with its command and console page: [`docs/parity.md`](docs/parity.md).
 
 Details: [`docs/scan.md`](docs/scan.md), [`docs/runtime.md`](docs/runtime.md),
 [`docs/console.md`](docs/console.md), [`docs/integrations.md`](docs/integrations.md),
@@ -908,8 +940,8 @@ The name lives only in [`branding.yaml`](branding.yaml), so it can be changed in
 | [`docs/scan.md`](docs/scan.md) | Scanning code, the config file and environment variables, drop-in fixes, `explain`, `fix accept\|reject\|draft` |
 | [`docs/console.md`](docs/console.md) | The web console: dashboard, settings, rules editor, contributions, setup health |
 | [`docs/github.md`](docs/github.md) | Connect GitHub: your own GitHub App, sign-in, who may do what, fix pull requests |
-| [`docs/parity.md`](docs/parity.md) | Every feature with its terminal command and console page |
-| [`docs/integrations.md`](docs/integrations.md) | GitHub, GitLab and Bitbucket: comments, native reports, `publish`, CI files |
+| [`docs/parity.md`](docs/parity.md) | Every feature and console action with its terminal command |
+| [`docs/integrations.md`](docs/integrations.md) | GitHub, GitLab and Bitbucket: sign-in, comments, native reports, `publish`, CI files |
 | [`docs/model-assist.md`](docs/model-assist.md) | Model assist with your own model: the three cases, budget, memory, digest, rule proposals, settings |
 | [`docs/runtime.md`](docs/runtime.md) | Running on live OpenTelemetry data, runtime signals, flags |
 | [`docs/code-indexes.md`](docs/code-indexes.md) | Building code indexes in CI, where they are stored, how the engine pulls them |

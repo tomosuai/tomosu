@@ -14,9 +14,15 @@ import (
 // engine (the PRI card in the console); these commands only read the local
 // state in the data folder, or forget it.
 func runCloud(args []string, out, errw io.Writer) error {
-	usage := usageError{fmt.Sprintf("usage: %[1]s cloud status [--json] | %[1]s cloud logout", brand.BinaryName)}
+	usage := usageError{fmt.Sprintf("usage: %[1]s cloud status [--json] | %[1]s cloud logout | %[1]s cloud login|sync|backfill|logout --engine URL", brand.BinaryName)}
 	if len(args) == 0 {
 		return usage
+	}
+	switch {
+	case args[0] == "login" || args[0] == "sync" || args[0] == "backfill":
+		return runCloudEngine(args[0], args[1:], out, errw)
+	case args[0] == "logout" && wantsEngine(args[1:]):
+		return runCloudEngine("logout", args[1:], out, errw)
 	}
 	fs := flag.NewFlagSet("cloud "+args[0], flag.ContinueOnError)
 	ef := addEngineFlags(fs)

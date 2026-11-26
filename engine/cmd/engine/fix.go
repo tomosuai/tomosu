@@ -83,18 +83,57 @@ func scanLocal(root, repo, rulesFlag string, ef engineFlags, errw io.Writer, inc
 
 type engineClient struct {
 	base, token string
-	http        *http.Client
+	// session is this terminal's sign-in with the engine (login --engine),
+	// used when no key was given: commands then act as the person.
+	session, csrf string
+	http          *http.Client
 }
 
+// newEngineClient talks to a running engine. A key given here (--token) wins;
+// otherwise this terminal's sign-in with that engine, if any; otherwise the
+// key in the environment.
 func newEngineClient(base, token string) *engineClient {
-	return &engineClient{base: strings.TrimRight(base, "/"), token: firstNonEmpty(token, os.Getenv(brand.Env("UI_TOKEN"))),
-		http: &http.Client{Timeout: 15 * time.Second}}
+	c := &engineClient{base: strings.TrimRight(base, "/"), token: token, http: &http.Client{Timeout: 15 * time.Second}}
+	if c.token == "" {
+		if se, ok := engineSessionFor(c.base); ok {
+			c.session, c.csrf = se.Session, se.CSRF
+		} else {
+			c.token = os.Getenv(brand.Env("UI_TOKEN"))
+		}
+	}
+	return c
+}
+
+// signedIn says whether requests carry a person's sign-in (not a key).
+func (c *engineClient) signedIn() bool { return c.session != "" }
+
+func (c *engineClient) do(method, path string, body io.Reader, contentType string) (*http.Response, error) {
+	req, err := http.NewRequest(method, c.base+path, body)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Accept", "application/json")
+	if contentType != "" {
+		req.Header.Set("Content-Type", contentType)
+	}
+	switch {
+	case c.token != "":
+		req.Header.Set("Authorization", "Bearer "+c.token)
+	case c.session != "":
+		req.AddCookie(&http.Cookie{Name: "eng_session", Value: c.session})
+		req.Header.Set("X-CSRF-Token", c.csrf)
+	}
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("engine at %s: %w", c.base, err)
+	}
+	return resp, nil
 }
 
 func (c *engineClient) get(path string, v any) error {
-	resp, err := c.http.Get(c.base + path)
+	resp, err := c.do(http.MethodGet, path, nil, "")
 	if err != nil {
-		return fmt.Errorf("engine at %s: %w", c.base, err)
+		return err
 	}
 	defer resp.Body.Close()
 	return decodeEngine(resp, v)
@@ -102,9 +141,9 @@ func (c *engineClient) get(path string, v any) error {
 
 // raw returns a response body as is (text and CSV reports).
 func (c *engineClient) raw(path string) ([]byte, error) {
-	resp, err := c.http.Get(c.base + path)
+	resp, err := c.do(http.MethodGet, path, nil, "")
 	if err != nil {
-		return nil, fmt.Errorf("engine at %s: %w", c.base, err)
+		return nil, err
 	}
 	defer resp.Body.Close()
 	b, err := io.ReadAll(io.LimitReader(resp.Body, 64<<20))
@@ -118,17 +157,18 @@ func (c *engineClient) raw(path string) ([]byte, error) {
 }
 
 func (c *engineClient) post(path string, form url.Values, v any) error {
-	req, err := http.NewRequest(http.MethodPost, c.base+path, strings.NewReader(form.Encode()))
+	resp, err := c.do(http.MethodPost, path, strings.NewReader(form.Encode()), "application/x-www-form-urlencoded")
 	if err != nil {
 		return err
 	}
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	if c.token != "" {
-		req.Header.Set("Authorization", "Bearer "+c.token)
-	}
-	resp, err := c.http.Do(req)
+	defer resp.Body.Close()
+	return decodeEngine(resp, v)
+}
+
+func (c *engineClient) del(path string, v any) error {
+	resp, err := c.do(http.MethodDelete, path, nil, "")
 	if err != nil {
-		return fmt.Errorf("engine at %s: %w", c.base, err)
+		return err
 	}
 	defer resp.Body.Close()
 	return decodeEngine(resp, v)
@@ -136,12 +176,15 @@ func (c *engineClient) post(path string, form url.Values, v any) error {
 
 func decodeEngine(resp *http.Response, v any) error {
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 32<<20))
-	if resp.StatusCode != http.StatusOK {
+	if resp.StatusCode/100 != 2 {
 		var e struct {
 			Error string `json:"error"`
 		}
 		_ = json.Unmarshal(body, &e)
 		return fmt.Errorf("engine answered %s: %s", resp.Status, firstNonEmpty(e.Error, strings.TrimSpace(string(body))))
+	}
+	if v == nil || len(strings.TrimSpace(string(body))) == 0 {
+		return nil
 	}
 	return json.Unmarshal(body, v)
 }
@@ -278,8 +321,20 @@ func runFix(args []string, out, errw io.Writer) error {
 	if len(args) > 0 && args[0] == "prs" {
 		return runFixPRs(args[1:], out, errw)
 	}
+	if len(args) > 0 {
+		switch args[0] {
+		case "accept-all", "reject-all":
+			return runFixBulk(args[0], args[1:], out)
+		case "pr":
+			return runFixBatchPR(args[1:], out)
+		case "revert":
+			return runFixRevert(args[1:], out)
+		case "gate":
+			return runFixGate(args[1:], out)
+		}
+	}
 	if len(args) == 0 || (args[0] != "accept" && args[0] != "reject") {
-		return usageError{"usage: fix accept|reject|draft|prs|timeline [flags] <finding-id> [path]"}
+		return usageError{"usage: fix accept|reject|draft|prs|timeline [flags] <finding-id> [path] | fix accept-all|reject-all|pr --repo R | fix revert <finding-id> | fix gate apply|use"}
 	}
 	action := args[0]
 	fs := flag.NewFlagSet("fix "+action, flag.ContinueOnError)
@@ -293,7 +348,7 @@ func runFix(args []string, out, errw io.Writer) error {
 	dryRun := fs.Bool("dry-run", false, "show the change without writing it")
 	yes := fs.Bool("yes", false, "write an AI-drafted change without asking (only after you have reviewed it)")
 	noModel := fs.Bool("no-model", false, "do not ask your model for a fix when the rules have none")
-	openPR := fs.Bool("pr", false, "open a fix pull request on GitHub as you, with auto-merge, instead of changing your checkout (needs `login github`)")
+	openPR := fs.Bool("pr", false, "open the fix as a pull or merge request as you, instead of changing your checkout (GitHub with `login github`; GitHub, GitLab or Bitbucket through --engine after `login <host> --engine`)")
 	cf := configFlag(fs)
 	pos, err := parseAnywhere(fs, args[1:])
 	if err != nil {
@@ -350,6 +405,12 @@ func runFix(args []string, out, errw io.Writer) error {
 		return record(out, ef, client, reaction, "accepted")
 	}
 	if *openPR {
+		if client != nil && client.signedIn() {
+			// Signed in to the engine (login --engine): the engine opens the
+			// pull or merge request as the person, on GitHub, GitLab or
+			// Bitbucket, exactly as Accept in the console does.
+			return acceptOnEngine(out, client, id, *note, *dryRun)
+		}
 		return acceptAsPR(out, errw, ef, client, remote, reaction, root, *repo, *rulesFlag, *dryRun)
 	}
 	ls, err := scanLocal(root, *repo, *rulesFlag, ef, errw, true)
@@ -419,7 +480,9 @@ func recordWith(out io.Writer, ef engineFlags, client *engineClient, r graph.Rea
 			path = "/api/findings/" + url.PathEscape(r.FindingID) + "/reject"
 		}
 		var resp map[string]any
-		form := url.Values{"reason": {r.Reason}, "note": {r.Note}, "source": {"cli"}}
+		// pr=0: the checkout was changed here; the engine opens no pull
+		// request of its own (extra says otherwise for one the CLI opened).
+		form := url.Values{"reason": {r.Reason}, "note": {r.Note}, "source": {"cli"}, "pr": {"0"}}
 		for k, v := range extra {
 			form[k] = v
 		}
@@ -461,4 +524,28 @@ func applyEdits(path string, edits []finding.TextEdit) error {
 		return err
 	}
 	return writeAtomic(path, newSrc)
+}
+
+// acceptOnEngine is Accept in the console, from the terminal: the engine
+// records it and opens the pull or merge request as the signed-in person.
+func acceptOnEngine(out io.Writer, client *engineClient, id, note string, dryRun bool) error {
+	if dryRun {
+		fmt.Fprintf(out, "would accept %s on %s and open its pull or merge request as you (dry run: nothing sent)\n", id, client.base)
+		return nil
+	}
+	var resp struct {
+		Message     string `json:"message"`
+		PullRequest *struct {
+			URL  string `json:"url"`
+			Note string `json:"note"`
+		} `json:"pull_request"`
+	}
+	if err := client.post("/api/findings/"+url.PathEscape(id)+"/accept", url.Values{"note": {note}, "source": {"cli"}, "pr": {"1"}}, &resp); err != nil {
+		return err
+	}
+	fmt.Fprintln(out, firstNonEmpty(resp.Message, id+" accepted"))
+	if resp.PullRequest != nil && resp.PullRequest.URL != "" {
+		fmt.Fprintln(out, resp.PullRequest.URL)
+	}
+	return nil
 }

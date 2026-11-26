@@ -295,12 +295,20 @@ func (s *server) forgeCallback(w http.ResponseWriter, r *http.Request) {
 	for _, rp := range repos {
 		se.repos[strings.ToLower(rp.FullName)] = ghRepo(rp)
 	}
-	if old := s.session(r); old != nil {
-		s.sess.drop(old.id)
+	// A sign-in started for a terminal (clilogin.go) goes to that terminal;
+	// the browser keeps whatever session it had.
+	cliCode, forTerminal := cliLoginCode(next)
+	if forTerminal {
+		s.sess.put(se)
+		s.event("sign-in", user.Login, "signed in with "+title+" for a terminal")
+	} else {
+		if old := s.session(r); old != nil {
+			s.sess.drop(old.id)
+		}
+		s.sess.put(se)
+		setSessionCookies(w, r, se)
+		s.event("sign-in", user.Login, "signed in with "+title)
 	}
-	s.sess.put(se)
-	setSessionCookies(w, r, se)
-	s.event("sign-in", user.Login, "signed in with "+title)
 	if s.cfg.OnForgeSignIn != nil {
 		// The groups (GitLab) or workspaces (Bitbucket) of the repositories
 		// the person can push to, for the learning signals' identity section.
@@ -313,6 +321,10 @@ func (s *server) forgeCallback(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		s.cfg.OnForgeSignIn(host, *user, groups)
+	}
+	if forTerminal {
+		s.cliLoginFinish(w, r, cliCode, se)
+		return
 	}
 	if next == "" {
 		next = "/findings"

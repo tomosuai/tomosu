@@ -138,7 +138,40 @@ Rule delivery (online and air-gapped; see docs/air-gapped.md):
   %[1]s disconnect github                forget the GitHub App's keys on this engine
   %[1]s login github [--device]          sign in with GitHub for actions taken as you
   %[1]s logout                           sign out of GitHub on this machine
-  %[1]s auth status [--json]             show the GitHub connection and who is signed in
+  %[1]s auth status [--json]             show the GitHub connection, who is signed in, and the engines this terminal is signed in to
+  %[1]s signals show | export --out DIR   the learning signals the next upload holds, or write them to an outbox
+
+Everything the console does, on a running engine (--engine URL, or %[16]s; see docs/parity.md).
+Sign this terminal in first to act as you (pull and merge requests as you, your branches):
+  %[1]s login github|gitlab|bitbucket --engine URL [--no-browser]   sign this terminal in to the engine, like the console's sign-in
+  %[1]s logout --engine URL               sign this terminal out of the engine
+  %[1]s connect gitlab|bitbucket --client-id ID [--secret-file F] [--url URL]   connect your own GitLab or Bitbucket OAuth application
+  %[1]s disconnect gitlab|bitbucket       disconnect it (everyone signed in with it is signed out)
+  %[1]s integrations test github|gitlab|bitbucket   check a code host's connection
+  %[1]s findings [--view V] [--repo R] [--origin O] [--severity S]   the Findings page
+  %[1]s fix accept --pr <finding-id> --engine URL   Accept: the fix as a pull or merge request as you (GitHub, GitLab, Bitbucket)
+  %[1]s fix accept-all|reject-all --repo R   Accept all / Reject all for one repository
+  %[1]s fix pr --repo R                   one pull or merge request with the repository's accepted fixes
+  %[1]s fix revert <finding-id>           open a pull request that takes an accepted fix out again (fix safety)
+  %[1]s fix gate apply <gate-id> | fix gate use <finding-id> corrected|original   answer the CI/CD check
+  %[1]s autofix plan --repo R|--service S [--apply]   Auto Fix: plan (and apply) for a repository or a service
+  %[1]s autofix show|apply <plan-id> [--only IDS] [--skip IDS]   a plan, or Apply plan
+  %[1]s scans start --github|--gitlab|--bitbucket owner/name [--branch B] [--public]   Pre-Merge: scan a branch on the engine
+  %[1]s scans list | scans forget --id ID|--repo R [--branch B|--all-branches]   scanned branches, or remove them
+  %[1]s settings list|get KEY|set KEY=VALUE...   the Settings page (set.* as on the page)
+  %[1]s settings models [KEY=VALUE...]   Load models for a provider
+  %[1]s settings restart                 Restart now
+  %[1]s settings test-index-store [KEY=VALUE...]   check the code index storage
+  %[1]s keys create|list|revoke --engine URL   access keys on a running engine
+  %[1]s memory reset --engine URL --yes  the Memory page's Reset
+  %[1]s rules catalog list|customize|test|save|rollback <rule-id>   Community Rules: one rule on the engine
+  %[1]s rules contribute --all --engine URL   Auto Contribute: plan everything not yet sent (contrib apply sends it)
+  %[1]s contrib list | contrib correct <finding-id> | contrib propose <pattern> | contrib apply <plan-id>   the Contributions page
+  %[1]s cloud login [--provider google|github] | cloud sync | cloud backfill --repo R | cloud logout --engine URL   Tomosu cloud and the PRI
+  %[1]s prorules [list] | prorules update   the Pro Rules page, and Update now
+  %[1]s profile                          the Profile page: plan and accounts
+  %[1]s dashboard                        the Dashboard's headline numbers (--json for everything)
+  %[1]s tasks                            console work running in the background
   %[1]s dev registry [flags]             serve a folder of bundles as a local registry
   %[1]s dev practice-model [flags]       a stand-in model with recorded answers, to try model assist without a key
   %[1]s dev fake-github [flags]          a stand-in GitHub, to try Connect GitHub and sign-in without an organisation
@@ -156,7 +189,7 @@ Environment:
   %[15]s       config file (default ./config.yaml)
 `, b, brand.DisplayName, brand.Env("RULES_DIR"), brand.Env("DATA_DIR"), brand.ConfigDir,
 		brand.Env("TRUST"), brand.Env("LICENSE_ID"), brand.Env("LICENSE_TOKEN"), brand.Env("REGISTRY_URL"), brand.Env("UI_TOKEN"),
-		brand.Env("MODELS_PROVIDER"), brand.Env("MODELS_MODEL"), brand.Env("MODELS_BASE_URL"), brand.Env("MODELS_API_KEY"), brand.Env("CONFIG"))
+		brand.Env("MODELS_PROVIDER"), brand.Env("MODELS_MODEL"), brand.Env("MODELS_BASE_URL"), brand.Env("MODELS_API_KEY"), brand.Env("CONFIG"), brand.Env("ENGINE"))
 }
 
 func run(args []string, out, errw io.Writer) error {
@@ -185,6 +218,24 @@ func run(args []string, out, errw io.Writer) error {
 		return runEngine(args[1:], out, errw)
 	case "scan":
 		return runScan(args[1:], out, errw)
+	case "scans":
+		return runScans(args[1:], out, errw)
+	case "findings":
+		return runFindings(args[1:], out, errw)
+	case "autofix":
+		return runAutofix(args[1:], out, errw)
+	case "settings":
+		return runSettings(args[1:], out, errw)
+	case "integrations":
+		return runIntegrations(args[1:], out, errw)
+	case "prorules":
+		return runProRules(args[1:], out, errw)
+	case "profile":
+		return runShow("profile", "/api/profile", args[1:], out)
+	case "dashboard":
+		return runShow("dashboard", "/api/dashboard", args[1:], out)
+	case "tasks":
+		return runShow("tasks", "/api/tasks", args[1:], out)
 	case "index":
 		return runIndex(args[1:], out, errw)
 	case "config":
@@ -343,6 +394,8 @@ func runRules(sub string, args []string, out, errw io.Writer) error {
 		return rulesPropose(args, out, errw)
 	case "contribute":
 		return rulesContribute(args, out, errw)
+	case "catalog":
+		return runRulesCatalog(args, out, errw)
 	case "new":
 		return rulesNew(args, out)
 	case "bundle":

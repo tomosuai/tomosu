@@ -137,6 +137,7 @@ func (s *server) autofixRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /findings/autofix", s.autofixStart)
 	mux.HandleFunc("GET /findings/autofix/{id}", s.autofixPage)
 	mux.HandleFunc("POST /api/findings/autofix", s.autofixStart)
+	mux.HandleFunc("GET /api/autofix/{id}", s.autofixGet)
 	mux.HandleFunc("POST /api/findings/autofix/{id}/apply", s.autofixApply)
 }
 
@@ -873,4 +874,14 @@ func (s *server) applyOnForge(ctx context.Context, ar applyRequest, rows []planR
 		first = urls[0]
 	}
 	return first, note, nil
+}
+
+// autofixGet is a plan as JSON, for `autofix show` and `autofix apply`.
+func (s *server) autofixGet(w http.ResponseWriter, r *http.Request) {
+	pl := s.plans.get(r.PathValue("id"))
+	if pl == nil {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "that Auto Fix plan has expired; run Auto Fix again"})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"plan": pl.ID, "repo": pl.Repo, "service": pl.Service, "repos": pl.Repos, "summary": pl.Sum, "decisions": decisionsOf(pl), "agent": pl.Agent, "agent_note": pl.AgentNote, "no_index": pl.NoIndex})
 }

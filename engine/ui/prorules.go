@@ -44,7 +44,7 @@ type proRow struct {
 func (s *server) proRulesRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /prorules", s.proRulesPage)
 	mux.HandleFunc("GET /api/prorules", s.apiProRules)
-	mux.HandleFunc("POST /prorules/refresh", s.proRulesRefresh)
+	mux.HandleFunc("POST /prorules/refresh", jsonAnswers(s.proRulesRefresh))
 }
 
 func (s *server) proRulesData(r *http.Request) map[string]any {

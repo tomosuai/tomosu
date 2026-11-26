@@ -37,6 +37,8 @@ tomosu logout
 tomosu disconnect github       # forget the app's keys on this engine (then delete the app on GitHub)
 ```
 
+**Acting as you through a running engine** (the same as the console, for every action): `tomosu login github --engine URL` signs this terminal in to that engine instead of this machine. It opens the engine's page, you check the code your terminal shows, and sign in with GitHub; commands with `--engine URL` then act as you (`fix accept --pr`, `fix accept-all`, `scans start --github`, `autofix plan --apply`). `logout --engine URL` ends it. See [parity.md](parity.md).
+
 `connect github` runs a temporary page on this machine (port 7699, `--port` to change it) that sends the app description to GitHub. The keys are kept in the data folder (`--data-dir`, `TOMOSU_DATA_DIR`), so run it with the same data folder as the engine. `login github --device` needs **Device Flow** turned on in the app's settings on GitHub (General → "Enable Device Flow").
 
 ## Who may do what
