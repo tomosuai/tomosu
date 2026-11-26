@@ -50,7 +50,7 @@ with the labels.
 - Keep changes small and tested; add tests next to the code.
 - **No breaking changes**: config keys, flags, file formats and API answers stay compatible.
 - If your change adds anything the engine sends outside the user's environment, update
-  [PRIVACY.md](PRIVACY.md) and the payload tests in `engine/signals`.
+  [PRIVACY.md](docs/PRIVACY.md) and the payload tests in `engine/signals`.
 - Document every new command and setting.
 
 ## Sign-off (DCO)
@@ -70,8 +70,8 @@ your GitHub no-reply address.
 
 By contributing, you agree that your contribution is licensed under the
 [Apache License 2.0](LICENSE), like the rest of the project. Contributed rules stay under that
-license permanently (see [GOVERNANCE.md](GOVERNANCE.md)).
+license permanently (see [GOVERNANCE.md](docs/GOVERNANCE.md)).
 
 ## Conduct
 
-Everyone taking part follows the [Code of Conduct](CODE_OF_CONDUCT.md).
+Everyone taking part follows the [Code of Conduct](docs/CODE_OF_CONDUCT.md).

@@ -197,7 +197,7 @@ service:
     logs:    { receivers: [otlp], processors: [batch], exporters: [your-backend, otlp/engine] }
 ```
 
-[`demo/collector/config.yaml`](../demo/collector/config.yaml) is a complete working example. `doctor` will check these settings when it lands (milestone 9).
+[`demo/collector/config.yaml`](../demo/collector/config.yaml) is a complete working example. `doctor` will check these settings once it is available.
 
 ## Options
 
@@ -225,7 +225,4 @@ service:
 
 ## Not yet
 
-These come in later milestones:
-- Accept opening a pull request through the GitHub App (milestone 9), and AI-drafted fixes with your own model key (milestone 5b).
-- Tracking whether accepted fixes are kept and improve production (milestone 7).
 - Deploy and Kubernetes events, `doctor`, the engine's own telemetry, the Helm chart.

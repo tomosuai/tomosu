@@ -39,7 +39,7 @@ Open <http://localhost:7600/findings>. The page refreshes by itself.
 - **Why it matters** and **What to do.**
 - **Evidence:** the numbers from the last 5 minutes. They are counts and percentages only; no customer data or message contents are ever shown.
 
-**Find these six.** They are the problems planted in the shop. Since milestone 5, a signal that matches a weakness in the code is shown **together with it**, labelled **Pre-merge + Runtime**, with the signal's numbers in a red "Seen in production" box ([guide 3](03-fixes-and-labels.md) is about that). So look on both the **Pre-merge + Runtime** and **Runtime** tabs:
+**Find these six.** They are the problems planted in the shop. A signal that matches a weakness in the code is shown **together with it**, labelled **Pre-merge + Runtime**, with the signal's numbers in a red "Seen in production" box ([guide 3](03-fixes-and-labels.md) is about that). So look on both the **Pre-merge + Runtime** and **Runtime** tabs:
 
 | Look for | Function | What the evidence shows |
 |---|---|---|
@@ -83,7 +83,7 @@ Within about 5 minutes the problems are active again, and a few minutes later th
 docker compose -f demo/docker-compose.yml run --rm --entrypoint tomosu engine scan /src/shop
 ```
 
-It finds the same problems by reading the code, before it ever runs. The next milestone joins the two: a finding seen both in the code and in production will be labelled **Pre-merge + Runtime** and ranked first, with a ready-to-apply fix.
+It finds the same problems by reading the code, before it ever runs. The engine joins the two: a finding seen both in the code and in production is labelled **Pre-merge + Runtime** and ranked first, with a ready-to-apply fix ([guide 3](03-fixes-and-labels.md)).
 
 **Optional automatic check:** on a Mac or Linux, `scripts/check-demo.sh` waits until the six planted problems appear, prints every active finding and ends with `OK`.
 

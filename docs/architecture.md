@@ -85,9 +85,8 @@ your environment                                           tomosu cloud (not bui
 Everything on the left is this repository: open source, self-hosted, and able to run fully
 offline with the rules snapshot embedded in the binary. The engine is also meant to be a
 production-context layer that coding agents call over MCP and an IDE backend over LSP — both
-arrive in milestone 10. Everything on the right is the minimal proprietary part, which
-distributes rule bundles and collects anonymized learning signals; **none of it exists yet**,
-and v1 is built and run entirely locally.
+are planned. Everything on the right is the minimal proprietary part, which
+distributes rule bundles and collects anonymized learning signals.
 
 Inside the engine:
 
@@ -120,7 +119,7 @@ with the Collector's load-balancing exporter.
 | Who sees it | You only | Tomosu |
 | Default | **Isolated, always** | **Shared by default**, printable in full with `tomosu signals show` or on **Shared data**, one-line opt-out |
 
-The full list, with every setting: [`PRIVACY.md`](../PRIVACY.md).
+The full list, with every setting: [`PRIVACY.md`](PRIVACY.md).
 
 Source code never leaves your environment. Evidence is redacted by default — log templates, not
 raw log lines — GenAI prompt and response content is dropped or hashed, and runtime evidence is

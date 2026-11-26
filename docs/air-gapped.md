@@ -56,7 +56,7 @@ tomosu rules pull --channel pro --out /srv/tomosu/outbox \
 | 1 | Other error |
 | 2 | Usage error |
 
-**By hand:** run the same command yourself. A download button in the customer portal arrives with the cloud milestone and produces the same three files.
+**By hand:** run the same command yourself. A download button in the customer portal, when available, produces the same three files.
 
 ## Step 2: load (air-gapped side)
 
@@ -179,8 +179,8 @@ spec:
 
 Exit code 10 means "nothing new". Treat it as success in schedulers that alert on non-zero exits.
 
-## Not yet in this milestone
+## Not yet available
 
 - **Pro encryption (Edition 2)** plugs into the same import path. Decryption becomes one more check between signature and install, so none of the commands above change.
-- **Offline license activation** (`license activate --offline`), **signal export** for the return trip, the **portal download button** and `doctor` reporting arrive with the cloud milestone.
+- **Offline license activation** (`license activate --offline`), **signal export** for the return trip, the **portal download button** and `doctor` reporting are planned.
 - The running engine (`tomosu run`) will host the watcher and UI itself. Until then, `tomosu ui --inbox` does both.

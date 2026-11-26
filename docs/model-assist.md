@@ -25,7 +25,7 @@ TOMOSU_LLM_API_KEY=<your key>
 | **2.** A finding with no template fix | Give a verdict and draft a fix, in the same request | An *AI-drafted* fix, only if it passes the same checks as a template fix: the file still parses, no signature changes, and the rule stops matching. A draft that fails is sent back with the reason, up to `llm.repair_attempts` times. If none passes, the written guidance stays |
 | **3.** Nothing, in some functions | Review the riskiest functions (chosen from the index: outbound calls, error handling, loops, concurrency). It must name one of the loaded rules' categories and the exact lines | *AI-suggested* findings, ranked below rule findings. Each claim is **grounded**: if the quoted code is not on the lines named, or the category needs a dependency the function does not use (for example a caching claim with no cache call), the claim is dropped. Kept claims get a drafted fix like case 2 |
 
-Case 3 suggestions are **shown** next to rule findings, labelled AI-suggested and ranked below them (owner 2026-11-14: hiding them whenever any rule matched elsewhere hid exactly the weaknesses the rules miss). Set `llm.show_suggested: false` to keep them in shadow (counted and remembered, not shown) until `make eval-live` passes with your model; see `bench/llm/README.md`.
+Case 3 suggestions are **shown** next to rule findings, labelled AI-suggested and ranked below them. Set `llm.show_suggested: false` to keep them in shadow (counted and remembered, not shown) until `make eval-live` passes with your model; see `bench/llm/README.md`.
 
 Every step is recorded on the finding and shown by `tomosu explain`, in the JSON and SARIF reports, in the pull request comment ("Why (agent steps)") and in the local UI.
 
@@ -35,7 +35,7 @@ Every step is recorded on the finding and shown by `tomosu explain`, in the JSON
 - **Never blocking:** the model works on a copy of the findings. If the provider is missing, fails, is slow or runs out of time, you get exactly the rules' findings. This is enforced by tests.
 - **What is sent:** the function involved (every line numbered, likely secrets replaced by placeholders and restored locally), the file's import lines, the check's public name, risk and guidance, and the template fix's diff (case 1). Never other files, runtime evidence, or any check's detection logic.
 - **Visibility:** an opening notice says what is sent and to which provider, and a closing line counts what the model did, for example `model (openai gpt-x): 9 confirmed, 1 doubted, 3 fixes drafted, 0 new patterns, 5 of 30 requests used`.
-- **Nothing is applied automatically.** Drafted fixes are shown as patches. You apply them only by choosing Accept (§6.4c).
+- **Nothing is applied automatically.** Drafted fixes are shown as patches. You apply them only by choosing Accept.
 
 ## In the running engine
 
@@ -43,7 +43,7 @@ With `llm.runtime` on (the default when model assist is on), `tomosu run` does t
 
 ## On a branch scan
 
-**Pre-Merge** in the console uses **Tomosu Intelligence** on every scan whenever the agent is on in Settings (owner, 2026-11-18; there is no tick box). It runs the same three cases over that branch's findings, under the same budget, while the downloaded code is still on the engine's machine; the code is deleted when the scan ends, as it is for a scan without the model. Public repositories get it only when the person may make changes in the console. With the agent off or not set up, the Scan page shows what rules-only scans miss and links to Settings, and turning it off in Settings asks first. Scripts can still ask for a rules-only scan with `assist=0`. From the terminal, `tomosu scan --github owner/name --branch x` has had model assist all along, since it runs the ordinary scan over the downloaded branch.
+**Pre-Merge** in the console uses **Tomosu Intelligence** on every scan whenever the agent is on in Settings (there is no tick box). It runs the same three cases over that branch's findings, under the same budget, while the downloaded code is still on the engine's machine; the code is deleted when the scan ends, as it is for a scan without the model. Public repositories get it only when the person may make changes in the console. With the agent off or not set up, the Scan page shows what rules-only scans miss and links to Settings, and turning it off in Settings asks first. Scripts can still ask for a rules-only scan with `assist=0`. From the terminal, `tomosu scan --github owner/name --branch x` has had model assist all along, since it runs the ordinary scan over the downloaded branch.
 
 ## Memory and digest
 

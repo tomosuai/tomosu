@@ -591,7 +591,7 @@ metrics and logs into a shape the engine consumes fully.
 | "Prepare air-gapped rule updates with a nightly job." | `tomosu rules pull --out <outbox>` on a timer, `rules.pro.source` inbox on the engine ([`docs/air-gapped.md`](docs/air-gapped.md)) |
 | "Contribute to the engine: add a check for X and make `make ci` pass." | reads [`docs/development.md`](docs/development.md), writes the check with positive and negative tests, `make ci` |
 
-An MCP server, so agents can call Tomosu directly, is milestone 10.
+An MCP server, so agents can call Tomosu directly, is planned.
 
 ## Architecture
 
@@ -706,10 +706,10 @@ already misbehaving in production then shows as **Pre-merge + Runtime**.
 
 | Works today | Still to come |
 |---|---|
-| GitHub Action: scan on PRs, index on main | Helm chart (milestone 9); use Docker or the binary for now |
-| Index push / pull through your own bucket | `tomosu doctor` for the whole setup (milestone 9); `tomosu health` and Setup health cover most of it today |
-| `tomosu run` with telemetry and indexes together; runtime investigation | MCP server for agents (milestone 10) |
-| Service + commit matching, origin labels, `explain`, Accept opening a fix PR on GitHub, GitLab or Bitbucket, fix safety timeline, context graph | Tomosu cloud: PRI, fix safety in production, the enterprise graph (milestone 8) |
+| GitHub Action: scan on PRs, index on main | Helm chart (planned); use Docker or the binary for now |
+| Index push / pull through your own bucket | `tomosu doctor` for the whole setup (planned); `tomosu health` and Setup health cover most of it today |
+| `tomosu run` with telemetry and indexes together; runtime investigation | MCP server for agents (planned) |
+| Service + commit matching, origin labels, `explain`, Accept opening a fix PR on GitHub, GitLab or Bitbucket, fix safety timeline, context graph | Tomosu cloud: PRI, fix safety in production, the enterprise graph |
 
 To see it working end to end, follow [`docs/try-it/`](docs/try-it/README.md) (guide 3 for labels
 and fixes, guide 4 for index delivery).
@@ -801,7 +801,7 @@ storage you own. Scanning works offline with no account.
 **What the engine shares.** To improve the rules for everyone, the engine sends Tomosu cloud usage
 and rule-outcome statistics. It also sends the logins of people who use it and the names of public
 repositories. It never sends code, file paths, private repository names or secrets. You can turn
-sharing off in **Settings → Tomosu cloud**, and [`PRIVACY.md`](PRIVACY.md) has the details.
+sharing off in **Settings → Tomosu cloud**, and [`docs/PRIVACY.md`](docs/PRIVACY.md) has the details.
 
 ## Contributing
 
@@ -839,8 +839,8 @@ step, and CI fails if any occurrence survives. Never write the name in code — 
 `internal/brand` or configuration.
 
 Before you start, read the [Contributing Guide](CONTRIBUTING.md), the [governance
-commitments](GOVERNANCE.md), the [Code of Conduct](CODE_OF_CONDUCT.md) and how to report a
-vulnerability in [SECURITY.md](SECURITY.md).
+commitments](docs/GOVERNANCE.md), the [Code of Conduct](docs/CODE_OF_CONDUCT.md) and how to report a
+vulnerability in [SECURITY.md](docs/SECURITY.md).
 
 ## Troubleshooting
 
@@ -916,14 +916,15 @@ The name lives only in [`branding.yaml`](branding.yaml), so it can be changed in
 | [`docs/rules-format.md`](docs/rules-format.md) | Check format, code facts, fix templates |
 | [`docs/architecture.md`](docs/architecture.md) | How it all fits together, privacy, free vs Pro |
 | [`docs/air-gapped.md`](docs/air-gapped.md) | Rule updates, including air-gapped installs |
+| [`docs/scenarios/`](docs/scenarios/e2e-pm-runtime.md) | One application end to end, from its first scan to a production incident and a merged fix |
 | [`docs/development.md`](docs/development.md) | Layout, signing keys, channels, conventions |
 | [`CLAUDE.md`](CLAUDE.md) | Ground rules and commands for coding agents working in this repository |
-| [`PRIVACY.md`](PRIVACY.md) | What the engine sends to Tomosu cloud, what it never sends, and how to turn it off |
+| [`docs/PRIVACY.md`](docs/PRIVACY.md) | What the engine sends to Tomosu cloud, what it never sends, and how to turn it off |
 | [`CONTRIBUTING.md`](CONTRIBUTING.md) | How to contribute rules and code (DCO sign-off) |
 
 ## License
 
 The engine and the community rules are licensed under [Apache-2.0](LICENSE). Community rules are
 open and stay open: contributions are taken under DCO sign-off, with no contributor agreement, and
-community rules stay permanently open under a permissive license. See [`GOVERNANCE.md`](GOVERNANCE.md)
+community rules stay permanently open under a permissive license. See [`docs/GOVERNANCE.md`](docs/GOVERNANCE.md)
 and [`NOTICE`](NOTICE).

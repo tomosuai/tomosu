@@ -4,7 +4,7 @@ What this shows: the **Profile** page (your plan), the **Pro rules** page, the n
 
 ## Before you start
 
-- The engine running with its console open (see [01](01-live-demo.md) or any earlier guide).
+- The engine running with its console open (see [01](01-live-linking.md) or any earlier guide).
 - For the Pro parts: a Tomosu cloud address set (`cloud.url`). Without one, the pages show what Pro adds and a sign-up button.
 
 ## Profile

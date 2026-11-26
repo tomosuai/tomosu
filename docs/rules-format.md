@@ -90,7 +90,7 @@ detect:
 
 A rule applies to a repository when at least one site, in a file the rule's `scope` covers, makes `applies` true, whether that site is written correctly or not. Rules that apply but have no finding count as passed; rules that do not apply are left out of the totals and the score says how many apply ("27 of 54 rules").
 
-**A rule without `applies` is not covered by the PRI.** Nothing says what the code would have to contain for the rule to be in play, so the score leaves the rule out altogether, its findings included (they are still reported everywhere else), and says how many rules are not covered. Add `applies` when a rule is ready to count. See [pri.md](pri.md).
+**A rule without `applies` is not covered by the PRI.** Nothing says what the code would have to contain for the rule to be in play, so the score leaves the rule out altogether, its findings included (they are still reported everywhere else), and says how many rules are not covered. Add `applies` when a rule is ready to count.
 
 Rule of thumb: if the rule fires on a site, `applies` must be true for that site. `tomosu rules test` checks this on every positive example.
 
@@ -410,7 +410,7 @@ A language variant counts toward the check it varies. `--missing` lists the chec
 
 The catalogue (`rules/v1/*.yaml`) names every check. Detection logic for one check lives in its own folder, named after the check's id, which overlays the catalogue entry with the same id. Shallower files load first, so an implementation always wins over the catalogue.
 
-Folders are laid out by kind and language (owner, 2026-11-19):
+Folders are laid out by kind and language:
 
 ```
 rules/v1/

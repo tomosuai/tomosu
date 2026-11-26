@@ -198,7 +198,7 @@ Only checks with detection logic and status `active` or `trusted` are reported. 
 tomosu index . --out code-index.json
 ```
 
-This writes the facts the checks run against, tagged with the repository and commit. It is what CI publishes for the running engine to link production signals to code (§5.2). The index holds facts, such as which function calls `requests.post` and with which keyword arguments, plus short fragments like a SQL string. It does not hold source files. `scan --index code-index.json` evaluates an index without the source.
+This writes the facts the checks run against, tagged with the repository and commit. It is what CI publishes for the running engine to link production signals to code. The index holds facts, such as which function calls `requests.post` and with which keyword arguments, plus short fragments like a SQL string. It does not hold source files. `scan --index code-index.json` evaluates an index without the source.
 
 **Packaged indexes** are what CI should publish:
 
@@ -234,4 +234,4 @@ Before release, checks are also run against large open-source Python projects (D
 
 ## Privacy
 
-`scan` runs entirely locally. Reports contain file paths, line numbers, the flagged lines and each check's name, risk and fix. **They never contain a check's detection logic**, which keeps Pro rules protected (§23). A test fails if any condition or parameter text appears in text, JSON or SARIF output.
+`scan` runs entirely locally. Reports contain file paths, line numbers, the flagged lines and each check's name, risk and fix. **They never contain a check's detection logic**, which keeps Pro rules protected. A test fails if any condition or parameter text appears in text, JSON or SARIF output.

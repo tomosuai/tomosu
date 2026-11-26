@@ -89,4 +89,4 @@ the account is chosen but nobody is signed in.
 Whatever the provider: the rules' findings and template fixes are identical with the model on, off,
 slow or failing; nothing is sent until you turn model assist on; only the functions involved are
 sent, never other files, runtime evidence beyond a redacted summary, or Pro detection logic. See
-[PRIVACY.md](../PRIVACY.md) and [model-assist.md](model-assist.md).
+[PRIVACY.md](PRIVACY.md) and [model-assist.md](model-assist.md).

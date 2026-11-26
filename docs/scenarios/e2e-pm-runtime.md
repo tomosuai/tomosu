@@ -187,7 +187,7 @@ service:
     logs:    { exporters: [your-backend, otlp/tomosu] }
 ```
 
-The demo uses exactly these settings: [demo/collector/config.yaml](../collector/config.yaml). **Setup health** in the console shows whether data is arriving.
+The demo uses exactly these settings: [demo/collector/config.yaml](../../demo/collector/config.yaml). **Setup health** in the console shows whether data is arriving.
 
 ### 5. Start the engine
 
