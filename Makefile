@@ -106,6 +106,20 @@ snapshot: bundle-dev  ## embed the signed dev bundle in the binary so `scan` wor
 	cp .dev-keys/signing.pub.json $(SNAPSHOT_DIR)/trust.pub.json
 	$(MAKE) build
 
+# Release builds: the same, but the community channel signed with the release
+# key (a GitHub Actions secret in CI) and checked against the committed public key.
+#   make snapshot-release RELEASE_KEY=/path/to/signing.json VERSION=v0.1.0
+RELEASE_PUB ?= engine/internal/snapshot/release.pub.json
+snapshot-release: rules-validate
+	@test -f "$(RELEASE_KEY)" || { echo "set RELEASE_KEY to the release signing key file (docs/development.md, Releases)"; exit 1; }
+	@test -f "$(RELEASE_PUB)" || { echo "$(RELEASE_PUB) is missing (docs/development.md, Releases)"; exit 1; }
+	./bin/$(BINARY) rules bundle --channel community --version $(VERSION) --key $(RELEASE_KEY) --out dist/rules-community-$(VERSION).json
+	./bin/$(BINARY) rules verify --pubkey $(RELEASE_PUB) dist/rules-community-$(VERSION).json
+	cp dist/rules-community-$(VERSION).json $(SNAPSHOT_DIR)/bundle.json
+	cp dist/rules-community-$(VERSION).json.sig $(SNAPSHOT_DIR)/bundle.json.sig
+	cp $(RELEASE_PUB) $(SNAPSHOT_DIR)/trust.pub.json
+	$(MAKE) build check-no-pro-in-snapshot
+
 scan-smoke: snapshot  ## the built binary finds the planted issues in the check examples using its embedded rules
 	cd engine && $(NO_MODEL) ../bin/$(BINARY) scan ../rules/v1 --include-tests --exit-code > /dev/null; test $$? -eq 1
 	cd engine && $(NO_MODEL) ../bin/$(BINARY) scan ../rules/v1 --include-tests --format sarif --out ../dist/examples.sarif

@@ -66,7 +66,35 @@ The script updates `branding.yaml`, rewrites every tracked file, and fails if th
 
 - **Development:** `make dev-keys` writes `.dev-keys/signing.json` (private) and `signing.pub.json`. These are disposable and gitignored.
 - **Production:** maintainer-held keys in a cloud KMS, signing with Sigstore/cosign. That plugs in behind `bundle.Signer`; nothing else changes.
+- **Releases:** a dedicated release key signs the community rules embedded in release binaries and images (see [Releases](#releases)).
 - Engines trust a keyring of several public keys at once, so keys can be rotated without breaking installed engines.
+
+## Releases
+
+Pushing a tag such as `v0.1.0` runs `.github/workflows/release.yml`: binaries for Linux and macOS
+(amd64 and arm64) with checksums on the GitHub Release, and the engine image on the registry named
+in `branding.yaml` (`container_registry`). A tag with a hyphen (`v0.2.0-rc.1`) is a pre-release and
+does not move the image's `latest` tag.
+
+**Once, before the first release:**
+
+```bash
+make build
+./bin/tomosu keys generate --out ~/tomosu-release-key     # keep this folder offline, with a backup
+cp ~/tomosu-release-key/signing.pub.json engine/internal/snapshot/release.pub.json
+git add engine/internal/snapshot/release.pub.json && git commit -s -m "Release signing public key"
+gh secret set RULES_RELEASE_KEY < ~/tomosu-release-key/signing.json
+```
+
+**Each release:**
+
+```bash
+git tag v0.1.0 && git push origin v0.1.0
+```
+
+Locally, `make snapshot-release RELEASE_KEY=<signing.json> VERSION=<tag>` builds the same binary. The
+build stops if the key does not match `release.pub.json`. The image build reads the key as the
+build secret `rules_key` and never stores it in the image.
 
 ## Bundles and channels
 

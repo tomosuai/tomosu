@@ -1,0 +1,108 @@
+# Pushing a tag such as v0.1.0 publishes a release:
+#   - binaries for Linux and macOS (amd64 and arm64), with checksums, on the GitHub Release;
+#   - the engine image on the container registry named in branding.yaml.
+# Both embed the community rules signed with the release key (secret RULES_RELEASE_KEY,
+# checked against engine/internal/snapshot/release.pub.json). See docs/development.md, Releases.
+name: release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+  packages: write
+
+jobs:
+  binaries:
+    strategy:
+      matrix:
+        include:
+          - { os: ubuntu-24.04, goos: linux, goarch: amd64 }
+          - { os: ubuntu-24.04-arm, goos: linux, goarch: arm64 }
+          - { os: macos-14, goos: darwin, goarch: arm64 }
+          - { os: macos-13, goos: darwin, goarch: amd64 }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - uses: actions/setup-go@v5
+        with: { go-version: '1.24', cache-dependency-path: engine/go.mod }
+      - name: GNU Make 4.3+ (macOS ships 3.81)
+        if: runner.os == 'macOS'
+        run: brew install make && echo "$(brew --prefix)/opt/make/libexec/gnubin" >> "$GITHUB_PATH"
+      - name: Release signing key
+        env: { RULES_RELEASE_KEY: '${{ secrets.RULES_RELEASE_KEY }}' }
+        run: |
+          test -n "$RULES_RELEASE_KEY" || { echo "::error::Set the RULES_RELEASE_KEY secret (docs/development.md, Releases)"; exit 1; }
+          printf '%s' "$RULES_RELEASE_KEY" > "$RUNNER_TEMP/rules-release.json"
+      - name: Build with the signed community rules
+        run: make deps snapshot-release RELEASE_KEY="$RUNNER_TEMP/rules-release.json" VERSION="$GITHUB_REF_NAME"
+      - name: Remove the key
+        if: always()
+        run: rm -f "$RUNNER_TEMP/rules-release.json"
+      - name: Smoke test
+        run: |
+          bin=$(awk '/^binary_name:/{print $2}' branding.yaml)
+          ./bin/$bin scan demo/shop | tail -1 | grep -q "rules community/$GITHUB_REF_NAME"
+      - name: Package
+        run: |
+          bin=$(awk '/^binary_name:/{print $2}' branding.yaml)
+          dir="${bin}_${GITHUB_REF_NAME}_${{ matrix.goos }}_${{ matrix.goarch }}"
+          mkdir "$dir" && cp "bin/$bin" LICENSE NOTICE README.md "$dir/"
+          tar -czf "$dir.tar.gz" "$dir"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.goos }}-${{ matrix.goarch }}
+          path: '*.tar.gz'
+
+  github-release:
+    needs: binaries
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { path: out, merge-multiple: true }
+      - name: Create the release
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          cd out && sha256sum *.tar.gz > checksums.txt
+          pre=""; case "$GITHUB_REF_NAME" in *-*) pre="--prerelease";; esac
+          gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes $pre *.tar.gz checksums.txt
+
+  image:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - name: Image name from branding.yaml
+        id: name
+        run: |
+          reg=$(awk '/^container_registry:/{print $2}' branding.yaml)
+          bin=$(awk '/^binary_name:/{print $2}' branding.yaml)
+          image=$(echo "$reg/$bin" | tr '[:upper:]' '[:lower:]')
+          tags="$image:$GITHUB_REF_NAME"
+          case "$GITHUB_REF_NAME" in *-*) ;; *) tags="$tags,$image:latest";; esac
+          echo "tags=$tags" >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.name.outputs.tags }}
+          build-args: |
+            RELEASE=1
+            VERSION=${{ github.ref_name }}
+          secrets: |
+            rules_key=${{ secrets.RULES_RELEASE_KEY }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.version=${{ github.ref_name }}
+            org.opencontainers.image.licenses=AGPL-3.0-only AND Apache-2.0

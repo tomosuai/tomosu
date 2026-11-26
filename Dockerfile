@@ -1,8 +1,19 @@
+# syntax=docker/dockerfile:1
 # Engine image. Built from source; the binary embeds a signed rules snapshot.
+# A plain build signs it with a throwaway development key. Release builds
+# (RELEASE=1) sign the community rules with the release key, passed as the
+# build secret "rules_key" and never stored in the image.
 FROM golang:1.24-bookworm AS build
+ARG RELEASE=0
+ARG VERSION=dev
 WORKDIR /src
 COPY . .
-RUN make deps snapshot
+RUN --mount=type=secret,id=rules_key \
+    if [ "$RELEASE" = 1 ]; then \
+      make deps snapshot-release RELEASE_KEY=/run/secrets/rules_key VERSION="$VERSION"; \
+    else \
+      make deps snapshot; \
+    fi
 
 FROM debian:bookworm-slim
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates && rm -rf /var/lib/apt/lists/* \
