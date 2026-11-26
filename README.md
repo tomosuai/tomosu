@@ -111,10 +111,10 @@ to your code**, and evidence of **which fixes actually held**. Tomosu builds bot
 reliability patterns and anti-patterns, with the same category IDs before merge and at runtime.
 
 - **Open:** community rules are open and stay open (DCO sign-off, no contributor agreement).
-- **Learning:** every deployment shares outcome signals — which recommendations were accepted,
-  rejected, kept and made production better — so the checks get sharper for everyone.
-- **Private:** never code, file paths, private repository names or telemetry; you see exactly what
-  is sent and can turn it off with one setting (see [Privacy](#privacy)).
+- **Learning:** the checks get sharper from what people contribute back — rules made from accepted
+  fixes and corrections from false positives, each sent as a pull request you review first
+  (see [Contributing](#contributing)).
+- **Private:** no code and no telemetry leave your environment (see [Privacy](#privacy)).
 
 Full design: [`docs/architecture.md`](docs/architecture.md).
 
@@ -246,7 +246,7 @@ opens on hover and **Keep open** pins it) leads to every page:
 | Pro Rules | For a Pro account: the Pro rules in use (names and what they protect against; how they detect stays encrypted), with search, a category filter, sort and pages; their version and expiry, **Update now** |
 | Contributions | Make rules from accepted Tomosu Agent findings, correct a rule from a rejected finding, and propose them on GitHub (**Create PR**; the status then shows the PR number). **Auto Contribute** plans everything not yet sent (send, merge duplicates, leave out with a reason), then **Apply plan** opens one pull request as you |
 | Agent, Memory | What Tomosu Agent did this week (as cards) and what it remembers |
-| Audit reports | Repositories, files, decisions, the reliability weakness rate, **Sent to Tomosu cloud** (every upload, paged) and **Shared data** (`/audit/signals`: the next learning-signals upload, exactly) |
+| Audit reports | Repositories, files, decisions and the reliability weakness rate |
 | Connect | GitHub (organisation or personal account), GitLab and Bitbucket; OpenTelemetry lives on Setup health |
 | Indexes & storage | Code indexes, and what each branch scan indexed |
 | Settings | Every setting with its source; **Restart now** applies changes from the console |
@@ -343,7 +343,7 @@ on Findings, each service page and the Dashboard (per repository), and as a Runt
 | **Details** | The PRI page shows the score, a score-over-time chart, what it is based on and each index as a card with its own trend line. |
 | **Dashboard** | Its second row draws PRI over time, service PRI trends, the PRI now per repository and service (lowest first) and what the score is made of. The engine keeps this history itself, from the scores the cloud returns. |
 | **Older repositories** | "PRI unavailable" offers **Rescan**, or **Score past scans** (saved scans scored with their dates, marked as calculated later). |
-| **Private** | Only opaque handles and numbers leave the engine; see them at `/api/pri/preview`. Audit reports list everything sent to Tomosu cloud (**Sent to Tomosu cloud**: measurements, past scans, sign-ins, Pro rules requests), page by page. |
+| **Private** | Only opaque handles and numbers leave the engine; see them at `/api/pri/preview`. |
 
 Auto Fix plans say how many fixes the PRI will count once applied.
 
@@ -473,7 +473,6 @@ tomosu login github | logout | auth status  sign in with GitHub on this machine,
 tomosu keys create --name NAME   an access key for scripts, CI and agents (keys list, keys revoke ID)
 tomosu unlock-link               a one-time link that opens the console ready to make changes
 tomosu cloud status | logout     the Tomosu cloud sign-in (PRI) on this engine
-tomosu signals show | export --out DIR   the anonymous learning signals the next upload holds, or write them to an outbox
 tomosu memory show|stats|reset   what Tomosu Agent remembers locally
 tomosu digest [--since 7d]       summary of the agent's work
 tomosu audit [--since 30d]       audit report (text, JSON or CSV)
@@ -795,22 +794,20 @@ More detail: [`docs/github.md`](docs/github.md).
 
 ## Privacy
 
-Tomosu runs in your environment, and you stay in control of what leaves it.
+**Tomosu runs in your environment and sends nothing to Tomosu cloud.** No telemetry, no usage
+data, no learning signals and nothing about who uses it.
 
 | | |
 | --- | --- |
 | 🔒 **Your code stays with you** | Source code never leaves your environment. Code indexes hold facts and short fragments, never whole source files, and live in storage you own. |
 | 📴 **Works offline** | Scanning, the console, runtime linking and the community rules need no account and no network. |
+| 🚫 **No telemetry** | The engine does not report how it is used, how its rules fared or who uses it. There is nothing to turn off. |
+| 🌐 **Talks only to what you connect** | The code host you connect (GitHub, GitLab or Bitbucket), the storage that holds your code indexes, and the model provider you choose. |
 | 🤖 **Models are opt-in** | Tomosu Agent is off by default. When you turn it on, only the functions involved go to the provider **you** choose, with credential-looking values hidden first. |
 | 🧹 **Evidence is redacted** | Log templates, not raw log lines. GenAI prompt and response content is dropped or hashed. Runtime evidence is never posted to a public repository. |
-| 📤 **What is shared, and why** | To make the rules more precise for everyone, the engine shares how it is used and how its rules fared — counts, rule ids and look-alike keys — with Tomosu cloud. By default this includes the logins of people who use the engine and the names of **public** repositories; any other repository shows only as **Private repo**. |
-| 🚫 **Never shared** | Source code, file paths, function or service names, private repository names, e-mail addresses, raw logs or traces, secrets, setting values or anything you typed. A test fails if any of these appears. |
-| 👀 **See it first** | `tomosu signals show`, or **Shared data** in the console, shows the next upload exactly. Every upload is listed in Audit reports. |
-| ⏻ **Turn it off** | One setting each: `cloud.channels.signals: false` (learning signals), `cloud.channels.identity: false` (who uses the engine), `cloud.channels.pri: false` (PRI). |
+| ☁️ **Tomosu cloud is opt-in** | Only when you sign in to Tomosu cloud (PRI, Pro rules, fix safety in production) or choose the Tomosu free account as your model provider, and only what that feature needs. Never source code, file paths, private repository names, secrets, raw logs or traces. |
 
-![Shared data: the next learning-signals upload, exactly](docs/images/shared-data.png)
-
-The full list of what is sent, field by field, is in [`PRIVACY.md`](PRIVACY.md).
+The details, feature by feature, are in [`PRIVACY.md`](PRIVACY.md).
 
 ## Contributing
 
@@ -877,6 +874,11 @@ vulnerability in [SECURITY.md](SECURITY.md).
 No. Source code never leaves your environment, and code indexes stay in storage you own. The one
 exception is the optional model, which you turn on yourself; see [Privacy](#privacy).
 
+### Does Tomosu collect telemetry?
+
+No. The engine sends nothing to Tomosu cloud unless you sign in to it or choose it as your model
+provider; see [Privacy](#privacy).
+
 ### Do I need a model or an account?
 
 No. Detection is deterministic and needs no model, no account and no network. Tomosu Agent is off
@@ -921,7 +923,7 @@ The name lives only in [`branding.yaml`](branding.yaml), so it can be changed in
 | [`docs/air-gapped.md`](docs/air-gapped.md) | Rule updates, including air-gapped installs |
 | [`docs/development.md`](docs/development.md) | Layout, signing keys, channels, conventions |
 | [`CLAUDE.md`](CLAUDE.md) | Ground rules and commands for coding agents working in this repository |
-| [`PRIVACY.md`](PRIVACY.md) | What the engine sends to Tomosu cloud, what it never sends, and how to turn it off |
+| [`PRIVACY.md`](PRIVACY.md) | What stays in your environment, and what each opt-in Tomosu cloud feature sends |
 | [`CONTRIBUTING.md`](CONTRIBUTING.md) | How to contribute rules and code (DCO sign-off) |
 
 ## License
