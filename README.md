@@ -114,7 +114,8 @@ reliability patterns and anti-patterns, with the same category IDs before merge 
 - **Learning:** the checks get sharper from what people contribute back — rules made from accepted
   fixes and corrections from false positives, each sent as a pull request you review first
   (see [Contributing](#contributing)).
-- **Private:** no code and no telemetry leave your environment (see [Privacy](#privacy)).
+- **Private:** source code never leaves your environment; what the engine shares is described in
+  [Privacy](#privacy).
 
 Full design: [`docs/architecture.md`](docs/architecture.md).
 
@@ -794,20 +795,13 @@ More detail: [`docs/github.md`](docs/github.md).
 
 ## Privacy
 
-**Tomosu runs in your environment and sends nothing to Tomosu cloud.** No telemetry, no usage
-data, no learning signals and nothing about who uses it.
+**Your code stays with you.** Source code never leaves your environment, and code indexes live in
+storage you own. Scanning works offline with no account.
 
-| | |
-| --- | --- |
-| 🔒 **Your code stays with you** | Source code never leaves your environment. Code indexes hold facts and short fragments, never whole source files, and live in storage you own. |
-| 📴 **Works offline** | Scanning, the console, runtime linking and the community rules need no account and no network. |
-| 🚫 **No telemetry** | The engine does not report how it is used, how its rules fared or who uses it. There is nothing to turn off. |
-| 🌐 **Talks only to what you connect** | The code host you connect (GitHub, GitLab or Bitbucket), the storage that holds your code indexes, and the model provider you choose. |
-| 🤖 **Models are opt-in** | Tomosu Agent is off by default. When you turn it on, only the functions involved go to the provider **you** choose, with credential-looking values hidden first. |
-| 🧹 **Evidence is redacted** | Log templates, not raw log lines. GenAI prompt and response content is dropped or hashed. Runtime evidence is never posted to a public repository. |
-| ☁️ **Tomosu cloud is opt-in** | Only when you sign in to Tomosu cloud (PRI, Pro rules, fix safety in production) or choose the Tomosu free account as your model provider, and only what that feature needs. Never source code, file paths, private repository names, secrets, raw logs or traces. |
-
-The details, feature by feature, are in [`PRIVACY.md`](PRIVACY.md).
+**What the engine shares.** To improve the rules for everyone, the engine sends Tomosu cloud usage
+and rule-outcome statistics. It also sends the logins of people who use it and the names of public
+repositories. It never sends code, file paths, private repository names or secrets. You can turn
+sharing off in **Settings → Tomosu cloud**, and [`PRIVACY.md`](PRIVACY.md) has the details.
 
 ## Contributing
 
@@ -874,10 +868,11 @@ vulnerability in [SECURITY.md](SECURITY.md).
 No. Source code never leaves your environment, and code indexes stay in storage you own. The one
 exception is the optional model, which you turn on yourself; see [Privacy](#privacy).
 
-### Does Tomosu collect telemetry?
+### What does the engine share with Tomosu cloud?
 
-No. The engine sends nothing to Tomosu cloud unless you sign in to it or choose it as your model
-provider; see [Privacy](#privacy).
+Usage and rule-outcome statistics, the logins of people who use it and the names of public
+repositories, to improve the rules for everyone. Never code, file paths, private repository names
+or secrets. You can turn it off in **Settings → Tomosu cloud**; see [Privacy](#privacy).
 
 ### Do I need a model or an account?
 
@@ -923,7 +918,7 @@ The name lives only in [`branding.yaml`](branding.yaml), so it can be changed in
 | [`docs/air-gapped.md`](docs/air-gapped.md) | Rule updates, including air-gapped installs |
 | [`docs/development.md`](docs/development.md) | Layout, signing keys, channels, conventions |
 | [`CLAUDE.md`](CLAUDE.md) | Ground rules and commands for coding agents working in this repository |
-| [`PRIVACY.md`](PRIVACY.md) | What stays in your environment, and what each opt-in Tomosu cloud feature sends |
+| [`PRIVACY.md`](PRIVACY.md) | What the engine sends to Tomosu cloud, what it never sends, and how to turn it off |
 | [`CONTRIBUTING.md`](CONTRIBUTING.md) | How to contribute rules and code (DCO sign-off) |
 
 ## License
