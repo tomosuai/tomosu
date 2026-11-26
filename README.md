@@ -64,8 +64,7 @@ it works offline.
   - [Pre-merge and runtime together](#pre-merge-and-runtime-together-connect-github-and-opentelemetry)
   - [Where code indexes are stored](#where-code-indexes-are-stored)
   - [How the GitHub connection works](#how-the-github-connection-works-and-keeps-your-code-yours)
-- [Privacy & Learning Signals](#privacy--learning-signals)
-- [Project status](#project-status)
+- [Privacy](#privacy)
 - [Contributing](#contributing)
 - [Troubleshooting](#troubleshooting)
 - [FAQ](#faq)
@@ -99,21 +98,25 @@ to your code**, and evidence of **which fixes actually held**. Tomosu builds bot
 3. **Prove.** Each accepted fix becomes a pull request through your own CI, and is followed to
    production until it is kept or reverted.
 
-**Rules detect, models explain and fix, evidence decides.** Detection is deterministic and
-auditable: the same code gives the same answer, and every finding shows the facts that matched.
-A model is optional, runs on your free Tomosu account or your own key (OpenAI, Anthropic, Gemini,
-DeepSeek, Mistral, Groq, OpenRouter, Bedrock, Azure, a model on your machine or any OpenAI- or
-Anthropic-compatible endpoint; see [model providers](docs/model-providers.md)) and every claim it
-makes is grounded against your code.
+**Rules detect, models explain and fix, evidence decides.**
+
+- **Deterministic and auditable:** the same code gives the same answer, and every finding shows the
+  facts that matched.
+- **A model is optional:** it runs on your free Tomosu account or your own key (OpenAI, Anthropic,
+  Gemini, DeepSeek, Mistral, Groq, OpenRouter, Bedrock, Azure, a model on your machine or any
+  OpenAI- or Anthropic-compatible endpoint; see [model providers](docs/model-providers.md)).
+- **Grounded:** every claim a model makes is checked against your code.
 
 **The rules matrix is the heart of the project:** a growing, evidence-backed catalogue of
 reliability patterns and anti-patterns, with the same category IDs before merge and at runtime.
-Community rules are open and stay open (DCO sign-off, no contributor agreement), and every
-deployment shares outcome signals — which recommendations were accepted, rejected, kept
-and made production better — so the checks get sharper for everyone. Never code, file paths,
-private repository names or telemetry; you see exactly what is sent (`tomosu signals show`, or the console's **Shared data**
-page under Audit reports) and can turn it off with one setting. Full design:
-[`docs/architecture.md`](docs/architecture.md).
+
+- **Open:** community rules are open and stay open (DCO sign-off, no contributor agreement).
+- **Learning:** every deployment shares outcome signals — which recommendations were accepted,
+  rejected, kept and made production better — so the checks get sharper for everyone.
+- **Private:** never code, file paths, private repository names or telemetry; you see exactly what
+  is sent and can turn it off with one setting (see [Privacy](#privacy)).
+
+Full design: [`docs/architecture.md`](docs/architecture.md).
 
 ## Supported languages
 
@@ -251,9 +254,16 @@ opens on hover and **Keep open** pins it) leads to every page:
 | Setup health | What is set up and what is missing, with the fix |
 | Docs | tomosu.ai/docs |
 
-Viewing needs nothing. The first time, on the computer that runs the engine, **Set up** needs no key at all. After that, people sign in with GitHub; scripts, CI and installs use named access keys made in Settings → Access keys or with `tomosu keys create` (the start-up key and the one-click link the engine prints still work too). The dashboard's data is a local operations
-log in the data folder that never leaves the machine. Details: [`docs/console.md`](docs/console.md).
-Walkthrough: [`docs/try-it/06-console.md`](docs/try-it/06-console.md).
+**Who can do what**
+
+- **Viewing** needs nothing.
+- **First-time setup:** on the computer that runs the engine, **Set up** needs no key at all.
+- **After that:** people sign in with GitHub; scripts, CI and installs use named access keys made in
+  Settings → Access keys or with `tomosu keys create` (the start-up key and the one-click link the
+  engine prints still work too).
+- **The dashboard's data** is a local operations log in the data folder that never leaves the machine.
+
+Details: [`docs/console.md`](docs/console.md). Walkthrough: [`docs/try-it/06-console.md`](docs/try-it/06-console.md).
 
 ### 📊 Runtime: production linked to code
 
@@ -267,62 +277,151 @@ One card per rule with every place it matched, each with a **confidence score**;
 
 ![Findings with confidence scores and Accept / Reject](docs/images/findings.png)
 
-### 🔐 Sign in with GitHub
+### 🔐 Sign in with GitHub, GitLab or Bitbucket
 
-**Sign in with GitHub.** On *Connect*, **Sign in with GitHub** asks one question: an organisation or your personal account. The first time, it creates **your own private GitHub App** for that account (contents and pull requests write, no webhook, only the repositories you pick); connecting the same account again reuses it. People stay signed in across restarts. From a terminal: `tomosu connect github`, `tomosu login github`. Details: [`docs/github.md`](docs/github.md).
+| Host | How it connects | What Accept opens |
+|---|---|---|
+| **GitHub** | On *Connect*, **Sign in with GitHub** asks one question: an organisation or your personal account. The first time, it creates **your own private GitHub App** for that account (contents and pull requests write, no webhook, only the repositories you pick); connecting the same account again reuses it. | A **pull request**, as you |
+| **GitLab** | An admin registers your own OAuth application on gitlab.com or your self-managed GitLab (the page shows the callback address and scopes to paste), and pastes its id and secret once. | A **merge request**, set to merge when the pipeline succeeds |
+| **Bitbucket** | The same, for a Bitbucket Cloud workspace. | A **pull request**, left open for review |
 
-### 🦊 GitLab and Bitbucket
+- People then **Sign in with GitHub / GitLab / Bitbucket**, see the repositories they can open
+  there, and scan their branches on Pre-Merge.
+- People stay signed in across restarts.
+- From a terminal: `tomosu connect github`, `tomosu login github`.
 
-**GitLab and Bitbucket.** On *Connect*, an admin registers your own OAuth application on gitlab.com, your self-managed GitLab or a Bitbucket Cloud workspace (the page shows the callback address and scopes to paste), and pastes its id and secret once. People then **Sign in with GitLab / Bitbucket**: they see the repositories they can open there, scan their branches on Pre-Merge, and Accept opens a **merge request** (GitLab, set to merge when the pipeline succeeds) or a **pull request** (Bitbucket, left open for review) as them. Details: [`docs/integrations.md`](docs/integrations.md).
+Details: [`docs/github.md`](docs/github.md), [`docs/integrations.md`](docs/integrations.md).
 
 ![Connect GitHub, GitLab and Bitbucket](docs/images/connect.png)
 
 ### ✅ Accept opens a fix pull request
 
-**Accept opens a fix pull request.** Signed in with GitHub, Accept puts the fix into the repository and branch's pull request **as you**, opening it if there is none, with auto-merge on: it merges once the repository's own checks pass. Fixes drafted by Tomosu Agent go in too. From a terminal: `tomosu fix accept --pr <id>`. Walkthrough: [`docs/try-it/08-accept-opens-a-pull-request.md`](docs/try-it/08-accept-opens-a-pull-request.md).
+- Signed in with GitHub, **Accept** puts the fix into the repository and branch's pull request
+  **as you**, opening it if there is none.
+- Auto-merge is on: it merges once the repository's own checks pass.
+- Fixes drafted by Tomosu Agent go in too.
+- From a terminal: `tomosu fix accept --pr <id>`.
+
+![A finding with Accept and open pull request](docs/images/accept.png)
+
+Walkthrough: [`docs/try-it/08-accept-opens-a-pull-request.md`](docs/try-it/08-accept-opens-a-pull-request.md).
 
 ### ⚡ Auto Fix and confidence
 
-**Auto Fix and confidence.** Every open finding shows a confidence score (point at it for the reasons: rule match, fix kind, production evidence, Tomosu Agent's verdict, your team's past decisions). **Auto Fix** on the Findings page (one repository) or on a service's *What to fix* has Tomosu Agent decide each finding — accept, reject with a reason, or leave for you — within guardrails. Nothing changes until you click **Apply plan**; accepted fixes then go into one pull or merge request per repository, merging only after its checks pass. Walkthrough: [`docs/try-it/14-auto-fix.md`](docs/try-it/14-auto-fix.md).
+**Confidence.** Every open finding shows how sure the engine is that the problem is real:
 
-**Confidence and Auto Fix.** The confidence score is how sure the engine is that a problem is real (from 70% for a rule match, 60% for a checked Tomosu Agent finding), with the fix's readiness beside it: Ready to apply or Guidance only. Auto Fix ticks every finding with a code change at 50% or more; nothing applies until you press **Apply plan**.
+- It starts from 70% for a rule match, or 60% for a checked Tomosu Agent finding.
+- Point at it for the reasons: rule match, fix kind, production evidence, Tomosu Agent's verdict,
+  your team's past decisions.
+- The fix's readiness sits beside it: **Ready to apply** or **Guidance only**.
+
+![The confidence score and the reasons behind it](docs/images/confidence.png)
+
+**Auto Fix.** On the Findings page (one repository) or on a service's *What to fix*, Tomosu Agent
+decides each finding — accept, reject with a reason, or leave for you — within guardrails:
+
+- It ticks every finding with a code change at 50% or more.
+- Nothing changes until you click **Apply plan**.
+- Accepted fixes then go into one pull or merge request per repository, merging only after its
+  checks pass.
+
+![Auto Fix, Accept all and Reject all on the Findings page](docs/images/autofix.png)
+
+Walkthrough: [`docs/try-it/14-auto-fix.md`](docs/try-it/14-auto-fix.md).
 
 ### 📈 PRI: Production Reliability Index
 
-**PRI.** The Production Reliability Index (0–100; Fragile, Good, Reliable) is a banner of the score and its eight indices on Findings, each service page and the Dashboard (per repository), and a Runtime column. Sign up for Tomosu cloud with Google or GitHub to see it (`cloud_url` in `branding.yaml`, or `TOMOSU_CLOUD_URL`); until then it is locked.
-- **Live:** it updates a few seconds after every Accept, Reject, scan or fix PR change; an accepted fix counts at once (the banner says how many are not merged yet).
-- **Details:** the PRI page shows the score, a score-over-time chart, what it is based on and each index as a card with its own trend line.
-- **Dashboard:** its second row draws PRI over time, service PRI trends, the PRI now per repository and service (lowest first) and what the score is made of. The engine keeps this history itself, from the scores the cloud returns.
-- **Older repositories:** "PRI unavailable" offers **Rescan**, or **Score past scans** (saved scans scored with their dates, marked as calculated later).
-- **Private:** only opaque handles and numbers leave the engine; see them at `/api/pri/preview`. Audit reports list everything sent to Tomosu cloud (**Sent to Tomosu cloud**: measurements, past scans, sign-ins, Pro rules requests), page by page. Auto Fix plans say how many fixes the PRI will count once applied.
+A score from 0 to 100 (**Fragile**, **Good**, **Reliable**) with its eight indices, shown as a banner
+on Findings, each service page and the Dashboard (per repository), and as a Runtime column.
+
+![The PRI banner for a repository](docs/images/pri-banner.png)
+
+| | |
+|---|---|
+| **Needs** | A free Tomosu cloud account: sign up with Google or GitHub (`cloud_url` in `branding.yaml`, or `TOMOSU_CLOUD_URL`). Until then it is locked. |
+| **Live** | Updates a few seconds after every Accept, Reject, scan or fix PR change; an accepted fix counts at once (the banner says how many are not merged yet). |
+| **Details** | The PRI page shows the score, a score-over-time chart, what it is based on and each index as a card with its own trend line. |
+| **Dashboard** | Its second row draws PRI over time, service PRI trends, the PRI now per repository and service (lowest first) and what the score is made of. The engine keeps this history itself, from the scores the cloud returns. |
+| **Older repositories** | "PRI unavailable" offers **Rescan**, or **Score past scans** (saved scans scored with their dates, marked as calculated later). |
+| **Private** | Only opaque handles and numbers leave the engine; see them at `/api/pri/preview`. Audit reports list everything sent to Tomosu cloud (**Sent to Tomosu cloud**: measurements, past scans, sign-ins, Pro rules requests), page by page. |
+
+Auto Fix plans say how many fixes the PRI will count once applied.
+
+![PRI over time and what the score is made of](docs/images/pri-charts.png)
 
 ### 🛡️ Fix safety
 
-**Fix safety.** Every accepted fix is followed after its pull request: merged, in the code at a later commit (its fix marker is recorded in each code index), deployed (a running service reports that commit), kept 14 days, or reverted. The timeline is on the finding, in **Fixes in flight** on the Dashboard and from `tomosu fix timeline`. Following the pull request's checks is part of Tomosu cloud and shows as locked. Checking production after the deploy (early access) is part of Tomosu cloud too: with it, a fix that made things worse reopens its finding, alerts you on Slack or by email, and offers a revert pull request ([docs/github.md](docs/github.md)). Walkthrough: [`docs/try-it/17-fix-safety.md`](docs/try-it/17-fix-safety.md).
+Every accepted fix is followed after its pull request. What is free and what needs Tomosu cloud:
+
+| Stage | Free, in the engine | With Tomosu cloud |
+|---|---|---|
+| **Merged** | ✅ | ✅ |
+| **In the code** at a later commit (its fix marker is recorded in each code index) | ✅ | ✅ |
+| **Deployed** (a running service reports that commit) | ✅ | ✅ |
+| **Kept 14 days**, or **reverted** | ✅ | ✅ |
+| Following the pull request's **checks** | 🔒 locked | ✅ |
+| **Checking production after the deploy** (early access): a fix that made things worse reopens its finding, alerts you on Slack or by email, and offers a revert pull request | 🔒 locked | ✅ |
+
+The timeline is on the finding, in **Fixes in flight** on the Dashboard and from `tomosu fix timeline`.
+More: [docs/github.md](docs/github.md). Walkthrough: [`docs/try-it/17-fix-safety.md`](docs/try-it/17-fix-safety.md).
+
+![Fixes in flight on the Dashboard (repository names blurred)](docs/images/fix-safety.png)
 
 ### 🕸️ Context graph
 
-**Context graph.** Starts from what your system does: business areas (worked out from endpoint paths, folders and call relationships; rename them with `areas.yaml`), the services that serve them and what they depend on, with a **Needs you** column of ranked actions (fix now, prevent, in flight, unblock, rules, contribute) drawn to what each affects. Click an area for its endpoints and code, then any function for the detailed view of how code and production connect, for up to five repositories (scanning and linking stay unlimited), with cards for services, endpoints, dependencies, findings and code below it. Drag, zoom or go full screen; export it for Gephi or your own Neo4j; or `tomosu graph`. Code and production are open; infrastructure, history, community knowledge and learnings from other customers are layers of Tomosu cloud behind one **Unlock Pro** link. Walkthrough: [`docs/try-it/18-context-graph.md`](docs/try-it/18-context-graph.md).
+Starts from what your system does, then drills down to the code:
+
+1. **Business areas**, worked out from endpoint paths, folders and call relationships (rename them
+   with `areas.yaml`), the services that serve them and what they depend on.
+2. A **Needs you** column of ranked actions (fix now, prevent, in flight, unblock, rules, contribute),
+   drawn to what each affects.
+3. Click an area for its endpoints and code, then any function for the detailed view of how code and
+   production connect, with cards for services, endpoints, dependencies, findings and code below it.
+
+- Covers up to five repositories (scanning and linking stay unlimited).
+- Drag, zoom or go full screen; export it for Gephi or your own Neo4j; or `tomosu graph`.
+- Code and production are open; infrastructure, history, community knowledge and learnings from
+  other customers are layers of Tomosu cloud behind one **Unlock Pro** link.
+
+Walkthrough: [`docs/try-it/18-context-graph.md`](docs/try-it/18-context-graph.md).
 
 ![The Production Context Graph](docs/images/context-graph.png)
 
 ### 📚 Community Rules and Pro Rules
 
-**Plan and Pro Rules.** **Profile** shows your plan: a Tomosu cloud account is **Pro**; the engine's own GitHub, GitLab or Bitbucket sign-in alone is Community. **Pro Rules** (under Rules, next to **Community Rules**) lists a Pro account's rules by name and what they protect against; they arrive from Tomosu cloud as one encrypted package for this engine (no extra program to install), are opened in memory only, update daily and work offline until they expire, and how they detect is never shown.
+- **Profile** shows your plan: a Tomosu cloud account is **Pro**; the engine's own GitHub, GitLab or
+  Bitbucket sign-in alone is Community.
+- **Pro Rules** (under Rules, next to **Community Rules**) lists a Pro account's rules by name and
+  what they protect against.
+- They arrive from Tomosu cloud as one encrypted package for this engine (no extra program to
+  install), are opened in memory only, update daily and work offline until they expire, and how they
+  detect is never shown.
 
 ![The Community Rules catalogue](docs/images/rules.png)
 
 ### 🤝 Contributions
 
-**Contributions.** Accepted Tomosu Agent findings become rules of your own with **Make a rule**; a rejected finding corrects its rule with **Correct the rule** (with Tomosu Agent on, it rewrites and tests the condition). New and corrected rules start in shadow. **Open a pull request on GitHub** (then **Create PR** under *Sent and saved*) proposes a rule from your own GitHub account, in the rules folder layout (`<category>.<rule-name>`), to `contrib.github_repo`. Every feature also works from the terminal: [`docs/parity.md`](docs/parity.md).
+| From | Becomes |
+|---|---|
+| An accepted Tomosu Agent finding | A rule of your own, with **Make a rule** |
+| A rejected finding | A correction to its rule, with **Correct the rule** (with Tomosu Agent on, it rewrites and tests the condition) |
+
+- New and corrected rules start in shadow.
+- **Open a pull request on GitHub** (then **Create PR** under *Sent and saved*) proposes a rule from
+  your own GitHub account, in the rules folder layout (`<category>.<rule-name>`), to `contrib.github_repo`.
+- Every feature also works from the terminal: [`docs/parity.md`](docs/parity.md).
 
 ### 📄 Long pages
 
-**Long pages.** Long text folds to a few lines with **See more**, and long lists show their first rows with **Show more**, on every page.
+Long text folds to a few lines with **See more**, and long lists show their first rows with **Show more**, on every page.
 
 ### 🤖 Optional: Tomosu Agent (your own model)
 
-Off by default; nothing is sent anywhere while it is off. In the console: **Settings → Tomosu Agent**, choose **anthropic** or **openai** (the model list follows), paste that provider's key, save, and press **Restart now**. Each provider keeps its own key. Or in `.env` (see [`engine/.env.example`](engine/.env.example), every setting with instructions):
+Off by default; nothing is sent anywhere while it is off.
+
+- **In the console:** **Settings → Tomosu Agent**, choose **anthropic** or **openai** (the model list
+  follows), paste that provider's key, save, and press **Restart now**. Each provider keeps its own key.
+- **Or in `.env`** (see [`engine/.env.example`](engine/.env.example), every setting with instructions):
 
 ```bash
 TOMOSU_LLM_ENABLED=true
@@ -339,14 +438,16 @@ One routing point decides what the model is asked, in `scan` and in `run`:
 | A finding with no template fix | Gives a verdict and drafts a fix in one request; the draft must pass the same checks as a template fix, failures are sent back up to `repair_attempts` times | The finding; without a passing draft the written guidance stays |
 | Nothing, in some functions | Reviews the riskiest functions (chosen from the index); each claim must name a category and exact lines and is **grounded** against the index, wrong claims are dropped. Shown as **New rule discovered by Tomosu Agent**, with its own severity rating; `show_suggested: false` keeps them in shadow next to rule findings | The rules' findings |
 
-One budget per run (requests, functions, tokens, time); a missing, slow or failing provider leaves
-the rules' findings exactly as they are. An opening note says what is sent where, and a closing line
-counts what the model did, in the terminal, JSON, SARIF, the PR comment and the UI. Every step is in
-`tomosu explain`. Verdicts are remembered locally (180 days; `tomosu memory show|reset`), so they are
-not asked again; `tomosu digest` summarises the week; and `tomosu rules propose` turns accepted Tomosu Agent
-patterns people accepted repeatedly into candidate rules that start in shadow. Drafts are never
-applied without your Accept. `make eval` measures all of this on known code (`make eval-live` with
-your own model). Details: [`docs/model-assist.md`](docs/model-assist.md). Try it without a key:
+| | |
+|---|---|
+| **Budget** | One budget per run (requests, functions, tokens, time); a missing, slow or failing provider leaves the rules' findings exactly as they are. |
+| **Transparency** | An opening note says what is sent where, and a closing line counts what the model did, in the terminal, JSON, SARIF, the PR comment and the UI. Every step is in `tomosu explain`. |
+| **Memory** | Verdicts are remembered locally (180 days; `tomosu memory show\|reset`), so they are not asked again; `tomosu digest` summarises the week. |
+| **New rules** | `tomosu rules propose` turns accepted Tomosu Agent patterns people accepted repeatedly into candidate rules that start in shadow. |
+| **Safety** | Drafts are never applied without your Accept. |
+| **Evals** | `make eval` measures all of this on known code (`make eval-live` with your own model). |
+
+Details: [`docs/model-assist.md`](docs/model-assist.md). Try it without a key:
 [`docs/try-it/05-model-assist.md`](docs/try-it/05-model-assist.md).
 
 ## Commands
@@ -388,19 +489,33 @@ Details: [`docs/scan.md`](docs/scan.md), [`docs/runtime.md`](docs/runtime.md),
 
 ### Pull and merge requests on GitHub, GitLab and Bitbucket
 
-From CI, every run updates one comment on the pull or merge request; it never adds a second one. Each host
-also gets its native report: SARIF in GitHub code scanning, the Code Quality report in GitLab
-(`scan --format gitlab`), and a Code Insights report with annotations in Bitbucket. A public
-repository never receives runtime evidence. The console's Connect page shows the CI file for
-each host. In the console, GitLab and Bitbucket also connect like GitHub (sign-in, branch scans, Accept opening the merge or pull request; see *The console* above). Details: [`docs/integrations.md`](docs/integrations.md).
+From CI, every run updates one comment on the pull or merge request; it never adds a second one.
+Each host also gets its native report:
+
+| Host | Native report |
+|---|---|
+| GitHub | SARIF in GitHub code scanning |
+| GitLab | The Code Quality report (`scan --format gitlab`) |
+| Bitbucket | A Code Insights report with annotations |
+
+- A public repository never receives runtime evidence.
+- The console's Connect page shows the CI file for each host.
+- In the console, GitLab and Bitbucket also connect like GitHub (sign-in, branch scans, Accept
+  opening the merge or pull request; see [Sign in with GitHub, GitLab or Bitbucket](#-sign-in-with-github-gitlab-or-bitbucket)).
+
+Details: [`docs/integrations.md`](docs/integrations.md).
 
 ## Work with Claude
 
 Claude (Claude Code in your terminal, or the Claude app with access to your machine) can set up,
-run and extend Tomosu for you, through the same CLI and console API you use. Give it an access key
-so its actions carry its own name in the audit log: `tomosu keys create --name claude` (sent as
-`Authorization: Bearer <key>`). The rules still hold: a person's **Accept** or **Apply plan** is what
-changes code, and nothing merges without your own checks. Copy any prompt below.
+run and extend Tomosu for you, through the same CLI and console API you use.
+
+- **Give it an access key** so its actions carry its own name in the audit log:
+  `tomosu keys create --name claude` (sent as `Authorization: Bearer <key>`).
+- **The rules still hold:** a person's **Accept** or **Apply plan** is what changes code, and nothing
+  merges without your own checks.
+
+Copy any prompt below.
 
 ### 📡 Instrument your service with OpenTelemetry, the way Tomosu reads it
 
@@ -678,67 +793,24 @@ Connecting GitHub lets your team sign in with their GitHub accounts, and lets **
 
 More detail: [`docs/github.md`](docs/github.md).
 
-## Privacy & Learning Signals
+## Privacy
 
-### 📤 Learning signals
+Tomosu runs in your environment, and you stay in control of what leaves it.
 
-**Learning signals.** Every hour by default (Settings → Tomosu cloud), and once briefly when `scan` ends, the engine sends Tomosu cloud a report of how it is used and how its rules fared. It is what makes the rules more precise for everyone. Payload version 2; full list in [`PRIVACY.md`](PRIVACY.md).
-
-| What goes out | Examples |
-|---|---|
-| **How each rule fared** | Shown, accepted, rejected (by reason category), fixes merged, kept or reverted, impact bucket; rule id, name and version |
-| **Scans and findings** | Every scan (time to the minute, kind, duration, files, findings by severity, origin and category; failed scans too); open findings per repository by category, rule, fix, confidence and age |
-| **Runtime** | Items received, accepted and dropped, spans, services, and firing runtime signals by id |
-| **Use of the product** | Pages and features opened, commands by name, CI system, report formats, connected integrations, setup checks, setting *names* (never values), Tomosu Agent counts, contributions, locked cards opened and sign-ups started |
-| **Lifecycle and health** | Install date and the days of the first scan, finding, accept and merged fix; days active; version upgraded from; scan time and size in ranges; error counts by type |
-| **Repositories** | Each under a look-alike key (`repo-amber-falcon-3f2a`) with its main language, known frameworks and PRI handle. When signed in to Tomosu cloud, a **team key** makes the same repository match across the team's computers |
-| **People's activity** | Per person, under a look-alike key: scans, accepts and rejects, fix pull requests, pages, commands, active days; and how many people used the engine |
-| **Who and where** (on by default; **Also send who uses this engine**, `cloud.channels.identity: false` turns it off) | The login, user id and name of people who sign in or act in the engine (GitHub, GitLab, Bitbucket), their organizations, groups and workspaces, the organization each repository belongs to, and the names of **public** repositories. Any other repository shows only as **Private repo** |
-
-**Never sent:** source code, file paths, function or service names, private repository names, e-mail addresses, raw logs or traces, secrets, setting values or anything you typed. A test fails if any of these appears.
-
-**How it travels.** JSON over HTTPS, or `signals export --out DIR` for an engine with no connection. Each upload carries the computer's **system key** (a one-way hash of its own id; containers and CI use a random id) and an **engine id** (one per folder the engine runs from, so several engines on one computer stay apart; the folder is never sent), and is signed with the engine's own key so the cloud can reject forged ones. When you are signed in to Tomosu cloud, uploads are linked to that account; otherwise they are anonymous. The next upload is shown exactly on **Shared data** (`/audit/signals`) and by `signals show`, and every upload is listed in Audit reports. On by default; `cloud.channels.signals: false` turns all of it off, and `TOMOSU_SIGNALS_ON_EXIT=0` stops the send when `scan` ends.
+| | |
+| --- | --- |
+| 🔒 **Your code stays with you** | Source code never leaves your environment. Code indexes hold facts and short fragments, never whole source files, and live in storage you own. |
+| 📴 **Works offline** | Scanning, the console, runtime linking and the community rules need no account and no network. |
+| 🤖 **Models are opt-in** | Tomosu Agent is off by default. When you turn it on, only the functions involved go to the provider **you** choose, with credential-looking values hidden first. |
+| 🧹 **Evidence is redacted** | Log templates, not raw log lines. GenAI prompt and response content is dropped or hashed. Runtime evidence is never posted to a public repository. |
+| 📤 **What is shared, and why** | To make the rules more precise for everyone, the engine shares how it is used and how its rules fared — counts, rule ids and look-alike keys — with Tomosu cloud. By default this includes the logins of people who use the engine and the names of **public** repositories; any other repository shows only as **Private repo**. |
+| 🚫 **Never shared** | Source code, file paths, function or service names, private repository names, e-mail addresses, raw logs or traces, secrets, setting values or anything you typed. A test fails if any of these appears. |
+| 👀 **See it first** | `tomosu signals show`, or **Shared data** in the console, shows the next upload exactly. Every upload is listed in Audit reports. |
+| ⏻ **Turn it off** | One setting each: `cloud.channels.signals: false` (learning signals), `cloud.channels.identity: false` (who uses the engine), `cloud.channels.pri: false` (PRI). |
 
 ![Shared data: the next learning-signals upload, exactly](docs/images/shared-data.png)
 
-### 🔒 Privacy
-
-Source code never leaves your environment, and code indexes stay in storage you own. The one
-exception is the optional model: if you turn it on (`llm.enabled`), only the functions involved,
-the file's imports, the rule's public text and (for checking a template fix) its diff go to the
-provider **you** configure, with credential-looking values hidden first. The model's local memory
-stays on your machine. Evidence is redacted by default — log templates, not
-raw log lines. GenAI prompt and response content is dropped or hashed. Runtime evidence is never
-posted to a public repository. These are hard constraints with tests that fail if a forbidden field
-appears in a payload. What goes to Tomosu cloud: PRI measurements (opaque handles and numbers) and
-learning signals (counts, rule ids, fixed words and look-alike keys, plus, while
-`cloud.channels.identity` is on, the logins and names of the people who use the engine, their
-organizations and the names of public repositories; see *Learning signals* above). Both are shown
-before they are sent (`/api/pri/preview`, **Shared data**), listed in Audit reports, and can be
-turned off (`cloud.channels.pri`, `cloud.channels.signals`, `cloud.channels.identity`). Details:
-[`PRIVACY.md`](PRIVACY.md).
-
-## Project status
-
-**Milestone 5 of 11, and the engine does real work today:** `scan` and `index` across five
-languages (text, JSON, SARIF, PDF), `run` (OTLP ingest, context graph, linking, runtime signals and
-runtime investigation), pre-merge ↔ runtime correlation with origin labels, verified drop-in fixes
-with `explain` and Accept / Reject, fix pull requests on GitHub, GitLab and Bitbucket, the fix safety
-timeline, the Production Context Graph, optional Tomosu Agent with your own model (verdicts, checked
-drafts, grounded discoveries, memory, digest, rule proposals, a benchmark), Auto Fix with confidence
-scores, contributions from the product, and the whole rule-delivery path including air-gapped
-transfers. Learning signals, the PRI client (scores, history and charts) and encrypted Pro rules are
-built on the engine side; their cloud halves run in Tomosu cloud and come with milestone 8.
-The name is a placeholder (see *Contributing*).
-
-| Still to come | Milestone |
-|---|---|
-| Full end-to-end demo with a fix applied and its impact measured | 6 |
-| Structural fingerprints, shadow mode, impact buckets in learning signals | 7 |
-| Cloud: rule registry, licensing, signal intake, org workspace, dashboard, PRI service, admin and learnings pages | 8 |
-| GitHub Action, Helm chart, published image and binaries, `doctor` | 9 |
-| LSP and MCP servers | 10 |
-| Load and chaos tests, capacity guide | 11 |
+The full list of what is sent, field by field, is in [`PRIVACY.md`](PRIVACY.md).
 
 ## Contributing
 
@@ -803,7 +875,7 @@ vulnerability in [SECURITY.md](SECURITY.md).
 ### Does my source code leave my machine?
 
 No. Source code never leaves your environment, and code indexes stay in storage you own. The one
-exception is the optional model, which you turn on yourself; see [Privacy](#-privacy).
+exception is the optional model, which you turn on yourself; see [Privacy](#privacy).
 
 ### Do I need a model or an account?
 
