@@ -25,6 +25,8 @@ type Node struct {
 	kids, namedKids  []*Node
 }
 
+// Kind, IsNamed, Field and the accessors below read the copied node; none of
+// them calls into tree-sitter.
 func (n *Node) Kind() string               { return n.kind }
 func (n *Node) IsNamed() bool              { return n.named }
 func (n *Node) Field() string              { return n.field }

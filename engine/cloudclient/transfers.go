@@ -12,7 +12,7 @@ import (
 )
 
 // The engine keeps a log of what it sent to Tomosu cloud, at a high level,
-// for the audit report (owner, 2026-11-17): when, what kind of data, and how
+// for the audit report: when, what kind of data, and how
 // much. It never holds the data itself, and it outlives a sign-out, because
 // an audit is about what left the engine.
 
@@ -121,7 +121,7 @@ func (l *Link) SendSignals(ctx context.Context, body any, summary string) error 
 	if se := l.session(); se != nil {
 		token = se.Token
 	}
-	// Signed with this install's key (the cloud API notes). Without
+	// Signed with this install's key. Without
 	// a key (the identity could not be read) the upload still goes, unsigned,
 	// as before; the cloud decides what it accepts.
 	var sign func([]byte) map[string]string

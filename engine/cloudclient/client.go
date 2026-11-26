@@ -1,4 +1,4 @@
-// Package cloudclient is the engine's link to Tomosu cloud (the design notes).
+// Package cloudclient is the engine's link to Tomosu cloud.
 //
 // It is outbound HTTPS only: the engine calls the cloud, the cloud never calls
 // the engine. The link can go straight out, through a proxy (cloud.proxy or the
@@ -8,7 +8,7 @@
 //
 // Nothing here runs unless a person has signed up from the console; and nothing
 // here can delay findings: every call is time-boxed and its failure is recorded,
-// not raised (CLAUDE.md §13).
+// not raised.
 package cloudclient
 
 import (

@@ -1,4 +1,4 @@
-# All names and URLs come from branding.yaml (CLAUDE.md §22). Do not hard-code them here.
+# All names and URLs come from branding.yaml. Do not hard-code them here.
 brand = $(shell awk '/^$(1):/{sub(/^[^:]*: */,""); sub(/ +\#.*/,""); print}' branding.yaml)
 
 PRODUCT      := $(call brand,product_name)
@@ -73,11 +73,11 @@ evals: build
 demo-e2e: build
 	bench/evals/demo-e2e.sh
 
-# Pro rules are NOT in this repository (it is open source): they are the YAML files in the Tomosu cloud backend/pro-rules/rules (the
-# private backend repository), which Tomosu cloud sends to signed-in engines encrypted (CLAUDE.md §23). There is no bundle
+# Pro rules are NOT in this repository (it is open source): they are YAML files kept in a private repository, which
+# Tomosu cloud sends to signed-in engines encrypted. There is no bundle
 # to build. This target only CHECKS them (validate + run their examples) before you deploy, by staging them with the public
 # catalogue (categories and runtime signals) they refer to. Nothing here ever reads a Pro rule from this repository.
-#   make rules-pro-test PRO_RULES_DIR=/path/to/the Tomosu cloud backend/pro-rules/rules
+#   make rules-pro-test PRO_RULES_DIR=/path/to/pro-rules
 PRO_STAGE := dist/pro-src
 rules-pro-stage:
 	@test -n "$(PRO_RULES_DIR)" -a -d "$(PRO_RULES_DIR)" || { echo "set PRO_RULES_DIR to the private Pro rules folder (outside this repository)"; exit 1; }

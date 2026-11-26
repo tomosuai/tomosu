@@ -289,8 +289,8 @@ func (s *server) publicRepo(ctx context.Context, input string) (ghscan.Info, err
 
 // scanPublic starts a scan of a public repository: no app, no sign-in.
 // scanAssist says a scan uses Tomosu Intelligence (the agent with the
-// customer's own model): always when the agent is on in Settings (owner,
-// 2026-11-18; there is no tick box any more). A caller can still ask for a
+// customer's own model): always when the agent is on in Settings (there is no tick box
+// any more). A caller can still ask for a
 // rules-only scan with assist=0.
 func (s *server) scanAssist(r *http.Request) bool {
 	return s.cfg.Branches.AssistAvailable() && r.FormValue("assist") != "0" && r.FormValue("assist") != "false"

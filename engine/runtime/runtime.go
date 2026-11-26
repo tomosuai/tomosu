@@ -1,6 +1,5 @@
 // Package runtime evaluates runtime signals over rolling windows of
-// production data and turns firings into findings labeled "Runtime"
-// (CLAUDE.md §5.2 item 5, §6.3).
+// production data and turns firings into findings labeled "Runtime".
 //
 // Every interval it computes facts per subject (an endpoint, the calls one
 // endpoint makes to one dependency, a log message, a service, a metric) for
@@ -9,7 +8,7 @@
 // A finding is active while its check keeps matching and resolves after a
 // few evaluations without a match. Each finding is traced to code through
 // the context graph's links and carries its evidence and link confidence.
-// Evaluation is asynchronous: it may lag ingest but never slows it (§13).
+// Evaluation is asynchronous: it may lag ingest but never slows it.
 package runtime
 
 import (
@@ -169,7 +168,7 @@ func (e *Evaluator) Tick(ctx context.Context) error {
 			if !group.shadow {
 				evaluated[c.ID] = true
 			}
-			// One time budget per check per evaluation (§14).
+			// One time budget per check per evaluation.
 			cctx, cancel := context.WithTimeout(ctx, rules.DefaultLimits.Timeout*time.Duration(1+len(subs)/20))
 			for i := range subs {
 				s := &subs[i]
@@ -328,7 +327,7 @@ func (e *Evaluator) fire(c *rules.Check, s *graph.Subject, win graph.Window, ver
 		f.Reasoning.WhatMatched = append(f.Reasoning.WhatMatched,
 			fmt.Sprintf("linked to %s by %s (confidence %.0f%%)", firstNonEmpty(l.Symbol, "the service's code"), l.Method, l.Confidence*100))
 	}
-	// Where else the production data points (CLAUDE.md §6.3a): exceptions,
+	// Where else the production data points: exceptions,
 	// outbound calls and error logs, the start of the investigation.
 	if clues, err := e.st.Clues(*s, win); err == nil && len(clues) > 0 {
 		f.Investigation = &finding.Investigation{Clues: clues, Errors: e.st.ErrorTexts(*s, win)}

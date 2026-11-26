@@ -9,7 +9,7 @@ import (
 	"strings"
 )
 
-// The engine id names one engine on one computer in the learning signals (CLAUDE.md §9): the system key says which
+// The engine id names one engine on one computer in the learning signals: the system key says which
 // computer, the engine id says which folder the engine was started from. The same computer and folder always give the
 // same id; another folder on the same computer gives another one, and the same folder on another computer gives
 // another one too (the system key differs). It is a one-way hash of the system key and the folder's absolute path, so

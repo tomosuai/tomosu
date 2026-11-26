@@ -1,5 +1,5 @@
-// Package ctxgraph is the free, local Production Context Graph
-// (the design notes): one graph of how a customer's code and
+// Package ctxgraph is the free, local Production Context Graph:
+// one graph of how a customer's code and
 // production connect, built inside the engine from what it already holds —
 // the code indexes, the services and endpoints production reports with
 // their code links, the findings and the fix pull requests. Nothing here
@@ -22,9 +22,8 @@ import (
 	"github.com/tomosuai/tomosu/engine/indexer"
 )
 
-// FreeRepos is how many repositories the free graph shows (owner,
-// 2026-11-16). Scanning, findings and production linking stay unlimited
-// (brief §12); only this view is limited.
+// FreeRepos is how many repositories the free graph shows. Scanning, findings and
+// production linking stay unlimited; only this view is limited.
 const FreeRepos = 5
 
 // Node types.
@@ -121,7 +120,9 @@ type Input struct {
 
 func norm(s string) string { return strings.ToLower(strings.Trim(s, "/ ")) }
 
-// IDs.
+// RepoID, FileID, FuncID, ServiceID, EndpointID and FindingID build the node
+// ids of the graph from names the engine already holds, so the same thing
+// always gets the same id.
 func RepoID(repo string) string             { return "repo:" + norm(repo) }
 func FileID(repo, file string) string       { return "file:" + norm(repo) + ":" + file }
 func FuncID(repo, file, q string) string    { return "fn:" + norm(repo) + ":" + file + ":" + q }

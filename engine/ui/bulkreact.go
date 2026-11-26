@@ -6,7 +6,7 @@ package ui
 // nobody has decided yet: Accepted, or Rejected with no reason. Accept all
 // then opens one pull request for the repository with every accepted fix
 // that has a code change, as the person (the same path as Auto Fix's Apply
-// plan, owner 2026-11-18); without a code-host sign-in it records the
+// plan); without a code-host sign-in it records the
 // decisions and says how to open it. Reject all only records.
 
 import (

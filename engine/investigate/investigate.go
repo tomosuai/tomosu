@@ -1,6 +1,6 @@
 // Package investigate traces each runtime signal to the code most likely
 // causing it and routes it through the same rules and fix logic as
-// pre-merge (CLAUDE.md §6.3a).
+// pre-merge.
 //
 // Pre-merge is proactive; runtime is reactive, and the cause of what
 // production shows can be anywhere in the code. So the investigation does
@@ -18,7 +18,7 @@
 //     one can be the cause: paired with the signal in the rules, in a
 //     category the signal's category investigates, in the signal's own
 //     error-code family, or flagging calls to the kind of dependency that is
-//     failing (owner 2026-11-24: an unrelated rule in the same code must not
+//     failing (an unrelated rule in the same code must not
 //     take a production problem it cannot fix). The best related candidates
 //     (at most three) take the signal's evidence and become Pre-merge +
 //     Runtime, keeping their own fix route. Unrelated findings in the

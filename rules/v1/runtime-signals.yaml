@@ -5,7 +5,7 @@
 # Pairings to pre-merge checks are declared on the pre-merge side (pairs_with) and resolved by category ID.
 # investigates: the pre-merge categories whose checks can explain a signal of this category. When a signal
 # fires, the engine investigates the code it points at and ranks rule findings in these categories higher
-# as its cause (CLAUDE.md §6.3a). It ranks, never filters: a finding in any category can be the cause.
+# as its cause. It ranks, never filters: a finding in any category can be the cause.
 
 schema_version: 1
 kind: runtime
@@ -280,7 +280,7 @@ signals:
   - {id: R19.error-matches-known-problem, category: R19, name: "Incoming error matches a known problem", means: "A documented workaround already exists; without the match the problem is diagnosed again and escalated needlessly.", inputs: [logs], status: deferred, notes: "Needs a known-problem database; not received in v1."}
 
   # ================ Agentic runtime signals outside the v1 subset ================
-  # CLAUDE.md §4.2 admits only AR01, AR04 and AR21 into v1. The categories below are
+  # Only AR01, AR04 and AR21 are in v1. The categories below are
   # catalogued for completeness and marked deferred: they are not scored and no
   # detection logic is written for them in v1.
 

@@ -10,7 +10,7 @@ import (
 )
 
 // Whatever the operations log holds, a payload carries no code, paths, real
-// names, personal data, secrets or free text (CLAUDE.md §9).
+// names, personal data, secrets or free text.
 func TestPayloadHoldsNothingForbidden(t *testing.T) {
 	forbidden := []string{"acme", "payments-secret", "billing-api", "jane", "@", "app/payments.py", "def charge",
 		"sk-live", "https://", "my own words", "internal-check", "Retry repeats payments", "/srv/", "prod-eu", "hunter2"}
@@ -315,7 +315,7 @@ func TestDetailedSectionsAndIdentity(t *testing.T) {
 	}
 }
 
-// Gaps found from the admin page's wireframes (owner, 2026-11-21): who ran
+// Gaps found from the admin page's wireframes: who ran
 // each scan, a team-wide repository key, what each person did, signal ids,
 // repository owners, the PRI handle, per-rule outcomes and names, findings
 // by category and rule per repository, failed scans and runtime changes.

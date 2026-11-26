@@ -1,4 +1,4 @@
-# Example used to test the harness itself. Real checks are implemented from milestone 2.
+# Example used to test the harness itself.
 checks:
   - id: 01.external-call-timeouts
     category: "01"

@@ -1,7 +1,7 @@
 package main
 
 // `memory` and `digest`: what model assist remembers locally, and a summary
-// of its work over a period (CLAUDE.md §6.4d). Neither command calls a model.
+// of its work over a period. Neither command calls a model.
 
 import (
 	"encoding/json"

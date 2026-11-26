@@ -1,6 +1,6 @@
 package main
 
-// scan and index: pre-merge analysis (CLAUDE.md §5.1).
+// scan and index: pre-merge analysis.
 
 import (
 	"context"

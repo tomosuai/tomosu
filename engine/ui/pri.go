@@ -3,8 +3,8 @@ package ui
 // The PRI card: the Production Reliability Index on the Findings page (for the
 // chosen repository), on each service page and as a column on Runtime.
 //
-// It is locked until someone signs up for Tomosu cloud with Google or GitHub
-// (CLAUDE.md §7): the card shows a partly filled ring with a blurred sample,
+// It is locked until someone signs up for Tomosu cloud with Google or GitHub:
+// the card shows a partly filled ring with a blurred sample,
 // the three bands, and the way to unlock it. Signing up links this engine to
 // the cloud, which scores the measurements the engine sends (package pri, run
 // by package cloudclient); then the card shows the real score.

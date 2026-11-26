@@ -1,6 +1,6 @@
 package main
 
-// explain, fix accept, fix reject (CLAUDE.md §6.4a, §6.4c), and the engine
+// explain, fix accept, fix reject, and the engine
 // client scan --engine uses.
 
 import (

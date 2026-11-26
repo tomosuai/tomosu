@@ -1,6 +1,6 @@
 package ctxgraph
 
-// Business areas (owner, 2026-11-16): the graph starts from what the system
+// Business areas: the graph starts from what the system
 // does — Checkout, Orders, Payments — instead of every file and function.
 // Areas are worked out deterministically from what the engine already has:
 // endpoint paths, folder and module names, and who calls what. A team can

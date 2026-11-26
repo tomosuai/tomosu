@@ -1,6 +1,6 @@
 package main
 
-// The model-assist benchmark (CLAUDE.md §6.4d, bench/llm). It scans the demo
+// The model-assist benchmark (bench/llm). It scans the demo
 // shop and a fixture with planted problems no rule detects, with a replay
 // provider that answers from bench/llm/recorded.json, and checks the pass
 // bars for each case plus the guarantees that hold whatever the model says.

@@ -69,7 +69,7 @@ type Status struct {
 	Provider   string    `json:"provider,omitempty"`
 	SignedInAt time.Time `json:"signed_in_at,omitempty"`
 	// Plan is the account's plan: what the cloud said, or "pro" for any
-	// Tomosu cloud account when it said nothing (owner, 2026-11-17).
+	// Tomosu cloud account when it said nothing.
 	Plan string `json:"plan,omitempty"`
 }
 

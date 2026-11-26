@@ -1,6 +1,6 @@
 package main
 
-// fix draft (CLAUDE.md §6.4b): ask the customer's own model for a fix when
+// fix draft: ask the customer's own model for a fix when
 // the check has no safe template. Off unless a provider is configured; the
 // draft is verified, labeled AI-drafted and unverified, and only printed or
 // written to a patch file: it never touches the checkout.

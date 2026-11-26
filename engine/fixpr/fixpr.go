@@ -1,5 +1,5 @@
-// Package fixpr turns an accepted finding into a fix pull request on GitHub
-// (CLAUDE.md §6.4c). It runs as the person who accepted, with their own
+// Package fixpr turns an accepted finding into a fix pull request on GitHub.
+// It runs as the person who accepted, with their own
 // GitHub sign-in, so the branch, commit and pull request are theirs and
 // GitHub's own permissions and branch protection apply.
 //
@@ -10,7 +10,7 @@
 // that is reported instead of forced.
 //
 // The pull request never contains runtime evidence when the repository is
-// public (§9), never pushes to the default branch, and turns on GitHub
+// public, never pushes to the default branch, and turns on GitHub
 // auto-merge so it merges only once the repository's own required checks
 // and reviews pass. Where auto-merge is not allowed it stays open.
 package fixpr

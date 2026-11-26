@@ -11,7 +11,7 @@
 // alone.
 //
 // A plan changes nothing by itself. A person applies it with one click,
-// and that click is the explicit Accept (CLAUDE.md §6.4c): accepted fixes
+// and that click is the explicit Accept: accepted fixes
 // then go into one pull request per repository, which merges only once the
 // repository's own checks pass.
 package autofix
@@ -69,9 +69,9 @@ func (f Factor) Base() bool { return f.Effect == 0 }
 func (f Factor) Points() int { return int(math.Round(math.Abs(f.Effect) * 100)) }
 
 // Confidence is how sure the engine is that the finding is real, from 0 to
-// 1, and why; Fix says separately how ready its fix is to apply (owner,
-// 2026-11-17: one blended number made real problems with a fix to review
-// look like doubtful findings).
+// 1, and why; Fix says separately how ready its fix is to apply, because one
+// blended number made real problems with a fix to review look like doubtful
+// findings.
 type Confidence struct {
 	Score   float64  `json:"score"`
 	Factors []Factor `json:"factors"`
@@ -87,8 +87,8 @@ const (
 	FixGuidance = "guidance" // written advice, no code change
 )
 
-// FixLabel is the readiness in words. A fix to review has no tag (owner,
-// 2026-11-17): its pull request is reviewed like any other.
+// FixLabel is the readiness in words. A fix to review has no tag: its pull
+// request is reviewed like any other.
 func (c Confidence) FixLabel() string {
 	switch c.Fix {
 	case FixReady:
@@ -222,7 +222,7 @@ func readiness(f finding.Finding) (string, string) {
 }
 
 // Rewrites reports whether the fix is a proposal that rewrites existing
-// lines rather than only adding protective code (CLAUDE.md §6.4b). Such a
+// lines rather than only adding protective code. Such a
 // change is never accepted by Auto Fix: a person reads it first. A rule's
 // own template fix only adds code; its stated behaviour change (for
 // example "retries are spaced out") is the protection itself.
@@ -272,8 +272,7 @@ type Policy struct {
 
 // DefaultPolicy is the policy used unless one is set.
 // Every finding at 50% or more with a code change is accepted by default,
-// whatever its severity or origin, fixes to review included (owner,
-// 2026-11-17): nothing applies until a person presses Apply plan, and the
+// whatever its severity or origin, fixes to review included: nothing applies until a person presses Apply plan, and the
 // pull request still has to pass the repository's checks. Rejects need a
 // concrete reason and a score under 50%.
 var DefaultPolicy = Policy{AcceptAt: 0.5, RejectAt: 0.49, AgentAcceptFloor: 0.5, AgentRejectCeil: 0.49}
@@ -363,7 +362,7 @@ func Guard(f finding.Finding, byScore Decision, call AgentCall, valid func(strin
 	switch call.Action {
 	case Leave:
 		if byScore.Action == Accept {
-			// Accepted by default at this confidence (owner, 2026-11-17); the
+			// Accepted by default at this confidence; the
 			// agent's caution goes with it for the pull request's reviewer.
 			d.Reason = byScore.Reason + " " + finding.Agent() + " says: " + reason
 			break

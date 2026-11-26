@@ -1,8 +1,7 @@
 package ui
 
 // Recommendations: the joined list of pre-merge and runtime findings, the
-// reasoning trail behind each, and Accept / Reject (CLAUDE.md §6.3, §6.4a,
-// §6.4c). Viewing needs nothing; Accept and Reject need the UI token.
+// reasoning trail behind each, and Accept / Reject. Viewing needs nothing; Accept and Reject need the UI token.
 
 import (
 	"context"

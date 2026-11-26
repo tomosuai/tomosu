@@ -15,8 +15,8 @@ var ErrNotEntitled = errors.New("this Tomosu cloud account does not include fix 
 // ErrSignedOut is a fix-safety call with nobody signed in.
 var ErrSignedOut = errors.New("nobody is signed in to Tomosu cloud")
 
-// SendOutcomes posts what happened to accepted fixes (contract:
-// the cloud API notes). Codes, stages, times and numbers only.
+// SendOutcomes posts what happened to accepted fixes. Codes, stages, times
+// and numbers only.
 func (l *Link) SendOutcomes(ctx context.Context, body any, summary string) error {
 	return l.outcomesCall(ctx, http.MethodPost, "/api/v1/outcomes", body, nil, summary)
 }

@@ -16,7 +16,7 @@ import (
 )
 
 // Runtime is what `run` exposes to the UI. Everything it returns is already
-// redacted (§9).
+// redacted.
 type Runtime interface {
 	Services() ([]graph.ServiceSummary, error)
 	Service(id int64) (*graph.ServiceDetail, error)
@@ -198,7 +198,7 @@ func fixVersion(keys []string) string {
 
 // serviceFixes is what to fix for one service: every open recommendation
 // carrying its production evidence, after the runtime investigation routed
-// each signal to its cause (CLAUDE.md §6.3a), with how many carry a code
+// each signal to its cause, with how many carry a code
 // change.
 func (s *server) serviceFixes(r *http.Request, service string) ([]ruleCard, int, int) {
 	mine := s.serviceItems(r, service)

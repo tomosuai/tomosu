@@ -6,8 +6,8 @@ import (
 	"strings"
 )
 
-// ModelSummary counts what the customer's own model did during a run
-// (CLAUDE.md §6.4d). It is nil when model assist is off, so a report without
+// ModelSummary counts what the customer's own model did during a run.
+// It is nil when model assist is off, so a report without
 // a model is exactly what it was before.
 type ModelSummary struct {
 	Provider string `json:"provider"`

@@ -9,7 +9,7 @@ import (
 )
 
 // A check whose condition and params carry marker strings, to prove no
-// output ever contains detection logic (CLAUDE.md §23).
+// output ever contains detection logic.
 const markerCheck = `checks:
   - id: 01.marker
     category: "01"

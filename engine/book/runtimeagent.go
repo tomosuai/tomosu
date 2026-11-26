@@ -17,7 +17,7 @@ import (
 const agentParallel = 2
 
 // agentRuntimeEligible is a runtime finding no rule explains, which Tomosu
-// Agent may investigate (CLAUDE.md §6.3a step 5).
+// Agent may investigate.
 func agentRuntimeEligible(f finding.Finding) bool {
 	return f.Origin == finding.OriginRuntime && !f.AISuggested() && !f.Fix.HasChange()
 }

@@ -1,7 +1,7 @@
 // Package book keeps the running engine's list of recommendations: pre-merge
 // findings on the code it has indexes for, joined with the runtime signals
-// that fire in production (CLAUDE.md §5.2 items 4–6), minus anything people
-// rejected (§6.4c).
+// that fire in production, minus anything people
+// rejected.
 //
 // Pre-merge checks run on the latest index of each repository whenever that
 // index or the rules change. Drop-in fixes need the source; the engine never
@@ -48,14 +48,14 @@ type Config struct {
 	// holding the same commit, so drop-in fixes can be written.
 	Sources map[string]string
 	Now     func() time.Time
-	// Assist, when set, runs model assist (CLAUDE.md §6.4d) on one
+	// Assist, when set, runs model assist on one
 	// repository's findings after the rules produced them. It runs in the
 	// background: the list shows the rules' findings until it finishes and
 	// never waits for it, and its result is dropped if the index or rules
 	// changed meanwhile.
 	Assist func(ctx context.Context, e *codestore.Entry, root string, fs []finding.Finding) []finding.Finding
 	// Investigate, when set, runs model assist on one runtime finding no
-	// rule finding explains (CLAUDE.md §6.3a step 5): root holds the code at
+	// rule finding explains: root holds the code at
 	// e's commit. It runs in the background, one at a time; the finding is
 	// shown as the rules left it until it returns, and is replaced by what it
 	// returns (nothing replaces it when it returns none).
@@ -66,8 +66,8 @@ type Config struct {
 	// older version is imported once.
 	DataDir string
 	// Draft, when set, drafts fixes for rule findings a runtime signal was
-	// routed to that have no drop-in fix (CLAUDE.md §6.4d case 2 at
-	// runtime), with the production evidence. Like Investigate it runs in the
+	// routed to that have no drop-in fix at runtime, with the production
+	// evidence. Like Investigate it runs in the
 	// background and its answers replace the findings' fixes.
 	Draft func(ctx context.Context, e *codestore.Entry, root string, fs []finding.Finding) []finding.Finding
 	// AgentOff, when Investigate or Draft is not set, says why (shown on the
@@ -275,7 +275,7 @@ type categorized interface {
 }
 
 // investigate traces each runtime finding to its likely cause in the code
-// and routes it to the rule findings there (CLAUDE.md §6.3a).
+// and routes it to the rule findings there.
 func (b *Book) investigate(fs []finding.Finding, checks map[string]*rules.Check) []finding.Finding {
 	cats := map[string]rules.Category{}
 	if c, ok := b.cfg.Rules.(categorized); ok {

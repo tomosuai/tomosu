@@ -4,7 +4,7 @@ package ui
 // production showed, why it matters, the fix, how confident the engine is
 // and the team's track record. Each card leads with one plain line and a
 // picture (a meter, ticks, chips); its full reasoning lines sit under
-// "More", so nothing from the reasoning trail (CLAUDE.md §6.4a) is lost,
+// "More", so nothing from the reasoning trail is lost,
 // and the whole trail stays one click away underneath.
 
 import (

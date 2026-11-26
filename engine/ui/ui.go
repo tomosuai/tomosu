@@ -1,4 +1,4 @@
-// Package ui is the engine's local, read-only web UI (CLAUDE.md §5.2 item 14).
+// Package ui is the engine's local, read-only web UI.
 //
 // In this milestone it shows rule-bundle status and offers the manual upload
 // path for air-gapped installs. Uploads go through install.Installer.Import,

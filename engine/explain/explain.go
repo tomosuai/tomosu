@@ -1,5 +1,5 @@
-// Package explain builds the deterministic reasoning trail behind a finding
-// (CLAUDE.md §6.4a): what matched, the runtime evidence, how code and
+// Package explain builds the deterministic reasoning trail behind a finding:
+// what matched, the runtime evidence, how code and
 // production were linked, why it matters, why this fix, the check's track
 // record and how it was ranked. Every surface (CLI, local UI, API) renders
 // the same trail. It never contains check logic: only the facts of the
@@ -81,7 +81,7 @@ func Trail(f finding.Finding, c *rules.Check) []Step {
 		link.Lines = append(link.Lines, l)
 	}
 	if inv := f.Investigation; inv != nil {
-		// How the runtime investigation reached this code (CLAUDE.md §6.3a).
+		// How the runtime investigation reached this code.
 		if inv.Cause != "" {
 			link.Lines = append(link.Lines, "Runtime investigation: "+inv.Cause)
 		}

@@ -12,7 +12,7 @@
 //	<stem>.manifest.json   its manifest
 //
 // Plain code-index.json files written by older versions still load.
-// Indexes hold code facts, never source code (CLAUDE.md §9).
+// Indexes hold code facts, never source code.
 package indexpack
 
 import (
@@ -76,6 +76,9 @@ type Data struct {
 	UncompressedSize int64  `json:"uncompressed_size"`
 }
 
+// Errors reading a code-index package: data that differs from its manifest
+// digest, a missing signature where one is required, and a schema this engine
+// cannot read.
 var (
 	ErrDigest   = errors.New("index data does not match its manifest digest")
 	ErrUnsigned = errors.New("index is not signed and signatures are required")

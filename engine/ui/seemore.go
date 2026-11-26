@@ -1,7 +1,7 @@
 package ui
 
-// seeMoreCSS folds long text and long lists across the console (owner,
-// 2026-11-17): long text shows its first lines with "See more", and long
+// seeMoreCSS folds long text and long lists across the console:
+// long text shows its first lines with "See more", and long
 // tables and card lists show their first rows with "Show more". Nothing is
 // removed; console.js only folds it until opened.
 const seeMoreCSS = `

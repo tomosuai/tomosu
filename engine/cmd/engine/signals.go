@@ -1,6 +1,6 @@
 package main
 
-// Learning signals (CLAUDE.md §9, §10; owner, 2026-11-17): anonymous facts
+// Learning signals: anonymous facts
 // about how rules, fixes, Tomosu Agent and the product fare, built from the
 // engine's own operations log and sent to Tomosu cloud every few hours like
 // PRI measurements (JSON over HTTPS), or written to the outbox for an engine

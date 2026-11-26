@@ -1,5 +1,5 @@
 # Detection logic for one check. Overlays the catalogue entry with the same id.
-# Runtime fix routes, phase 4 (internal/the design notes): the code side of the
+# The code side of the
 # database and Redis errors production reports, so the investigation can name a rule as the cause.
 # Examples in tests/ are written from scratch for this repository.
 checks:

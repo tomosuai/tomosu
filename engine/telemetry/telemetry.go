@@ -1,5 +1,5 @@
-// Package telemetry is the engine's normalized event model (CLAUDE.md §5.2
-// item 1). OTLP traces, logs and metrics are converted into Spans, Logs and
+// Package telemetry is the engine's normalized event model.
+// OTLP traces, logs and metrics are converted into Spans, Logs and
 // Points as soon as they arrive. Conversion is also where privacy is enforced:
 // only an allowlist of attributes is kept, and free text (status messages,
 // exception messages, log bodies, SQL, URLs) is reduced to redacted templates.
@@ -14,7 +14,7 @@ import (
 	"time"
 )
 
-// Resource identifies where telemetry came from (§12 data model).
+// Resource identifies where telemetry came from.
 type Resource struct {
 	Service   string `json:"service"`
 	Namespace string `json:"namespace,omitempty"`
@@ -56,7 +56,7 @@ type Span struct {
 }
 
 // Attr returns the first present attribute among keys (old and new semantic
-// convention names, §14 "accept old and new names").
+// convention names).
 func (s *Span) Attr(keys ...string) string {
 	for _, k := range keys {
 		if v, ok := s.Attrs[k]; ok && v != "" {
@@ -122,8 +122,8 @@ func (b *Batch) Size() int { return len(b.Spans) + len(b.Logs) + len(b.Points) }
 // SlowMs is the default threshold above which a span counts as slow.
 const SlowMs = 1000
 
-// Interesting reports whether a span must be kept under load (§13: keep
-// error and slow data preferentially).
+// Interesting reports whether a span must be kept under load (error and slow data are kept
+// preferentially).
 func (s *Span) Interesting() bool {
 	return s.Error || len(s.Exceptions) > 0 || s.DurMs >= SlowMs
 }

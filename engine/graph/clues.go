@@ -10,7 +10,7 @@ import (
 )
 
 // Clues gathers the places in code that production data points at for one
-// subject: where a runtime signal's investigation starts (CLAUDE.md §6.3a).
+// subject: where a runtime signal's investigation starts.
 // A clue is a code location from the links table with a weight: the link's
 // confidence times the share of the problem it accounts for. The sources are
 // the subject's own link, exceptions raised on the operations involved (by

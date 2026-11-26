@@ -1,5 +1,5 @@
 // Package pri collects what the engine knows for the Production Reliability
-// Index (CLAUDE.md §7).
+// Index.
 //
 // The engine only reports facts. It does not compute any index, weight or
 // score: the cloud turns these facts into the PRI with the same code that
@@ -15,8 +15,8 @@
 // source.
 //
 // What leaves the engine is a Payload: facts keyed by an opaque handle.
-// Names of repositories, services, files and findings never leave
-// (CLAUDE.md §9); the handle-to-name map stays on this machine.
+// Names of repositories, services, files and findings never leave; the
+// handle-to-name map stays on this machine.
 package pri
 
 import (

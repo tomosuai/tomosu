@@ -8,7 +8,7 @@
 // The report holds only what the console already shows for the scan. Pro
 // detection logic (conditions, parameters, weights) is never written; a Pro
 // detector is named, with its risk and fix, and nothing about how it
-// matched (CLAUDE.md §23).
+// matched.
 package scanreport
 
 import (

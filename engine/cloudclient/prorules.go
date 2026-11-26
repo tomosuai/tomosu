@@ -19,7 +19,7 @@ var ErrLicenseRefused = errors.New("the license key (cloud.license_key) is not v
 
 // ProRules asks Tomosu cloud for the Pro rules of the signed-in account, or,
 // with nobody signed in, of the account that owns the license key, encrypted
-// to this install's public key (contract: the cloud API notes). It never
+// to this install's public key. It never
 // signs anyone out: a refusal here only means no Pro rules.
 func (l *Link) ProRules(ctx context.Context, req prorules.Request) (prorules.Response, error) {
 	se := l.session()

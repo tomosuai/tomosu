@@ -1,14 +1,13 @@
-// Package fixsafety is the engine side of fix safety's paid steps
-// (the design notes, phases 2 and 3): it tells Tomosu cloud what
+// Package fixsafety is the engine side of fix safety's paid steps: it tells Tomosu cloud what
 // happened to each accepted fix and how its service behaved before and after
 // the fix was deployed, reads back the cloud's verdicts, and keeps them so
 // the console and the confidence score can use them and the engine can act
 // on them (alert, reopen, prepare or open a revert).
 //
-// Contract: the cloud API notes. The verdict is the cloud's; the
+// The verdict is the cloud's; the
 // engine never decides "regressed" itself. Everything sent is codes, stages,
 // times and numbers: never code, diffs, file, function, service or
-// repository names, pull request text or logs (brief §9). Free installs and
+// repository names, pull request text or logs. Free installs and
 // installs without the paid plan send nothing and behave exactly as before.
 package fixsafety
 

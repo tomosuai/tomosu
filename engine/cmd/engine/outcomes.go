@@ -11,7 +11,7 @@ import (
 )
 
 // newFixTracker follows each accepted fix from its pull request to
-// production (fix safety, phase 1; the design notes). It reads only
+// production (fix safety). It reads only
 // what the engine already has: the fix pull request records, the finding's
 // file, the code indexes (with the fix markers CI records in them) and the
 // services production reports. Nothing leaves this engine.

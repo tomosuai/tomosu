@@ -6,7 +6,7 @@ import (
 )
 
 // The engine keeps its own history of the scores the cloud returned, so the
-// console can draw the PRI over time (owner, 2026-11-17). It lives in the
+// console can draw the PRI over time. It lives in the
 // engine's state database next to the cached scores, keyed by the same
 // opaque handles: no names, no code. It is never sent anywhere.
 

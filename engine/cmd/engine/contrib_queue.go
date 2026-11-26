@@ -1,7 +1,7 @@
 package main
 
 // The "Rejected findings → your rules" queue and contributing a rejected finding from
-// the command line (CLAUDE.md §6.4e): the same draft and the same sending as
+// the command line: the same draft and the same sending as
 // the console, shown in full before anything is sent.
 
 import (

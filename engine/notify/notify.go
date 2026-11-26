@@ -1,5 +1,5 @@
 // Package notify tells a person when one is needed (fix safety: a fix made
-// production worse). Slack and email only (owner, 2026-11-16). A message
+// production worse). Slack and email only. A message
 // says what happened and where to look; it never carries code, logs or
 // secrets.
 package notify

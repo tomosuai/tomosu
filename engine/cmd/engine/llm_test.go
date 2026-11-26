@@ -437,8 +437,7 @@ func TestAFailedDraftIsRepairedWithTheReason(t *testing.T) {
 	}
 }
 
-// AI-suggested findings next to rule findings are shown by default (owner
-// 2026-11-14), and `show_suggested: false` keeps them in shadow.
+// AI-suggested findings next to rule findings are shown by default, and `show_suggested: false` keeps them in shadow.
 func TestSuggestionsNextToRuleFindingsShownUnlessTurnedOff(t *testing.T) {
 	rulesDir, src := scanFixture(t)
 	other := "\n\ndef total(items):\n    result = 0\n    for i in items:\n        result += i\n    return result\n"

@@ -115,7 +115,7 @@ func TestAuthAndSizeLimits(t *testing.T) {
 	}
 }
 
-// §13: with nobody consuming, the sender still gets an immediate success,
+// With nobody consuming, the sender still gets an immediate success,
 // ordinary data is shed and errors are kept.
 func TestNeverBlocksAndKeepsErrors(t *testing.T) {
 	r := New(Config{QueueBatches: 8, PriorityBatches: 64})

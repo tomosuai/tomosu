@@ -1,5 +1,5 @@
-// Package fixspec defines the fix templates a check carries (CLAUDE.md §6.1
-// remediation.template, §6.4). A template is data, never code: a short list
+// Package fixspec defines the fix templates a check carries (the
+// remediation.template of a check). A template is data, never code: a short list
 // of steps from a fixed set of actions, each of which only inserts text. A
 // language's fixer turns the steps into concrete insertions for one finding,
 // and package fixes verifies the result before anyone sees it.

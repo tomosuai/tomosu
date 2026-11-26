@@ -1,6 +1,6 @@
 package fixes
 
-// AI-drafted fixes (CLAUDE.md §6.4b): the customer's own model proposes a new
+// AI-drafted fixes: the customer's own model proposes a new
 // version of the enclosing function. A draft never skips verification: it
 // must parse, keep every function signature and resolve the finding. A draft
 // that also rewrites existing lines is shown as a proposal that states so.

@@ -371,7 +371,7 @@ func (c *console) Rule(id string) (*ui.RuleDetail, error) {
 	d.CategoryName = c.categoryNames()[ch.Category]
 	switch {
 	case d.Pro:
-		// Pro detection logic is never shown (CLAUDE.md §23).
+		// Pro detection logic is never shown.
 	case rf != nil:
 		b, _ := os.ReadFile(filepath.Join(rf.dir, "check.yaml"))
 		d.YAML, d.Editable = string(b), true

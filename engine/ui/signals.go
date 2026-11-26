@@ -12,7 +12,7 @@ import (
 	"github.com/tomosuai/tomosu/engine/internal/brand"
 )
 
-// Shared data (owner, 2026-11-17): the anonymous learning signals this
+// Shared data: the anonymous learning signals this
 // engine sends to Tomosu cloud, shown exactly as the next upload, with the
 // switch that turns them off. The console also counts which pages and
 // features are used (Config.Usage), as part of those signals.

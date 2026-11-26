@@ -62,7 +62,7 @@ done
 # Recommendations: code findings joined with production. Each planted
 # problem that has a paired production signal must be labeled
 # Pre-merge + Runtime; drop-in fixes must be ready where a template exists.
-# The runtime investigation (CLAUDE.md §6.3a) may also route signals on
+# The runtime investigation may also route signals on
 # /quote and /notify to the code findings there, so either label is right
 # ("a|b" accepts either). A signal no rule explains keeps guidance and its
 # suspects (no model in CI, so no agent draft).

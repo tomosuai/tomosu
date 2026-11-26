@@ -1,6 +1,6 @@
 package main
 
-// run: the runtime engine (CLAUDE.md §5.1): OTLP receiver, context graph,
+// run: the runtime engine: OTLP receiver, context graph,
 // code linking and the local UI.
 
 import (
@@ -50,7 +50,7 @@ import (
 	"github.com/tomosuai/tomosu/engine/ui"
 )
 
-// Default listen addresses. Loopback by default (§11 single node); use
+// Default listen addresses. Loopback by default; use
 // --listen 0.0.0.0 in containers and Kubernetes.
 const (
 	defaultGRPCPort = "4317"
@@ -543,8 +543,7 @@ func runEngineCtx(ctx context.Context, args []string, out, errw io.Writer) error
 				return out
 			}
 			// Rule findings production points at with no drop-in fix: the
-			// agent drafts one first, with the production evidence (§6.4d
-			// case 2 at runtime).
+			// agent drafts one first, with the production evidence.
 			bookCfg.DataDir = dataDir
 			if config.On(cfg.LLM.Draft) {
 				bookCfg.Draft = func(actx context.Context, e *codestore.Entry, root string, fs []finding.Finding) []finding.Finding {
@@ -568,7 +567,7 @@ func runEngineCtx(ctx context.Context, args []string, out, errw io.Writer) error
 				bookCfg.AgentOff = "llm.draft is off (Settings → " + finding.Agent() + ")"
 			}
 			// Production signals no rule explains: the agent reads the
-			// investigation's suspects with the evidence (§6.3a).
+			// investigation's suspects with the evidence.
 			if !config.On(cfg.LLM.Review) {
 				bookCfg.AgentOff = "llm.review is off (Settings → " + finding.Agent() + ")"
 			} else {
@@ -860,7 +859,7 @@ func runEngineCtx(ctx context.Context, args []string, out, errw io.Writer) error
 			return kept, reverted
 		}
 		go watchFixes(ctx, fixes, 5*time.Minute)
-		// Fix safety's paid steps (the design notes, phase 3): only
+		// Fix safety's paid steps: only
 		// with a Tomosu cloud sign-in whose plan includes them.
 		if cloud != nil {
 			fsvc := &fixSafetyService{store: fixsafety.OpenStore(dataDir), tracker: fixes, link: cloud, graph: store, recs: recs, prs: prs.store,

@@ -4,9 +4,9 @@
 #   <id>.pre-merge  -> the missing handling in Python code (languages [python])
 #   <id>.runtime    -> what it looks like in production (traces/logs/metrics)
 # Rows apply only when the code or traffic actually uses that protocol, database or provider.
-# related: optional links to runtime-signals.yaml (suggested, owner to review).
+# related: optional links to runtime-signals.yaml (suggested; under review).
 # investigates: the pre-merge categories whose checks can explain a production error of this family
-# (the runtime investigation takes their findings as a cause; owner 2026-11-24).
+# (the runtime investigation takes their findings as a cause).
 # v1 families: E01–E03 HTTP, E05 gRPC, E06 PostgreSQL only, E08 Redis, E13 network/OS, E18 AI providers.
 
 schema_version: 1
@@ -147,7 +147,7 @@ codes:
   - {id: E18.claude-429, family: E18, code: "Claude 429 rate_limit_error", pre_merge: "Rate throttling and persistent spend caps share one retry decision.", runtime: "429s continue without cause-appropriate pacing or account action.", fix: "Inspect details and delay guidance; pace transient limits and route persistent spend restrictions to the owner.", impact: "A status-only handler waits for access that retries will not restore.", related: [R11.third-party-throttling]}
   - {id: E18.gemini-429, family: E18, code: "Gemini 429 RESOURCE_EXHAUSTED", pre_merge: "Quota exhaustion and shared-capacity overload use the same unconditional retries.", runtime: "Exhaustion persists without capacity-specific mitigation.", fix: "Inspect quota and capacity context; pace transient overload and route persistent quota repair to its owner.", impact: "Retries intensify overload while failing to resolve a fixed quota.", related: [R11.third-party-throttling]}
 
-  # ================ Families outside the v1 subset (§4.2) ================
+  # ================ Families outside the v1 subset ================
   # v1 implements E01-E03, E05, E06 (PostgreSQL), E08, E13 and E18. The rows below are
   # catalogued for completeness and marked deferred: not scored, no detection logic in v1.
 

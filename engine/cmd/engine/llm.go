@@ -1,6 +1,6 @@
 package main
 
-// Model assist for `scan` (CLAUDE.md §6.4b and §6.4d). One routing point
+// Model assist for `scan`. One routing point
 // decides what a model the customer chose is asked, case by case:
 //
 //  1. A rule matched and its template fix exists: the model validates the

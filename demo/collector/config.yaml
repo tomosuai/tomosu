@@ -3,7 +3,7 @@
 # Every signal goes to two places: the "debug" exporter, standing in for the
 # backend you already use (Datadog, Grafana, ...), and the engine.
 #
-# The engine exporter uses the recommended SAFE SETTINGS (CLAUDE.md §11):
+# The engine exporter uses the recommended SAFE SETTINGS:
 # a small bounded queue, short retries and a short timeout, so a slow,
 # stopped or overloaded engine can never back up the pipeline.
 receivers:

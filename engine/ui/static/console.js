@@ -822,7 +822,7 @@
   });
 })();
 
-// Long text and long lists (owner, 2026-11-17): text over a few lines shows
+// Long text and long lists: text over a few lines shows
 // "See more"; tables and card lists over a page show "Show more". Nothing is
 // removed, only folded. Opt out with data-nofold on an element or a parent.
 (function () {

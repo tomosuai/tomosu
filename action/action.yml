@@ -1,5 +1,5 @@
 # GitHub Action: pre-merge scan on pull requests (SARIF + one PR comment) and
-# code index publishing on pushes to the main branch (CLAUDE.md §11).
+# code index publishing on pushes to the main branch.
 # The binary is built from this repository's engine source, so the action
 # needs no released artifact and no account.
 name: tomosu

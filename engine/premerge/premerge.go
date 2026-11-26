@@ -1,5 +1,5 @@
 // Package premerge runs pre-merge checks against indexed code and produces
-// findings labeled "Pre-merge review" (CLAUDE.md §5.2 item 4, §6.3).
+// findings labeled "Pre-merge review".
 package premerge
 
 import (
@@ -223,7 +223,7 @@ func listFiles(root string, excludes []string) ([]string, error) {
 type Options struct {
 	// IncludeTests also reports findings in test files.
 	IncludeTests bool
-	// ExcludeThirdParty leaves vendored and generated files out (§14). By
+	// ExcludeThirdParty leaves vendored and generated files out. By
 	// default their findings are reported, labeled third-party.
 	ExcludeThirdParty bool
 	// Changed, if set, keeps only findings on changed lines (diff mode).
@@ -383,7 +383,7 @@ func evalFile(ctx context.Context, ev *rules.Evaluator, f *indexer.File, idx *in
 			if !applies(c, f) {
 				continue
 			}
-			// One time budget per check per file (§14 per-check budgets).
+			// One time budget per check per file.
 			cctx, cancel := context.WithTimeout(ctx, rules.DefaultLimits.Timeout*time.Duration(1+len(f.Sites)/50))
 			for si := range f.Sites {
 				s := &f.Sites[si]

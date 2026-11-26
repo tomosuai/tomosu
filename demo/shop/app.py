@@ -1,8 +1,8 @@
 """Demo shop service.
 
 This code is deliberately unreliable. Each endpoint plants one of the
-problems the engine should find before merge and see in production
-(CLAUDE.md §16). Do not copy these patterns.
+problems the engine should find before merge and see in production.
+Do not copy these patterns.
 """
 
 import functools

@@ -1,4 +1,4 @@
-// Package finding defines the recommendation the engine produces (CLAUDE.md §6.3–§6.4a).
+// Package finding defines the recommendation the engine produces.
 package finding
 
 import (
@@ -47,10 +47,15 @@ func (o Origin) Rank() int {
 type LinkMethod string
 
 const (
-	LinkTraceSpan   LinkMethod = "trace-span"
-	LinkStackTrace  LinkMethod = "stack-trace"
+	// LinkTraceSpan: a span, its code.* attributes or its route names the function.
+	LinkTraceSpan LinkMethod = "trace-span"
+	// LinkStackTrace: a stack frame names the function at the deployed commit.
+	LinkStackTrace LinkMethod = "stack-trace"
+	// LinkLogTemplate: a log message matches a log statement in the code.
 	LinkLogTemplate LinkMethod = "log-template"
-	LinkTimeWindow  LinkMethod = "time-window"
+	// LinkTimeWindow: only the service, version and time window match; the
+	// weakest link, always labelled as such.
+	LinkTimeWindow LinkMethod = "time-window"
 )
 
 // Location identifies code at a specific commit.
@@ -96,7 +101,7 @@ type Evidence struct {
 	Dependency string `json:"dependency,omitempty"`
 }
 
-// Reasoning is the deterministic trail behind a finding (§6.4a).
+// Reasoning is the deterministic trail behind a finding.
 type Reasoning struct {
 	WhatMatched  []string `json:"what_matched"`
 	WhyItMatters string   `json:"why_it_matters"`
@@ -137,7 +142,7 @@ func FallbackName(f Finding) string {
 const AICheckPrefix = "ai."
 
 // Fix is a proposed change or written guidance. It is never applied without
-// an explicit Accept (§6.4c).
+// an explicit Accept.
 type Fix struct {
 	// Kind is "template" (a drop-in change) or "guidance" (words only).
 	Kind string `json:"kind"`
@@ -153,7 +158,7 @@ type Fix struct {
 	// Edits are the insertions, 1-based line and byte column in the
 	// original file (template fixes).
 	Edits []TextEdit `json:"edits,omitempty"`
-	// Safety lists the guarantees checked automatically (§6.4).
+	// Safety lists the guarantees checked automatically.
 	Safety []string `json:"safety,omitempty"`
 	// Verified is true only once the project's own build and tests have
 	// passed with the fix; until then the fix is labeled unverified.
@@ -203,13 +208,13 @@ type Finding struct {
 	// db, cache, genai), used to match it with production signals.
 	Dependencies []string `json:"dependencies,omitempty"`
 	// ThirdParty marks findings in code the repository does not own:
-	// "vendored" or "generated" (CLAUDE.md §14). Empty for its own code.
+	// "vendored" or "generated". Empty for its own code.
 	ThirdParty string `json:"third_party,omitempty"`
-	// Model is what the customer's own model did with this finding
-	// (CLAUDE.md §6.4d). Nil when model assist is off or was not asked.
+	// Model is what the customer's own model did with this finding. Nil
+	// when model assist is off or was not asked.
 	Model *ModelNote `json:"model,omitempty"`
-	// Investigation is how a runtime signal was traced to its likely cause
-	// (CLAUDE.md §6.3a). Nil on findings no runtime signal is about.
+	// Investigation is how a runtime signal was traced to its likely cause. Nil on
+	// findings no runtime signal is about.
 	Investigation *Investigation `json:"investigation,omitempty"`
 	// Review is what the Pro CI/CD check said about this finding's fix when
 	// it held the pull request back: why, and a corrected fix. Nil when the

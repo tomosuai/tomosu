@@ -1,6 +1,6 @@
 package ui
 
-// Teasers (owner, 2026-11-18): what a free or rules-only user would gain,
+// Teasers: what a free or rules-only user would gain,
 // shown where they work, never blocking anything.
 //
 //   - "intelteaser": on Scan when Tomosu Intelligence (the agent with the
@@ -64,7 +64,7 @@ type proArea struct{ Name, Why string }
 // proAreaList is what the Pro rules check, by area, with the community
 // categories (or check prefixes) whose findings show the code does the
 // thing the area is about, and that thing in words. Names only: never how
-// a Pro rule detects (brief §23).
+// a Pro rule detects.
 var proAreaList = []struct {
 	Name     string
 	Triggers []string

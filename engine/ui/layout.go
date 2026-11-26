@@ -1,7 +1,7 @@
 package ui
 
 // The console layout: a left navigation bar with icons, collapsed by default,
-// expanding on hover, with a pin to keep it open (CLAUDE.md §5.2 item 14).
+// expanding on hover, with a pin to keep it open.
 // Every page draws it through the "nav" template, so existing pages keep
 // their addresses and gain the bar.
 

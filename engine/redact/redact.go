@@ -1,5 +1,5 @@
 // Package redact turns raw runtime text into templates that keep the shape
-// of a message and drop its values (CLAUDE.md §9: evidence is redacted by
+// of a message and drop its values (evidence is redacted by
 // default; templates, not raw log lines).
 //
 // Template("charge failed for jane@x.com order 8812 (id=3f9a…)") gives

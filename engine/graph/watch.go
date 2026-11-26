@@ -7,7 +7,7 @@ import (
 // ServiceMinutes are a service's requests per minute, error rate and average
 // duration, minute by minute from From (one value per minute, zero where the
 // service served nothing). Fix safety compares them before and after a fix
-// is deployed (the design notes, phase 3).
+// is deployed.
 type ServiceMinutes struct {
 	From      time.Time
 	Requests  []float64

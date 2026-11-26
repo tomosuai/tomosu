@@ -20,8 +20,7 @@ import (
 	"github.com/tomosuai/tomosu/engine/outcome"
 )
 
-// fixSafetyService carries out fix safety's paid steps on this side
-// (the design notes, phase 3; contract the cloud API notes): it
+// fixSafetyService carries out fix safety's paid steps on this side: it
 // sends Tomosu cloud what happened to accepted fixes and how their services
 // behaved before and after each deploy, reads back the verdicts, and acts on
 // them: an alert, the finding reopened, a revert pull request prepared or,

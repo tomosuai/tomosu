@@ -3,8 +3,8 @@ package ui
 // Auto Fix on the Findings page. For the chosen repository, Tomosu Agent
 // decides every open finding — accept, reject with a reason, or leave for
 // a person — and shows the plan with a confidence score and a reason for
-// each. One click applies it: that click is the person's explicit Accept
-// (CLAUDE.md §6.4c). Accepted fixes then go into one pull request for the
+// each. One click applies it: that click is the person's explicit Accept.
+// Accepted fixes then go into one pull request for the
 // repository, opened as the person, which merges only once the
 // repository's own checks pass. The ✓ and ✗ on each finding stay as they
 // were.

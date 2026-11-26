@@ -68,7 +68,7 @@ type Config struct {
 	Run          Run          `yaml:"run"`
 	Cloud        Cloud        `yaml:"cloud"`
 	// FixSafety and Notify are fix safety's paid steps after a fix is
-	// deployed (the design notes).
+	// deployed.
 	FixSafety FixSafety `yaml:"fix_safety"`
 	Notify    Notify    `yaml:"notify"`
 	// CIGate is the Pro CI/CD check that runs before a fix pull request is
@@ -126,7 +126,7 @@ type LLM struct {
 	// fit, a new request is started.
 	MaxBatchTokens int `yaml:"max_batch_tokens"`
 
-	// Switches for each kind of model work (§6.4d). Unset means on, so a
+	// Switches for each kind of model work. Unset means on, so a
 	// file written before they existed behaves as before.
 	Validate *bool `yaml:"validate"` // case 1: validate rule findings that have a template fix
 	Draft    *bool `yaml:"draft"`    // case 2: draft fixes where a rule has none
@@ -140,8 +140,7 @@ type LLM struct {
 	// doubt only lowers the ranking.
 	HideDoubted bool `yaml:"hide_doubted"`
 	// ShowSuggested shows AI-suggested findings found next to rule findings,
-	// labelled AI-suggested and ranked below them. On by default (owner
-	// 2026-11-14): a scan that hides what the model found because one rule
+	// labelled AI-suggested and ranked below them. On by default: a scan that hides what the model found because one rule
 	// matched elsewhere loses the findings users most need. Set false to keep
 	// them in shadow (counted, remembered, not shown).
 	ShowSuggested *bool `yaml:"show_suggested"`
@@ -161,7 +160,7 @@ type LLM struct {
 // On reports a switch, treating unset as on.
 func On(b *bool) bool { return b == nil || *b }
 
-// Integrations are the code hosts findings are posted to (CLAUDE.md §4.1).
+// Integrations are the code hosts findings are posted to.
 // Tokens are best kept in .env or CI secrets.
 type Integrations struct {
 	GitHub    HostSettings `yaml:"github"`
@@ -181,7 +180,7 @@ type HostSettings struct {
 	Token string `yaml:"token"`
 }
 
-// Contrib is where contributions go (CLAUDE.md §6.4e): a GitHub repository
+// Contrib is where contributions go: a GitHub repository
 // (owner/name) for pull requests, or empty to save bundles only.
 type Contrib struct {
 	Repo  string `yaml:"repo"`
@@ -194,7 +193,7 @@ type Contrib struct {
 }
 
 // DefaultContribGitHub is the rules repository contributions are proposed
-// to until a public one exists (owner, 2026-11-14).
+// to until a public one exists.
 const DefaultContribGitHub = "tomosuai/tomosu"
 
 // ContribGitHubRepo is the repository contributions are proposed to.
@@ -250,7 +249,7 @@ type Run struct {
 
 // Cloud holds the settings of the link to Tomosu cloud: where it is and how to
 // reach it through a proxy or a gateway. Nothing is sent to it until a person
-// signs up (CLAUDE.md §7, §9); these settings only say how.
+// signs up; these settings only say how.
 type Cloud struct {
 	// URL is the cloud's address. Empty means the address built into this
 	// binary (branding.yaml cloud_url). http is accepted for localhost only.
@@ -271,10 +270,10 @@ type Cloud struct {
 	// (package signals). Default 6h, at least 10m.
 	SignalsInterval time.Duration `yaml:"signals_interval"`
 	Channels        CloudChannels `yaml:"channels"`
-	// ProRules are the Pro rules a Pro account receives (CLAUDE.md §23).
+	// ProRules are the Pro rules a Pro account receives.
 	ProRules CloudProRules `yaml:"pro_rules"`
 	// LicenseKey lets an engine nobody signs in to (a server, CI) fetch its
-	// account's Pro rules (the design notes). A sign-in wins
+	// account's Pro rules. A sign-in wins
 	// when there is one. Secret: kept in .env, never in the config file.
 	LicenseKey string `yaml:"license_key"`
 }
@@ -301,7 +300,7 @@ type CloudChannels struct {
 	Signals *bool `yaml:"signals"`
 	// Identity also sends, with the learning signals, who uses the engine
 	// (GitHub login, user id and name), the organizations of its GitHub App
-	// and the names of public repositories (owner, 2026-11-21). Never private
+	// and the names of public repositories. Never private
 	// repository names, code, paths or secrets. Default true.
 	Identity *bool `yaml:"identity"`
 	// Outcomes sends what happened to accepted fixes and how their services
@@ -316,7 +315,7 @@ type FixSafety struct {
 	// AutoRevert opens the revert pull request of a fix that regressed
 	// production with auto-merge on, so it merges once the repository's
 	// checks pass. Turning it on is the person's Accept in advance for that
-	// revert (owner, 2026-11-16). Default false: every revert needs a click.
+	// revert. Default false: every revert needs a click.
 	AutoRevert bool `yaml:"auto_revert"`
 }
 
@@ -378,7 +377,7 @@ const (
 	// DefaultMaxBatchTokens leaves room for the reply in a small context
 	// window; raise it for a model with a large one.
 	DefaultMaxBatchTokens = 6000
-	// DefaultRepairAttempts and DefaultMemoryDays: §6.4d.
+	// DefaultRepairAttempts and DefaultMemoryDays are the model assist defaults.
 	DefaultRepairAttempts = 2
 	DefaultMemoryDays     = 180
 	DefaultMaxRunTime     = 10 * time.Minute

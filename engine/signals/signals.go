@@ -1,5 +1,5 @@
 // Package signals builds the anonymous learning signals the engine sends to
-// Tomosu cloud (CLAUDE.md §9 and §10; owner, 2026-11-17): how rules and
+// Tomosu cloud: how rules and
 // fixes fare, what Tomosu Agent did, how the product is used and set up.
 // They make the rules matrix more precise for community and Pro users.
 //
@@ -30,7 +30,7 @@ import (
 )
 
 // PayloadVersion is the version of the payload's shape.
-// Version 2 (owner, 2026-11-21, the design notes) adds
+// Version 2 adds
 // lifecycle, surfaces, people, integrations, funnels, performance, errors,
 // teasers, impact counts and repository context; every v1 field stays.
 const PayloadVersion = 2
@@ -73,7 +73,7 @@ type Payload struct {
 	Errors       map[string]int            `json:"errors,omitempty"`
 	Teasers      map[string]map[string]int `json:"teasers,omitempty"`
 
-	// Detailed sections (owner, 2026-11-21; see details.go). Everything that
+	// Detailed sections (see details.go). Everything that
 	// names a person, an organization or a public repository is in Identity
 	// only, and only while cloud.channels.identity is on; the rest refers to
 	// repositories and people by look-alike names.

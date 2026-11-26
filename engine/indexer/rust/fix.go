@@ -1,6 +1,6 @@
 package rust
 
-// Fix templates for Rust (CLAUDE.md §6.4). Both actions only insert a method
+// Fix templates for Rust. Both actions only insert a method
 // call into an expression: after the site's call (append-call, e.g. a builder
 // setting) or just before the site's method in its chain (insert-in-chain,
 // e.g. .inspect_err(..) before .unwrap_or_default()). Anything the template

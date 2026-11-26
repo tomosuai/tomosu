@@ -1,7 +1,7 @@
 package main
 
 // `rules propose`: AI-suggested patterns people accepted repeatedly become
-// candidate deterministic rules (CLAUDE.md §6.4d). Each proposal is written
+// candidate deterministic rules. Each proposal is written
 // as a rule folder with positive and negative examples taken from local agent
 // memory. With model assist on, the customer's own model writes the
 // condition and the engine tests it against the examples, sending failures

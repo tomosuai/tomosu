@@ -89,8 +89,7 @@ func TestWritesAPDFWithEverySection(t *testing.T) {
 	}
 }
 
-// Pro detection logic, and the facts a Pro detector matched, never appear
-// (CLAUDE.md §23).
+// Pro detection logic, and the facts a Pro detector matched, never appear.
 func TestNoProDetectionLogic(t *testing.T) {
 	var b bytes.Buffer
 	if err := Write(&b, sample()); err != nil {

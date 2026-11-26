@@ -880,7 +880,7 @@ func deployFacts(recent, base verStats) map[string]any {
 }
 
 // instanceFacts say whether an endpoint's errors come from one instance.
-// Error spans are always kept (§13), so counting them by instance is exact;
+// Error spans are always kept, so counting them by instance is exact;
 // instances is how many instances the service ran in the window.
 func instanceFacts(errs map[string]int64, instances int64) map[string]any {
 	var total, top int64

@@ -1,5 +1,5 @@
 // Package ingest receives OTLP traces, metrics and logs over HTTP (4318) and
-// gRPC (4317) (CLAUDE.md §5.2 item 1, §13).
+// gRPC (4317).
 //
 // The engine receives a copy of telemetry and must never slow down or break
 // the collector or the backends it also feeds. So the hot path only decodes

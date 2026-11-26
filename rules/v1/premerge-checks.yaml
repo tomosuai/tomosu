@@ -274,8 +274,8 @@ checks:
   - {id: 03.tls-verification-disabled, category: "03", name: "TLS certificate verification disabled", prevents: "Calls silently accept any certificate, so a misrouted or intercepted connection goes unnoticed: verify=False, InsecureSkipVerify, rejectUnauthorized: false, danger_accept_invalid_certs.", pairs_with: [], languages: [python, javascript, typescript, go, rust]}
 
   # ================ Standing categories outside the v1 subset ================
-  # CLAUDE.md §4.2 admits categories 01, 02, 10, 11, 12, 13, 17, 18, 21, 22, 23, 24 and 27
-  # into v1. The categories below are catalogued for completeness. Entries that need data
+  # Only categories 01, 02, 10, 11, 12, 13, 17, 18, 21, 22, 23, 24 and 27
+  # are in v1. The categories below are catalogued for completeness. Entries that need data
   # v1 does not receive (git, test, incident, alert or IaC state), or files that are not
   # Python, are marked deferred and are not scored.
 
@@ -384,7 +384,7 @@ checks:
   - {id: 20.lock-expires-before-work-finishes, category: "20", name: "Lock expires before guarded work finishes", prevents: "Supposedly exclusive work overlaps whenever a job runs long, and releasing someone else's lock spreads the problem further.", pairs_with: [R15.job-run-nearly-whole-interval]}
   - {id: 20.state-carried-across-leadership-change, category: "20", name: "In-memory state carried across leadership changes", prevents: "After failover the new leader dispatches running jobs a second time or believes capacity is still occupied, leaving work stuck."}
 
-  # ---------------- 25 Change & Rollout Safety (out of v1 scope, §4.3) ----------------
+  # ---------------- 25 Change & Rollout Safety (out of v1 scope) ----------------
   - {id: 25.message-field-number-reused, category: "25", name: "Message field number reused or deleted unsafely", prevents: "Older software and stored data read the field as the wrong type, silently corrupting data or failing on every saved message.", status: deferred, notes: "Needs the diff against the deployed version; out of v1 scope (§4.3)."}
   - {id: 25.field-type-changed-incompatibly, category: "25", name: "Field type changed incompatibly between versions", prevents: "Data is silently dropped or misread between old and new versions, and some consumers fail outright.", status: deferred, notes: "Needs the diff against the deployed version; out of v1 scope (§4.3)."}
   - {id: 25.reader-and-writer-ship-together, category: "25", name: "Reader and writer of new format ship together", prevents: "During rollout old servers cannot read new data, and after a rollback everything written by the new version is unreadable.", status: deferred, notes: "Needs rollout ordering; out of v1 scope (§4.3)."}
@@ -421,7 +421,7 @@ checks:
   - {id: 29.change-touches-failing-code, category: "29", name: "Change touches code already failing in production", prevents: "A refactor lands on a path that is already erroring and changes the error's wording, resetting trends and alerts while the fault continues.", status: deferred, notes: "Needs live error attribution at review time; out of v1 scope (§4.3)."}
   - {id: 29.open-action-item-on-changed-component, category: "29", name: "Open incident action item on changed component", prevents: "New traffic is added to a path with a known, unfixed hazard, making the next incident larger.", status: deferred, notes: "Needs incident action-item tracking; out of v1 scope (§4.3)."}
 
-  # ---------------- 30 Blast Radius (out of v1 scope, §4.3) ----------------
+  # ---------------- 30 Blast Radius (out of v1 scope) ----------------
   - {id: 30.new-blocking-dependency-critical-path, category: "30", name: "New blocking dependency on a critical path", prevents: "An outage in a minor service, such as recommendations, now takes down a critical flow such as login.", pairs_with: [R11.dependency-error-share], status: deferred, notes: "Needs a cross-service dependency graph; out of v1 scope (§4.3)."}
   - {id: 30.circular-or-startup-dependency, category: "30", name: "Circular or startup dependency between services", prevents: "After a full restart or failover neither service can start, and the problem is invisible until recovery is needed.", status: deferred, notes: "Needs a cross-service dependency graph; out of v1 scope (§4.3)."}
   - {id: 30.single-point-of-failure-introduced, category: "30", name: "Single point of failure introduced", prevents: "Routine maintenance on one server makes every dependent service reject traffic.", status: deferred, notes: "Needs a cross-service dependency graph; out of v1 scope (§4.3)."}
@@ -429,7 +429,7 @@ checks:
   - {id: 30.change-to-widely-depended-code, category: "30", name: "Change to code many services depend on", prevents: "A change that looks local alters results in services the author has never opened.", status: deferred, notes: "Needs a cross-repo dependency graph; out of v1 scope (§4.3)."}
 
   # ================ Agentic pre-merge checks outside the v1 subset ================
-  # CLAUDE.md §4.2 admits only A01, A04 and A21 into v1. Catalogued for completeness,
+  # Only A01, A04 and A21 are in v1. Catalogued for completeness,
   # marked deferred, not scored, no detection logic written in v1.
 
   # ---------------- A02 Task Success Evaluation ----------------

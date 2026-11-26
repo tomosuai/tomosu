@@ -10,11 +10,11 @@ import (
 	"time"
 )
 
-// Signed uploads (the cloud API notes). Each install signs what it
+// Signed uploads. Each install signs what it
 // sends with its own Ed25519 key, so Tomosu cloud can pin an install id to
 // one key on first sight and then reject uploads that claim another
 // install's id, were altered on the way, or are old copies sent again. The
-// header names and the context string carry no product name (brief §22).
+// header names and the context string carry no product name.
 const (
 	HeaderInstallKey = "X-Install-Key"       // base64 of the 32-byte public key
 	HeaderTimestamp  = "X-Install-Timestamp" // Unix seconds when signed

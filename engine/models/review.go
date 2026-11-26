@@ -51,7 +51,7 @@ type ReviewBatchInput struct {
 	Categories []Category // the categories a risk may be filed under
 	// Evidence, when set, is a redacted summary of what production shows
 	// (a runtime signal and the evidence that pointed at these functions).
-	// The review then looks for the code causing it (CLAUDE.md §6.3a).
+	// The review then looks for the code causing it.
 	Evidence string
 }
 

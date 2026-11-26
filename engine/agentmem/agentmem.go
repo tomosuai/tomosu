@@ -1,10 +1,10 @@
-// Package agentmem is model assist's local memory (CLAUDE.md §6.4d): the
+// Package agentmem is model assist's local memory: the
 // verdicts, drafts and suggestions a model produced, kept in the engine's
 // state database so later runs can reuse verdicts instead of asking again, give
 // the model this team's earlier feedback as examples, show every agent step
 // in `explain`, and summarise the week's work in a digest.
 //
-// Memory never leaves the machine. Learning signals (§9) are built elsewhere
+// Memory never leaves the machine. Learning signals are built elsewhere
 // and carry none of it. Entries older than the retention (llm.memory_days,
 // 180 by default) are dropped, and `memory reset` deletes them.
 package agentmem

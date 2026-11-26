@@ -145,7 +145,7 @@ func TestSignalsFireOnLiveDataAndResolve(t *testing.T) {
 		dep.Evidence[0].Confidence != 0.9 || dep.Evidence[0].LinkMethod != "http-route" {
 		t.Errorf("dependency finding %+v", dep)
 	}
-	// The investigation starts from what the data points at (§6.3a): the
+	// The investigation starts from what the data points at: the
 	// handler's link and the exception raised on the failing call.
 	if dep.Investigation == nil {
 		t.Fatal("no investigation clues")

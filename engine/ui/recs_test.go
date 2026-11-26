@@ -104,7 +104,7 @@ func TestAcceptAndRejectNeedTheToken(t *testing.T) {
 	}
 }
 
-// No surface may show detection logic (§23): conditions and parameter values
+// No surface may show detection logic: conditions and parameter values
 // stay inside the engine. Pro bundles depend on this; it is checked here for
 // every check, community or not.
 func TestNoSurfaceShowsCheckLogic(t *testing.T) {

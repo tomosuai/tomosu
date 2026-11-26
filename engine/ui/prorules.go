@@ -87,7 +87,7 @@ func (s *server) proRulesData(r *http.Request) map[string]any {
 		all = append(all, row)
 		catSeen[ri.Category] = row.Category1()
 	}
-	// Search, filter, sort and pages (owner, 2026-11-18); all in the
+	// Search, filter, sort and pages; all in the
 	// address, so a view can be shared.
 	f := proFilter{Q: strings.TrimSpace(q.Get("q")), Cat: q.Get("cat"), Open: q.Get("open") == "1", Sort: q.Get("sort")}
 	switch f.Sort {

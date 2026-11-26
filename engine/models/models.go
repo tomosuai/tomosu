@@ -1,5 +1,5 @@
-// Package models drafts fixes with the customer's own model provider
-// (CLAUDE.md §6.4b). It is off unless a provider is configured, it sends only
+// Package models drafts fixes with the customer's own model provider.
+// It is off unless a provider is configured, it sends only
 // what DraftInput holds (the enclosing function, the file's imports and the
 // check's name, risk and written guidance, with likely secrets redacted), and
 // it never sees a check's detection logic: DraftInput has no field for it.

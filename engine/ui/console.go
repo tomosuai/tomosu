@@ -4,7 +4,7 @@ package ui
 // integrations, contributions, indexes and setup health. The engine supplies
 // a Console; without one these pages say they are not available here.
 // Everything that changes something needs the UI token and is recorded in
-// the operations log (CLAUDE.md §5.2 item 14).
+// the operations log.
 
 import (
 	"context"

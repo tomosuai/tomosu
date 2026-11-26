@@ -20,7 +20,7 @@ import (
 	"github.com/tomosuai/tomosu/engine/outcome"
 )
 
-// standInCloud plays Tomosu cloud's outcomes side (the cloud API notes):
+// standInCloud plays Tomosu cloud's outcomes side:
 // it records what it is sent and judges every fix it hears about as
 // regressed, asking for an alert, a reopen and an automatic revert.
 type standInCloud struct {

@@ -4,7 +4,7 @@
 // `rules import` typed by hand, the inbox watcher fed by a script, and the
 // upload page of the local UI. All of them call Installer.Import, so they
 // share verification, checksums, the no-downgrade rule, reject handling and
-// status reporting (CLAUDE.md §23 air-gapped hard requirement 3).
+// status reporting.
 //
 // Layout under <data-dir>/rules:
 //
