@@ -97,6 +97,15 @@ func practiceReply(rec recording, system, user string) string {
 			fmt.Fprintf(&sb, "```python\n%s\n```\n", code)
 		}
 		return sb.String()
+	case strings.HasPrefix(system, "You fix one reliability problem"):
+		// `fix draft` and `fix accept` ask for one function at a time: answer
+		// with the recorded draft of the first function the request shows.
+		for _, m := range defName.FindAllStringSubmatch(user, -1) {
+			if code, ok := rec.Draft[m[1]]; ok {
+				return "```python\n" + code + "\n```\n"
+			}
+		}
+		return "No recorded draft for this function."
 	case strings.Contains(system, "production-reliability reviewer"):
 		items := []map[string]any{}
 		for n, blk := range blocks(user, hashBlock) {

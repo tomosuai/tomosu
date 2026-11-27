@@ -204,6 +204,7 @@ func runScan(args []string, out, errw io.Writer) error {
 	ghRepo := fs.String("github", "", "scan a repository on GitHub (owner/name) through your GitHub App, instead of a folder (needs `login github`)")
 	ghBranch := fs.String("branch", "", "with --github: the branch to scan (default: the repository's default branch)")
 	ghPublic := fs.Bool("public", false, "with --github: a public repository, read without the GitHub App or sign-in")
+	reportShadow := fs.Bool("report-shadow", false, "also report rules in shadow (rules try uses it to show what a new rule finds)")
 	pdfFile := fs.String("pdf", "", "also write a PDF report (summary, charts, categories, detectors, findings, recommended fixes) to this file")
 	var excludes listFlag
 	fs.Var(&excludes, "exclude", "directory names to skip (repeatable or comma-separated)")
@@ -275,6 +276,22 @@ func runScan(args []string, out, errw io.Writer) error {
 		return fail(err)
 	}
 	addScanProRules(cfg, ef, src, errw)
+	if *reportShadow {
+		// A rule in shadow is evaluated but never shown; someone trying a
+		// rule wants to see what it finds, so report it this once.
+		shown := 0
+		for i, c := range src.checks {
+			if c.Status == rules.StatusShadow {
+				cp := *c
+				cp.Status = rules.StatusActive
+				src.checks[i] = &cp
+				shown++
+			}
+		}
+		if shown > 0 {
+			fmt.Fprintf(errw, "note: %d rule(s) in shadow are reported for this run; set status: active to report them in every scan\n", shown)
+		}
+	}
 	ev, err := rules.NewEvaluator(rules.DefaultLimits)
 	if err != nil {
 		return fail(err)

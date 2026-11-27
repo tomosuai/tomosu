@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 
+	"github.com/tomosuai/tomosu/engine/config"
 	"github.com/tomosuai/tomosu/engine/internal/brand"
 )
 
@@ -57,7 +58,18 @@ func runCloud(args []string, out, errw io.Writer) error {
 		case st.Expired:
 			fmt.Fprintf(out, "sign-in    expired for %s: sign in again from the PRI card in the console\n", st.Email)
 		default:
-			fmt.Fprintln(out, "sign-in    not signed in: nothing is sent to Tomosu cloud")
+			fmt.Fprintln(out, "sign-in    not signed in: no PRI measurements are sent")
+		}
+		// Learning signals do not need a sign-in: say so, so "not signed in"
+		// is never read as "nothing leaves this engine".
+		if cfg == nil || config.On(cfg.Cloud.Channels.Signals) {
+			who := "under this install's id (anonymous)"
+			if st.SignedIn {
+				who = "linked to the signed-in account"
+			}
+			fmt.Fprintf(out, "signals    learning signals on, %s; see `%s signals show`, turn off with cloud.channels.signals: false\n", who, brand.BinaryName)
+		} else {
+			fmt.Fprintln(out, "signals    learning signals off (cloud.channels.signals)")
 		}
 		if !st.LastSync.IsZero() {
 			fmt.Fprintf(out, "last sync  %s\n", st.LastSync.Local().Format("2006-01-02 15:04"))
@@ -71,7 +83,7 @@ func runCloud(args []string, out, errw io.Writer) error {
 		if err := link.SignOut(); err != nil {
 			return err
 		}
-		fmt.Fprintln(out, "Signed out of Tomosu cloud. The cached scores were removed and nothing more will be sent.")
+		fmt.Fprintln(out, "Signed out of Tomosu cloud. The cached scores were removed and no more PRI measurements are sent. Learning signals follow cloud.channels.signals.")
 		return nil
 	}
 	return usage

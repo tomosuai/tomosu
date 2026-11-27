@@ -162,6 +162,7 @@ If the provider fails, times out or answers badly, the scan warns once, stops as
 | `--exclude-third-party` | off | Leave vendored and generated files out. By default they are scanned and their findings are labeled **third-party** (`vendored` or `generated`) so they can be told apart from your own code; they never get a drop-in edit (fix the generator or upstream instead). Vendored: files under `vendor/`, `third_party/`, `Godeps/` and similar. Generated: names such as `*.pb.go`, `*_pb2.py`, `zz_generated.*`, or a generator marker such as `Code generated ... DO NOT EDIT` or `@generated` near the top. |
 | `--exclude <dir>` | — | Directory names to skip. Repeatable or comma-separated. `.git`, virtualenvs, `node_modules`, `build`, `dist`, caches and hidden folders are always skipped. |
 | `--exit-code` | off | Exit with `1` when there are findings, for CI gates you choose to add. |
+| `--report-shadow` | off | Also report rules in `shadow` for this run (`rules try` uses it, so a new rule shows what it finds before you make it active). |
 | `--rules <dir\|bundle>` | see below | Use these rules instead of the default source. |
 | `--index <file>` | — | Evaluate a prebuilt code index from `tomosu index` instead of reading source. |
 | `--workers <n>` | CPU count | Parallel indexing workers. |

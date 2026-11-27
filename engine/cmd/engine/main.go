@@ -389,7 +389,7 @@ func runRules(sub string, args []string, out, errw io.Writer) error {
 		if len(args) < 2 {
 			return usageError{"usage: rules try <check-dir> <path> [scan flags]"}
 		}
-		return runScan(append([]string{args[1], "--rules", args[0], "--include-tests"}, args[2:]...), out, errw)
+		return runScan(append([]string{args[1], "--rules", args[0], "--include-tests", "--report-shadow"}, args[2:]...), out, errw)
 	case "propose":
 		return rulesPropose(args, out, errw)
 	case "contribute":

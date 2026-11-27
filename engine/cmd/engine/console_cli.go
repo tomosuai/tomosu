@@ -362,6 +362,19 @@ func runScans(args []string, out, errw io.Writer) error {
 		Files      int       `json:"files"`
 		Visibility string    `json:"visibility"`
 		Findings   any       `json:"findings"`
+		// The engine sends counts by severity; the findings themselves are on
+		// the Findings page (tomosu findings --repo R).
+		Critical int `json:"Critical"`
+		High     int `json:"High"`
+		Low      int `json:"Low"`
+	}
+	counts := func(s scanRow) string {
+		n := s.Critical + s.High + s.Low
+		word := "findings"
+		if n == 1 {
+			word = "finding"
+		}
+		return fmt.Sprintf("%d %s (%d critical, %d high, %d low)", n, word, s.Critical, s.High, s.Low)
 	}
 	var list struct {
 		Running []map[string]any `json:"running"`
@@ -379,7 +392,7 @@ func runScans(args []string, out, errw io.Writer) error {
 			fmt.Fprintf(out, "running  %v at %v (%v%%)\n", r["repo"], r["branch"], r["pct"])
 		}
 		for _, s := range list.Scans {
-			fmt.Fprintf(out, "%s  %s at %s  %s  %d files  findings %v  by %s  %s\n", s.ID, s.Repo, s.Branch, s.At.Local().Format("2006-01-02 15:04"), s.Files, s.Findings, s.By, s.Visibility)
+			fmt.Fprintf(out, "%s  %s at %s  %s  %d files  %s  by %s  %s\n", s.ID, s.Repo, s.Branch, s.At.Local().Format("2006-01-02 15:04"), s.Files, counts(s), s.By, s.Visibility)
 		}
 		return nil
 	case "start":
@@ -423,7 +436,7 @@ func runScans(args []string, out, errw io.Writer) error {
 			}
 			for _, s := range list.Scans {
 				if strings.EqualFold(s.Repo, target) && s.At.After(since) {
-					fmt.Fprintf(out, "Done: %d files, findings %v. List them with `%s findings --repo %s`.\n", s.Files, s.Findings, brand.BinaryName, target)
+					fmt.Fprintf(out, "Done: %d files, %s. List them with `%s findings --repo %s`.\n", s.Files, counts(s), brand.BinaryName, target)
 					return nil
 				}
 			}
