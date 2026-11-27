@@ -135,7 +135,34 @@ func (l *Link) Open() bool { return !IsPlaceholder(l.CloudURL()) }
 func (l *Link) client() (*Client, error) {
 	o := l.cfg.Options
 	o.URL = l.CloudURL()
+	o.InstallID = l.InstallKey()
 	return l.newClient(o)
+}
+
+// InstallKey is the id every request to Tomosu cloud carries in the
+// X-Install-Id header: the install_id of the learning signals (this
+// computer's system key, or the install's random id where there is no usable
+// machine id). "" when the install identity cannot be read. A label, not a
+// credential.
+func (l *Link) InstallKey() string {
+	id, err := l.store.Identity()
+	if err != nil || id.InstallID == "" {
+		return ""
+	}
+	return cachedSystemKey(id.InstallID)
+}
+
+// The system key is worked out once per install id (on macOS it runs a
+// command).
+var systemKeys sync.Map
+
+func cachedSystemKey(installID string) string {
+	if k, ok := systemKeys.Load(installID); ok {
+		return k.(string)
+	}
+	k, _ := SystemKey(installID)
+	systemKeys.Store(installID, k)
+	return k
 }
 
 func randToken(n int) string {

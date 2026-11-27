@@ -23,6 +23,7 @@ import (
 	"github.com/tomosuai/tomosu/engine/autofix"
 	"github.com/tomosuai/tomosu/engine/book"
 	"github.com/tomosuai/tomosu/engine/cloudclient"
+	"github.com/tomosuai/tomosu/engine/cloudlink"
 	"github.com/tomosuai/tomosu/engine/config"
 	"github.com/tomosuai/tomosu/engine/events"
 	"github.com/tomosuai/tomosu/engine/finding"
@@ -266,6 +267,9 @@ func (s *signalsService) Build() (signals.Payload, int64, error) {
 	if s.outcomes != nil {
 		in.Kept, in.Reverted = s.outcomes()
 	}
+	// The engine's calls to Tomosu cloud since the last accepted upload,
+	// including the ones that never reached it.
+	in.CloudLink = cloudlink.Snapshot()
 	p := signals.Build(in)
 	p.RuntimeTotals = runtimeTotals
 	return p, last, nil
@@ -311,6 +315,9 @@ func (s *signalsService) Send(ctx context.Context) error {
 // it carried are not sent again, and its engine version is remembered.
 func (s *signalsService) advance(last int64, p signals.Payload) error {
 	s.store.Sent(p.EngineVersion)
+	// The calls it reported are not reported again; the ones made since
+	// (this upload's own among them) go in the next one.
+	cloudlink.Consume(p.CloudLink)
 	if t := p.RuntimeTotals; t != nil {
 		_ = s.store.SetRuntimeBaseline(signals.RuntimeBaseline{Received: t.ItemsReceived, Accepted: t.ItemsAccepted, Dropped: t.ItemsDropped, Spans: t.Spans})
 	}

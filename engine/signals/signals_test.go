@@ -2,10 +2,15 @@ package signals
 
 import (
 	"encoding/json"
+	"errors"
+	"net"
+	"net/url"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/tomosuai/tomosu/engine/cloudlink"
 	"github.com/tomosuai/tomosu/engine/events"
 )
 
@@ -32,7 +37,16 @@ func TestPayloadHoldsNothingForbidden(t *testing.T) {
 		{ID: 8, At: time.Now(), Kind: events.KindContribution, Label: "candidate-rule", Detail: "jane@acme.com sent acme/payments-secret"},
 		{ID: 9, At: time.Now(), Kind: events.KindAccess, Detail: "jane signed in", Actor: "jane"},
 	}
-	p := Build(Input{InstallID: "inst-1", Salt: []byte("0123456789abcdef"), Events: evs,
+	// The link's counts, from failures whose errors name hosts, addresses
+	// and secrets.
+	rec := cloudlink.NewRecorder()
+	rec.Record(cloudlink.Signals, &url.Error{Op: "Post", URL: "https://acme.example.com/api/v1/signals?k=hunter2",
+		Err: &net.DNSError{Err: "no such host", Name: "acme.example.com"}}, 0)
+	rec.Record(cloudlink.Signals, errors.New("my own words: sk-live-123 /srv/app"), 0)
+	rec.Record(cloudlink.PRI, nil, 503)
+	rec.Record(cloudlink.PRI, nil, 200)
+	rec.Record("https://acme.example.com", nil, 200)
+	p := Build(Input{InstallID: "inst-1", Salt: []byte("0123456789abcdef"), Events: evs, CloudLink: rec.Snapshot(),
 		Known:        func(id string) bool { return id == "22.retry-repeats-one-time-action" },
 		SettingNames: map[string]bool{"llm.api_key": true},
 		Usage:        map[string]int{"page.findings": 3, "page.acme-secret/../x": 1, "feature.auto-fix": 1},
@@ -67,6 +81,97 @@ func TestPayloadHoldsNothingForbidden(t *testing.T) {
 	}
 	if len(p.Targets) != 2 {
 		t.Fatalf("a repository and a service under look-alike names: %+v", p.Targets)
+	}
+	onlyCodesInCloudLink(t, b)
+	if c := p.CloudLink.Channels[cloudlink.Signals]; c == nil || c.Attempts != 2 || c.Reasons["dns"] != 1 || c.Reasons["other"] != 1 {
+		t.Errorf("cloud_link: %s", b)
+	}
+
+	// A report that somehow holds free text is cleaned to the closed lists.
+	m := cloudlink.Minute(time.Now())
+	p = Build(Input{InstallID: "inst-1", CloudLink: &cloudlink.Report{Since: m, Channels: map[string]*cloudlink.ChannelReport{
+		"https://acme.example.com": {Attempts: 1, OK: 1},
+		"signals": {Attempts: 2, Failed: 2, Reasons: map[string]int{"dial tcp jane@acme: hunter2": 1, "timeout": 1},
+			LastFailure: &m, LastReason: "my own words"}}}})
+	b, _ = json.Marshal(p)
+	for _, bad := range forbidden {
+		if strings.Contains(strings.ToLower(string(b)), strings.ToLower(bad)) {
+			t.Errorf("payload holds %q:\n%s", bad, b)
+		}
+	}
+	onlyCodesInCloudLink(t, b)
+
+	// No call to the cloud: no section.
+	if b, _ := json.Marshal(Build(Input{InstallID: "inst-1"})); strings.Contains(string(b), "cloud_link") {
+		t.Errorf("an empty cloud_link is sent: %s", b)
+	}
+}
+
+// onlyCodesInCloudLink fails unless the payload's cloud_link holds only
+// channel and reason codes from the closed lists, counts, and times to the
+// minute: any other string (free text, an address, an error) fails it.
+func onlyCodesInCloudLink(t *testing.T, payload []byte) {
+	t.Helper()
+	var p struct {
+		CloudLink map[string]json.RawMessage `json:"cloud_link"`
+	}
+	if err := json.Unmarshal(payload, &p); err != nil || p.CloudLink == nil {
+		t.Fatalf("no cloud_link: %v\n%s", err, payload)
+	}
+	minute := regexp.MustCompile(`^"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:00Z"$`)
+	channels := map[string]bool{"signals": true, "pri": true, "pro_rules": true, "llm": true, "ci_gate": true, "sign_in": true, "team": true, "outcomes": true}
+	reasons := map[string]bool{"dns": true, "connect": true, "timeout": true, "tls": true, "proxy": true, "auth_rejected": true,
+		"rate_limited": true, "bad_request": true, "server_error": true, "other": true}
+	isCount := func(raw json.RawMessage) bool {
+		var n int
+		return json.Unmarshal(raw, &n) == nil && n >= 0
+	}
+	for k, v := range p.CloudLink {
+		switch k {
+		case "since":
+			if !minute.Match(v) {
+				t.Errorf("cloud_link.since %s", v)
+			}
+		case "channels":
+			var chs map[string]map[string]json.RawMessage
+			if err := json.Unmarshal(v, &chs); err != nil {
+				t.Fatalf("cloud_link.channels: %v", err)
+			}
+			for name, c := range chs {
+				if !channels[name] {
+					t.Errorf("cloud_link channel %q", name)
+				}
+				for f, raw := range c {
+					switch f {
+					case "attempts", "ok", "failed":
+						if !isCount(raw) {
+							t.Errorf("cloud_link.%s.%s = %s", name, f, raw)
+						}
+					case "reasons":
+						var rs map[string]json.RawMessage
+						_ = json.Unmarshal(raw, &rs)
+						for r, n := range rs {
+							if !reasons[r] || !isCount(n) {
+								t.Errorf("cloud_link.%s.reasons[%q] = %s", name, r, n)
+							}
+						}
+					case "last_ok", "last_failure":
+						if !minute.Match(raw) {
+							t.Errorf("cloud_link.%s.%s = %s", name, f, raw)
+						}
+					case "last_reason":
+						var r string
+						if json.Unmarshal(raw, &r) != nil || !reasons[r] {
+							t.Errorf("cloud_link.%s.last_reason = %s", name, raw)
+						}
+					default:
+						t.Errorf("cloud_link.%s has field %q", name, f)
+					}
+				}
+			}
+		default:
+			t.Errorf("cloud_link has field %q", k)
+		}
 	}
 }
 

@@ -26,6 +26,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tomosuai/tomosu/engine/cloudlink"
 	"github.com/tomosuai/tomosu/engine/events"
 )
 
@@ -86,6 +87,11 @@ type Payload struct {
 	Identity      *Identity      `json:"identity,omitempty"`
 	// PeopleActivity is what each person did, under their key (team.go).
 	PeopleActivity []PersonActivity `json:"people_activity,omitempty"`
+	// CloudLink is the engine's own count of its calls to Tomosu cloud since
+	// the last accepted upload, per channel: attempts, outcomes and reasons
+	// as codes from closed lists, times to the minute (package cloudlink).
+	// Absent when there was no call.
+	CloudLink *cloudlink.Report `json:"cloud_link,omitempty"`
 
 	// Not sent: the Store counters this payload was built from (taken away
 	// once it is confirmed) and the runtime totals behind the runtime
@@ -247,6 +253,10 @@ type Input struct {
 	KeptByCheck     map[string]int
 	RevertedByCheck map[string]int
 	PersonHost      map[string]string
+
+	// CloudLink is the count of calls to Tomosu cloud (cloudlink.Snapshot);
+	// nil when there was none.
+	CloudLink *cloudlink.Report
 }
 
 // Fixed words a payload may carry, each list closed.
@@ -341,6 +351,7 @@ func Build(in Input) Payload {
 	}
 	p.addCounters(in.Usage)
 	p.Lifecycle, p.Integrations = in.Lifecycle, in.Integrations
+	p.CloudLink = in.CloudLink.Clean()
 	rules := map[string]*RuleStat{}
 	rule := func(id, cat string) *RuleStat {
 		id = CheckID(id, in.Known)

@@ -27,5 +27,7 @@ func newCloudLink(cfg *config.Config, dataDir string, col cloudclient.Collector)
 	link := cloudclient.New(lc, cloudclient.OpenStore(dataDir), col)
 	// The "Tomosu free account" model provider uses this sign-in.
 	models.SetTomosuAccount(link.ModelAccess)
+	// Its requests, like every call to Tomosu cloud, say which install they come from.
+	models.SetTomosuInstallID(link.InstallKey)
 	return link
 }

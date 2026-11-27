@@ -39,6 +39,11 @@ if any of these appears in an upload.
 Uploads are signed by the engine and linked to your Tomosu cloud account when someone is signed
 in; otherwise they are anonymous.
 
+Every request to Tomosu cloud carries the engine's install id (the learning signals' `install_id`)
+in an `X-Install-Id` header, and the learning signals include `cloud_link`: per channel, how many
+calls succeeded or failed, failure codes such as `timeout` or `dns`, and times to the minute. Codes
+and numbers only, never an address, error text or content.
+
 | Setting | Default | Effect |
 |---|---|---|
 | `cloud.channels.signals` | on | `false` stops learning signals entirely |

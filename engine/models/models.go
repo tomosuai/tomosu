@@ -25,6 +25,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tomosuai/tomosu/engine/cloudlink"
 	"github.com/tomosuai/tomosu/engine/internal/brand"
 )
 
@@ -341,7 +342,7 @@ func complete(ctx context.Context, cfg Config, client *http.Client, system, user
 			return "", err
 		}
 		cfg.BaseURL, cfg.APIKey = base, token
-		out, err := callOpenAI(ctx, client, cfg, system, user)
+		out, err := callOpenAI(ctx, tomosuHTTP(client, base, cloudlink.LLM), cfg, system, user)
 		if err != nil && strings.Contains(err.Error(), " 402") {
 			return "", errors.New("the free model credit of your Tomosu account is used up or its free period has ended; choose another provider in Settings (your own key, or a model on your machine)")
 		}

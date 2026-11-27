@@ -1,11 +1,20 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
+
+	"github.com/tomosuai/tomosu/engine/cloudlink"
+	"github.com/tomosuai/tomosu/engine/config"
+	"github.com/tomosuai/tomosu/engine/internal/brand"
 )
 
 // The running engine shows the next learning-signals upload, counts page
@@ -90,5 +99,81 @@ func TestLearningSignalsEndToEnd(t *testing.T) {
 	out, _ = cli(t, "signals", "show", "--data-dir", e.data, "--config", e.cfg, "--rules", e.rules)
 	if !strings.Contains(out, "Learning signals are off") {
 		t.Errorf("off:\n%s", out)
+	}
+}
+
+// The learning signals report the engine's own calls to Tomosu cloud
+// (cloud_link): a failed upload is reported by the next one, and once an
+// upload is accepted the counts start again from it. Every upload says which
+// install it comes from in X-Install-Id, the same id as in its body.
+func TestCloudLinkCountsUntilAnUploadIsAccepted(t *testing.T) {
+	old := cloudlink.Use(cloudlink.NewRecorder())
+	t.Cleanup(func() { cloudlink.Use(old) })
+
+	var mu sync.Mutex
+	fail := true
+	var bodies []map[string]any
+	var headers []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		if r.URL.Path != "/api/v1/signals" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		raw, _ := io.ReadAll(r.Body)
+		var b map[string]any
+		_ = json.Unmarshal(raw, &b)
+		bodies, headers = append(bodies, b), append(headers, r.Header.Get(cloudlink.HeaderInstallID))
+		if fail {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		w.WriteHeader(http.StatusAccepted)
+	}))
+	defer srv.Close()
+	t.Setenv(brand.Env("CLOUD_URL"), srv.URL)
+	dir := t.TempDir()
+	s := newSignals(dir, nil, newCloudLink(nil, dir, nil), nil)
+	s.cfg = func() *config.Config { return nil }
+	ctx := context.Background()
+
+	signalsLink := func(b map[string]any) map[string]any {
+		cl, _ := b["cloud_link"].(map[string]any)
+		chs, _ := cl["channels"].(map[string]any)
+		c, _ := chs["signals"].(map[string]any)
+		return c
+	}
+
+	// The first upload is refused: nothing to report yet, and its failure waits.
+	if err := s.Send(ctx); err == nil {
+		t.Fatal("want the refused upload's error")
+	}
+	if _, ok := bodies[0]["cloud_link"]; ok {
+		t.Fatalf("the first upload had no call to report: %v", bodies[0]["cloud_link"])
+	}
+	// The second is accepted and carries the first one's failure.
+	mu.Lock()
+	fail = false
+	mu.Unlock()
+	if err := s.Send(ctx); err != nil {
+		t.Fatal(err)
+	}
+	c := signalsLink(bodies[1])
+	if c["attempts"] != 1.0 || c["failed"] != 1.0 || c["ok"] != 0.0 || c["last_reason"] != "bad_request" || c["last_ok"] != nil {
+		t.Fatalf("second upload's cloud_link: %v", bodies[1]["cloud_link"])
+	}
+	// The third starts after the second was built: only the accepted upload.
+	if err := s.Send(ctx); err != nil {
+		t.Fatal(err)
+	}
+	c = signalsLink(bodies[2])
+	if c["attempts"] != 1.0 || c["ok"] != 1.0 || c["failed"] != 0.0 || c["reasons"] != nil || c["last_failure"] != nil || c["last_ok"] == nil {
+		t.Fatalf("third upload's cloud_link: %v", bodies[2]["cloud_link"])
+	}
+	for i, h := range headers {
+		if h == "" || h != bodies[i]["install_id"] {
+			t.Errorf("upload %d: X-Install-Id %q, body install_id %v", i, h, bodies[i]["install_id"])
+		}
 	}
 }

@@ -22,6 +22,8 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/tomosuai/tomosu/engine/cloudlink"
 )
 
 // GateThreshold is the ready score, out of 100, a batch needs to pass.
@@ -172,7 +174,7 @@ func CIGate(ctx context.Context, cfg Config, in GateInput, client *http.Client) 
 		client = &http.Client{}
 	}
 	var out gateReply
-	if err := post(ctx, client, base+"/ci-gate", map[string]string{"Authorization": "Bearer " + token}, body, &out); err != nil {
+	if err := post(ctx, tomosuHTTP(client, base, cloudlink.CIGate), base+"/ci-gate", map[string]string{"Authorization": "Bearer " + token}, body, &out); err != nil {
 		return GateVerdict{}, gateError(err)
 	}
 	return out.verdict(in.Changes, redactor)
