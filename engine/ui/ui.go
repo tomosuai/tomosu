@@ -416,7 +416,6 @@ var pageTmpl = template.Must(template.New("page").Funcs(template.FuncMap{
 	"logo":          func() template.HTML { return template.HTML(logoSVG()) },
 	"product":       func() string { return brand.DisplayName },
 	"bin":           func() string { return brand.BinaryName },
-	"clionly":       func(key string) bool { return cliOnlySettings[key] },
 	"asset":         assetURL,
 	"hasprefix":     strings.HasPrefix,
 	"hassuffix":     strings.HasSuffix,

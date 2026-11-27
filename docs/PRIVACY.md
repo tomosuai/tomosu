@@ -54,8 +54,8 @@ and numbers only, never an address, error text or content.
 The four channels (`cloud.channels.pri`, `signals`, `identity` and `outcomes`) are on by default and
 are turned off from the terminal, not the console: `tomosu settings set cloud.channels.signals=false`
 (then `tomosu settings restart`), or in `config.yaml`, a `.env` file or a `TOMOSU_*` environment
-variable. **Settings → Tomosu cloud** shows each one's state and the command. The intervals can also
-be changed there.
+variable. The console does not list them; `tomosu settings get cloud.channels.signals` shows the
+current value. The intervals (`cloud.sync_interval`, `cloud.signals_interval`) are set the same way.
 
 ## Evidence and pull requests
 

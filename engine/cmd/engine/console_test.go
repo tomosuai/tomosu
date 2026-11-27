@@ -700,39 +700,51 @@ func TestSettingsShowsOpenTelemetryFirst(t *testing.T) {
 	}
 }
 
-// The PRI channel and its interval are on the Settings page people see
-// first, not only under All settings. The channel is on by default and
-// shown read-only, with the command that changes it.
-func TestPRISwitchIsInTheEssentialSettings(t *testing.T) {
+// The Tomosu cloud section lists only the license key, automatic revert and
+// the CI/CD check; the cloud channels and their intervals are not on the page.
+func TestTomosuCloudSettingsSection(t *testing.T) {
 	e := startConsole(t, "")
 	page := e.get(t, "/settings")
-	if !strings.Contains(page, "Tomosu cloud") || !strings.Contains(page, `data-cli-only="cloud.channels.pri"`) || !strings.Contains(page, `name="set.cloud.sync_interval"`) {
-		t.Fatal("the PRI channel and interval are not on the default Settings page")
+	sec := strings.Index(page, "<h2>Tomosu cloud</h2>")
+	if sec < 0 {
+		t.Fatal("no Tomosu cloud section")
+	}
+	end := strings.Index(page[sec+1:], "<h2")
+	if end < 0 {
+		end = len(page) - sec - 1
+	}
+	cloud := page[sec : sec+1+end]
+	for _, k := range []string{"cloud.license_key", "fix_safety.auto_revert", "ci_gate.enabled"} {
+		if !strings.Contains(cloud, k) {
+			t.Errorf("the Tomosu cloud section lacks %s", k)
+		}
+	}
+	if strings.Contains(page, "CI/CD check · before a fix pull request") {
+		t.Error("the CI/CD check belongs in the Tomosu cloud section, not a section of its own")
 	}
 }
 
-// The four cloud channels are on by default, shown read-only in the console,
-// refused from its Settings form, and turned off from the terminal.
+// The cloud channels and their intervals are on by default, not listed in the
+// console (essentials or All settings), refused from its form, and changed
+// from the terminal.
 func TestCloudChannelsOnByDefaultAndChangedFromTheTerminalOnly(t *testing.T) {
 	e := startConsole(t, "")
-	keys := []string{"cloud.channels.pri", "cloud.channels.signals", "cloud.channels.identity", "cloud.channels.outcomes"}
-	page := e.get(t, "/settings?all=1")
-	for _, k := range keys {
-		if !strings.Contains(page, `<span class="code" data-cli-only="`+k+`">On</span>`) {
-			t.Errorf("%s is not shown as On", k)
-		}
-		if strings.Contains(page, `name="set.`+k+`"`) {
-			t.Errorf("%s can still be changed from the console", k)
-		}
-		if !strings.Contains(page, "settings set "+k+"=false") {
-			t.Errorf("%s does not show the command that turns it off", k)
+	keys := []string{"cloud.channels.pri", "cloud.channels.signals", "cloud.channels.identity", "cloud.channels.outcomes", "cloud.sync_interval", "cloud.signals_interval"}
+	for _, p := range []string{"/settings", "/settings?all=1"} {
+		page := e.get(t, p)
+		for _, k := range keys {
+			if strings.Contains(page, `"set.`+k+`"`) || strings.Contains(page, ">"+k+"<") {
+				t.Errorf("%s lists %s", p, k)
+			}
 		}
 	}
-	if !strings.Contains(page, `<option value="1h" selected>Every hour</option>`) {
-		t.Error("learning signals are sent every hour by default")
-	}
-	if !strings.Contains(page, `name="set.cloud.sync_interval" value="1m0s"`) {
-		t.Error("the PRI score refreshes every minute by default")
+	// The defaults, from the terminal.
+	for k, want := range map[string]string{"cloud.channels.pri": "true", "cloud.channels.signals": "true", "cloud.channels.identity": "true",
+		"cloud.channels.outcomes": "true", "cloud.sync_interval": "1m0s", "cloud.signals_interval": "1h"} {
+		out, err := cli(t, "settings", "get", k, "--engine", e.ui)
+		if err != nil || !strings.Contains(out, k+" = "+want) {
+			t.Errorf("settings get %s: %q %v (want %s)", k, out, err, want)
+		}
 	}
 
 	// The console's form (format=html) cannot change them.
@@ -758,10 +770,6 @@ func TestCloudChannelsOnByDefaultAndChangedFromTheTerminalOnly(t *testing.T) {
 	}
 	if b, _ := os.ReadFile(e.cfg); !strings.Contains(string(b), "signals: false") || !strings.Contains(string(b), "identity: false") {
 		t.Fatalf("the terminal did not turn the channels off:\n%s", b)
-	}
-	page = e.get(t, "/settings?all=1")
-	if !strings.Contains(page, `data-cli-only="cloud.channels.signals">Off</span>`) || !strings.Contains(page, "settings set cloud.channels.signals=true") {
-		t.Error("a channel turned off from the terminal must show Off and the command that turns it back on")
 	}
 }
 
