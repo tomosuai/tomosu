@@ -154,6 +154,17 @@ func (s *server) settingsPage(w http.ResponseWriter, r *http.Request) {
 		"Pro":          s.isPro(), "GateOn": s.settingValue("ci_gate.enabled"), "GateMode": s.settingValue("ci_gate.mode")})
 }
 
+// cliOnlySettings are on by default and changed from the terminal only:
+// `settings set KEY=false`, config.yaml, a .env file or the environment. The
+// Settings page shows their state and the command, and refuses to change
+// them from its form.
+var cliOnlySettings = map[string]bool{
+	"cloud.channels.pri":      true,
+	"cloud.channels.signals":  true,
+	"cloud.channels.identity": true,
+	"cloud.channels.outcomes": true,
+}
+
 // essentialSettings are the settings the Settings page shows by default;
 // the rest are under "All settings" (and in config.yaml, .env and the
 // environment, as always).
@@ -391,6 +402,17 @@ func (s *server) saveSettings(w http.ResponseWriter, r *http.Request) {
 		if msg := models.ModelMismatch(p, changes["llm.model"]); msg != "" {
 			redirectOr(w, r, "/settings", http.StatusBadRequest, "Nothing saved: "+msg+".", nil)
 			return
+		}
+	}
+	// The cloud channels are on by default and changed from the terminal only
+	// (settings set, config.yaml, .env or the environment), never from the
+	// console's Settings form.
+	if wantsHTML(r) {
+		for k, v := range changes {
+			if cliOnlySettings[k] {
+				redirectOr(w, r, "/settings", http.StatusForbidden, "Nothing saved: "+k+" is changed from the terminal only ("+brand.BinaryName+" settings set "+k+"="+v+").", nil)
+				return
+			}
 		}
 	}
 	if changes["ci_gate.enabled"] == "true" && !s.isPro() {
@@ -1164,7 +1186,7 @@ var pagesTmpl = template.Must(template.Must(pageTmpl.Clone()).Parse(`
 {{else if .Secret}}<input type="password" name="set.{{.Key}}" placeholder="{{if .Value}}{{.Value}} (leave empty to keep){{else if and $.LegacyKey (eq .Key $.LegacyFor)}}using the key saved before (leave empty to keep){{else}}not set{{end}}" autocomplete="off"><input type="hidden" name="secret.{{.Key}}" value="1">
 {{else if eq .Key "llm.enabled"}}<select name="set.{{.Key}}" id="agent" data-was="{{.Value}}" data-off-warn="Turn {{product}} Intelligence off? Scans will use rules only: you won't get {{product}} Intelligence for broader reliability categories, checked findings or drafted fixes."><option value="false"{{if ne .Value "true"}} selected{{end}}>Off</option><option value="true"{{if eq .Value "true"}} selected{{end}}>On</option></select>{{if ne .Value "true"}}<div class="offwarn">Off: scans use rules only. You won't get {{product}} Intelligence for broader reliability categories.</div>{{end}}
 {{else if eq .Key "cloud.signals_interval"}}<select name="set.{{.Key}}">{{$v := .Value}}{{$known := false}}{{range $o := list "15m" "30m" "1h" "6h" "24h"}}<option value="{{$o}}"{{if eq $o $v}} selected{{$known = true}}{{end}}>{{if eq $o "15m"}}Every 15 minutes{{else if eq $o "30m"}}Every 30 minutes{{else if eq $o "1h"}}Every hour{{else if eq $o "6h"}}Every 6 hours{{else}}Every day{{end}}</option>{{end}}{{if not $known}}<option value="{{$v}}" selected>Every {{$v}}</option>{{end}}</select>
-{{else if or (eq .Key "cloud.channels.pri") (eq .Key "cloud.channels.signals") (eq .Key "cloud.channels.identity") (eq .Key "cloud.channels.outcomes")}}<select name="set.{{.Key}}"><option value="true"{{if ne .Value "false"}} selected{{end}}>On</option><option value="false"{{if eq .Value "false"}} selected{{end}}>Off</option></select>
+{{else if clionly .Key}}<span class="code" data-cli-only="{{.Key}}">{{if eq .Value "false"}}Off{{else}}On{{end}}</span><div class="muted" style="font-size:12px;margin-top:4px">Changed from the terminal only: <span class="code">{{bin}} settings set {{.Key}}={{if eq .Value "false"}}true{{else}}false{{end}}</span></div>
 {{else if eq .Key "ci_gate.enabled"}}{{if $.Pro}}<select name="set.{{.Key}}" id="cigate-on"><option value="false"{{if ne .Value "true"}} selected{{end}}>Off</option><option value="true"{{if eq .Value "true"}} selected{{end}}>On</option></select>{{else}}<div class="muted">{{template "lockicon"}} A Pro feature · <a href="/prorules">Unlock to get this feature</a></div>{{end}}
 {{else if eq .Key "ci_gate.mode"}}{{if $.Pro}}<select name="set.{{.Key}}" id="cigate-mode" class="fixedsel"><option value="tomosu"{{if ne .Value "custom"}} selected{{end}}>{{product}}'s intelligent CI/CD</option><option value="custom"{{if eq .Value "custom"}} selected{{end}}>My own CI/CD (a prompt I write)</option></select>{{end}}
 {{else if eq .Key "ci_gate.prompt"}}{{if $.Pro}}<textarea name="set.{{.Key}}" id="cigate-prompt" rows="6" maxlength="4000" style="width:100%;max-width:640px" placeholder="For example: Reject any change that touches authentication or payments. Every change that adds a network call must set a timeout. Do not add new dependencies.">{{.Value}}</textarea><div class="muted" style="font-size:12px">Up to 4,000 characters. Only used when "My own CI/CD" is chosen.</div>{{end}}

@@ -46,8 +46,11 @@ in; otherwise they are anonymous.
 | `cloud.signals_interval` | `1h` | How often uploads are sent |
 | `TOMOSU_SIGNALS_ON_EXIT` | on | `0` stops the brief send when `scan` ends |
 
-Each setting can be set in **Settings → Tomosu cloud**, `config.yaml`, a `.env` file or a
-`TOMOSU_*` environment variable.
+The four channels (`cloud.channels.pri`, `signals`, `identity` and `outcomes`) are on by default and
+are turned off from the terminal, not the console: `tomosu settings set cloud.channels.signals=false`
+(then `tomosu settings restart`), or in `config.yaml`, a `.env` file or a `TOMOSU_*` environment
+variable. **Settings → Tomosu cloud** shows each one's state and the command. The intervals can also
+be changed there.
 
 ## Evidence and pull requests
 

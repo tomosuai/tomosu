@@ -98,7 +98,7 @@ var signalsTmpl = template.Must(template.Must(pageTmpl.Clone()).Parse(`{{define 
 <tr><th>Sent so far</th><td>{{.Sent}}{{if not .LastSent.IsZero}} · last {{stamp .LastSent}}{{end}}</td></tr>
 {{if not .Open}}<tr><th>{{product}} cloud</th><td>Not set up in this build yet, so nothing leaves this engine.</td></tr>{{end}}
 {{with .LastError}}<tr><th>Last try</th><td class="bad">{{.}} (it is tried again next time)</td></tr>{{end}}</table>
-<p class="muted" style="margin-bottom:0">Turn it {{if .On}}off{{else}}on{{end}} in <a href="/settings">Settings</a> (<span class="code">cloud.channels.signals</span>). Every upload is listed in <a href="/audit#cloud">Audit reports</a>.</p></div>{{end}}
+<p class="muted" style="margin-bottom:0">Turn it {{if .On}}off{{else}}on{{end}} from the terminal: <span class="code">{{bin}} settings set cloud.channels.signals={{if .On}}false{{else}}true{{end}}</span>. Every upload is listed in <a href="/audit#cloud">Audit reports</a>.</p></div>{{end}}
 <h2>What is sent</h2>
 <div class="card"><ul class="pclist">
 <li>How each rule fared: shown, accepted, rejected (with the reason category), fixes merged, closed, kept or reverted, and time to fix.</li>

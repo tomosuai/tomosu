@@ -59,16 +59,23 @@ llm:
   concurrency: 4            # requests in flight at once (1 = one by one)
 
 # Tomosu cloud. Signing up from the console's PRI card (Google or GitHub) links
-# this engine to Tomosu cloud, which scores your PRI. Nothing is sent before
-# that. These settings say where the cloud is and how to reach it.
+# this engine to Tomosu cloud, which scores your PRI. PRI data is sent only after
+# that; anonymous learning signals are sent from the start (see channels below).
+# These settings say where the cloud is and how to reach it.
 cloud:
   url: ""                   # empty: the address built into this binary; http is accepted for localhost only
   proxy: ""                 # empty: use HTTPS_PROXY / HTTP_PROXY / NO_PROXY from the environment
   ca_file: ""               # extra certificate authorities (PEM) for a gateway or proxy with a private CA
   timeout: 15s              # per request
-  sync_interval: 1h         # how often measurements are sent and scores fetched (at least 1m)
+  sync_interval: 1m         # how often measurements are sent and scores fetched (at least 1m)
   signals_interval: 1h      # how often anonymous learning signals are sent (at least 10m)
   channels:
     pri: true               # send PRI measurements (numbers per index, opaque handles) once signed in
     signals: true           # send anonymous learning signals: rule and fix outcomes, agent and product use, setup health;
                             # never code, paths, real names or personal data (see: tomosu signals show)
+    identity: true          # with the learning signals, also who uses the engine (GitHub login, id, name), its GitHub
+                            # organizations and public repository names; never private repository names, code or paths
+    outcomes: true          # fix safety (paid plan): what happened to accepted fixes and how their services behaved after
+                            # the deploy, as codes and numbers only
+                            # these four are on by default; turn one off from the terminal (tomosu settings set KEY=false),
+                            # here, in .env or with a TOMOSU_* variable, not from the console

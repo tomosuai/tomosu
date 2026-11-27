@@ -267,7 +267,7 @@ type Cloud struct {
 	// Reject, a finished scan, a fix pull request closing). Default 1m.
 	SyncInterval time.Duration `yaml:"sync_interval"`
 	// SignalsInterval is how often anonymous learning signals are sent
-	// (package signals). Default 6h, at least 10m.
+	// (package signals). Default 1h, at least 10m.
 	SignalsInterval time.Duration `yaml:"signals_interval"`
 	Channels        CloudChannels `yaml:"channels"`
 	// ProRules are the Pro rules a Pro account receives.

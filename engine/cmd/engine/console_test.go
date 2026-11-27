@@ -700,16 +700,68 @@ func TestSettingsShowsOpenTelemetryFirst(t *testing.T) {
 	}
 }
 
-// The switch for sending PRI data is on the Settings page people see first,
-// as On/Off, not only under All settings.
+// The PRI channel and its interval are on the Settings page people see
+// first, not only under All settings. The channel is on by default and
+// shown read-only, with the command that changes it.
 func TestPRISwitchIsInTheEssentialSettings(t *testing.T) {
 	e := startConsole(t, "")
 	page := e.get(t, "/settings")
-	if !strings.Contains(page, "Tomosu cloud") || !strings.Contains(page, `name="set.cloud.channels.pri"`) || !strings.Contains(page, `name="set.cloud.sync_interval"`) {
-		t.Fatal("the PRI switch and interval are not on the default Settings page")
+	if !strings.Contains(page, "Tomosu cloud") || !strings.Contains(page, `data-cli-only="cloud.channels.pri"`) || !strings.Contains(page, `name="set.cloud.sync_interval"`) {
+		t.Fatal("the PRI channel and interval are not on the default Settings page")
 	}
-	if !strings.Contains(page, `<option value="true" selected>On</option>`) {
-		t.Error("PRI sending is on by default and shown as On/Off")
+}
+
+// The four cloud channels are on by default, shown read-only in the console,
+// refused from its Settings form, and turned off from the terminal.
+func TestCloudChannelsOnByDefaultAndChangedFromTheTerminalOnly(t *testing.T) {
+	e := startConsole(t, "")
+	keys := []string{"cloud.channels.pri", "cloud.channels.signals", "cloud.channels.identity", "cloud.channels.outcomes"}
+	page := e.get(t, "/settings?all=1")
+	for _, k := range keys {
+		if !strings.Contains(page, `<span class="code" data-cli-only="`+k+`">On</span>`) {
+			t.Errorf("%s is not shown as On", k)
+		}
+		if strings.Contains(page, `name="set.`+k+`"`) {
+			t.Errorf("%s can still be changed from the console", k)
+		}
+		if !strings.Contains(page, "settings set "+k+"=false") {
+			t.Errorf("%s does not show the command that turns it off", k)
+		}
+	}
+	if !strings.Contains(page, `<option value="1h" selected>Every hour</option>`) {
+		t.Error("learning signals are sent every hour by default")
+	}
+	if !strings.Contains(page, `name="set.cloud.sync_interval" value="1m0s"`) {
+		t.Error("the PRI score refreshes every minute by default")
+	}
+
+	// The console's form (format=html) cannot change them.
+	before, _ := os.ReadFile(e.cfg)
+	noFollow := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	for _, k := range keys {
+		r, err := noFollow.PostForm(e.ui+"/api/settings", url.Values{"format": {"html"}, "token": {consoleToken}, "set." + k: {"false"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.Body.Close()
+		if loc := r.Header.Get("Location"); !strings.Contains(loc, "problem=") || !strings.Contains(loc, "terminal") {
+			t.Errorf("the console form changed %s (%d %s)", k, r.StatusCode, loc)
+		}
+	}
+	if after, _ := os.ReadFile(e.cfg); string(after) != string(before) {
+		t.Fatalf("the console form wrote the config:\n%s", after)
+	}
+
+	// The terminal can.
+	if _, err := cli(t, "settings", "set", "cloud.channels.signals=false", "cloud.channels.identity=false", "--engine", e.ui); err != nil {
+		t.Fatalf("settings set from the terminal: %v", err)
+	}
+	if b, _ := os.ReadFile(e.cfg); !strings.Contains(string(b), "signals: false") || !strings.Contains(string(b), "identity: false") {
+		t.Fatalf("the terminal did not turn the channels off:\n%s", b)
+	}
+	page = e.get(t, "/settings?all=1")
+	if !strings.Contains(page, `data-cli-only="cloud.channels.signals">Off</span>`) || !strings.Contains(page, "settings set cloud.channels.signals=true") {
+		t.Error("a channel turned off from the terminal must show Off and the command that turns it back on")
 	}
 }
 
