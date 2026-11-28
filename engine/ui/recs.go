@@ -353,6 +353,7 @@ func (s *server) recPage(w http.ResponseWriter, r *http.Request) {
 		}
 		data["Elsewhere"] = s.seenElsewhere(r.Context(), it)
 	}
+	data["CanAsk"], data["Asked"] = s.canAsk(it), q.Get("asked")
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	_ = pageTmpl.ExecuteTemplate(w, "rec", data)
 }
@@ -739,7 +740,8 @@ var recsHTML = `{{define "diff"}}<pre class="diff">{{range diffrows .}}<span cla
 <div class="muted">{{if .Location.File}}<span class="code">{{.Location.File}}:{{.Location.StartLine}}</span> in <strong>{{.Location.Symbol}}</strong>{{end}}{{if .Location.Repo}} · {{.Location.Repo}}{{end}}{{with .Location.Branch}} · branch <strong>{{.}}</strong>{{end}}</div>
 {{with $.Elsewhere}}<div class="banner">Seen elsewhere: the same check flags code in {{range $i, $n := .}}{{if $i}}, {{end}}<strong>{{$n}}</strong>{{end}}.</div>{{end}}
 {{with .Model}}{{if .Verdict}}<div class="chips"><span class="chip">{{product}} Agent: {{if eq .Verdict "confirmed"}}verified{{else if eq .Verdict "doubtful"}}doubts it{{else}}{{.Verdict}}{{end}}{{with .Reason}} · {{.}}{{end}}</span></div>{{end}}{{end}}
-{{with .Investigation}}{{with .Agent}}<div class="banner" id="agent-note">{{.}}</div>{{end}}{{end}}
+{{with $.Asked}}<div class="banner" id="agent-asked">{{.}}</div>{{end}}
+{{with .Investigation}}{{with .Agent}}<div class="banner" id="agent-note">{{.}}{{if $.CanAsk}} <form method="post" action="/api/findings/{{$.Item.ID}}/agent" style="display:inline;margin-left:8px"><input type="hidden" name="format" value="html"><button class="secondary compact" type="submit" id="ask-agent">Ask {{product}} Agent now</button></form>{{end}}</div>{{end}}{{end}}
 {{with .Investigation}}{{if or .Cause .Suspects}}<h2>What production points at</h2>
 <div class="card" id="investigation">{{with .Cause}}<p style="margin-top:0"><strong>{{.}}</strong></p>{{end}}
 {{with .Clues}}<div class="muted" style="margin-bottom:4px">Evidence from traces, exceptions and logs</div><ul style="margin-top:0">{{range .}}<li><span class="code">{{.File}}{{if .Line}}:{{.Line}}{{end}}</span>{{with .Symbol}} in <strong>{{.}}</strong>{{end}}: {{.Detail}} <span class="muted">· weight {{pct .Weight}}</span></li>{{end}}</ul>{{end}}

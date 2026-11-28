@@ -28,12 +28,16 @@ type Runtime interface {
 
 // RuntimeStatus is the engine's health as shown on every page.
 type RuntimeStatus struct {
-	Mode           string  `json:"mode"`
-	WarmingUp      bool    `json:"warming_up"`
-	Uptime         string  `json:"uptime"`
-	Received       uint64  `json:"items_received"`
-	Accepted       uint64  `json:"items_accepted"`
-	Dropped        uint64  `json:"items_dropped"`
+	Mode      string `json:"mode"`
+	WarmingUp bool   `json:"warming_up"`
+	Uptime    string `json:"uptime"`
+	Received  uint64 `json:"items_received"`
+	Accepted  uint64 `json:"items_accepted"`
+	Dropped   uint64 `json:"items_dropped"`
+	// Paused is set while run.ingest is paused; DroppedPaused counts what
+	// was dropped because of it (also in Dropped).
+	Paused         bool    `json:"ingest_paused,omitempty"`
+	DroppedPaused  uint64  `json:"items_dropped_paused,omitempty"`
 	QueueFill      float64 `json:"queue_fill"`
 	LastReceived   string  `json:"last_received,omitempty"`
 	Indexes        int     `json:"code_indexes"`

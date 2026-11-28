@@ -294,6 +294,11 @@ var envKeys = []envKey{
 	{"llm.max_run_time", func(c *Config, v string) (err error) { c.LLM.MaxRunTime, err = time.ParseDuration(v); return }, "most time model work may take in one run, e.g. 10m"},
 	{"llm.concurrency", func(c *Config, v string) (err error) { c.LLM.Concurrency, err = intVal(v); return }, "requests in flight at once (default 4; 1 sends them one by one)"},
 	{"llm.memory_days", func(c *Config, v string) (err error) { c.LLM.MemoryDays, err = intVal(v); return }, "days agent memory is kept"},
+	{"llm.runtime_schedule", func(c *Config, v string) error { c.LLM.RuntimeScheduleValue = strings.TrimSpace(v); return nil }, "when the running engine's agent works: continuous (default), hourly, daily, every <duration> (e.g. every 6h), on-signal or manual (only when asked)"},
+	{"llm.runtime_min_severity", func(c *Config, v string) error { c.LLM.RuntimeMinSeverity = strings.TrimSpace(v); return nil }, "on-signal: the lowest severity the agent works on: critical, high (default) or low"},
+	{"llm.runtime_signals", func(c *Config, v string) error { c.LLM.RuntimeSignals = listVal(v); return nil }, "on-signal: only findings with a routed signal whose id or category starts with one of these, comma-separated (e.g. R08,E02); empty: any signal"},
+	{"llm.max_daily_calls", func(c *Config, v string) error { n, err := intVal(v); c.LLM.MaxDailyCalls = &n; return err }, "most model requests a day, for everything the engine does with the model (default 200; 0 = no cap)"},
+	{"llm.max_daily_tokens", func(c *Config, v string) (err error) { c.LLM.MaxDailyTokens, err = intVal(v); return }, "most estimated tokens sent to the model a day (default 0 = no cap)"},
 	{"integrations.github.api", func(c *Config, v string) error { c.Integrations.GitHub.API = v; return nil }, "GitHub API URL (empty: the public service)"},
 	{"integrations.github.web", func(c *Config, v string) error { c.Integrations.GitHub.Web = v; return nil }, "GitHub web address (GitHub Enterprise Server only)"},
 	{"integrations.github.repo", func(c *Config, v string) error { c.Integrations.GitHub.Repo = v; return nil }, "GitHub repository (owner/name)"},
@@ -328,6 +333,11 @@ var envKeys = []envKey{
 	{"run.index_azure_sas", func(c *Config, v string) error { c.Run.IndexAzureSAS = v; return nil }, "Azure SAS token with read and list on the container (secret)"},
 	{"run.admins", func(c *Config, v string) error { c.Run.Admins = listVal(v); return nil }, "GitHub logins who can change settings, comma-separated (empty: repository admins)"},
 	{"run.sources", func(c *Config, v string) error { c.Run.Sources = listVal(v); return nil }, "repo=folder pairs, comma-separated"},
+	{"run.eval_interval", func(c *Config, v string) (err error) {
+		c.Run.EvalInterval, err = time.ParseDuration(strings.TrimSpace(v))
+		return
+	}, "how often runtime signals are evaluated, e.g. 1m (default; 10s to 1h)"},
+	{"run.ingest", func(c *Config, v string) error { c.Run.Ingest = strings.ToLower(strings.TrimSpace(v)); return nil }, "on (default) or paused: paused drops OpenTelemetry data as it arrives, counted, without slowing the sender"},
 	{"run.otlp_address", func(c *Config, v string) error { c.Run.OTLPAddress = v; return nil }, "host name apps use to reach the OTLP ports"},
 	{"run.docker_network", func(c *Config, v string) error { c.Run.DockerNetwork = v; return nil }, "Docker network apps join to reach the engine"},
 	{"cloud.enabled", func(c *Config, v string) error { b, err := boolVal(v); c.Cloud.Enabled = &b; return err }, "false sends nothing at all to Tomosu cloud: no learning signals, identity, PRI, outcomes, Pro rules, team lookup, model calls through the cloud or CI/CD check, and sign-in is refused (default: on)"},
@@ -558,6 +568,16 @@ func (c *Config) valueOf(key string) string {
 		return strconv.Itoa(c.LLM.Concurrency)
 	case "llm.memory_days":
 		return strconv.Itoa(c.LLM.MemoryDays)
+	case "llm.runtime_schedule":
+		return firstNonEmpty(c.LLM.RuntimeScheduleValue, ScheduleContinuous)
+	case "llm.runtime_min_severity":
+		return strings.ToLower(c.LLM.MinSeverity())
+	case "llm.runtime_signals":
+		return strings.Join(c.LLM.RuntimeSignals, ",")
+	case "llm.max_daily_calls":
+		return strconv.Itoa(c.LLM.DailyCalls())
+	case "llm.max_daily_tokens":
+		return strconv.Itoa(c.LLM.MaxDailyTokens)
 	case "integrations.github.api":
 		return c.Integrations.GitHub.API
 	case "integrations.github.web":
@@ -627,6 +647,13 @@ func (c *Config) valueOf(key string) string {
 		return c.Run.IndexAzureSAS
 	case "run.sources":
 		return strings.Join(c.Run.Sources, ",")
+	case "run.eval_interval":
+		if c.Run.EvalInterval == 0 {
+			return ""
+		}
+		return c.Run.EvalInterval.String()
+	case "run.ingest":
+		return firstNonEmpty(c.Run.Ingest, IngestOn)
 	case "run.otlp_address":
 		return c.Run.OTLPAddress
 	case "run.docker_network":
@@ -711,7 +738,7 @@ var envSections = []envSection{
 	{"Running the engine (`run`)", []string{
 		"Where the console and the OpenTelemetry ports listen, and who may change",
 		"settings when people sign in with GitHub.",
-	}, []string{"run.listen", "run.ui", "run.otlp_grpc_port", "run.otlp_http_port", "run.otlp_address", "run.docker_network", "run.admins", "data_dir", "events_days"}},
+	}, []string{"run.listen", "run.ui", "run.otlp_grpc_port", "run.otlp_http_port", "run.otlp_address", "run.docker_network", "run.admins", "data_dir", "events_days", "run.eval_interval", "run.ingest"}},
 	{"Scanning", []string{
 		"Defaults for `scan`; flags on the command line override them.",
 	}, []string{"path", "repo", "rules", "exclude", "include_tests", "format"}},
@@ -745,8 +772,10 @@ var envSections = []envSection{
 		"merge before a fix pull request opens. Nothing opens below a ready score of 70%.",
 	}, []string{"ci_gate.enabled", "ci_gate.mode", "ci_gate.prompt"}},
 	{"Agent: limits and behaviour", []string{
-		"Sensible defaults; change them to spend more or less per run.",
-	}, []string{"llm.max_calls", "llm.max_functions", "llm.max_batch_tokens", "llm.max_run_tokens", "llm.max_run_time", "llm.concurrency", "llm.timeout",
+		"When the running engine's agent works (runtime_schedule), how much it may spend",
+		"in a day (max_daily_calls, default 200) and per run. Sensible defaults.",
+	}, []string{"llm.runtime_schedule", "llm.runtime_min_severity", "llm.runtime_signals", "llm.max_daily_calls", "llm.max_daily_tokens",
+		"llm.max_calls", "llm.max_functions", "llm.max_batch_tokens", "llm.max_run_tokens", "llm.max_run_time", "llm.concurrency", "llm.timeout",
 		"llm.validate", "llm.draft", "llm.review", "llm.runtime", "llm.digest", "llm.repair_attempts",
 		"llm.hide_doubted", "llm.show_suggested", "llm.memory_days", "llm.api_key", "llm.base_url"}},
 }
@@ -758,6 +787,8 @@ var envExampleValue = map[string]string{
 	"llm.anthropic_api_key": "sk-ant-...", "llm.openai_api_key": "sk-...",
 	"run.listen": "0.0.0.0", "run.ui": "127.0.0.1:7600", "run.admins": "alice,bob",
 	"contrib.github_repo": "tomosuai/tomosu", "llm.max_calls": "30", "llm.timeout": "60s",
+	"llm.runtime_schedule": "continuous", "llm.runtime_min_severity": "high", "llm.runtime_signals": "R08,E02", "llm.max_daily_calls": "200", "llm.max_daily_tokens": "0",
+	"run.eval_interval": "1m", "run.ingest": "on",
 	"cloud.url": "https://cloud.example.com", "cloud.proxy": "http://proxy.example.com:3128", "cloud.ca_file": "/etc/ssl/corp-ca.pem",
 	"cloud.enabled": "true", "cloud.machine_key": "true", "cloud.timeout": "15s", "cloud.sync_interval": "1m", "cloud.channels.pri": "true", "cloud.pro_rules.update_interval": "24h", "cloud.pro_rules.allow_readable": "false", "cloud.license_key": "tmsk_...",
 	"cloud.channels.outcomes": "true", "fix_safety.auto_revert": "false", "ci_gate.enabled": "false", "ci_gate.mode": "tomosu", "ci_gate.prompt": "Reject any change that touches authentication", "notify.slack_webhook": "https://hooks.slack.com/services/...",

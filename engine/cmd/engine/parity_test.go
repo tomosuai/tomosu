@@ -163,6 +163,7 @@ var consoleActions = map[string]string{
 	"POST /api/engine/restart":                "settings restart",
 	"POST /prorules/refresh":                  "prorules update",
 	"POST /api/settings":                      "settings list|get KEY|set KEY=VALUE...",
+	"POST /api/findings/{id}/agent":           "agent ask <finding-id>",
 	"POST /settings/index-store/test":         "settings test-index-store",
 	"POST /api/settings/models":               "settings models",
 	"POST /api/rules/catalog/{id}/customize":  "rules catalog list|customize|test|save|rollback <rule-id>",

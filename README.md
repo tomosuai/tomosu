@@ -464,7 +464,8 @@ One routing point decides what the model is asked, in `scan` and in `run`:
 
 | | |
 |---|---|
-| **Budget** | One budget per run (requests, functions, tokens, time); a missing, slow or failing provider leaves the rules' findings exactly as they are. |
+| **Budget** | One budget per run (requests, functions, tokens, time), and a daily budget: at most `llm.max_daily_calls` model requests a day (default 200, `0` = no cap). A missing, slow or failing provider, or a used-up budget, leaves the rules' findings exactly as they are. |
+| **Schedule** | In `tomosu run` the agent works continuously by default; `llm.runtime_schedule` makes it work every hour, every day, only on matching signals (`on-signal`, by severity and signal) or only when someone asks on a finding (`manual`). Any waiting finding has **Ask Tomosu Agent now**. Schedule and budget apply at once: `tomosu agent schedule\|budget\|status\|ask`. |
 | **Transparency** | An opening note says what is sent where, and a closing line counts what the model did, in the terminal, JSON, SARIF, the PR comment and the UI. Every step is in `tomosu explain`. |
 | **Memory** | Verdicts are remembered locally (180 days; `tomosu memory show\|reset`), so they are not asked again; `tomosu digest` summarises the week. |
 | **New rules** | `tomosu rules propose` turns accepted Tomosu Agent patterns people accepted repeatedly into candidate rules that start in shadow. |
@@ -491,6 +492,9 @@ tomosu run                       OTLP receiver, context graph, runtime signals, 
 tomosu runtime [--pdf f --service s]   the services a running engine sees, or one service's PDF report
 tomosu graph                     the Production Context Graph (summary, or --format json|graphml|cypher)
 tomosu health                    a running engine's setup health, with fixes
+tomosu agent status|ask <id>     when the agent works, today's model budget; ask it about one finding now
+tomosu agent schedule hourly     continuous, hourly, daily, every 6h, on-signal or manual (agent budget N: requests a day)
+tomosu ingest pause|resume       stop or restart taking in OpenTelemetry data (dropped and counted; senders never slowed)
 tomosu publish --to github|gitlab|bitbucket --report results.json   post or update the PR/MR comment from CI
 tomosu connect github | disconnect github   create your own GitHub App in one click, or forget its keys
 tomosu login github | logout | auth status  sign in with GitHub on this machine, and who is signed in
@@ -530,6 +534,8 @@ tomosu autofix plan --repo R [--apply]              Auto Fix (autofix show|apply
 tomosu scans start --gitlab group/app [--branch B]  Pre-Merge: scan a branch on the engine (--github, --bitbucket too)
 tomosu scans list | scans forget ...                scanned branches
 tomosu settings list|get|set KEY=VALUE              Settings (settings models, settings restart)
+tomosu agent schedule|budget|status|ask <id>        when the agent works, its daily budget, Ask Tomosu Agent now
+tomosu ingest pause|resume|status                   pause or resume taking in OpenTelemetry data
 tomosu rules catalog list|customize|test|save <id>  Community Rules
 tomosu contrib list|correct|propose|apply           Contributions
 tomosu cloud login|sync|backfill                    Tomosu cloud and the PRI

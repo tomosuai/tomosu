@@ -57,6 +57,18 @@ llm:
   max_run_tokens: 0         # most estimated tokens sent (default: max_calls × max_batch_tokens)
   max_run_time: 10m         # most time model work may take; work done by then is kept
   concurrency: 4            # requests in flight at once (1 = one by one)
+  # When the running engine's agent works, and how much it may spend in a day.
+  # Both apply at once, without a restart. See docs/model-assist.md.
+  runtime_schedule: continuous  # or hourly, daily, every 6h, on-signal, manual (only when asked)
+  runtime_min_severity: high    # on-signal: critical, high or low
+  runtime_signals: []           # on-signal: only these signal ids or categories, e.g. [R08, E02]; empty: any
+  max_daily_calls: 200          # most model requests a day (0 = no cap)
+  max_daily_tokens: 0           # most estimated tokens a day (0 = no cap)
+
+# The running engine (`tomosu run`). Uncomment to change.
+# run:
+#   eval_interval: 1m         # how often runtime signals are evaluated (10s to 1h)
+#   ingest: on                # paused: drop OpenTelemetry data as it arrives (counted; the sender is never slowed)
 
 # Tomosu cloud. Learning signals (and, with identity on, who uses the engine) are
 # sent from the start, with no sign-in; PRI, Pro rules and fix safety only after a

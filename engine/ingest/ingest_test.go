@@ -16,6 +16,7 @@ import (
 	tracepb "go.opentelemetry.io/proto/slim/otlp/trace/v1"
 
 	"github.com/tomosuai/tomosu/engine/internal/otlptest"
+	"github.com/tomosuai/tomosu/engine/telemetry"
 )
 
 var res = otlptest.Res{Service: "shop", Version: "v1"}
@@ -215,5 +216,22 @@ func TestGRPCOverCleartextHTTP2(t *testing.T) {
 	}
 	if st := r.Stats(); st.Spans != 2 {
 		t.Errorf("spans %d", st.Spans)
+	}
+}
+
+// Paused, every batch is dropped and counted as it arrives, nothing is
+// queued, and the receiver still reports the data as received.
+func TestPausedDropsEverythingAndCountsIt(t *testing.T) {
+	r := New(Config{QueueBatches: 4})
+	r.SetPaused(true)
+	r.Offer(&telemetry.Batch{Spans: []telemetry.Span{{Name: "a"}, {Name: "b", Error: true}}})
+	st := r.Stats()
+	if !st.Paused || st.Dropped[DropPaused] != 2 || st.Accepted != 0 || st.Spans != 2 || st.LastReceived.IsZero() {
+		t.Fatalf("paused stats = %+v", st)
+	}
+	r.SetPaused(false)
+	r.Offer(&telemetry.Batch{Spans: []telemetry.Span{{Name: "c"}}})
+	if st := r.Stats(); st.Paused || st.Accepted != 1 {
+		t.Fatalf("after resuming = %+v", st)
 	}
 }

@@ -182,6 +182,11 @@ Sign this terminal in first to act as you (pull and merge requests as you, your 
   %[1]s settings restart                 Restart now
   %[1]s settings test-index-store [KEY=VALUE...]   check the code index storage
   %[1]s keys create|list|revoke --engine URL   access keys on a running engine
+  %[1]s agent status                     the agent's schedule and today's model budget
+  %[1]s agent ask <finding-id>            Ask Tomosu Agent now, whatever the schedule (the daily budget still applies)
+  %[1]s agent schedule continuous|hourly|daily|every 6h|on-signal|manual [--min-severity S] [--signals R08,E02]   when the running engine's agent works
+  %[1]s agent budget <requests-a-day> [--tokens N]   the daily model budget (0 = no cap; default 200)
+  %[1]s ingest status|pause|resume        pause or resume taking in OpenTelemetry data (paused data is dropped and counted)
   %[1]s memory reset --engine URL --yes  the Memory page's Reset
   %[1]s rules catalog list|customize|test|save|rollback <rule-id>   Community Rules: one rule on the engine
   %[1]s rules contribute --all --engine URL   Auto Contribute: plan everything not yet sent (contrib apply sends it)
@@ -300,6 +305,10 @@ func runCommand(args []string, out, errw io.Writer) error {
 		return runGraph(args[1:], out, errw)
 	case "ui":
 		return runUI(args[1:], out, errw)
+	case "agent":
+		return runAgent(args[1:], out, errw)
+	case "ingest":
+		return runIngest(args[1:], out, errw)
 	case "memory":
 		return runMemory(args[1:], out, errw)
 	case "publish":

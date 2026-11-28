@@ -36,6 +36,28 @@ Every step is recorded on the finding and shown by `tomosu explain`, in the JSON
 - **What is sent:** the function involved (every line numbered, likely secrets replaced by placeholders and restored locally), the file's import lines, the check's public name, risk and guidance, and the template fix's diff (case 1). Never other files, runtime evidence, or any check's detection logic.
 - **Visibility:** an opening notice says what is sent and to which provider, and a closing line counts what the model did, for example `model (openai gpt-x): 9 confirmed, 1 doubted, 3 fixes drafted, 0 new patterns, 5 of 30 requests used`.
 - **Nothing is applied automatically.** Drafted fixes are shown as patches. You apply them only by choosing Accept.
+- **A daily budget:** `llm.max_daily_calls` (default 200) caps the model requests the engine sends in a day, for everything it does with the model: the running engine's agent, scans from the console and `tomosu scan`. `llm.max_daily_tokens` can cap their estimated tokens too (default 0, no cap). Every request takes from it before it is sent, so the cap holds whatever the schedule. When it is used up, findings and rule fixes carry on unchanged, findings say when the agent starts again, and the count starts again at local midnight. It is kept in the data folder, so a restart does not reset it. 0 turns a cap off.
+
+## When the agent works (the running engine)
+
+`llm.runtime_schedule` decides when Tomosu Agent works on what `tomosu run` finds. It applies at once, with no restart.
+
+| Schedule | What happens |
+|---|---|
+| `continuous` (default) | The agent works on new findings as they appear, as before. A fix it has drafted for a finding is reused until the code changes. |
+| `hourly`, `daily`, `every 6h` (at least 10 minutes) | New findings wait. At each run the agent works through what is waiting, then stops until the next run. A waiting finding says when the next run is. |
+| `on-signal` | The agent works only on findings of at least `llm.runtime_min_severity` (`critical`, `high` (default) or `low`) and, when `llm.runtime_signals` lists signal ids or categories (for example `R08, E02`), only on findings with one of those signals routed to them. |
+| `manual` | The agent works only when someone asks on a finding. |
+
+Whatever the schedule, a finding the agent is waiting on has **Ask Tomosu Agent now** on its page (`tomosu agent ask <finding-id>`, or `POST /api/findings/{id}/agent`): the agent starts on it at once. The daily budget still applies. **Setup health** has a line with the schedule, the next run and today's use of the budget; `tomosu agent status` (and `GET /api/agent/schedule`) shows the same.
+
+```
+tomosu agent schedule hourly --engine URL
+tomosu agent schedule on-signal --min-severity critical --signals R08,E02
+tomosu agent budget 100 --tokens 500000      # requests a day, and estimated tokens a day (0 = no cap)
+tomosu agent status
+tomosu agent ask <finding-id>
+```
 
 ## In the running engine
 
@@ -76,7 +98,7 @@ Making a proposed rule active is always a person's decision.
 
 Each provider keeps its own key, so switching provider in Settings needs no new key: the chosen provider's key is used, and `llm.api_key` only when that provider has none.
 
-Model settings are read when the engine starts. After saving one, every page shows **Settings changed. Restart the engine to apply them.** with a **Restart now** button for admins: the engine shuts down cleanly and starts again in place, with the same command and environment, and nobody is signed out. Where the engine runs under a supervisor that you prefer to use, restart it there instead.
+Model settings are read when the engine starts, except the schedule and the daily budget (`llm.runtime_schedule`, `llm.runtime_min_severity`, `llm.runtime_signals`, `llm.max_daily_calls`, `llm.max_daily_tokens`), which apply at once. After saving one of the others, every page shows **Settings changed. Restart the engine to apply them.** with a **Restart now** button for admins: the engine shuts down cleanly and starts again in place, with the same command and environment, and nobody is signed out. Where the engine runs under a supervisor that you prefer to use, restart it there instead.
 
 Every setting can also be an environment variable; `engine/.env.example` lists them all with a comment each (copy it to `.env`, which git ignores).
 
@@ -105,6 +127,11 @@ Every setting can also be an environment variable; `engine/.env.example` lists t
 | `llm.max_run_tokens` | `TOMOSU_LLM_MAX_RUN_TOKENS` | max_calls × max_batch_tokens | Estimated tokens per run |
 | `llm.max_run_time` | `TOMOSU_LLM_MAX_RUN_TIME` | `10m` | Time per run |
 | `llm.concurrency` | `TOMOSU_LLM_CONCURRENCY` | `4` | Requests in flight at once (1 sends them one by one) |
+| `llm.runtime_schedule` | `TOMOSU_LLM_RUNTIME_SCHEDULE` | `continuous` | When the running engine's agent works: `continuous`, `hourly`, `daily`, `every <duration>`, `on-signal` or `manual`. Applies at once |
+| `llm.runtime_min_severity` | `TOMOSU_LLM_RUNTIME_MIN_SEVERITY` | `high` | `on-signal`: the lowest severity worked on (`critical`, `high` or `low`) |
+| `llm.runtime_signals` | `TOMOSU_LLM_RUNTIME_SIGNALS` | (any) | `on-signal`: only findings with one of these signal ids or categories, comma-separated |
+| `llm.max_daily_calls` | `TOMOSU_LLM_MAX_DAILY_CALLS` | `200` | Model requests a day, for everything the engine does with the model; `0` = no cap. Applies at once |
+| `llm.max_daily_tokens` | `TOMOSU_LLM_MAX_DAILY_TOKENS` | `0` | Estimated tokens a day; `0` = no cap. Applies at once |
 
 The earlier variable names `TOMOSU_MODELS_PROVIDER`, `TOMOSU_MODELS_MODEL`, `TOMOSU_MODELS_BASE_URL` and `TOMOSU_MODELS_API_KEY` still work.
 

@@ -93,7 +93,7 @@ Every setting is listed with its value and its source: command-line flag, enviro
 - Plain settings go into the config file the engine was started with (or `./config.yaml`), and its comments are kept.
 - Secrets (model and code-host tokens) go into `.env`, readable by you only, and are never shown again.
 - A setting that comes from a real environment variable shows an **environment override** badge. Change it where the engine is started.
-- Changes apply when the engine restarts.
+- Most changes apply when the engine restarts. The agent's schedule and daily budget (in the Tomosu Agent section: `llm.runtime_schedule`, `llm.runtime_min_severity`, `llm.runtime_signals`, `llm.max_daily_calls`, `llm.max_daily_tokens`) and `run.ingest` (in the OpenTelemetry section: on or paused) apply at once.
 - Each change is recorded with who made it (the optional name field) and the old and new values. Secrets are masked in the record.
 
 ## Rules
@@ -136,6 +136,8 @@ This page checks:
 - load and drops
 - index delivery from your bucket
 - model assist (on or off, and which model)
+- the agent's schedule and today's model budget (for example *every hour · next run 14:00 · 12 of 200 model requests today*), a warning when the budget is used up
+- whether taking in OpenTelemetry data is paused, and how much was dropped while paused
 - whether a fixed UI token is set
 - the operations log
 - each configured code host has a token

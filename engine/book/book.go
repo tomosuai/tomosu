@@ -87,6 +87,10 @@ type Config struct {
 	// OnReaction, when set, is told about every Accept and Reject (for the
 	// operations log).
 	OnReaction func(it *Item, r graph.Reaction)
+	// AgentGate, when set, is Tomosu Agent's schedule and daily budget as
+	// they are now (agentgate.go); it is asked on every pass, so a change in
+	// Settings applies at once. Nil: the agent works continuously.
+	AgentGate func() AgentGate
 }
 
 // Book is safe for concurrent use.
@@ -113,6 +117,14 @@ type Book struct {
 	revMu     sync.Mutex
 	revs      map[string]finding.GateReview
 	revLoaded bool
+	// win is an interval schedule's run window, askedFor the findings
+	// someone asked the agent about, queued whether the last pass left work
+	// waiting, and assistLater the indexes whose model assist waits for
+	// the schedule (agentgate.go). All under mu.
+	win         window
+	askedFor    map[string]bool
+	queued      bool
+	assistLater map[string]bool
 }
 
 // agentAnswer is what model assist returned for one runtime finding.
@@ -182,7 +194,8 @@ func New(cfg Config) *Book {
 	if cfg.Now == nil {
 		cfg.Now = time.Now
 	}
-	return &Book{cfg: cfg, cache: map[string]cached{}, assisting: map[string]bool{}, agentRT: loadAgentCache(cfg.DataDir), inflight: map[string]bool{}}
+	return &Book{cfg: cfg, cache: map[string]cached{}, assisting: map[string]bool{}, agentRT: loadAgentCache(cfg.DataDir), inflight: map[string]bool{},
+		askedFor: map[string]bool{}, assistLater: map[string]bool{}}
 }
 
 // Item is a recommendation with its latest reaction.
@@ -238,6 +251,13 @@ func (b *Book) Code(ctx context.Context) ([]finding.Finding, error) {
 			b.cache[e.Path] = c
 			b.mu.Unlock()
 			b.assist(e, src, c)
+		} else {
+			b.mu.Lock()
+			later := b.assistLater[e.Path]
+			b.mu.Unlock()
+			if later {
+				b.assist(e, b.cfg.Sources[e.Repo], c)
+			}
 		}
 		out = append(out, c.findings...)
 	}
@@ -250,7 +270,18 @@ func (b *Book) assist(e *codestore.Entry, root string, c cached) {
 	if b.cfg.Assist == nil || root == "" || len(c.findings) == 0 {
 		return
 	}
+	// The schedule decides when this runs too: an interval schedule runs
+	// it in its window, on-signal and manual only for findings production
+	// points at (not here), and nothing runs while the daily budget is used
+	// up. It is kept for later rather than dropped.
+	g := b.gate()
 	b.mu.Lock()
+	if g.BudgetOut || g.Mode == GateOnSignal || g.Mode == GateManual || (g.Mode == GateEvery && !b.win.Open) {
+		b.assistLater[e.Path] = true
+		b.mu.Unlock()
+		return
+	}
+	delete(b.assistLater, e.Path)
 	if b.assisting[e.Path] {
 		b.mu.Unlock()
 		return
@@ -297,9 +328,24 @@ func (b *Book) investigate(fs []finding.Finding, checks map[string]*rules.Check)
 			return cur, prev
 		}
 	}
-	out := investigate.Run(in)
+	return b.agentPass(investigate.Run(in))
+}
+
+// agentPass hands the investigated findings to Tomosu Agent: it opens an
+// interval schedule's window when a run is due, starts what the schedule
+// allows, and closes the window once nothing is left waiting.
+func (b *Book) agentPass(out []finding.Finding) []finding.Finding {
+	g, now := b.gate(), b.cfg.Now()
+	b.mu.Lock()
+	b.openWindow(g, now)
+	b.queued = false
+	b.mu.Unlock()
 	out = b.agentCauses(out)
-	return b.draftCauses(out)
+	out = b.draftCauses(out)
+	b.mu.Lock()
+	b.closeWindow(g, now, b.queued)
+	b.mu.Unlock()
+	return out
 }
 
 // mergeAgentCauses folds causes model assist named for different signals in

@@ -159,6 +159,21 @@ type LLM struct {
 	// Concurrency is how many requests may be in flight at once within one
 	// kind of model work. Default 4; 1 sends them one after another.
 	Concurrency int `yaml:"concurrency"`
+
+	// RuntimeScheduleValue is when the running engine's agent works
+	// (agentcontrol.go): continuous (default), hourly, daily, every <duration>,
+	// on-signal or manual. Read it through RuntimeSchedule.
+	RuntimeScheduleValue string `yaml:"runtime_schedule"`
+	// RuntimeMinSeverity and RuntimeSignals choose what the on-signal schedule
+	// works on: findings of at least this severity (default high), and, when
+	// set, routed signals whose id or category starts with one of these.
+	RuntimeMinSeverity string   `yaml:"runtime_min_severity"`
+	RuntimeSignals     []string `yaml:"runtime_signals"`
+	// MaxDailyCalls caps model requests a day for everything the engine does
+	// with the model (default 200, 0 = no cap); MaxDailyTokens caps their
+	// estimated tokens (default 0 = no cap). Read the first through DailyCalls.
+	MaxDailyCalls  *int `yaml:"max_daily_calls"`
+	MaxDailyTokens int  `yaml:"max_daily_tokens"`
 }
 
 // On reports a switch, treating unset as on.
@@ -249,6 +264,12 @@ type Run struct {
 	IndexSecretKey   string `yaml:"index_secret_key"`
 	IndexAzureKey    string `yaml:"index_azure_key"`
 	IndexAzureSAS    string `yaml:"index_azure_sas"`
+	// EvalInterval is how often runtime signals are evaluated (the
+	// --eval-interval flag; default 1m).
+	EvalInterval time.Duration `yaml:"eval_interval"`
+	// Ingest is on (default) or paused: paused drops OpenTelemetry data as it
+	// arrives, counted, without ever slowing the sender.
+	Ingest string `yaml:"ingest"`
 }
 
 // Cloud holds the settings of the link to Tomosu cloud: where it is, how to
@@ -523,6 +544,9 @@ func (c *Config) validate() error {
 		}
 	}
 	if err := c.validateGate(); err != nil {
+		return err
+	}
+	if err := c.validateAgentControl(); err != nil {
 		return err
 	}
 	return c.validateCloud()
@@ -826,6 +850,9 @@ func (c *Config) RunSettings() []Setting {
 	add("index-dir", c.Run.IndexDir)
 	if c.Run.IndexPullInterval > 0 {
 		add("index-pull-interval", c.Run.IndexPullInterval.String())
+	}
+	if c.Run.EvalInterval > 0 {
+		add("eval-interval", c.Run.EvalInterval.String())
 	}
 	for _, src := range c.Run.Sources {
 		add("source", src)

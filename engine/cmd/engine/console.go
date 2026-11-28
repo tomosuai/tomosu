@@ -137,6 +137,10 @@ func liveSetting(key string) bool {
 	switch key {
 	case "cloud.enabled", "cloud.channels.signals", "cloud.channels.identity", "cloud.channels.outcomes":
 		return true
+	// The agent's schedule and daily budget and the ingest switch are read
+	// as they are now on every pass.
+	case "llm.runtime_schedule", "llm.runtime_min_severity", "llm.runtime_signals", "llm.max_daily_calls", "llm.max_daily_tokens", "run.ingest":
+		return true
 	}
 	return strings.HasPrefix(key, "ci_gate.")
 }
@@ -726,6 +730,16 @@ func (c *console) Indexes() ui.IndexesView {
 	return v
 }
 
+// agentControl is the agent's schedule and today's budget, as now.
+func (c *console) agentControl() agentControl {
+	var open bool
+	var next time.Time
+	if c.recs != nil {
+		open, next = c.recs.AgentWindow()
+	}
+	return agentControlOf(c.current(), c.dataDir, open, next)
+}
+
 func (c *console) Health() []ui.HealthCheck {
 	var out []ui.HealthCheck
 	add := func(name string, ok bool, warn bool, detail, fix string) {
@@ -745,7 +759,7 @@ func (c *console) Health() []ui.HealthCheck {
 		"build one in CI with `"+brand.BinaryName+" index` and put it in the index folder or your bucket (docs/code-indexes.md)")
 	add("Telemetry arriving", st.Received > 0, true, firstNonEmpty(st.LastReceived, "nothing received yet"),
 		"point your OpenTelemetry Collector at this engine's OTLP ports with the safe exporter settings (docs/runtime.md)")
-	add("Load", st.Dropped == 0, true, fmt.Sprintf("mode %s, %d dropped", st.Mode, st.Dropped),
+	add("Load", st.Dropped-st.DroppedPaused == 0, true, fmt.Sprintf("mode %s, %d dropped", st.Mode, st.Dropped-st.DroppedPaused),
 		"drops under load are expected and never slow the collector; see the capacity guide if they persist")
 	add("Code index delivery", c.puller != nil, true, map[bool]string{true: "pulling from your bucket", false: "reading the index folder only"}[c.puller != nil],
 		"optional: set --index-source or "+brand.Env("INDEX_STORE")+" to pull indexes from your bucket")
@@ -774,6 +788,13 @@ func (c *console) Health() []ui.HealthCheck {
 	if cfg.LLM.Enabled {
 		ok, detail, fix := runtimeAgentReadiness(cfg, c.code, c.recs)
 		add("Runtime fixes from "+agent, ok, true, detail, fix)
+		ac := c.agentControl()
+		add(agent+" schedule and budget", !ac.Budget.Exhausted, true, ac.Summary,
+			"wait for the new day, or raise llm.max_daily_calls in Settings → "+agent+" (0 = no cap)")
+	}
+	if cfg.Run.IngestPaused() {
+		add("Taking in OpenTelemetry data", false, true, fmt.Sprintf("paused (run.ingest): %d item(s) dropped since the engine started", st.DroppedPaused),
+			"Settings → OpenTelemetry: set run.ingest to on, or run `"+brand.BinaryName+" ingest resume`")
 	}
 	if prs, err := fixpr.OpenStore(c.dataDir).List(); err == nil && len(prs) > 0 {
 		open, merged := 0, 0

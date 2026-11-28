@@ -93,6 +93,7 @@ func (b *Book) agentCauses(fs []finding.Finding) []finding.Finding {
 	var out []finding.Finding
 	var pending []agentJob
 	now := b.cfg.Now()
+	g := b.gate()
 	for _, f := range fs {
 		if !agentRuntimeEligible(f) {
 			out = append(out, f)
@@ -107,6 +108,7 @@ func (b *Book) agentCauses(fs []finding.Finding) []finding.Finding {
 		b.mu.Lock()
 		ans, asked := b.agentRT[key]
 		running := b.inflight[key]
+		may, why := b.mayStart(g, f, "looks for causes again")
 		b.mu.Unlock()
 		if asked && len(ans.Findings) > 0 {
 			for _, a := range ans.Findings {
@@ -123,18 +125,26 @@ func (b *Book) agentCauses(fs []finding.Finding) []finding.Finding {
 		case running:
 			out = append(out, withAgentNote(f, finding.Agent()+" is investigating this production problem"))
 		case asked && now.Sub(ans.At) < agentRetry:
-			out = append(out, withAgentNote(f, fmt.Sprintf("%s read the likely causes on %s and named no cause it could confirm in the code; it looks again when the evidence changes",
-				finding.Agent(), ans.At.Local().Format("Jan 2 15:04"))))
+			out = append(out, withAgentNote(f, fmt.Sprintf("%s read the likely causes on %s and named no cause it could confirm in the code; it looks again when the evidence changes. Ask %s on this finding to look again now",
+				finding.Agent(), ans.At.Local().Format("Jan 2 15:04"), finding.Agent())))
+		case !may:
+			out = append(out, withAgentNote(f, why))
 		default:
 			out = append(out, withAgentNote(f, "Queued for "+finding.Agent()))
 			pending = append(pending, agentJob{key: key, f: f, prio: agentPriority(f)})
 		}
 	}
 	sortJobs(pending)
-	for _, j := range pending {
+	for i, j := range pending {
 		if !b.claim(j.key) {
+			b.mu.Lock()
+			b.queued = b.queued || i < len(pending)
+			b.mu.Unlock()
 			break
 		}
+		b.mu.Lock()
+		b.started(j.f.ID)
+		b.mu.Unlock()
 		e, _ := b.cfg.Code.Deployed(j.f.Location.Repo, j.f.Location.Commit)
 		root := b.cfg.Sources[j.f.Location.Repo]
 		go func(j agentJob) {
@@ -218,6 +228,7 @@ func (b *Book) draftCauses(fs []finding.Finding) []finding.Finding {
 	byRepo := map[string][]int{}
 	var order []string
 	now := b.cfg.Now()
+	g := b.gate()
 	for i := range fs {
 		f := fs[i]
 		if !needsRuntimeDraft(f) {
@@ -227,6 +238,7 @@ func (b *Book) draftCauses(fs []finding.Finding) []finding.Finding {
 		b.mu.Lock()
 		ans, asked := b.agentRT[key]
 		running := b.inflight["drafts|"+f.Location.Repo]
+		may, why := b.mayStart(g, f, "drafts fixes again")
 		b.mu.Unlock()
 		if asked && hasDraft(ans) {
 			d := ans.Findings[0]
@@ -241,8 +253,10 @@ func (b *Book) draftCauses(fs []finding.Finding) []finding.Finding {
 		case running:
 			fs[i] = withAgentNote(f, finding.Agent()+" is drafting a fix for what production shows here")
 		case asked && now.Sub(ans.At) < agentRetry:
-			fs[i] = withAgentNote(f, fmt.Sprintf("%s tried to draft a fix on %s and none passed verification; the written guidance applies",
-				finding.Agent(), ans.At.Local().Format("Jan 2 15:04")))
+			fs[i] = withAgentNote(f, fmt.Sprintf("%s tried to draft a fix on %s and none passed verification; the written guidance applies. Ask %s on this finding to try again now",
+				finding.Agent(), ans.At.Local().Format("Jan 2 15:04"), finding.Agent()))
+		case !may:
+			fs[i] = withAgentNote(f, why)
 		default:
 			fs[i] = withAgentNote(f, "Queued for "+finding.Agent()+" to draft a fix")
 			if _, ok := byRepo[f.Location.Repo]; !ok {
@@ -261,12 +275,18 @@ func (b *Book) draftCauses(fs []finding.Finding) []finding.Finding {
 			return x.Weight > y.Weight
 		})
 		if !b.claim("drafts|" + repo) {
+			b.mu.Lock()
+			b.queued = true
+			b.mu.Unlock()
 			break
 		}
 		work := make([]finding.Finding, 0, len(idx))
+		b.mu.Lock()
 		for _, i := range idx {
 			work = append(work, fs[i])
+			b.started(fs[i].ID)
 		}
+		b.mu.Unlock()
 		e, _ := b.cfg.Code.Deployed(repo, work[0].Location.Commit)
 		root := b.cfg.Sources[repo]
 		go func(repo string, work []finding.Finding) {

@@ -73,6 +73,9 @@ type Stats struct {
 	PriorityFill  float64           `json:"priority_queue_fill"`
 	LastReceived  time.Time         `json:"last_received,omitempty"`
 	MemoryPressed bool              `json:"memory_pressure"`
+	// Paused is set while run.ingest is paused: data is received and
+	// dropped (DropPaused), the sender still gets a quick success.
+	Paused bool `json:"paused,omitempty"`
 }
 
 // Drop and reject reasons.
@@ -82,6 +85,7 @@ const (
 	DropReduced     = "reduced_mode_sampling"
 	DropProtective  = "protective_mode"
 	DropRateLimited = "source_rate_limit"
+	DropPaused      = "paused"
 	RejectDecode    = "decode_error"
 	RejectTooLarge  = "too_large"
 	RejectAuth      = "unauthorized"
@@ -97,6 +101,7 @@ type Receiver struct {
 	points, accept atomic.Uint64
 	lastNano       atomic.Int64
 	memPressure    atomic.Bool
+	paused         atomic.Bool
 	mu             sync.Mutex
 	dropped        map[string]uint64
 	rejected       map[string]uint64
@@ -173,12 +178,24 @@ func (r *Receiver) reject(reason string) {
 	r.mu.Unlock()
 }
 
+// SetPaused pauses or resumes taking data in (run.ingest). While paused every
+// batch is dropped and counted as it arrives; senders are never slowed or
+// refused, so a collector's queue does not fill up.
+func (r *Receiver) SetPaused(p bool) { r.paused.Store(p) }
+
+// Paused reports whether taking data in is paused.
+func (r *Receiver) Paused() bool { return r.paused.Load() }
+
 // Offer queues a decoded batch without ever blocking.
 func (r *Receiver) Offer(b *telemetry.Batch) {
 	r.spans.Add(uint64(len(b.Spans)))
 	r.logs.Add(uint64(len(b.Logs)))
 	r.points.Add(uint64(len(b.Points)))
 	r.lastNano.Store(time.Now().UnixNano())
+	if r.paused.Load() {
+		r.drop(DropPaused, b.Size())
+		return
+	}
 	prio, normal := b.Split()
 
 	if prio.Size() > 0 {
@@ -304,7 +321,7 @@ func (r *Receiver) Stats() Stats {
 	s := Stats{Requests: r.requests.Load(), Spans: r.spans.Load(), Logs: r.logs.Load(), Points: r.points.Load(),
 		Accepted: r.accept.Load(), Dropped: d, Rejected: rj, Mode: r.Mode().String(),
 		QueueFill: float64(len(r.normal)) / float64(cap(r.normal)), PriorityFill: float64(len(r.prio)) / float64(cap(r.prio)),
-		MemoryPressed: r.memPressure.Load()}
+		MemoryPressed: r.memPressure.Load(), Paused: r.paused.Load()}
 	if n := r.lastNano.Load(); n > 0 {
 		s.LastReceived = time.Unix(0, n).UTC()
 	}

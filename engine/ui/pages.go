@@ -162,51 +162,58 @@ var essentialSettings = map[string]struct {
 	group, about string
 	order        int
 }{
-	"llm.enabled":             {agentGroup, "Turn " + finding.Agent() + " on with your own model.", 1},
-	"llm.provider":            {agentGroup, "Who runs the model: your Tomosu free account, a model provider with your own key, or a server on your machine.", 2},
-	"llm.model":               {agentGroup, "The model to use: pick one, or type any name the provider accepts.", 3},
-	"llm.anthropic_api_key":   {agentGroup, "Your Anthropic API key.", 4},
-	"llm.openai_api_key":      {agentGroup, "Your OpenAI API key.", 5},
-	"llm.api_key":             {agentGroup, "Your API key for the chosen provider. Optional for servers on your machine.", 6},
-	"llm.base_url":            {agentGroup, "The provider's endpoint. Leave empty for the usual one; set it for a region, a gateway or your own server.", 7},
-	"run.listen":              {otelGroup, "127.0.0.1 for this computer only, 0.0.0.0 to receive from other machines.", 1},
-	"run.otlp_grpc_port":      {otelGroup, "OTLP gRPC port. Empty turns it off.", 2},
-	"run.otlp_http_port":      {otelGroup, "OTLP HTTP port. Empty turns it off.", 3},
-	"run.otlp_address":        {otelGroup, "Host name your apps use to reach this engine. Leave empty on a single computer.", 4},
-	"run.docker_network":      {otelGroup, "In Docker: the network apps join to reach the engine.", 5},
-	"run.sources":             {otelGroup, "Optional repo=folder pairs, so findings get ready-to-apply fixes.", 7},
-	"run.index_store":         {indexGroup, "Where CI keeps the code indexes. Local: the index folder only. A bucket: the engine pulls new indexes from it into the index folder.", 1},
-	"run.index_dir":           {indexGroup, "Folder the engine reads code indexes from. With a bucket, new indexes are copied here. Empty: <data folder>/indexes.", 2},
-	"run.index_azure_account": {indexGroup, "Azure storage account name.", 3},
-	"run.index_bucket":        {indexGroup, "Bucket name (S3, Google Cloud Storage) or container name (Azure).", 4},
-	"run.index_prefix":        {indexGroup, "Folder inside the bucket. Empty: the top.", 5},
-	"run.index_region":        {indexGroup, "Region of the S3 bucket, for example us-east-1.", 6},
-	"run.index_endpoint":      {indexGroup, "Only for S3-compatible stores (MinIO, R2, Ceph) or Azurite: their address. Empty for the cloud service itself.", 7},
-	"run.index_access_key_id": {indexGroup, "S3 access key id, or a Google Cloud Storage HMAC access id. Empty on S3: AWS_ACCESS_KEY_ID or the pod's workload identity.", 8},
-	"run.index_secret_key":    {indexGroup, "S3 secret access key, or the Google Cloud Storage HMAC secret.", 9},
-	"run.index_azure_key":     {indexGroup, "Storage account key. Or leave it empty and give a SAS token.", 10},
-	"run.index_azure_sas":     {indexGroup, "SAS token with read and list on the container.", 11},
-	"run.index_pull_interval": {indexGroup, "How often the engine looks for new indexes in the bucket.", 12},
-	"run.admins":              {"People", "GitHub logins who can change settings. Empty means repository admins.", 1},
-	"cloud.enabled":           {cloudGroup, "Off sends nothing at all to " + brand.DisplayName + " cloud: no learning signals, identity, PRI, fix outcomes, Pro rules, model calls through the cloud or CI/CD check, and sign-in is refused. On: each item below decides. To turn it off for your user account on this computer (all folders), without a running engine: " + brand.BinaryName + " cloud off.", 0},
-	"cloud.channels.pri":      {cloudGroup, "Send PRI data to " + brand.DisplayName + " cloud.", 1},
-	"cloud.sync_interval":     {cloudGroup, "How often the PRI score refreshes.", 2},
-	"cloud.channels.signals":  {cloudGroup, "Send learning signals, with no sign-in: counts of how rules, fixes and the product are used, and what each person did under a look-alike name. No code or file paths. Identity, below, adds who those people are. DO_NOT_TRACK=1 also turns it off. See what is sent on the Shared data page.", 3},
-	"cloud.channels.identity": {cloudGroup, "Also send the logins, user ids and names of people who use this engine (GitHub, GitLab, Bitbucket), their organizations and the names of public repositories. Never private repository names, e-mail addresses, code or paths.", 4},
-	"cloud.signals_interval":  {cloudGroup, "How often learning signals are sent.", 5},
-	"cloud.license_key":       {cloudGroup, "License key for Pro rules where nobody signs in (servers, CI). Create one in " + brand.DisplayName + " cloud. A sign-in wins.", 6},
-	"cloud.channels.outcomes": {cloudGroup, "Fix safety (paid plan): send what happened to accepted fixes and how their services behaved after the deploy, as codes and numbers only.", 7},
-	"fix_safety.auto_revert":  {cloudGroup, "When a fix makes production worse, open its revert pull request with auto-merge on. Off: every revert needs a click.", 8},
-	"ci_gate.enabled":         {cloudGroup, "Before a fix pull request opens, one model call through " + brand.DisplayName + " cloud checks that the changes are safe and ready to merge. Nothing opens below 70%. Pro.", 9},
-	"ci_gate.mode":            {cloudGroup, "Use " + brand.DisplayName + "'s own review, or add a prompt of your own that says what to check.", 10},
-	"ci_gate.prompt":          {cloudGroup, "What you want checked, in your own words. It is added to " + brand.DisplayName + "'s security and safety checks, which always run.", 11},
-	"cloud.machine_key":       {cloudGroup, "On: the install id every request carries is a one-way hash of this computer's machine id, the same for every data folder. Off: this install's random id, which is new when the data folder is deleted.", 12},
-	"notify.slack_webhook":    {"Alerts", "Slack incoming webhook: a message when a person is needed (a fix made production worse).", 1},
-	"notify.email_to":         {"Alerts", "Email addresses for the same alerts, comma-separated.", 2},
-	"notify.email_from":       {"Alerts", "Sender address of alert emails.", 3},
-	"notify.smtp_url":         {"Alerts", "Mail server: smtp://user:password@host:587.", 4},
-	"contrib.repo":            {"Contributions", "Rules repository for contributions (owner/name).", 1},
-	"events_days":             {"History", "Days of activity history to keep.", 1},
+	"llm.enabled":              {agentGroup, "Turn " + finding.Agent() + " on with your own model.", 1},
+	"llm.provider":             {agentGroup, "Who runs the model: your Tomosu free account, a model provider with your own key, or a server on your machine.", 2},
+	"llm.model":                {agentGroup, "The model to use: pick one, or type any name the provider accepts.", 3},
+	"llm.anthropic_api_key":    {agentGroup, "Your Anthropic API key.", 4},
+	"llm.openai_api_key":       {agentGroup, "Your OpenAI API key.", 5},
+	"llm.api_key":              {agentGroup, "Your API key for the chosen provider. Optional for servers on your machine.", 6},
+	"llm.base_url":             {agentGroup, "The provider's endpoint. Leave empty for the usual one; set it for a region, a gateway or your own server.", 7},
+	"llm.runtime_schedule":     {agentGroup, "When the agent works on what the running engine finds: continuously, on a schedule (new findings wait for the next run), only on matching signals, or only when someone asks on a finding. Applies at once.", 8},
+	"llm.runtime_min_severity": {agentGroup, "On matching signals: the lowest severity the agent works on.", 9},
+	"llm.runtime_signals":      {agentGroup, "On matching signals: only findings with one of these signals, by id or category, comma-separated (for example R08, E02). Empty: any signal.", 10},
+	"llm.max_daily_calls":      {agentGroup, "Most model requests a day, for everything the engine does with the model. When it is used up, findings and rule fixes carry on and the agent starts again at midnight. 0 means no cap.", 11},
+	"llm.max_daily_tokens":     {agentGroup, "Most estimated tokens sent to the model a day. 0 means no cap.", 12},
+	"run.listen":               {otelGroup, "127.0.0.1 for this computer only, 0.0.0.0 to receive from other machines.", 1},
+	"run.otlp_grpc_port":       {otelGroup, "OTLP gRPC port. Empty turns it off.", 2},
+	"run.otlp_http_port":       {otelGroup, "OTLP HTTP port. Empty turns it off.", 3},
+	"run.otlp_address":         {otelGroup, "Host name your apps use to reach this engine. Leave empty on a single computer.", 4},
+	"run.docker_network":       {otelGroup, "In Docker: the network apps join to reach the engine.", 5},
+	"run.sources":              {otelGroup, "Optional repo=folder pairs, so findings get ready-to-apply fixes.", 7},
+	"run.ingest":               {otelGroup, "On: take in OpenTelemetry data. Paused: drop it as it arrives (counted on Setup health); your collector is never slowed. Applies at once.", 8},
+	"run.eval_interval":        {otelGroup, "How often runtime signals are evaluated, for example 1m (default) or 5m. Needs a restart.", 9},
+	"run.index_store":          {indexGroup, "Where CI keeps the code indexes. Local: the index folder only. A bucket: the engine pulls new indexes from it into the index folder.", 1},
+	"run.index_dir":            {indexGroup, "Folder the engine reads code indexes from. With a bucket, new indexes are copied here. Empty: <data folder>/indexes.", 2},
+	"run.index_azure_account":  {indexGroup, "Azure storage account name.", 3},
+	"run.index_bucket":         {indexGroup, "Bucket name (S3, Google Cloud Storage) or container name (Azure).", 4},
+	"run.index_prefix":         {indexGroup, "Folder inside the bucket. Empty: the top.", 5},
+	"run.index_region":         {indexGroup, "Region of the S3 bucket, for example us-east-1.", 6},
+	"run.index_endpoint":       {indexGroup, "Only for S3-compatible stores (MinIO, R2, Ceph) or Azurite: their address. Empty for the cloud service itself.", 7},
+	"run.index_access_key_id":  {indexGroup, "S3 access key id, or a Google Cloud Storage HMAC access id. Empty on S3: AWS_ACCESS_KEY_ID or the pod's workload identity.", 8},
+	"run.index_secret_key":     {indexGroup, "S3 secret access key, or the Google Cloud Storage HMAC secret.", 9},
+	"run.index_azure_key":      {indexGroup, "Storage account key. Or leave it empty and give a SAS token.", 10},
+	"run.index_azure_sas":      {indexGroup, "SAS token with read and list on the container.", 11},
+	"run.index_pull_interval":  {indexGroup, "How often the engine looks for new indexes in the bucket.", 12},
+	"run.admins":               {"People", "GitHub logins who can change settings. Empty means repository admins.", 1},
+	"cloud.enabled":            {cloudGroup, "Off sends nothing at all to " + brand.DisplayName + " cloud: no learning signals, identity, PRI, fix outcomes, Pro rules, model calls through the cloud or CI/CD check, and sign-in is refused. On: each item below decides. To turn it off for your user account on this computer (all folders), without a running engine: " + brand.BinaryName + " cloud off.", 0},
+	"cloud.channels.pri":       {cloudGroup, "Send PRI data to " + brand.DisplayName + " cloud.", 1},
+	"cloud.sync_interval":      {cloudGroup, "How often the PRI score refreshes.", 2},
+	"cloud.channels.signals":   {cloudGroup, "Send learning signals, with no sign-in: counts of how rules, fixes and the product are used, and what each person did under a look-alike name. No code or file paths. Identity, below, adds who those people are. DO_NOT_TRACK=1 also turns it off. See what is sent on the Shared data page.", 3},
+	"cloud.channels.identity":  {cloudGroup, "Also send the logins, user ids and names of people who use this engine (GitHub, GitLab, Bitbucket), their organizations and the names of public repositories. Never private repository names, e-mail addresses, code or paths.", 4},
+	"cloud.signals_interval":   {cloudGroup, "How often learning signals are sent.", 5},
+	"cloud.license_key":        {cloudGroup, "License key for Pro rules where nobody signs in (servers, CI). Create one in " + brand.DisplayName + " cloud. A sign-in wins.", 6},
+	"cloud.channels.outcomes":  {cloudGroup, "Fix safety (paid plan): send what happened to accepted fixes and how their services behaved after the deploy, as codes and numbers only.", 7},
+	"fix_safety.auto_revert":   {cloudGroup, "When a fix makes production worse, open its revert pull request with auto-merge on. Off: every revert needs a click.", 8},
+	"ci_gate.enabled":          {cloudGroup, "Before a fix pull request opens, one model call through " + brand.DisplayName + " cloud checks that the changes are safe and ready to merge. Nothing opens below 70%. Pro.", 9},
+	"ci_gate.mode":             {cloudGroup, "Use " + brand.DisplayName + "'s own review, or add a prompt of your own that says what to check.", 10},
+	"ci_gate.prompt":           {cloudGroup, "What you want checked, in your own words. It is added to " + brand.DisplayName + "'s security and safety checks, which always run.", 11},
+	"cloud.machine_key":        {cloudGroup, "On: the install id every request carries is a one-way hash of this computer's machine id, the same for every data folder. Off: this install's random id, which is new when the data folder is deleted.", 12},
+	"notify.slack_webhook":     {"Alerts", "Slack incoming webhook: a message when a person is needed (a fix made production worse).", 1},
+	"notify.email_to":          {"Alerts", "Email addresses for the same alerts, comma-separated.", 2},
+	"notify.email_from":        {"Alerts", "Sender address of alert emails.", 3},
+	"notify.smtp_url":          {"Alerts", "Mail server: smtp://user:password@host:587.", 4},
+	"contrib.repo":             {"Contributions", "Rules repository for contributions (owner/name).", 1},
+	"events_days":              {"History", "Days of activity history to keep.", 1},
 }
 
 // agentGroup is the Settings section for the agent's own model.
@@ -233,6 +240,13 @@ var indexFieldStores = map[string]string{
 	"run.index_endpoint": "s3 gcs azure", "run.index_azure_account": "azure", "run.index_access_key_id": "s3 gcs",
 	"run.index_secret_key": "s3 gcs", "run.index_azure_key": "azure", "run.index_azure_sas": "azure",
 	"run.index_pull_interval": "s3 gcs azure",
+}
+
+// scheduleChoices label the agent schedules in the Settings dropdown; any
+// other saved value (every 6h) is shown as it is.
+var scheduleChoices = []struct{ Value, Label string }{
+	{"continuous", "Continuously"}, {"hourly", "Every hour"}, {"daily", "Every 24 hours"},
+	{"on-signal", "On matching signals"}, {"manual", "Only when asked"},
 }
 
 // indexStoreChoices label the storages in the Settings dropdown.
@@ -1169,6 +1183,9 @@ var pagesTmpl = template.Must(template.Must(pageTmpl.Clone()).Parse(`
 {{else if or (eq .Key "cloud.enabled") (eq .Key "cloud.machine_key") (eq .Key "cloud.channels.pri") (eq .Key "cloud.channels.signals") (eq .Key "cloud.channels.identity") (eq .Key "cloud.channels.outcomes")}}<select name="set.{{.Key}}"><option value="true"{{if ne .Value "false"}} selected{{end}}>On</option><option value="false"{{if eq .Value "false"}} selected{{end}}>Off</option></select>
 {{else if eq .Key "cloud.signals_interval"}}<select name="set.{{.Key}}">{{$v := .Value}}{{$known := false}}{{range $o := list "15m" "30m" "1h" "6h" "24h"}}<option value="{{$o}}"{{if eq $o $v}} selected{{$known = true}}{{end}}>{{if eq $o "15m"}}Every 15 minutes{{else if eq $o "30m"}}Every 30 minutes{{else if eq $o "1h"}}Every hour{{else if eq $o "6h"}}Every 6 hours{{else}}Every day{{end}}</option>{{end}}{{if not $known}}<option value="{{$v}}" selected>Every {{$v}}</option>{{end}}</select>
 {{else if eq .Key "ci_gate.enabled"}}{{if $.Pro}}<select name="set.{{.Key}}" id="cigate-on"><option value="false"{{if ne .Value "true"}} selected{{end}}>Off</option><option value="true"{{if eq .Value "true"}} selected{{end}}>On</option></select>{{else}}<div class="muted">{{template "lockicon"}} A Pro feature · <a href="/prorules">Unlock to get this feature</a></div>{{end}}
+{{else if eq .Key "llm.runtime_schedule"}}{{$v := .Value}}<select name="set.{{.Key}}" id="agent-schedule" class="fixedsel">{{$known := false}}{{range $o := scheduleChoices}}<option value="{{$o.Value}}"{{if eq $o.Value $v}} selected{{$known = true}}{{end}}>{{$o.Label}}</option>{{end}}{{if and $v (not $known)}}<option value="{{$v}}" selected>{{$v}}</option>{{end}}</select>
+{{else if eq .Key "llm.runtime_min_severity"}}<select name="set.{{.Key}}" class="fixedsel"><option value="critical"{{if eq .Value "critical"}} selected{{end}}>Critical</option><option value="high"{{if eq .Value "high"}} selected{{end}}>High and Critical</option><option value="low"{{if eq .Value "low"}} selected{{end}}>Any severity</option></select>
+{{else if eq .Key "run.ingest"}}<select name="set.{{.Key}}" id="ingest" class="fixedsel"><option value="on"{{if ne .Value "paused"}} selected{{end}}>On</option><option value="paused"{{if eq .Value "paused"}} selected{{end}}>Paused</option></select>
 {{else if eq .Key "ci_gate.mode"}}{{if $.Pro}}<select name="set.{{.Key}}" id="cigate-mode" class="fixedsel"><option value="tomosu"{{if ne .Value "custom"}} selected{{end}}>{{product}}'s intelligent CI/CD</option><option value="custom"{{if eq .Value "custom"}} selected{{end}}>My own CI/CD (a prompt I write)</option></select>{{end}}
 {{else if eq .Key "ci_gate.prompt"}}{{if $.Pro}}<textarea name="set.{{.Key}}" id="cigate-prompt" rows="6" maxlength="4000" style="width:100%;max-width:640px" placeholder="For example: Reject any change that touches authentication or payments. Every change that adds a network call must set a timeout. Do not add new dependencies.">{{.Value}}</textarea><div class="muted" style="font-size:12px">Up to 4,000 characters. Only used when "My own CI/CD" is chosen.</div>{{end}}
 {{else if eq .Key "fix_safety.auto_revert"}}<select name="set.{{.Key}}"><option value="false"{{if ne .Value "true"}} selected{{end}}>Off</option><option value="true"{{if eq .Value "true"}} selected{{end}}>On</option></select>
