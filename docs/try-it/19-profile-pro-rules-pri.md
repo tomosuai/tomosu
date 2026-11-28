@@ -11,7 +11,7 @@ What this shows: the **Profile** page (your plan), the **Pro rules** page, the n
 
 1. Click **Profile** in the left menu (under Setup), or click your name at the bottom of the menu.
 2. At the top you see your plan: **Pro** or **Community**.
-3. **Tomosu account** shows the account you signed up with on Tomosu cloud (Google or GitHub). Every Tomosu cloud account is **Pro** for now.
+3. **Tomosu account** shows the account you signed up with on Tomosu cloud and the plan it gives this engine. Not signed up yet? Choose **Sign up for Pro** and sign in with Google or GitHub.
 4. **This engine** shows how you signed in here: with your company's own GitHub (or GitLab, Bitbucket) app, or a key. That sign-in only says who you are on this engine and what you can change; on its own it is **Community**.
 
 ## PRI banner

@@ -368,35 +368,81 @@ func compiles(path string, src []byte) string {
 		return ""
 	}
 	defer os.RemoveAll(tmp)
-	file := filepath.Join(tmp, filepath.Base(path))
-	if err := os.WriteFile(file, src, 0o644); err != nil {
-		return ""
-	}
-	var cmd []string
-	switch strings.ToLower(filepath.Ext(path)) {
+	base := filepath.Base(path)
+	ext := strings.ToLower(filepath.Ext(path))
+	var tool string
+	switch ext {
 	case ".py":
-		cmd = []string{"python3", "-m", "py_compile", file}
+		tool = "python3"
 	case ".js", ".mjs", ".cjs":
-		cmd = []string{"node", "--check", file}
+		tool = "node"
 	case ".go":
-		cmd = []string{"gofmt", "-e", "-l", file}
+		tool = "gofmt"
 	default:
 		return ""
 	}
-	if _, err := exec.LookPath(cmd[0]); err != nil {
+	if _, err := exec.LookPath(tool); err != nil {
 		return ""
 	}
-	var stderr bytes.Buffer
-	x := exec.Command(cmd[0], cmd[1:]...)
-	x.Stderr = &stderr
-	if err := x.Run(); err != nil {
-		msg := strings.TrimSpace(strings.ReplaceAll(stderr.String(), file, filepath.Base(path)))
+	check := func(name string, args ...string) string {
+		file := filepath.Join(tmp, name)
+		if err := os.WriteFile(file, src, 0o644); err != nil {
+			return ""
+		}
+		var stderr bytes.Buffer
+		x := exec.Command(tool, append(args, file)...)
+		x.Stderr = &stderr
+		if x.Run() == nil {
+			return ""
+		}
+		msg := strings.TrimSpace(strings.ReplaceAll(stderr.String(), file, base))
 		if i := strings.Index(msg, "\n"); i > 0 && len(msg) > 300 {
 			msg = msg[:i]
 		}
+		if msg == "" {
+			msg = tool + " found a syntax error"
+		}
 		return msg
 	}
-	return ""
+	switch ext {
+	case ".py":
+		return check(base, "-m", "py_compile")
+	case ".go":
+		return check(base, "-e", "-l")
+	case ".js":
+		// A .js file is CommonJS or an ES module, and nothing outside the
+		// file says which (the examples have no package.json). Node before
+		// 20.19 checks every .js as CommonJS, so modules fail; 20.19 and
+		// later guess, and pass a module with a syntax error. Naming the
+		// file .cjs, then .mjs, gives the same strict check on every Node
+		// version; the code compiles if it parses as either.
+		stem := strings.TrimSuffix(base, filepath.Ext(base))
+		cjs := check(stem+".cjs", "--check")
+		if cjs == "" {
+			return ""
+		}
+		esm := check(stem+".mjs", "--check")
+		if esm == "" {
+			return ""
+		}
+		if looksLikeModule(cjs) {
+			return esm
+		}
+		return cjs
+	default: // .mjs and .cjs say which they are
+		return check(base, "--check")
+	}
+}
+
+// looksLikeModule reports whether node's CommonJS error is about ES module
+// syntax, so the module check's error is the one worth showing.
+func looksLikeModule(msg string) bool {
+	for _, s := range []string{"outside a module", "ES module", "Unexpected token 'export'", "import.meta"} {
+		if strings.Contains(msg, s) {
+			return true
+		}
+	}
+	return false
 }
 
 // runtimeExamples checks that a runtime signal's examples give only facts

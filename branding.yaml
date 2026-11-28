@@ -1,5 +1,5 @@
 # Single source of truth for product/company naming.
-# The name is a placeholder. To rename everything in one step:
+# To rename everything in one step:
 #   scripts/rename.sh <new-name>
 # Never hard-code these values elsewhere; read them from here or from build-time variables.
 
@@ -16,9 +16,9 @@ config_dir: ~/.tomosu
 # dark and favicon variants from it). Replace this file to rebrand.
 logo: engine/ui/static/logo.svg
 
-# Placeholder hostnames until real domains exist
+# Placeholder hostnames: these features are off until the services exist
 helm_repo_url: https://charts.example.invalid
 install_script_url: https://get.example.invalid
 rules_registry_url: https://rules.example.invalid
-docs_url: https://docs.example.invalid
+docs_url: https://tomosu.ai/docs   # documentation site (SARIF informationUri)
 cloud_url: https://user-ms.tomosu.ai   # Tomosu cloud: PRI sign-up (Google or GitHub)
