@@ -43,6 +43,11 @@ make ci      # go.mod/go.sum tidy, formatting, vet, tests, every rule's examples
 make evals   # also every rule on pinned open-source repositories (downloads about 2 GB the first time)
 ```
 
+Tests and `make` targets never send anything to Tomosu cloud: the Makefile sets `DO_NOT_TRACK=1`
+and `TOMOSU_SIGNALS_ON_EXIT=0` for every command it runs (so does CI, for every job and the demo
+engine), and the Go tests use a temporary home folder and a local stand-in for the cloud. A test
+fails if anything lands in your own `~/.tomosu`.
+
 For a rule, `make evals` must pass too: its findings on the corpus are labelled real or false
 (`bench/evals/labels.yaml`, with a reason) and at least 80% must be real. Maintainers can help
 with the labels.

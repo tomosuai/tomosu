@@ -2,6 +2,8 @@
 # CI check: rename a scratch copy of the repo to a dummy name, then build and
 # test it. Proves the name can be changed in one step without leftovers.
 set -euo pipefail
+# A test run never sends anything to the cloud (the Makefile sets the same).
+export DO_NOT_TRACK=1
 root="$(git rev-parse --show-toplevel)"
 tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
 git -C "$root" ls-files -z | (cd "$root" && xargs -0 tar cf -) | (cd "$tmp" && tar xf -)

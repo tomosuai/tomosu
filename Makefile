@@ -15,6 +15,14 @@ CLOUD_URL    := $(call brand,cloud_url)
 # the working directory. Model behaviour is covered by `make eval` against
 # recorded answers, and by `make eval-live` when you ask for it explicitly.
 NO_MODEL     := $(ENV_PREFIX)LLM_ENABLED=false
+# Tests and CI never send anything to Tomosu cloud: every command these
+# targets run (the binary, go test, the scripts) sees DO_NOT_TRACK=1 (no
+# learning signals or identity) and <PREFIX>SIGNALS_ON_EXIT=0 (no upload at
+# the end of a scan), even though `make build` puts the cloud address in.
+# They are set only for the commands make runs, never in your shell.
+export DO_NOT_TRACK := 1
+$(ENV_PREFIX)SIGNALS_ON_EXIT := 0
+export $(ENV_PREFIX)SIGNALS_ON_EXIT
 VERSION      ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 COMMIT       ?= $(shell git rev-parse --short HEAD 2>/dev/null || echo unknown)
 
@@ -131,9 +139,11 @@ snapshot-release: rules-validate
 	cp $(RELEASE_PUB) $(SNAPSHOT_DIR)/trust.pub.json
 	$(MAKE) build check-no-pro-in-snapshot
 
+# Its own data folder under dist/, so the scans never touch the operations
+# log in your home folder.
 scan-smoke: snapshot  ## the built binary finds the planted issues in the check examples using its embedded rules
-	cd engine && $(NO_MODEL) ../bin/$(BINARY) scan ../rules/v1 --include-tests --exit-code > /dev/null; test $$? -eq 1
-	cd engine && $(NO_MODEL) ../bin/$(BINARY) scan ../rules/v1 --include-tests --format sarif --out ../dist/examples.sarif
+	cd engine && $(NO_MODEL) ../bin/$(BINARY) scan ../rules/v1 --include-tests --data-dir ../dist/scan-smoke-data --exit-code > /dev/null; test $$? -eq 1
+	cd engine && $(NO_MODEL) ../bin/$(BINARY) scan ../rules/v1 --include-tests --data-dir ../dist/scan-smoke-data --format sarif --out ../dist/examples.sarif
 
 rename-test:     ## prove a rename is a one-step change
 	scripts/test-rename.sh

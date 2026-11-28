@@ -8,6 +8,9 @@
 # .cache/evals/demo-venv) and a built bin/tomosu. Everything listens on
 # 127.0.0.1 and is stopped at the end.
 set -euo pipefail
+# A test run never sends anything to the cloud (the Makefile sets the same).
+export DO_NOT_TRACK=1
+export TOMOSU_SIGNALS_ON_EXIT=0
 root="$(cd "$(dirname "$0")/../.." && pwd)"
 bin="$root/bin/tomosu"
 cache="$root/.cache/evals"

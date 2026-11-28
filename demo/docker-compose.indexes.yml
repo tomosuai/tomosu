@@ -44,6 +44,7 @@ services:
     environment:
       <<: *bucket-env
       COMMIT: ${COMMIT:-demo-2}
+      DO_NOT_TRACK: ${DO_NOT_TRACK:-}
     entrypoint: ["sh", "-c"]
     command:
       - >-
