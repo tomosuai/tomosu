@@ -38,7 +38,7 @@ func TestCloudStatusSaysLearningSignalsAreSent(t *testing.T) {
 	if err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
-	if strings.Contains(out, "nothing is sent to") || !strings.Contains(out, "learning signals on") || !strings.Contains(out, "anonymous") {
+	if strings.Contains(out, "nothing is sent to") || !strings.Contains(out, "learning signals on") || !strings.Contains(out, "with no sign-in") {
 		t.Fatalf("cloud status: %s", out)
 	}
 	t.Setenv("TOMOSU_CLOUD_CHANNELS_SIGNALS", "false")

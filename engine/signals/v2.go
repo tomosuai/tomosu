@@ -1,11 +1,14 @@
 package signals
 
 // Payload version 2: what Tomosu cloud needs to see how each install uses
-// the product. A customer's identity comes from their Tomosu cloud account (the cloud joins
-// a signed-in upload to it); nothing here names a person, a company, a
-// repository or a file. Every value is a count, a bucket, a day-precision
-// date or a word from one of the closed lists below; anything else becomes
-// "other" or is dropped.
+// the product. Every value here is a count, a bucket, a day-precision date
+// or a word from one of the closed lists below; anything else becomes
+// "other" or is dropped. Nothing in this part names a file, and people and
+// private repositories appear only under look-alike keys. Names are sent
+// only in the identity section (details.go), while cloud.channels.identity
+// is on: the logins, user ids and names of people who use the engine, their
+// organizations, repository owners and public repository names. A signed-in
+// upload is also joined to the Tomosu cloud account.
 
 import (
 	"regexp"

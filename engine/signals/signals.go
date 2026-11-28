@@ -1,15 +1,17 @@
-// Package signals builds the anonymous learning signals the engine sends to
-// Tomosu cloud: how rules and
-// fixes fare, what Tomosu Agent did, how the product is used and set up.
+// Package signals builds the learning signals the engine sends to Tomosu
+// cloud, with no sign-in: how rules and fixes fare, what Tomosu Agent did,
+// how the product is used and set up, and what each person did under a
+// look-alike name. With identity on, the Identity section (details.go) also
+// names the people, their organizations and public repositories.
 // They make the rules matrix more precise for community and Pro users.
 //
 // Everything here is built from what the engine already records locally
 // (its operations log, fix pull requests, setup checks, page use), and only
 // through typed fields: a payload can hold rule ids from the catalogue,
 // fixed words (reasons, sources, routes, setting names, page names), numbers
-// and look-alike names. It can never hold code, file paths, real repository,
-// service or function names, people's names or e-mail addresses, raw logs
-// or secrets; a test fails if one ever appears.
+// and look-alike names. Outside the Identity section it can never hold code,
+// file paths, real repository, service or function names, people's names or
+// e-mail addresses, raw logs or secrets; a test fails if one ever appears.
 //
 // The payload travels like PRI measurements: JSON over HTTPS to Tomosu
 // cloud, or as a file through the outbox for an engine with no connection.

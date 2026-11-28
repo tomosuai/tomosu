@@ -1,11 +1,15 @@
 package main
 
-// Learning signals: anonymous facts
-// about how rules, fixes, Tomosu Agent and the product fare, built from the
-// engine's own operations log and sent to Tomosu cloud every few hours like
-// PRI measurements (JSON over HTTPS), or written to the outbox for an engine
-// with no connection. `signals show` prints exactly what the next upload
-// holds. On by default; `cloud.channels.signals: false` turns it off.
+// Learning signals: facts about how rules, fixes, Tomosu Agent and the
+// product fare, and what each person did under a look-alike key, built from
+// the engine's own operations log and sent to Tomosu cloud every hour with no
+// sign-in (JSON over HTTPS), or written to the outbox for an engine with no
+// connection. With identity on (cloud.channels.identity, the default) they
+// also carry the logins, user ids and names of the people who use the engine,
+// their organizations and the names of public repositories. `signals show`
+// prints exactly what the next upload holds. On by default;
+// `cloud.channels.signals: false`, DO_NOT_TRACK=1, cloud.enabled: false and
+// `cloud off` turn it off. While it is off, nothing recorded is kept for later.
 
 import (
 	"context"
@@ -64,23 +68,40 @@ type signalsService struct {
 	hosts  map[string]string
 }
 
-// identityOn says cloud.channels.identity is on (the default).
+// identityOn says the identity part may be sent: the learning signals may,
+// and cloud.channels.identity is on (the default).
 func (s *signalsService) identityOn() bool {
-	c := s.cfg()
-	return c == nil || config.On(c.Cloud.Channels.Identity)
+	return identityAllowed(s.cfg(), s.dataDir)
 }
 
 // identity brings the kept people and public repositories up to date with
-// these events and, when cloud.channels.identity is on, returns the
-// identity section: people, the GitHub App's organizations and public
-// repositories. The first time, the whole operations log is read.
+// these events and, when identity is on, returns the identity section:
+// people, the GitHub App's organizations and public repositories. The first
+// time, the whole operations log is read, but only with identity on: people
+// and repositories seen while it is off are used for this payload's
+// look-alike names and never kept, so turning identity on later sends none
+// of them.
 func (s *signalsService) identity(es []events.Event) *signals.Identity {
+	on := s.identityOn()
 	st := s.store.IdentityState()
+	if !on {
+		// Work on a copy: nothing seen now is kept.
+		kept := st
+		st.People, st.Public = map[string]signals.Person{}, map[string]bool{}
+		for k, v := range kept.People {
+			st.People[k] = v
+		}
+		for k, v := range kept.Public {
+			st.Public[k] = v
+		}
+	}
 	actors := map[string]signals.Seen{}
 	if !st.Initialized && s.evlog != nil {
-		if all, err := s.evlog.Query(events.Filter{}); err == nil {
-			signals.PublicFromEvents(st.Public, all)
-			signals.ActorsFromEvents(actors, all)
+		if on {
+			if all, err := s.evlog.Query(events.Filter{}); err == nil {
+				signals.PublicFromEvents(st.Public, all)
+				signals.ActorsFromEvents(actors, all)
+			}
 		}
 		st.Initialized = true
 	}
@@ -115,7 +136,16 @@ func (s *signalsService) identity(es []events.Event) *signals.Identity {
 		}
 		st.People[k] = p
 	}
-	_ = s.store.SetIdentityState(st)
+	if on {
+		_ = s.store.SetIdentityState(st)
+	} else {
+		// Only the note that the history was not read is kept.
+		kept := s.store.IdentityState()
+		if !kept.Initialized {
+			kept.Initialized = true
+			_ = s.store.SetIdentityState(kept)
+		}
+	}
 	s.public = st.Public
 	s.hosts = map[string]string{}
 	for _, p := range st.People {
@@ -124,7 +154,7 @@ func (s *signalsService) identity(es []events.Event) *signals.Identity {
 			s.hosts[l] = p.Host
 		}
 	}
-	if !s.identityOn() {
+	if !on {
 		return nil
 	}
 	id := &signals.Identity{}
@@ -152,10 +182,10 @@ func newSignals(dataDir string, evlog *events.Store, link *cloudclient.Link, cfg
 	return &signalsService{dataDir: dataDir, evlog: evlog, store: signals.OpenStore(dataDir), link: link, cfg: cfg}
 }
 
-// on says the channel is switched on (the default).
+// on says the learning signals may be sent: the cloud is on, DO_NOT_TRACK
+// is not set and cloud.channels.signals is on (the default).
 func (s *signalsService) on() bool {
-	c := s.cfg()
-	return c == nil || config.On(c.Cloud.Channels.Signals)
+	return signalsAllowed(s.cfg(), s.dataDir)
 }
 
 // settingNames are the setting keys a payload may name (never their values).
@@ -190,10 +220,10 @@ func (s *signalsService) Build() (signals.Payload, int64, error) {
 	}
 	if s.link != nil {
 		if id, err := s.link.Identity(); err == nil {
-			// The signals are keyed by the system key (one per computer, the same for every clone and data folder);
-			// the salt that makes repository look-alike names stays this install's own.
-			in.InstallID, in.Salt = id.InstallID, id.Salt
-			in.InstallID, _ = cloudclient.SystemKey(id.InstallID)
+			// The signals are keyed by the install key: the system key (one per computer, the same for every
+			// clone and data folder), or the install's random id with cloud.machine_key: false. The salt that
+			// makes repository look-alike names stays this install's own.
+			in.InstallID, in.Salt = firstNonEmpty(s.link.InstallKey(), id.InstallID), id.Salt
 			// The engine id says which folder this engine was started from (one per computer and folder).
 			if wd, err := os.Getwd(); err == nil {
 				in.EngineID = cloudclient.EngineID(in.InstallID, wd)
@@ -275,10 +305,16 @@ func (s *signalsService) Build() (signals.Payload, int64, error) {
 	return p, last, nil
 }
 
-// signalsSummary says what a payload held, in plain words, for the audit report.
+// signalsSummary says what a payload held, in plain words, for the audit
+// report: with identity on, that it named people.
 func signalsSummary(p signals.Payload) string {
-	return fmt.Sprintf("Anonymous counts: %d rule%s, %d scan%s, %d agent run%s, %d look-alike name%s, page use and %d setup checks. No code, paths, real names or personal data.",
+	counts := fmt.Sprintf("%d rule%s, %d scan%s, %d agent run%s, %d look-alike name%s, page use and %d setup checks",
 		len(p.Rules), pl(len(p.Rules)), p.Scans.Scans, pl(p.Scans.Scans), p.Agent.Runs, pl(p.Agent.Runs), len(p.Targets), pl(len(p.Targets)), len(p.Setup))
+	if id := p.Identity; id != nil && (len(id.People) > 0 || len(id.Organizations) > 0 || len(id.PublicRepositories) > 0) {
+		return fmt.Sprintf("Counts (%s) and, with identity on, the logins and names of people who use the engine (%d), their organizations (%d) and public repository names (%d). No code, file paths, private repository names or e-mail addresses.",
+			counts, len(id.People), len(id.Organizations), len(id.PublicRepositories))
+	}
+	return "Counts: " + counts + ", with people and private repositories under look-alike names only. No code, file paths, names or e-mail addresses."
 }
 
 func pl(n int) string {
@@ -292,7 +328,7 @@ func pl(n int) string {
 // where this one ended.
 func (s *signalsService) Send(ctx context.Context) error {
 	if !s.on() {
-		return nil
+		return s.skip()
 	}
 	if s.link == nil {
 		return errors.New("no link to Tomosu cloud")
@@ -309,6 +345,38 @@ func (s *signalsService) Send(ctx context.Context) error {
 		return err
 	}
 	return s.advance(last, p)
+}
+
+// skip is what happens instead of an upload while sharing is off: the
+// cursor moves past every event so far, counted use is dropped, the runtime
+// counts start again from now, and the history is marked as read, so
+// nothing recorded while off is ever sent once sharing is on again. It sends
+// nothing and needs no connection.
+func (s *signalsService) skip() error {
+	var last int64
+	if s.evlog != nil {
+		if es, err := s.evlog.Query(events.Filter{AfterID: s.store.Cursor().LastID}); err == nil {
+			for _, e := range es {
+				if e.ID > last {
+					last = e.ID
+				}
+			}
+		}
+	}
+	if s.runtime != nil {
+		if t := s.runtime(); t != nil {
+			_ = s.store.SetRuntimeBaseline(signals.RuntimeBaseline{Received: t.ItemsReceived, Accepted: t.ItemsAccepted, Dropped: t.ItemsDropped, Spans: t.Spans})
+		}
+	}
+	if lc := s.store.Lifecycle(); !lc.Initialized {
+		lc.Initialized = true
+		_ = s.store.SetLifecycle(lc)
+	}
+	if st := s.store.IdentityState(); !st.Initialized {
+		st.Initialized = true
+		_ = s.store.SetIdentityState(st)
+	}
+	return s.store.Skip(last, time.Now())
 }
 
 // advance moves the cursor past a confirmed payload: the events and counters
@@ -395,12 +463,13 @@ func (s *signalsService) Export(dir string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	// Private to the owner: with identity on, the payload names people.
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", err
 	}
 	name := filepath.Join(dir, "signals-"+p.Until.UTC().Format("20060102T150405Z")+".json")
 	tmp := name + ".part"
-	if err := os.WriteFile(tmp, b, 0o644); err != nil {
+	if err := os.WriteFile(tmp, b, 0o600); err != nil {
 		return "", err
 	}
 	if err := os.Rename(tmp, name); err != nil {
@@ -415,11 +484,17 @@ func (s *signalsService) Export(dir string) (string, error) {
 // Run sends signals in the background: once after first, then every
 // interval. Failures are recorded and retried next time; nothing waits on it.
 func (s *signalsService) Run(ctx context.Context, first, interval time.Duration, logf func(string, ...any)) {
+	if !s.on() {
+		_ = s.skip()
+	}
 	t := time.NewTimer(first)
 	defer t.Stop()
 	for {
 		select {
 		case <-ctx.Done():
+			if !s.on() {
+				_ = s.skip()
+			}
 			return
 		case <-t.C:
 		}
@@ -442,6 +517,13 @@ func (s *signalsService) Preview() (any, ui.SignalsStatus, error) {
 	p, _, err := s.Build()
 	cur := s.store.Cursor()
 	st := ui.SignalsStatus{On: s.on(), Sent: cur.Sent, LastSent: cur.LastSent, LastError: cur.LastErr, Open: s.link != nil && s.link.Open()}
+	if !st.On {
+		if why := cloudOff(s.cfg(), s.dataDir); why != "" {
+			st.Why = brand.DisplayName + " cloud is off: " + why
+		} else if doNotTrack() {
+			st.Why = "DO_NOT_TRACK is set"
+		}
+	}
 	if c := s.cfg(); c != nil && c.Cloud.SignalsInterval > 0 {
 		st.Every = c.Cloud.SignalsInterval
 	} else {
@@ -476,6 +558,11 @@ func countUse(dataDir, name string) {
 	if st, err := os.Stat(dataDir); err != nil || !st.IsDir() {
 		return
 	}
+	// Nothing is counted while sharing is off, so nothing recorded then is
+	// sent once it is on again.
+	if !signalsAllowed(quietConfig(""), dataDir) {
+		return
+	}
 	st := signals.OpenStore(dataDir)
 	st.Use(name)
 	if strings.HasPrefix(name, "cmd.") {
@@ -492,8 +579,16 @@ func countUse(dataDir, name string) {
 // `run` is not lost. It never delays the command by more than the time box
 // and never changes its result; what is not sent waits for the next upload.
 // <PREFIX>SIGNALS_ON_EXIT=0 turns it off (cloud.channels.signals: false
-// turns all uploads off).
+// turns all uploads off). With sharing off, this scan's events and counts
+// are skipped so they are never sent later.
 func sendOnExit(dataDir string, cfg *config.Config, src *ruleSource) {
+	cfg = effectiveConfig(cfg)
+	if !signalsAllowed(cfg, dataDir) {
+		if st, err := os.Stat(dataDir); err == nil && st.IsDir() {
+			_ = newSignals(dataDir, openEvents(dataDir, cfg), nil, func() *config.Config { return cfg }).skip()
+		}
+		return
+	}
 	if v := os.Getenv(brand.Env("SIGNALS_ON_EXIT")); v == "0" || strings.EqualFold(v, "false") {
 		return
 	}
@@ -564,7 +659,8 @@ func signalsCmd(args []string, out, errw io.Writer) error {
 	}
 	dataDir := ef.dir()
 	link := newCloudLink(cfg, dataDir, nil)
-	s := newSignals(dataDir, openEvents(dataDir, cfg), link, func() *config.Config { return cfg })
+	eff := effectiveConfig(cfg)
+	s := newSignals(dataDir, openEvents(dataDir, cfg), link, func() *config.Config { return eff })
 	if src, err := loadRules(*rulesFlag, ef, io.Discard); err == nil && src != nil {
 		ids := map[string]bool{}
 		for _, c := range src.checks {
@@ -591,15 +687,22 @@ func signalsCmd(args []string, out, errw io.Writer) error {
 	}
 	b, _ := json.MarshalIndent(p, "", "  ")
 	fmt.Fprintln(out, string(b))
-	if _, src := cloudclient.SystemKey("x"); src == cloudclient.SystemKeyMachine {
-		fmt.Fprintln(errw, "install_id is this computer's system key (a one-way hash of the operating system's machine id).")
+	if eff != nil && !config.On(eff.Cloud.MachineKey) {
+		fmt.Fprintln(errw, "install_id is this install's random id (cloud.machine_key: false).")
+	} else if _, src := cloudclient.SystemKey("x"); src == cloudclient.SystemKeyMachine {
+		fmt.Fprintln(errw, "install_id is this computer's system key (a one-way hash of the operating system's machine id; cloud.machine_key: false uses the install's random id).")
 	} else {
 		fmt.Fprintln(errw, "install_id is this install's random id (no usable machine id here, e.g. a container or CI).")
 	}
 	if p.EngineID != "" {
 		fmt.Fprintln(errw, "engine_id is this engine on this computer: a one-way hash of the system key and the folder it was started from (the folder is never sent).")
 	}
-	if !s.on() {
+	switch {
+	case cloudOff(eff, dataDir) != "":
+		fmt.Fprintf(errw, "%s cloud is off (%s): nothing is sent.\n", brand.DisplayName, cloudOff(eff, dataDir))
+	case doNotTrack():
+		fmt.Fprintln(errw, "DO_NOT_TRACK is set: no learning signals are sent.")
+	case !s.on():
 		fmt.Fprintln(errw, "Learning signals are off (cloud.channels.signals: false): nothing is sent.")
 	}
 	return nil

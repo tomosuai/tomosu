@@ -91,3 +91,21 @@ func TestStoreRemembers(t *testing.T) {
 		t.Error(Words(v))
 	}
 }
+
+// Text from the cloud's verdict is cleaned before it is shown or sent on to
+// Slack or e-mail: no mentions, markup or control characters, and short.
+func TestWordsCleansCloudText(t *testing.T) {
+	v := Verdict{Verdict: VerdictRegressed, Summary: map[string]string{"error_rate_change": "+40% <!channel> <@U123> @here\x1b[31m" + strings.Repeat("x", 200)}}
+	w := Words(v)
+	for _, bad := range []string{"<!channel>", "<@", "@here", "\x1b", "<", ">"} {
+		if strings.Contains(w, bad) {
+			t.Errorf("Words keeps %q: %q", bad, w)
+		}
+	}
+	if len([]rune(w)) > 160 || !strings.Contains(w, "+40%") {
+		t.Errorf("Words: %q", w)
+	}
+	if w := Words(Verdict{Verdict: "<!everyone> " + strings.Repeat("y", 500)}); strings.Contains(w, "<!") || len([]rune(w)) > 90 {
+		t.Errorf("unknown verdict: %q", w)
+	}
+}

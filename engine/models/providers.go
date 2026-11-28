@@ -223,6 +223,19 @@ func SetTomosuInstallID(f func() string) {
 	tomosuMu.Unlock()
 }
 
+// tomosuTransport, when set, gives the transport for Tomosu cloud requests:
+// the cloud link's proxy (cloud.proxy) and certificate authorities
+// (cloud.ca_file).
+var tomosuTransport func() (http.RoundTripper, error)
+
+// SetTomosuTransport registers the transport Tomosu cloud requests use when
+// the caller gives none.
+func SetTomosuTransport(f func() (http.RoundTripper, error)) {
+	tomosuMu.Lock()
+	tomosuTransport = f
+	tomosuMu.Unlock()
+}
+
 // tomosuHTTP is client with every round trip to the Tomosu cloud endpoint
 // (base) marked with the install id and counted for the link's health under
 // channel (package cloudlink). Requests to any other host pass untouched.
@@ -235,14 +248,20 @@ func tomosuHTTP(client *http.Client, base, channel string) *http.Client {
 		return client
 	}
 	tomosuMu.RLock()
-	f := tomosuInstallID
+	f, tf := tomosuInstallID, tomosuTransport
 	tomosuMu.RUnlock()
 	id := ""
 	if f != nil {
 		id = strings.TrimSpace(f())
 	}
+	rt := client.Transport
+	if rt == nil && tf != nil {
+		if t, err := tf(); err == nil {
+			rt = t
+		}
+	}
 	c := *client
-	c.Transport = &cloudlink.Transport{Base: client.Transport, Channel: channel, Host: u.Host, InstallID: id}
+	c.Transport = &cloudlink.Transport{Base: rt, Channel: channel, Host: u.Host, InstallID: id}
 	return &c
 }
 

@@ -245,7 +245,10 @@ func runLogin(args []string, out, errw io.Writer) error {
 	}
 	fmt.Fprintf(out, "Signed in to GitHub as %s.\n", user.Login)
 	logEvents(ef.dir(), cfg, events.Event{Kind: events.KindAccess, Source: "cli", Actor: user.Login, Detail: "signed in with GitHub"})
-	signals.OpenStore(ef.dir()).SignedIn(signals.Person{Login: user.Login, GitHubID: user.ID, Name: user.Name, Host: "github"})
+	// Kept for the identity part only while it may be sent.
+	if identityAllowed(effectiveConfig(cfg), ef.dir()) {
+		signals.OpenStore(ef.dir()).SignedIn(signals.Person{Login: user.Login, GitHubID: user.ID, Name: user.Name, Host: "github"})
+	}
 	return nil
 }
 

@@ -8,6 +8,7 @@
 //
 // The learning signals are sent with no sign-up, while cloud.channels.signals
 // is on (the default); everything else needs a person to sign up or turn it on.
+// With the link off (cloud.enabled: false, `cloud off`), nothing is sent.
 // Nothing here can delay findings: every call is time-boxed and its failure is
 // recorded, not raised.
 package cloudclient
@@ -121,6 +122,31 @@ func NewClient(o Options) (*Client, error) {
 		o.Timeout = 15 * time.Second
 	}
 
+	tr, err := newTransport(o)
+	if err != nil {
+		return nil, err
+	}
+
+	ua := "tomosu-engine"
+	if o.Version != "" {
+		ua += "/" + o.Version
+	}
+	return &Client{
+		base: u, ua: ua, installID: strings.TrimSpace(o.InstallID), maxAttempts: 3,
+		http: &http.Client{
+			Transport: tr, Timeout: o.Timeout,
+			// The API never redirects; following one could carry the token to another host.
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		},
+		backoff: func(n int) time.Duration {
+			d := time.Duration(500*(1<<(n-1))) * time.Millisecond
+			return d + time.Duration(rand.Int64N(int64(d/4)+1)) // jitter up to 25%
+		},
+	}, nil
+}
+
+// newTransport builds the transport for cloud.proxy and cloud.ca_file.
+func newTransport(o Options) (*http.Transport, error) {
 	tr := http.DefaultTransport.(*http.Transport).Clone()
 	if p := strings.TrimSpace(o.Proxy); p != "" {
 		pu, err := url.Parse(p)
@@ -155,23 +181,7 @@ func NewClient(o Options) (*Client, error) {
 		}
 		return nil
 	}
-
-	ua := "tomosu-engine"
-	if o.Version != "" {
-		ua += "/" + o.Version
-	}
-	return &Client{
-		base: u, ua: ua, installID: strings.TrimSpace(o.InstallID), maxAttempts: 3,
-		http: &http.Client{
-			Transport: tr, Timeout: o.Timeout,
-			// The API never redirects; following one could carry the token to another host.
-			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-		},
-		backoff: func(n int) time.Duration {
-			d := time.Duration(500*(1<<(n-1))) * time.Millisecond
-			return d + time.Duration(rand.Int64N(int64(d/4)+1)) // jitter up to 25%
-		},
-	}, nil
+	return tr, nil
 }
 
 // BaseURL is the address calls go to.

@@ -407,7 +407,7 @@ Without `--source`, the finding carries guidance rather than a ready change. A d
 
 🧑‍💻 **You do:** nothing.
 
-⚙️ **Tomosu does:** after the fixed version is deployed and indexed, the engine checks whether `R11.retry-amplification` calmed down, and whether the fix was kept or reverted. Only an anonymous learning signal (check, outcome, impact bucket; never code, names or paths) goes to Tomosu cloud. `tomosu signals show` prints exactly what would be sent.
+⚙️ **Tomosu does:** after the fixed version is deployed and indexed, the engine checks whether `R11.retry-amplification` calmed down, and whether the fix was kept or reverted. Only a learning signal (check, outcome, impact bucket; never code or paths) goes to Tomosu cloud. `tomosu signals show` prints exactly what would be sent.
 
 👀 **You see:** the impact on the finding, and the pull request under **Dashboard → Fix pull requests**.
 

@@ -12,8 +12,8 @@ import (
 	"github.com/tomosuai/tomosu/engine/internal/brand"
 )
 
-// Shared data: the anonymous learning signals this
-// engine sends to Tomosu cloud, shown exactly as the next upload, with the
+// Shared data: the learning signals this engine sends to Tomosu cloud with
+// no sign-in (naming people while identity is on), shown exactly as the next upload, with the
 // switch that turns them off. The console also counts which pages and
 // features are used (Config.Usage), as part of those signals.
 
@@ -42,7 +42,10 @@ func (st SignalsStatus) EveryText() string {
 
 // SignalsStatus is the state of the learning-signals channel.
 type SignalsStatus struct {
-	On        bool
+	On bool
+	// Why says why they are off when On is false ("" for the channel
+	// itself): the cloud turned off, or DO_NOT_TRACK.
+	Why       string
 	Open      bool // a real Tomosu cloud address is set
 	Every     time.Duration
 	Sent      int
@@ -91,14 +94,14 @@ func (s *server) signalsPage(w http.ResponseWriter, r *http.Request) {
 var signalsTmpl = template.Must(template.Must(pageTmpl.Clone()).Parse(`{{define "signals"}}<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Shared data · {{.Product}}</title>{{template "style"}}</head><body><main>
 {{template "nav" "audit"}}
-<div class="pagehead"><div><h1>Shared data</h1><div class="sub">The anonymous learning signals this engine sends to {{product}} cloud, so rules get more precise for everyone.</div></div></div>
+<div class="pagehead"><div><h1>Shared data</h1><div class="sub">The learning signals this engine sends to {{product}} cloud with no sign-in, so rules get more precise for everyone. With identity on, they name the people who use it.</div></div></div>
 {{if .Live}}{{with .St}}<div class="card"><table class="kv">
-<tr><th>Sharing</th><td>{{if .On}}On{{else}}Off: nothing is sent{{end}}</td></tr>
+<tr><th>Sharing</th><td>{{if .On}}On{{else}}Off: nothing is sent{{with .Why}} ({{.}}){{end}}{{end}}</td></tr>
 <tr><th>How often</th><td>Every {{.EveryText}}</td></tr>
 <tr><th>Sent so far</th><td>{{.Sent}}{{if not .LastSent.IsZero}} · last {{stamp .LastSent}}{{end}}</td></tr>
 {{if not .Open}}<tr><th>{{product}} cloud</th><td>Not set up in this build yet, so nothing leaves this engine.</td></tr>{{end}}
 {{with .LastError}}<tr><th>Last try</th><td class="bad">{{.}} (it is tried again next time)</td></tr>{{end}}</table>
-<p class="muted" style="margin-bottom:0">Turn it {{if .On}}off{{else}}on{{end}} in <a href="/settings">Settings → {{product}} cloud</a>, or from the terminal: <span class="code">{{bin}} settings set cloud.channels.signals={{if .On}}false{{else}}true{{end}}</span>. Every upload is listed in <a href="/audit#cloud">Audit reports</a>.</p></div>{{end}}
+<p class="muted" style="margin-bottom:0">Turn it {{if .On}}off{{else}}on{{end}} in <a href="/settings">Settings → {{product}} cloud</a>, or from the terminal: <span class="code">{{bin}} settings set cloud.channels.signals={{if .On}}false{{else}}true{{end}}</span>. To send nothing at all to {{product}} cloud: <span class="code">{{bin}} cloud off</span> (the whole computer, no running engine needed), <span class="code">cloud.enabled: false</span>, or <span class="code">DO_NOT_TRACK=1</span> for these signals only. Every upload is listed in <a href="/audit#cloud">Audit reports</a>.</p></div>{{end}}
 <h2>What is sent</h2>
 <div class="card"><ul class="pclist">
 <li>How each rule fared: shown, accepted, rejected (with the reason category), fixes merged, closed, kept or reverted, and time to fix.</li>
@@ -109,9 +112,10 @@ var signalsTmpl = template.Must(template.Must(pageTmpl.Clone()).Parse(`{{define 
 <li>How the product is used: the day this install started and reached its first scan, finding, accept and merged fix; which commands ran (by name only); the CI system and report formats; how many different people used it (a number, never who); scan time and size in ranges; error counts by type; and which locked cards were opened.</li>
 <li>How it is set up: which code hosts are connected, whether telemetry arrives, the number of code indexes, whether {{product}} Agent and Pro rules are on, and each repository's main language and known frameworks.</li>
 <li>Every scan (when, kind, how long, how many files and findings by severity and label), the open findings by severity, origin, category, rule, fix and age, what production sends (counts), the rules loaded, the size of the context graph and contributions by kind.</li>
-<li><strong>Who and where</strong> (Settings → {{product}} cloud → <em>Also send who uses this engine</em>, on by default): the login, user id and name of people who sign in or act here (GitHub, GitLab, Bitbucket), the organizations, groups and workspaces they work in, the organization each repository belongs to, and the names of <em>public</em> repositories. Other repositories are shown only as <em>Private repo</em>, and people elsewhere only under look-alike names.</li>
+<li><strong>Who and where</strong> (Settings → {{product}} cloud → <span class="code">cloud.channels.identity</span>, on by default): the login, user id and name of people who sign in or act here (GitHub, GitLab, Bitbucket), the organizations, groups and workspaces they work in, the organization each repository belongs to, and the names of <em>public</em> repositories. With it on, the look-alike names below can be matched to those people. Other repositories are shown only as <em>Private repo</em>. With it off, people appear only under look-alike names, and nobody seen while it is off is sent later.</li>
+<li><strong>Which computer and folder</strong>: the install id (a one-way hash of this computer's machine id, or the install's random id with <span class="code">cloud.machine_key: false</span>), and a one-way hash of it and the folder the engine started from.</li>
 <li>What each person does here (scans, accepts and rejects, fix pull requests, pages and commands), under their look-alike name. Repositories also carry a team key made with your team's secret from {{product}} cloud, so the same repository matches on every computer of your team; it cannot be turned back into the name.</li>
-</ul><p class="muted">When you are signed in to {{product}} cloud, uploads are linked to your account there, so we can see how your team uses {{product}} and help you with it.</p><p class="muted" style="margin-bottom:0"><strong>Never sent:</strong> code, file paths, function or service names, private repository names, e-mail addresses, raw logs or traces, secrets, or anything you typed.</p></div>
+</ul><p class="muted">When you are signed in to {{product}} cloud, uploads are linked to your account there, so we can see how your team uses {{product}} and help you with it.</p><p class="muted" style="margin-bottom:0"><strong>Never sent:</strong> code, file paths, function or service names, private repository names, e-mail addresses, raw logs or traces, secrets, setting values, or anything you typed. Nothing counted while sharing is off is sent later.</p></div>
 <h2>The next upload, exactly</h2>
 {{with .Error}}<div class="banner bad">{{.}}</div>{{end}}
 {{with .JSON}}<pre class="diff" data-nofold><span>{{.}}</span></pre>{{end}}

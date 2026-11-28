@@ -15,6 +15,7 @@ import (
 var parity = []struct{ Feature, CLI, UI string }{
 	{"Findings and reasoning", "explain <finding-id>", "/findings"},
 	{"Pre-merge scan", "scan", "/findings?view=pre-merge"},
+	{"Tomosu cloud on or off", "cloud off", "/settings"},
 	{"Pre-Merge: scan a branch on GitHub", "scan --github", "/scan"},
 	{"Scan a public repository", "--public", "/scan"},
 	{"PDF report of a scan", "scan --pdf", "/scan"},
