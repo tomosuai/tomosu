@@ -1,5 +1,5 @@
 # Detection logic for one runtime signal. Overlays the catalogue entry with the same id.
-# Production coverage (2026-11-24, the design notes): A version that started serving in the recent window is clearly slower on average than the baseline versions.
+# Production coverage: A version that started serving in the recent window is clearly slower on average than the baseline versions.
 checks:
   - id: R12.latency-up-after-deploy
     category: 'R12'

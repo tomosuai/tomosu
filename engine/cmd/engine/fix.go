@@ -136,7 +136,7 @@ func (c *engineClient) get(path string, v any) error {
 		return err
 	}
 	defer resp.Body.Close()
-	return decodeEngine(resp, v)
+	return c.decode(resp, v)
 }
 
 // raw returns a response body as is (text and CSV reports).
@@ -150,10 +150,38 @@ func (c *engineClient) raw(path string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	if resp.StatusCode == http.StatusUnauthorized {
+		return nil, c.unauthorized(resp)
+	}
 	if resp.StatusCode/100 != 2 {
 		return nil, fmt.Errorf("engine at %s: %s: %s", c.base, resp.Status, strings.TrimSpace(string(b)))
 	}
 	return b, nil
+}
+
+// unauthorized is a 401 said for a terminal. The engine's own message is
+// for the console ("unlock this browser"), which a terminal cannot do.
+func (c *engineClient) unauthorized(resp *http.Response) error {
+	var how string
+	switch {
+	case c.token != "":
+		how = "the key was not accepted: check --token or " + brand.Env("UI_TOKEN")
+	case c.session != "":
+		how = fmt.Sprintf("this terminal's sign-in was not accepted: sign in again with `%s login github --engine %s`, or pass --token <start-up key> (or set %s)",
+			brand.BinaryName, c.base, brand.Env("UI_TOKEN"))
+	default:
+		how = fmt.Sprintf("this needs a key: pass --token <start-up key> (or set %s), or sign this terminal in with `%s login github --engine %s`",
+			brand.Env("UI_TOKEN"), brand.BinaryName, c.base)
+	}
+	return fmt.Errorf("engine at %s answered %s: %s", c.base, resp.Status, how)
+}
+
+// decode reads the engine's answer into v.
+func (c *engineClient) decode(resp *http.Response, v any) error {
+	if resp.StatusCode == http.StatusUnauthorized {
+		return c.unauthorized(resp)
+	}
+	return decodeEngine(resp, v)
 }
 
 func (c *engineClient) post(path string, form url.Values, v any) error {
@@ -162,7 +190,7 @@ func (c *engineClient) post(path string, form url.Values, v any) error {
 		return err
 	}
 	defer resp.Body.Close()
-	return decodeEngine(resp, v)
+	return c.decode(resp, v)
 }
 
 func (c *engineClient) del(path string, v any) error {
@@ -171,7 +199,7 @@ func (c *engineClient) del(path string, v any) error {
 		return err
 	}
 	defer resp.Body.Close()
-	return decodeEngine(resp, v)
+	return c.decode(resp, v)
 }
 
 func decodeEngine(resp *http.Response, v any) error {
@@ -348,7 +376,7 @@ func runFix(args []string, out, errw io.Writer) error {
 	dryRun := fs.Bool("dry-run", false, "show the change without writing it")
 	yes := fs.Bool("yes", false, "write an AI-drafted change without asking (only after you have reviewed it)")
 	noModel := fs.Bool("no-model", false, "do not ask your model for a fix when the rules have none")
-	openPR := fs.Bool("pr", false, "open the fix as a pull or merge request as you, instead of changing your checkout (GitHub with `login github`; GitHub, GitLab or Bitbucket through --engine after `login <host> --engine`)")
+	openPR := fs.Bool("pr", false, "open the fix as a pull or merge request as you, instead of changing your checkout (GitHub with 'login github'; GitHub, GitLab or Bitbucket through --engine after 'login <host> --engine')")
 	cf := configFlag(fs)
 	pos, err := parseAnywhere(fs, args[1:])
 	if err != nil {

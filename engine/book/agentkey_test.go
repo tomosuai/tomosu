@@ -11,7 +11,7 @@ import (
 func TestAgentKeyFollowsTheKindOfError(t *testing.T) {
 	mk := func(errs ...string) finding.Finding {
 		return finding.Finding{ID: "r-1", Investigation: &finding.Investigation{
-			Suspects: []finding.Suspect{{File: "lib/dao.js", Symbol: "employeeList"}}, Errors: errs}}
+			Suspects: []finding.Suspect{{File: "lib/dao.js", Symbol: "listOrders"}}, Errors: errs}}
 	}
 	a := agentKey(mk("MongoServerError: Unrecognized pipeline stage name: <str> (12 times)"))
 	b := agentKey(mk("MongoServerError: Unrecognized pipeline stage name: <str> (97 times)"))

@@ -26,7 +26,7 @@ import (
 	"github.com/tomosuai/tomosu/engine/state"
 )
 
-// Event kinds.
+// Event kinds, as sent to Tomosu cloud (the values are part of the cloud API).
 const (
 	KindOpened   = "opened"
 	KindMerged   = "merged"
@@ -37,7 +37,7 @@ const (
 	KindWindow   = "window"
 )
 
-// Verdicts and actions.
+// Verdicts and actions, as the cloud answers them.
 const (
 	VerdictImproved     = "improved"
 	VerdictNoChange     = "no_change"

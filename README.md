@@ -190,6 +190,10 @@ signs a rule bundle and embeds it. Without it, `scan` exits with `no rules found
 Build once. Rebuild only when the code changes (`make build`) or the rules change (`make snapshot`);
 running the binary, changing `config.yaml` or scanning another project needs no rebuild.
 
+To build the engine image instead, pass the version and commit, since `.git` is not in the build
+context: `docker build --build-arg VERSION="$(git describe --tags --always)" --build-arg COMMIT="$(git rev-parse --short HEAD)" .`
+(see [docs/development.md](docs/development.md#the-engine-image)).
+
 ### 🔎 Scan your own code
 
 ```bash
@@ -490,7 +494,7 @@ tomosu connect github | disconnect github   create your own GitHub App in one cl
 tomosu login github | logout | auth status  sign in with GitHub on this machine, and who is signed in
 tomosu keys create --name NAME   an access key for scripts, CI and agents (keys list, keys revoke ID)
 tomosu unlock-link               a one-time link that opens the console ready to make changes
-tomosu cloud status | logout     the Tomosu cloud sign-in (PRI) on this engine
+tomosu cloud status | logout     what is sent to Tomosu cloud and why, and the sign-in; or sign out
 tomosu cloud off | on            stop or allow everything sent to Tomosu cloud, on this whole computer
 tomosu memory show|stats|reset   what Tomosu Agent remembers locally
 tomosu digest [--since 7d]       summary of the agent's work

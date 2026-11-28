@@ -28,9 +28,20 @@ func helpAsked(args []string) bool {
 // runHelp answers `<command> ... -h` and `--help` for every command, and
 // exits 0. The command runs with only its command words and -h, so nothing
 // it would do with the other arguments happens. A command with flags
-// prints them (flag.ErrHelp); one without prints its usage line.
+// prints them (flag.ErrHelp); one without prints its usage line. An unknown
+// command is the same usage error with -h as without it.
 func runHelp(args []string, out, errw io.Writer) error {
 	words := commandWords(args)
+	// A command that needs a subcommand is not run with only -h: its
+	// subcommands are listed, and a word none of them is, is unknown.
+	if len(words) == 1 && needsSubcommand(usageLines(), words[0]) {
+		h := commandHelp(words)
+		if len(args) > 1 && !strings.HasPrefix(args[1], "-") {
+			return usageError{fmt.Sprintf("unknown %s command %q\n\n%s", words[0], args[1], h)}
+		}
+		fmt.Fprint(out, h)
+		return nil
+	}
 	err := runCommand(append(append([]string{}, words...), "-h"), out, errw)
 	if errors.Is(err, flag.ErrHelp) {
 		return err
@@ -39,6 +50,9 @@ func runHelp(args []string, out, errw io.Writer) error {
 	if errors.As(err, &ue) && strings.HasPrefix(ue.msg, "usage:") {
 		fmt.Fprintln(out, ue.msg)
 		return nil
+	}
+	if errors.As(err, &ue) && strings.HasPrefix(ue.msg, "unknown ") {
+		return err
 	}
 	if h := commandHelp(words); h != "" {
 		fmt.Fprint(out, h)
@@ -68,18 +82,45 @@ func usageLines() []usageLine {
 		if i := strings.Index(cmd, "  "); i >= 0 {
 			cmd = cmd[:i] // the description
 		}
-		u := usageLine{text: line}
-		for _, w := range strings.Fields(cmd) {
-			if !usageWord.MatchString(w) {
-				break
+		// "cloud off | cloud on" and "signals show | export" are two
+		// commands on one line.
+		var first string
+		for i, form := range strings.Split(cmd, " | ") {
+			fields := strings.Fields(form)
+			if i == 0 && len(fields) > 0 {
+				first = fields[0]
+			} else if len(fields) > 0 && fields[0] != first {
+				fields = append([]string{first}, fields...)
 			}
-			u.words = append(u.words, strings.Split(w, "|"))
-		}
-		if len(u.words) > 0 {
-			out = append(out, u)
+			u := usageLine{text: line}
+			for _, w := range fields {
+				if !usageWord.MatchString(w) {
+					break
+				}
+				u.words = append(u.words, strings.Split(w, "|"))
+			}
+			if len(u.words) > 0 && (i == 0 || len(u.words) > 1) {
+				out = append(out, u)
+			}
 		}
 	}
 	return out
+}
+
+// needsSubcommand reports whether every usage line of the command word
+// goes on with a subcommand ("cloud status", "cloud off"), so the word
+// alone, or with a word no line names, is not a command.
+func needsSubcommand(lines []usageLine, word string) bool {
+	found := false
+	for _, u := range lines {
+		if u.names([]string{word}) {
+			found = true
+			if len(u.words) < 2 {
+				return false
+			}
+		}
+	}
+	return found
 }
 
 // names reports whether the line's command words begin with words.

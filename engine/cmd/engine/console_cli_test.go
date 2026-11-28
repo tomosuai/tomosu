@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"regexp"
 	"strings"
@@ -92,5 +93,41 @@ func TestConsoleActionsFromTheTerminal(t *testing.T) {
 	// A branch scan reads as the person: without a terminal sign-in it says how.
 	if out, err := cli(t, append([]string{"scans", "start", "--gitlab", "group/app"}, eng...)...); err == nil || !strings.Contains(out+err.Error(), "login gitlab --engine") {
 		t.Fatalf("scans start without sign-in should explain login: %v %s", err, out)
+	}
+}
+
+// settings says which engine answered, on stderr so stdout stays the same
+// to read, and a setting the engine does not know hints that the engine may
+// be older than this CLI.
+func TestSettingsNameTheEngine(t *testing.T) {
+	e := startConsole(t, "")
+	var out, errw bytes.Buffer
+	if err := run([]string{"settings", "get", "llm.max_calls", "--engine", e.ui}, &out, &errw); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(out.String(), e.ui) || !strings.Contains(errw.String(), "settings on the engine at "+e.ui) {
+		t.Fatalf("stdout %q, stderr %q", out.String(), errw.String())
+	}
+	for _, args := range [][]string{{"settings", "get", "no.such.setting"}, {"settings", "set", "no.such.setting=1"}} {
+		_, err := cli(t, append(args, "--engine", e.ui)...)
+		if err == nil || !strings.Contains(err.Error(), "the engine at "+e.ui+" may be older than this") {
+			t.Errorf("%s: %v", strings.Join(args, " "), err)
+		}
+	}
+}
+
+// A 401 tells a terminal what a terminal can do (--token, the variable or a
+// sign-in), not the console's "unlock this browser".
+func TestUnauthorizedSaysHowFromTheTerminal(t *testing.T) {
+	e := startConsole(t, "")
+	t.Setenv("HOME", t.TempDir()) // no terminal sign-in
+	t.Setenv(envName("UI_TOKEN"), "")
+	_, err := cli(t, "settings", "set", "llm.max_calls=9", "--engine", e.ui)
+	if err == nil || !strings.Contains(err.Error(), "pass --token <start-up key>") || strings.Contains(err.Error(), "unlock this browser") {
+		t.Fatalf("without a key: %v", err)
+	}
+	_, err = cli(t, "settings", "set", "llm.max_calls=9", "--engine", e.ui, "--token", "wrong-token-wrong-token")
+	if err == nil || !strings.Contains(err.Error(), "the key was not accepted") {
+		t.Fatalf("with a wrong key: %v", err)
 	}
 }

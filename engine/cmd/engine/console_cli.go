@@ -11,6 +11,7 @@ package main
 // command here or elsewhere.
 
 import (
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -493,6 +494,16 @@ func runSettings(args []string, out, errw io.Writer) error {
 		}
 		return form, nil
 	}
+	// Which engine answered goes to stderr, so the answer on stdout stays
+	// the same to read: an older engine knows fewer settings than this CLI.
+	from := strings.TrimRight(*c.engine, "/")
+	older := fmt.Sprintf("the engine at %s may be older than this %s (%s)", from, brand.BinaryName, versionLine())
+	switch args[0] {
+	case "list", "get", "set":
+		if !*c.asJSON {
+			fmt.Fprintf(errw, "settings on the engine at %s\n", from)
+		}
+	}
 	switch args[0] {
 	case "list", "get":
 		var resp struct {
@@ -509,7 +520,7 @@ func runSettings(args []string, out, errw io.Writer) error {
 			rows = append(rows, s)
 		}
 		if args[0] == "get" && len(rows) == 0 {
-			return usageError{"no such setting; `" + brand.BinaryName + " settings list` shows them all"}
+			return usageError{"no such setting; `" + brand.BinaryName + " settings list` shows them all, and " + older}
 		}
 		if *c.asJSON {
 			return writeJSONOut(out, map[string]any{"settings": rows})
@@ -540,7 +551,13 @@ func runSettings(args []string, out, errw io.Writer) error {
 		if err != nil || len(form) == 0 {
 			return usage
 		}
-		return c.post(out, "/api/settings", form, false, "saved")
+		err = c.post(out, "/api/settings", form, false, "saved")
+		var ce codeError
+		if errors.As(err, &ce) && strings.Contains(ce.msg, "unknown setting") {
+			ce.msg += "; " + older
+			return ce
+		}
+		return err
 	case "models":
 		form, err := pairs()
 		if err != nil {

@@ -28,6 +28,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
  && useradd --system --uid 10001 --home /data engine && mkdir -p /data && chown engine /data
 COPY --from=build /src/bin/tomosu /usr/local/bin/tomosu
 COPY --from=build /src/LICENSE /src/NOTICE /src/dist/THIRD_PARTY_LICENSES /usr/share/doc/tomosu/
+# The embedded community rules are Apache-2.0 (rules/LICENSE).
+COPY --from=build /src/rules/LICENSE /usr/share/doc/tomosu/LICENSE-rules
 USER engine
 VOLUME /data
 # OTLP/gRPC, OTLP/HTTP, local UI

@@ -2,16 +2,16 @@ package telemetry
 
 import "testing"
 
-// The stack of the employee-list demo bug, as V8 prints it: the innermost
+// The stack of an order-list bug, as V8 prints it: the innermost
 // frame first, library and Node-internal frames mixed in.
-const nodeDemoStack = `TypeError: Cannot read properties of undefined (reading 'firstName')
-    at fullName (/Users/dev/hrm/hrm_node_v2/lib/module/employee/employeeMapper.js:941:16)
-    at /Users/dev/hrm/hrm_node_v2/lib/module/employee/employeeMapper.js:958:17
+const nodeDemoStack = `TypeError: Cannot read properties of undefined (reading 'customerName')
+    at fullName (/app/src/orders/orderMapper.js:941:16)
+    at /app/src/orders/orderMapper.js:958:17
     at Array.map (<anonymous>)
-    at newEmployeeListMapping (/Users/dev/hrm/hrm_node_v2/lib/module/employee/employeeMapper.js:955:31)
-    at /Users/dev/hrm/hrm_node_v2/lib/module/employee/employeeFacade.js:640:29
+    at newOrderListMapping (/app/src/orders/orderMapper.js:955:31)
+    at /app/src/orders/orderFacade.js:640:29
     at process.processTicksAndRejections (node:internal/process/task_queues:105:5)
-    at async Layer.handle [as handle_request] (/Users/dev/hrm/hrm_node_v2/node_modules/express/lib/router/layer.js:95:5)
+    at async Layer.handle [as handle_request] (/app/node_modules/express/lib/router/layer.js:95:5)
 `
 
 // Frames come back innermost last (the order Python tracebacks have, which the
@@ -23,7 +23,7 @@ func TestParseStackReadsNodeStacks(t *testing.T) {
 		t.Fatalf("got %d frames, want 4: %+v", len(got), got)
 	}
 	last := got[len(got)-1]
-	if last.Line != 941 || last.Function != "fullName" || last.File != "/Users/dev/hrm/hrm_node_v2/lib/module/employee/employeeMapper.js" {
+	if last.Line != 941 || last.Function != "fullName" || last.File != "/app/src/orders/orderMapper.js" {
 		t.Errorf("the innermost frame must come last: %+v", last)
 	}
 	if got[0].Line != 640 || got[0].Function != "" {

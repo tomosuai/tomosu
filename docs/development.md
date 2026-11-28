@@ -54,6 +54,19 @@ make ci              # everything CI runs
 
 Building needs a C compiler, because the language parsers (tree-sitter) are C. GitHub's Ubuntu runners and most Linux and macOS machines have one.
 
+## The engine image
+
+```bash
+docker build -t tomosu:local \
+  --build-arg VERSION="$(git describe --tags --always --dirty)" \
+  --build-arg COMMIT="$(git rev-parse --short HEAD)" .
+```
+
+`.git` is not in the build context (`.dockerignore`), so the image cannot work out its own
+version: without the two arguments, `tomosu version` in it says `dev (unknown)`. A plain build
+embeds the community rules signed with a throwaway development key; release images use the
+release key (see [Releases](#releases)).
+
 ## Dependencies
 
 `engine/go.mod` and `engine/go.sum` are committed. Builds (`make deps`, CI, the release workflow,
@@ -96,9 +109,10 @@ Pushing a tag such as `v0.1.0` runs `.github/workflows/release.yml`: binaries fo
 in `branding.yaml` (`container_registry`). A tag with a hyphen (`v0.2.0-rc.1`) is a pre-release and
 does not move the image's `latest` tag.
 
-Each tarball holds the binary, `LICENSE`, `NOTICE`, `README.md` and `THIRD_PARTY_LICENSES`
-(generated at release time by `make third-party-licenses`, for that platform); the image has the
-same three licence files in `/usr/share/doc/tomosu/`. The tarballs and `checksums.txt` get a
+Each tarball holds the binary, `LICENSE` (AGPL-3.0, the engine), `LICENSE-rules` (Apache-2.0,
+the community rules embedded in the binary, from `rules/LICENSE`), `NOTICE`, `README.md` and
+`THIRD_PARTY_LICENSES` (generated at release time by `make third-party-licenses`, for that
+platform); the image has the same four licence files in `/usr/share/doc/tomosu/`. The tarballs and `checksums.txt` get a
 build provenance attestation, and the image gets an SBOM and provenance from BuildKit, a
 provenance attestation and a keyless cosign signature:
 

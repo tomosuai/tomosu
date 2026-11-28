@@ -38,7 +38,7 @@ func TestEvidenceSummaryCarriesTheErrors(t *testing.T) {
 // must not crowd out the function it came from.
 func TestWorthReading(t *testing.T) {
 	handler := finding.Suspect{File: "lib/responseHandler.js", Score: 1, Why: []string{"logged error \"Unhandled error.\""}}
-	origin := finding.Suspect{File: "lib/employeeFacade.js", Symbol: "adminDashboard", Score: 0.56, Why: []string{"raised Error: Dashboard aggregation failed (17 times)"}}
+	origin := finding.Suspect{File: "src/orders/orderFacade.js", Symbol: "adminDashboard", Score: 0.56, Why: []string{"raised Error: Dashboard aggregation failed (17 times)"}}
 	nearby := finding.Suspect{File: "lib/a.js", Score: 0.62, Why: []string{"calls something"}}
 	weak := finding.Suspect{File: "lib/b.js", Score: 0.4, Why: []string{"called from checkout"}}
 	if !worthReading(0, weak) {
@@ -47,7 +47,7 @@ func TestWorthReading(t *testing.T) {
 	if !worthReading(1, origin) || !worthReading(1, nearby) {
 		t.Errorf("a raised exception, or a near-best score, should be read")
 	}
-	logged := finding.Suspect{File: "lib/employeeFacade.js", Symbol: "adminDashboard", Score: 0.56, Why: []string{"logged error \"BLOCKING_LOOP: CPU-intensive computation\" (9 times)"}}
+	logged := finding.Suspect{File: "src/orders/orderFacade.js", Symbol: "adminDashboard", Score: 0.56, Why: []string{"logged error \"BLOCKING_LOOP: CPU-intensive computation\" (9 times)"}}
 	if !worthReading(1, logged) {
 		t.Errorf("a function that logs an error should be read")
 	}
