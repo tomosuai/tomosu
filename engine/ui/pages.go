@@ -188,7 +188,7 @@ var essentialSettings = map[string]struct {
 	"run.index_azure_sas":     {indexGroup, "SAS token with read and list on the container.", 11},
 	"run.index_pull_interval": {indexGroup, "How often the engine looks for new indexes in the bucket.", 12},
 	"run.admins":              {"People", "GitHub logins who can change settings. Empty means repository admins.", 1},
-	"cloud.enabled":           {cloudGroup, "Off sends nothing at all to " + brand.DisplayName + " cloud: no learning signals, identity, PRI, fix outcomes, Pro rules, model calls through the cloud or CI/CD check, and sign-in is refused. On: each item below decides. To turn it off for the whole computer, without a running engine: " + brand.BinaryName + " cloud off.", 0},
+	"cloud.enabled":           {cloudGroup, "Off sends nothing at all to " + brand.DisplayName + " cloud: no learning signals, identity, PRI, fix outcomes, Pro rules, model calls through the cloud or CI/CD check, and sign-in is refused. On: each item below decides. To turn it off for your user account on this computer (all folders), without a running engine: " + brand.BinaryName + " cloud off.", 0},
 	"cloud.channels.pri":      {cloudGroup, "Send PRI data to " + brand.DisplayName + " cloud.", 1},
 	"cloud.sync_interval":     {cloudGroup, "How often the PRI score refreshes.", 2},
 	"cloud.channels.signals":  {cloudGroup, "Send learning signals, with no sign-in: counts of how rules, fixes and the product are used, and what each person did under a look-alike name. No code or file paths. Identity, below, adds who those people are. DO_NOT_TRACK=1 also turns it off. See what is sent on the Shared data page.", 3},

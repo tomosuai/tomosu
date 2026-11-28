@@ -114,7 +114,7 @@ Model assist (your own model, off by default; see docs/model-assist.md):
   %[1]s contrib queue [--engine URL]     rejected findings ready to contribute
   %[1]s health [--engine URL]            a running engine's setup health, with fixes
   %[1]s cloud status [--json]            what is sent to Tomosu cloud and why (switches, DO_NOT_TRACK), the sign-in and the last sync
-  %[1]s cloud off | cloud on              send nothing at all to Tomosu cloud from this computer, or allow it again (no running engine needed)
+  %[1]s cloud off | cloud on              send nothing at all to Tomosu cloud for your user account on this computer (all folders), or allow it again (no running engine needed)
   %[1]s cloud logout                     sign out of Tomosu cloud and forget its scores (no more PRI is sent)
   %[1]s unlock-link [--open]             a one-time link that opens the console ready to make changes
   %[1]s keys create --name NAME          an access key for scripts, CI and installs (also: keys list, keys revoke ID)

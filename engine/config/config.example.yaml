@@ -61,7 +61,7 @@ llm:
 # Tomosu cloud. Learning signals (and, with identity on, who uses the engine) are
 # sent from the start, with no sign-in; PRI, Pro rules and fix safety only after a
 # sign-up from the console's PRI card (Google or GitHub). See docs/PRIVACY.md.
-# To send nothing at all: enabled: false, `tomosu cloud off` (this computer), or
+# To send nothing at all: enabled: false, `tomosu cloud off` (your user account on this computer, all folders), or
 # DO_NOT_TRACK=1 (no learning signals or identity).
 cloud:
   enabled: true             # false: nothing at all is sent to Tomosu cloud, and sign-in is refused

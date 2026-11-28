@@ -257,8 +257,8 @@ type Run struct {
 // rules need one. Enabled false sends nothing at all.
 type Cloud struct {
 	// Enabled is the master switch. false: nothing at all is sent to the
-	// cloud and sign-in is refused. Default true. The machine-wide
-	// `cloud off` switch and a rejected config also turn everything off.
+	// cloud and sign-in is refused. Default true. The `cloud off`
+	// switch (per user account) and a rejected config also turn everything off.
 	Enabled *bool `yaml:"enabled"`
 	// URL is the cloud's address. Empty means the address built into this
 	// binary (branding.yaml cloud_url). http is accepted for localhost only.

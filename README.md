@@ -278,7 +278,9 @@ opens on hover and **Keep open** pins it) leads to every page:
   Settings → Access keys or with `tomosu keys create` (the start-up key and the one-click link the
   engine prints still work too).
 - **The dashboard's data** is a local operations log in the data folder. The log stays on the machine;
-  the learning signals sent to Tomosu cloud are counts built from it ([Privacy](#privacy)).
+  the learning signals sent to Tomosu cloud are built from it: usage counts, what each person did
+  under a look-alike key and, with identity on (the default), the logins and names of the people who
+  use the engine ([Privacy](#privacy)).
 
 Details: [`docs/console.md`](docs/console.md). Walkthrough: [`docs/try-it/06-console.md`](docs/try-it/06-console.md).
 
@@ -491,7 +493,7 @@ tomosu login github | logout | auth status  sign in with GitHub on this machine,
 tomosu keys create --name NAME   an access key for scripts, CI and agents (keys list, keys revoke ID)
 tomosu unlock-link               a one-time link that opens the console ready to make changes
 tomosu cloud status | logout     the Tomosu cloud sign-in (PRI) on this engine
-tomosu cloud off | on            stop or allow everything sent to Tomosu cloud, on this whole computer
+tomosu cloud off | on            stop or allow everything sent to Tomosu cloud, for your user account on this computer (all folders)
 tomosu memory show|stats|reset   what Tomosu Agent remembers locally
 tomosu digest [--since 7d]       summary of the agent's work
 tomosu audit [--since 30d]       audit report (text, JSON or CSV)
@@ -715,8 +717,9 @@ main  → index --pack → index push ────► S3 / GCS / Azure ───
 **1. GitHub (code facts).** Add the bundled action ([`action/README.md`](action/README.md)) with two jobs:
 
 - **Every pull request:** `tomosu scan --diff origin/main` checks the changed lines, posts one
-  summary comment and uploads SARIF. This needs no production telemetry. To keep the scan from
-  sending usage statistics, set `TOMOSU_SIGNALS_ON_EXIT: "0"` in the job's `env`.
+  summary comment and uploads SARIF. This needs no production telemetry. The Action builds the
+  engine with plain `go build`, which has no cloud address, so its scans send nothing to Tomosu
+  cloud; nothing needs turning off.
 - **Every merge to main:** `tomosu index . --pack --service shop`, then
   `tomosu index push --to s3://your-bucket/shop`, publishes that commit's index.
 
@@ -862,7 +865,7 @@ It never sends code, file paths, private repository names or secrets.
 
 | To stop | Do this |
 |---|---|
-| Everything sent to Tomosu cloud, on this computer, from any folder | `tomosu cloud off` (`tomosu cloud on` undoes it) |
+| Everything sent to Tomosu cloud, for your user account on this computer (all folders) | `tomosu cloud off` (`tomosu cloud on` undoes it) |
 | Everything sent to Tomosu cloud, for this engine | **Settings → Tomosu cloud** → `cloud.enabled`: Off, or `TOMOSU_CLOUD_ENABLED=false` |
 | What is sent without a sign-in (learning signals and identity) | `DO_NOT_TRACK=1` |
 | Only the learning signals, or only the names | `tomosu settings set cloud.channels.signals=false` (or `cloud.channels.identity=false`) |
@@ -941,7 +944,7 @@ see [Privacy](#privacy).
 Usage and rule-outcome statistics and, with identity on, the logins, user ids and names of people
 who use it and the names of public repositories, to improve the rules for everyone. It is on by
 default, including at the end of each `scan`. Never code, file paths, private repository names or
-secrets. `tomosu cloud off` stops everything sent to Tomosu cloud from this computer;
+secrets. `tomosu cloud off` stops everything sent to Tomosu cloud for your user account on this computer (all folders);
 `DO_NOT_TRACK=1` stops what is sent without a sign-in; Settings → Tomosu cloud has each part, and
 `TOMOSU_SIGNALS_ON_EXIT=0` stops only the send at the end of `scan`. See [Privacy](#privacy).
 
