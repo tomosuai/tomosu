@@ -5,12 +5,15 @@
 set -euo pipefail
 UI="${UI:-http://127.0.0.1:7600}"
 LIMIT="${LIMIT:-420}"
+# Answers go to Python through files: the findings list can pass 128 KB, the most one
+# command-line argument may hold on Linux ("Argument list too long").
+tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 start=$(date +%s)
 echo "waiting for the engine at $UI to link live traffic to code (up to ${LIMIT}s)..."
 while true; do
-  if out=$(curl -fsS "$UI/api/runtime/services" 2>/dev/null) && python3 - "$out" <<'PY'
+  if curl -fsS "$UI/api/runtime/services" -o "$tmp/services.json" 2>/dev/null && python3 - "$tmp/services.json" <<'PY'
 import json, sys
-svcs = {s["name"]: s for s in json.loads(sys.argv[1])["services"]}
+svcs = {s["name"]: s for s in json.load(open(sys.argv[1]))["services"]}
 shop, partners = svcs.get("shop"), svcs.get("partners")
 ok = shop and partners and shop["requests"] >= 50 and shop["linked_endpoints"] >= 6 and partners["linked_endpoints"] >= 3
 sys.exit(0 if ok else 1)
@@ -21,15 +24,17 @@ PY
   fi
   sleep 10
 done
-python3 - "$(curl -fsS "$UI/api/runtime/services")" <<'PY'
+curl -fsS "$UI/api/runtime/services" -o "$tmp/services.json"
+python3 - "$tmp/services.json" <<'PY'
 import json, sys
-for s in json.loads(sys.argv[1])["services"]:
+for s in json.load(open(sys.argv[1]))["services"]:
     print(f'{s["name"]:>9}: {s["requests"]} requests, {s["linked_endpoints"]} of {s["endpoints"]} endpoints linked to code ({s["code"].get("match", "no index")})')
 PY
 id=$(curl -fsS "$UI/api/runtime/services" | python3 -c 'import json,sys; print([s["id"] for s in json.load(sys.stdin)["services"] if s["name"]=="shop"][0])')
-python3 - "$(curl -fsS "$UI/api/runtime/services/$id")" <<'PY'
+curl -fsS "$UI/api/runtime/services/$id" -o "$tmp/service.json"
+python3 - "$tmp/service.json" <<'PY'
 import json, sys
-d = json.loads(sys.argv[1])
+d = json.load(open(sys.argv[1]))
 for e in d["endpoints"]:
     l = e.get("link") or {}
     where = "%s:%s %s" % (l.get("file", "-"), l.get("line", ""), l.get("symbol", ""))
@@ -44,10 +49,10 @@ echo "waiting for runtime findings (up to ${LIMIT}s)..."
 expect='R11.dependency-error-share:checkout R11.retry-amplification:checkout E18.openai-429-rate.runtime:summarize R08.repeated-query-per-request:orders E02.http-500.runtime:charge'
 start=$(date +%s)
 while true; do
-  out=$(curl -fsS "$UI/api/runtime/findings?status=active" 2>/dev/null || echo '{"findings":[]}')
-  if missing=$(python3 - "$out" "$expect" <<'PY'
+  curl -fsS "$UI/api/runtime/findings?status=active" -o "$tmp/findings.json" 2>/dev/null || echo '{"findings":[]}' >"$tmp/findings.json"
+  if missing=$(python3 - "$tmp/findings.json" "$expect" <<'PY'
 import json, sys
-fs = json.loads(sys.argv[1])["findings"] or []
+fs = json.load(open(sys.argv[1]))["findings"] or []
 got = {f["check_id"] + ":" + f["location"].get("symbol", "") for f in fs}
 missing = [e for e in sys.argv[2].split() if not any(a in got for a in e.split("|"))]
 print(" ".join(missing))
@@ -70,10 +75,10 @@ echo "waiting for Pre-merge + Runtime findings (up to ${LIMIT}s)..."
 want='pre-merge+runtime:01.retry-backoff:checkout:template pre-merge+runtime:22.retry-repeats-one-time-action:checkout:template pre-merge+runtime:13.n-plus-one:orders:guidance pre-merge+runtime:E18.openai-429-rate.pre-merge:summarize:guidance pre-merge:01.external-call-timeouts:quote:template|pre-merge+runtime:01.external-call-timeouts:quote:template pre-merge:27.failure-branch-no-signal:notify:template|pre-merge+runtime:27.failure-branch-no-signal:notify:template runtime:E02.http-500.runtime:charge:guidance'
 start=$(date +%s)
 while true; do
-  out=$(curl -fsS "$UI/api/findings" 2>/dev/null || echo '{"findings":[]}')
-  if missing=$(python3 - "$out" "$want" <<'PY'
+  curl -fsS "$UI/api/findings" -o "$tmp/findings.json" 2>/dev/null || echo '{"findings":[]}' >"$tmp/findings.json"
+  if missing=$(python3 - "$tmp/findings.json" "$want" <<'PY'
 import json, sys
-fs = json.loads(sys.argv[1])["findings"] or []
+fs = json.load(open(sys.argv[1]))["findings"] or []
 got = {"%s:%s:%s:%s" % (f["origin"], f["check_id"], f["location"].get("symbol", ""), (f.get("fix") or {}).get("kind", "-")) for f in fs}
 missing = [e for e in sys.argv[2].split() if not any(a in got for a in e.split("|"))]
 print(" ".join(missing))
@@ -85,9 +90,10 @@ PY
   fi
   sleep 10
 done
-python3 - "$(curl -fsS "$UI/api/findings")" <<'PY'
+curl -fsS "$UI/api/findings" -o "$tmp/findings.json"
+python3 - "$tmp/findings.json" <<'PY'
 import json, sys
-fs = json.loads(sys.argv[1])["findings"] or []
+fs = json.load(open(sys.argv[1]))["findings"] or []
 labels = {}
 for f in fs:
     labels[f["origin"]] = labels.get(f["origin"], 0) + 1
