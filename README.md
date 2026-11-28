@@ -136,6 +136,17 @@ link from a runtime signal to a function.
 
 ## Quick Start
 
+### ⚡ One step: `./setup.sh`
+
+```bash
+./setup.sh           # asks what you want: the demo, a scan of your code, or the engine for your services
+```
+
+It checks what you have, builds the CLI (or a Docker image when Go is not installed), and for the
+engine asks for your repository, service name and how your telemetry arrives, then writes the
+Collector and SDK settings to paste. Every question has an option for running it unattended. See
+[`docs/setup.md`](docs/setup.md).
+
 ### 🐳 Try the demo (no Go toolchain needed)
 
 Five containers: an instrumented FastAPI shop with reliability problems planted in it, flaky partner
