@@ -161,13 +161,47 @@ func (b *Book) claim(key string) bool {
 }
 
 // draftKey identifies a draft request for a rule finding production points
-// at: the finding and the signals routed to it.
+// at: the finding alone. The finding's id already changes with the code, so
+// a new commit is drafted again. The signals routed to it are not part of
+// the key: under steady load they come and go and change order from one
+// evaluation to the next, and keying on them asked the model for the same
+// function's fix again every few seconds.
 func draftKey(f finding.Finding) string {
-	k := "draft|" + f.ID
-	if f.Investigation != nil {
-		k += "|" + strings.Join(f.Investigation.Signals, ",")
+	return "draft|" + f.ID
+}
+
+// foldDraftKeys merges answers saved under the older keys
+// ("draft|<id>|<signals>") into one per finding, keeping a drafted fix over
+// an empty answer and the newer of two alike, so an upgraded engine reuses
+// the drafts it already paid for instead of asking for them again.
+func foldDraftKeys(m map[string]agentAnswer) {
+	for k, ans := range m {
+		rest, ok := strings.CutPrefix(k, "draft|")
+		if !ok {
+			continue
+		}
+		id, _, legacy := strings.Cut(rest, "|")
+		if !legacy {
+			continue
+		}
+		delete(m, k)
+		nk := "draft|" + id
+		if cur, ok := m[nk]; !ok || betterDraft(ans, cur) {
+			m[nk] = ans
+		}
 	}
-	return k
+}
+
+// betterDraft says whether answer a should replace b.
+func betterDraft(a, b agentAnswer) bool {
+	if ha, hb := hasDraft(a), hasDraft(b); ha != hb {
+		return ha
+	}
+	return a.At.After(b.At)
+}
+
+func hasDraft(a agentAnswer) bool {
+	return len(a.Findings) > 0 && a.Findings[0].Fix != nil && a.Findings[0].Fix.Kind == finding.FixAIDraft
 }
 
 // needsRuntimeDraft is a rule finding a runtime signal was routed to with no
@@ -194,7 +228,7 @@ func (b *Book) draftCauses(fs []finding.Finding) []finding.Finding {
 		ans, asked := b.agentRT[key]
 		running := b.inflight["drafts|"+f.Location.Repo]
 		b.mu.Unlock()
-		if asked && len(ans.Findings) > 0 && ans.Findings[0].Fix != nil && ans.Findings[0].Fix.Kind == finding.FixAIDraft {
+		if asked && hasDraft(ans) {
 			d := ans.Findings[0]
 			fs[i].Fix, fs[i].Model = d.Fix, d.Model
 			continue

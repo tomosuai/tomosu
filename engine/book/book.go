@@ -150,6 +150,7 @@ func loadAgentCache(dataDir string) map[string]agentAnswer {
 	if b, ok, err := db.GetDoc(agentCacheDoc); err == nil && ok {
 		_ = json.Unmarshal(b, &m)
 	}
+	foldDraftKeys(m)
 	return m
 }
 
