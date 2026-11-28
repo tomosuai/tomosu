@@ -77,7 +77,7 @@ This tries the same thing on a real GitHub organisation, for example **your-org*
      compile:
        runs-on: ubuntu-latest
        steps:
-         - uses: actions/checkout@v4
+         - uses: actions/checkout@v7
          - run: python3 -m py_compile app.py
    ```
 
