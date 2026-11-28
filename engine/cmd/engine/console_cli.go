@@ -578,7 +578,7 @@ func runSettings(args []string, out, errw io.Writer) error {
 // --- Connect page: test an integration ---
 
 func runIntegrations(args []string, out, errw io.Writer) error {
-	if len(args) < 2 || args[0] != "test" {
+	if len(args) < 2 || args[0] != "test" || strings.HasPrefix(args[1], "-") {
 		return usageError{"usage: integrations test github|gitlab|bitbucket"}
 	}
 	c := newConsoleCmd("integrations test")

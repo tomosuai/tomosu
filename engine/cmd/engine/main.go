@@ -33,22 +33,40 @@ func main() {
 		reexec()
 		return
 	}
-	if err != nil {
-		var ce codeError
-		if errors.As(err, &ce) {
-			if ce.msg != "" {
-				fmt.Fprintln(os.Stderr, ce.msg)
-			}
-			os.Exit(ce.code)
-		}
-		var ue usageError
-		if errors.As(err, &ue) {
-			fmt.Fprintln(os.Stderr, err)
-			os.Exit(2)
-		}
-		fmt.Fprintln(os.Stderr, "error:", err)
-		os.Exit(1)
+	code, msg := exitFor(err)
+	if msg != "" {
+		fmt.Fprintln(os.Stderr, msg)
 	}
+	if code != 0 {
+		os.Exit(code)
+	}
+}
+
+// exitFor is the exit code for run's error, and what to print first.
+func exitFor(err error) (int, string) {
+	if err == nil || errors.Is(err, flag.ErrHelp) {
+		// -h or --help: the usage is printed already, and help is not an error.
+		return 0, ""
+	}
+	var ce codeError
+	if errors.As(err, &ce) {
+		return ce.code, ce.msg
+	}
+	var ue usageError
+	if errors.As(err, &ue) {
+		return 2, err.Error()
+	}
+	return 1, "error: " + err.Error()
+}
+
+// versionLine is the `version` output: the version and, when the version
+// does not already name it (no tag, so the version is the commit), the commit.
+func versionLine() string {
+	v, c := brand.Version, brand.Commit
+	if v == c || strings.HasPrefix(v, c+"-") {
+		return brand.BinaryName + " " + v
+	}
+	return fmt.Sprintf("%s %s (%s)", brand.BinaryName, v, c)
 }
 
 type usageError struct{ msg string }
@@ -197,17 +215,24 @@ func run(args []string, out, errw io.Writer) error {
 		fmt.Fprint(out, usage())
 		return nil
 	}
+	if helpAsked(args[1:]) {
+		return runHelp(args, out, errw)
+	}
+	return runCommand(args, out, errw)
+}
+
+func runCommand(args []string, out, errw io.Writer) error {
 	// A .env file (./.env, or the file named by <PREFIX>ENV_FILE) fills in
 	// variables the environment does not already set.
 	if _, err := config.LoadDotEnv(""); err != nil {
 		return codeError{code: exitScanError, msg: err.Error()}
 	}
-	if countedCommands[args[0]] {
+	if countedCommands[args[0]] && !helpAsked(args[1:]) {
 		countUse(commandDataDir(args[1:]), "cmd."+args[0])
 	}
 	switch args[0] {
 	case "version":
-		fmt.Fprintf(out, "%s %s (%s)\n", brand.BinaryName, brand.Version, brand.Commit)
+		fmt.Fprintln(out, versionLine())
 		return nil
 	case "rules":
 		if len(args) < 2 {
