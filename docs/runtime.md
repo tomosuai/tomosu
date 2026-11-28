@@ -66,7 +66,7 @@ If no index covers a service, nothing is linked. The UI says so instead of guess
 **Pointing an error at its function.** An error that passes through one shared place (an error handler, a logger) loses where it began, and a database driver raises its errors from its own callback, so the stack may hold no frame in your code. Wrap the function in a span that names its code and the engine links the failure to that exact function, at 95%:
 
 ```js
-const span = tracer.startSpan("employeeList", { attributes: { "code.filepath": "lib/module/employee/employeeDao.js", "code.function": "employeeList" } });
+const span = tracer.startSpan("listOrders", { attributes: { "code.filepath": "src/orders/orderDao.js", "code.function": "listOrders" } });
 // ... run the function; on an error:
 span.recordException(err); span.setStatus({ code: SpanStatusCode.ERROR });
 span.end();

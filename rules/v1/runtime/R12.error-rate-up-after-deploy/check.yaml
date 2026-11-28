@@ -1,5 +1,5 @@
 # Detection logic for one runtime signal. Overlays the catalogue entry with the same id.
-# Production coverage (2026-11-24, the design notes): A version that started serving in the recent window fails clearly more than the versions that served the baseline.
+# Production coverage: A version that started serving in the recent window fails clearly more than the versions that served the baseline.
 # Needs service.version on the telemetry; no deploy events are required.
 checks:
   - id: R12.error-rate-up-after-deploy

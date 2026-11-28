@@ -20,10 +20,10 @@ func dashboardItem() reviewItem {
 		"  throw new Error('Dashboard aggregation failed');\n" + // 118
 		"  console.log(result);\n" + // 119 (cannot run)
 		"}\n"
-	return reviewItem{fn: models.ReviewFunction{ID: 4}, t: target{file: &indexer.File{Path: "lib/employeeFacade.js"}}, region: fixes.Region{StartLine: 114, Text: text}}
+	return reviewItem{fn: models.ReviewFunction{ID: 4}, t: target{file: &indexer.File{Path: "src/orders/orderFacade.js"}}, region: fixes.Region{StartLine: 114, Text: text}}
 }
 
-var logClue = finding.Clue{Kind: finding.ClueLog, File: "lib/employeeFacade.js", Line: 117, Weight: 0.36,
+var logClue = finding.Clue{Kind: finding.ClueLog, File: "src/orders/orderFacade.js", Line: 117, Weight: 0.36,
 	Detail: `logged error "BLOCKING_LOOP: CPU-intensive computation" (10 times)`}
 
 var cats = []models.Category{{ID: "01"}, {ID: "21"}}

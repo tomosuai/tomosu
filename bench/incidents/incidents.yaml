@@ -1,6 +1,6 @@
-# Labelled production incidents (the design notes, phase 5):
-# measures whether the runtime investigation names the right cause. Each
-# incident is a small app (apps/), one production signal on one handler, and
+# Labelled production incidents: measures whether the runtime investigation
+# names the right cause. Each incident is a small app (apps/), one production
+# signal on one handler, and
 # the cause a person marked as right:
 #   expect: the rule (or rules) that should take the signal, in the function
 #           named; "none" when no rule in the code explains it, so the signal

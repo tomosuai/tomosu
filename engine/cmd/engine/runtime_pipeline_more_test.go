@@ -23,8 +23,7 @@ import (
 	"github.com/tomosuai/tomosu/engine/internal/otlptest"
 )
 
-// More kinds of production problem end to end (the design notes,
-// phase 5), with model assist off:
+// More kinds of production problem end to end, with model assist off:
 //
 //	GET  /quote     gRPC calls hit their deadline     -> E05 rule, Pre-merge + Runtime
 //	POST /summary   the AI provider answers 429       -> E18 rule, Pre-merge + Runtime
