@@ -885,12 +885,12 @@ The rules matrix is the point of the project, and rules are the easiest place to
   [`docs/development.md`](docs/development.md).
 
 Every check needs the production failure it prevents, public sources for it, and a fix that makes
-no logic change. Contributions will be taken under DCO sign-off; community rules stay permanently
-open under a permissive license.
+no logic change. Every commit is signed off under the DCO (`git commit -s`); community rules stay
+open under the Apache License 2.0 permanently.
 
-**The product name is a placeholder.** It lives only in [`branding.yaml`](branding.yaml) and
-reaches the binary through `-ldflags`; `scripts/rename.sh <new-name>` renames everything in one
-step, and CI fails if any occurrence survives. Never write the name in code — read it from
+**Names come from [`branding.yaml`](branding.yaml).** The product name, hostnames and registries
+reach the binary through `-ldflags`, and `scripts/rename.sh <new-name>` changes the name in one
+step (CI checks that nothing is left behind). Never write the name in code — read it from
 `internal/brand` or configuration.
 
 Before you start, read the [Contributing Guide](CONTRIBUTING.md), the [governance
@@ -953,11 +953,6 @@ backend, never instead of it; see [Connect your own telemetry](#connect-your-own
 
 No. A person's **Accept** or **Apply plan** is what changes code, and a fix pull request merges only
 after your own checks and reviews pass.
-
-### Why is the product name a placeholder?
-
-The name lives only in [`branding.yaml`](branding.yaml), so it can be changed in one step; see
-[Contributing](#contributing).
 
 ## Documentation
 
