@@ -235,7 +235,10 @@ get_cli() {
     local built=""; built="$(docker image inspect -f '{{ index .Config.Labels "org.'"$BIN_NAME"'.commit" }}' "$IMAGE" 2>/dev/null || true)"
     if ! docker image inspect "$IMAGE" >/dev/null 2>&1 || { [ -n "$head" ] && [ "$built" != "$head" ]; }; then
       info "Building the Docker image $IMAGE from this checkout (5 to 10 minutes the first time)…"
-      docker build --label "org.$BIN_NAME.commit=$head" -t "$IMAGE" "$ROOT" >"$WORK/build.log" 2>&1 || { tail -20 "$WORK/build.log"; die "The image build failed; the full log is in $WORK/build.log"; }
+      docker build --label "org.$BIN_NAME.commit=$head" \
+        --build-arg VERSION="$(git -C "$ROOT" describe --tags --always --dirty 2>/dev/null || echo dev)" \
+        --build-arg COMMIT="$(git -C "$ROOT" rev-parse --short HEAD 2>/dev/null || echo unknown)" \
+        -t "$IMAGE" "$ROOT" >"$WORK/build.log" 2>&1 || { tail -20 "$WORK/build.log"; die "The image build failed; the full log is in $WORK/build.log"; }
     fi
     TOOL=(docker run --rm "$IMAGE"); HOW=docker
     ok "CLI ready: Docker image $IMAGE"

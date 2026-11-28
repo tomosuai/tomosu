@@ -3,9 +3,13 @@
 # A plain build signs it with a throwaway development key. Release builds
 # (RELEASE=1) sign the community rules with the release key, passed as the
 # build secret "rules_key" and never stored in the image.
+# .git is not in the build context (.dockerignore): pass VERSION and COMMIT
+# to stamp the binary, for example
+#   docker build --build-arg VERSION="$(git describe --tags --always)" --build-arg COMMIT="$(git rev-parse --short HEAD)" .
 FROM golang:1.24-bookworm AS build
 ARG RELEASE=0
 ARG VERSION=dev
+ARG COMMIT=unknown
 WORKDIR /src
 # Modules first, so this layer is cached until go.mod or go.sum change.
 COPY engine/go.mod engine/go.sum engine/
@@ -13,9 +17,9 @@ RUN cd engine && go mod download && go mod verify
 COPY . .
 RUN --mount=type=secret,id=rules_key \
     if [ "$RELEASE" = 1 ]; then \
-      make snapshot-release RELEASE_KEY=/run/secrets/rules_key VERSION="$VERSION"; \
+      make snapshot-release RELEASE_KEY=/run/secrets/rules_key VERSION="$VERSION" COMMIT="$COMMIT"; \
     else \
-      make snapshot; \
+      make snapshot VERSION="$VERSION" COMMIT="$COMMIT"; \
     fi \
  && make third-party-licenses
 
