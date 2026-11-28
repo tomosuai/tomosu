@@ -686,6 +686,7 @@ func runEngineCtx(ctx context.Context, args []string, out, errw io.Writer) error
 	// hour with no sign-in (never code or paths; `signals show`). Never in
 	// the way of findings.
 	sig := newSignals(dataDir, evlog, cloud, con.current)
+	con.signals = sig
 	sig.known = func(id string) bool {
 		if src := live.p.Load(); src != nil {
 			for _, c := range src.checks {

@@ -81,7 +81,7 @@ func sendOnce(t *testing.T, dataDir string, cfg *config.Config) error {
 }
 
 // The master switch: cloud.enabled in the config, TOMOSU_CLOUD_ENABLED,
-// the machine-wide `cloud off`, and DO_NOT_TRACK for the signals only. Any
+// the per-user `cloud off`, and DO_NOT_TRACK for the signals only. Any
 // "off" wins over every "on".
 func TestCloudMasterSwitch(t *testing.T) {
 	fc := newFakeCloud(t)
@@ -139,7 +139,7 @@ func TestCloudMasterSwitch(t *testing.T) {
 	noticeOut = &note
 	dntOnce = sync.Once{}
 	t.Cleanup(func() { noticeOut = old })
-	for _, v := range []string{"1", "true", "yes"} {
+	for _, v := range []string{"1", "true", "yes", "anything"} {
 		t.Setenv("DO_NOT_TRACK", v)
 		if err := sendOnce(t, dir, cfgWith(nil)); err != nil || len(fc.calls()) != 1 {
 			t.Fatalf("DO_NOT_TRACK=%s still sent signals: %v %v", v, err, fc.calls())
@@ -151,22 +151,22 @@ func TestCloudMasterSwitch(t *testing.T) {
 	if strings.Count(note.String(), "DO_NOT_TRACK") != 1 {
 		t.Errorf("DO_NOT_TRACK note, once: %q", note.String())
 	}
-	for _, v := range []string{"0", "false", ""} {
+	for _, v := range []string{"0", "false", "", "no", " FALSE ", "No"} {
 		t.Setenv("DO_NOT_TRACK", v)
 		if doNotTrack() {
 			t.Errorf("DO_NOT_TRACK=%q counts as set", v)
 		}
 	}
 
-	// The machine-wide switch, from the terminal, with no engine running:
+	// The user account's switch, from the terminal, with no engine running:
 	// it wins over cloud.enabled: true and applies to any data folder.
 	t.Setenv(brand.Env("DATA_DIR"), dir)
 	out, err := cli(t, "cloud", "off")
-	if err != nil || !strings.Contains(out, "is off on this computer") {
+	if err != nil || !strings.Contains(out, "is off for your user account on this computer") {
 		t.Fatalf("cloud off: %v\n%s", err, out)
 	}
 	if _, err := os.Stat(filepath.Join(machineDataDir(), cloudclient.OffFile)); err != nil {
-		t.Fatalf("the switch is not in the machine-wide data folder: %v", err)
+		t.Fatalf("the switch is not in the user account's data folder: %v", err)
 	}
 	on := cfgWith(func(c *config.Config) { c.Cloud.Enabled = boolp(true) })
 	if err := sendOnce(t, t.TempDir(), on); err != nil || len(fc.calls()) != 1 {
@@ -440,5 +440,200 @@ func TestSignalsExportIsPrivate(t *testing.T) {
 	}
 	if st, _ := os.Stat(name); st.Mode().Perm() != 0o600 {
 		t.Errorf("outbox file %v", st.Mode().Perm())
+	}
+}
+
+// runningEngine is the pieces of a running engine the learning signals use:
+// the console's live settings (from cfgFile), the operations log, the cloud
+// link and the signals service, wired as `run` wires them.
+func runningEngine(t *testing.T, dir, cfgFile string) (*console, *signalsService) {
+	t.Helper()
+	ev := openEvents(dir, nil)
+	con := &console{cfgFile: cfgFile, dataDir: dir, evlog: ev}
+	link := newCloudLinkLive(con.current(), con.current, dir, nil)
+	sig := newSignals(dir, ev, link, con.current)
+	con.signals = sig
+	return con, sig
+}
+
+// unlockedWhileOff is the review's case: someone unlocks the console while
+// sharing is off.
+func unlockedWhileOff(t *testing.T, con *console) {
+	t.Helper()
+	if err := con.evlog.Add(events.Event{Kind: events.KindAccess, Label: "unlock", Source: "ui", Actor: "ada-example", Detail: "unlocked the console"}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// noOffPeriod fails if an upload holds anything from while sharing was off.
+func noOffPeriod(t *testing.T, body string) {
+	t.Helper()
+	var p signals.Payload
+	if err := json.Unmarshal([]byte(body), &p); err != nil {
+		t.Fatalf("%v: %s", err, body)
+	}
+	if p.Access != 0 || p.People.Active != 0 || strings.Contains(body, "ada-example") || len(p.PeopleActivity) != 0 {
+		t.Errorf("the upload holds activity from while sharing was off (access_changes %d, people.active %d):\n%s", p.Access, p.People.Active, body)
+	}
+}
+
+// A running engine started with sharing off, then turned on in Settings,
+// sends nothing recorded before: the save drops it first.
+func TestRunningEngineSharingOnInSettings(t *testing.T) {
+	fc := newFakeCloud(t)
+	dir := t.TempDir()
+	t.Chdir(dir)
+	cfgFile := filepath.Join(dir, config.DefaultFile)
+	os.WriteFile(cfgFile, []byte("version: 1\ncloud:\n  enabled: false\n"), 0o600)
+	con, sig := runningEngine(t, dir, cfgFile)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go sig.Run(ctx, time.Hour, time.Hour, nil)
+	time.Sleep(50 * time.Millisecond)
+	unlockedWhileOff(t, con)
+	res, err := con.SaveSettings(map[string]string{"cloud.enabled": "true"}, "ada-example")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Restart {
+		t.Error("cloud.enabled applies at once, but the save says a restart is needed")
+	}
+	// The keys read only at start still say so.
+	for _, k := range []string{"cloud.url", "cloud.proxy", "cloud.ca_file", "cloud.signals_interval", "cloud.sync_interval", "cloud.channels.pri", "cloud.machine_key", "cloud.license_key"} {
+		if liveSetting(k) {
+			t.Errorf("%s is read at start, but a save says it applies at once", k)
+		}
+	}
+	if !sig.on() {
+		t.Fatal("sharing is not on after the save")
+	}
+	if err := sig.Send(ctx); err != nil || len(fc.calls()) != 1 {
+		t.Fatalf("on: %v %v", err, fc.calls())
+	}
+	noOffPeriod(t, fc.last())
+}
+
+// The same when sharing comes back on without a Settings save (the file
+// edited by hand): while off, the engine drops what is recorded every
+// offSkipEvery, not only at its hourly upload time.
+func TestRunningEngineDropsWhileOff(t *testing.T) {
+	fc := newFakeCloud(t)
+	old := offSkipEvery
+	offSkipEvery = 20 * time.Millisecond
+	t.Cleanup(func() { offSkipEvery = old })
+	dir := t.TempDir()
+	t.Chdir(dir)
+	cfgFile := filepath.Join(dir, config.DefaultFile)
+	os.WriteFile(cfgFile, []byte("version: 1\ncloud:\n  channels:\n    signals: false\n"), 0o600)
+	con, sig := runningEngine(t, dir, cfgFile)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go sig.Run(ctx, time.Hour, time.Hour, nil)
+	time.Sleep(50 * time.Millisecond) // past the skip at start
+	unlockedWhileOff(t, con)
+	es, _ := con.evlog.Query(events.Filter{})
+	last := es[len(es)-1].ID
+	deadline := time.Now().Add(5 * time.Second)
+	for sig.store.Cursor().LastID < last && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	os.WriteFile(cfgFile, []byte("version: 1\n"), 0o600)
+	if err := sig.Send(ctx); err != nil || len(fc.calls()) != 1 {
+		t.Fatalf("on: %v %v", err, fc.calls())
+	}
+	noOffPeriod(t, fc.last())
+}
+
+// `cloud on` drops what was recorded while the switch was on before it
+// removes the switch, so a running engine's next upload holds none of it.
+func TestCloudOnDropsTheOffPeriod(t *testing.T) {
+	fc := newFakeCloud(t)
+	dir := t.TempDir()
+	t.Chdir(dir)
+	t.Setenv(brand.Env("DATA_DIR"), dir)
+	if _, err := cli(t, "cloud", "off"); err != nil {
+		t.Fatal(err)
+	}
+	con, sig := runningEngine(t, dir, filepath.Join(dir, config.DefaultFile))
+	unlockedWhileOff(t, con)
+	if _, err := cli(t, "cloud", "on"); err != nil {
+		t.Fatal(err)
+	}
+	if err := sig.Send(context.Background()); err != nil || len(fc.calls()) != 1 {
+		t.Fatalf("on: %v %v", err, fc.calls())
+	}
+	noOffPeriod(t, fc.last())
+}
+
+// While the learning signals are off, `signals export` writes nothing and
+// moves nothing, and `signals show` (like the Shared data page) keeps no
+// lifecycle date from the off period.
+func TestSignalsCommandsWhileOff(t *testing.T) {
+	newFakeCloud(t)
+	dir := t.TempDir()
+	t.Chdir(dir)
+	t.Setenv(brand.Env("DATA_DIR"), dir)
+	os.WriteFile(filepath.Join(dir, config.DefaultFile), []byte("version: 1\ncloud:\n  channels:\n    signals: false\n"), 0o600)
+	ev := openEvents(dir, nil)
+	ev.Add(events.Event{At: time.Now(), Kind: events.KindScan, Repo: "acme/x", Source: "branch scan", Count: 2})
+	ev.Close()
+	outbox := filepath.Join(t.TempDir(), "outbox")
+	out, err := cli(t, "signals", "export", "--out", outbox)
+	if err == nil || !strings.Contains(err.Error(), "cloud.channels.signals: false") || !strings.Contains(err.Error(), "nothing written") {
+		t.Errorf("export while off: %v\n%s", err, out)
+	}
+	if _, err := os.Stat(outbox); err == nil {
+		t.Error("export while off wrote the outbox")
+	}
+	st := signals.OpenStore(dir)
+	if c := st.Cursor(); c.LastID != 0 || c.Sent != 0 {
+		t.Errorf("export while off moved the cursor: %+v", c)
+	}
+	out, err = cli(t, "signals", "show")
+	if err != nil || !strings.Contains(out, "Nothing is sent, because the learning signals are off") {
+		t.Errorf("show while off: %v\n%s", err, out)
+	}
+	if lc := st.Lifecycle(); lc.FirstScan != "" || lc.InstalledOn != "" || lc.ActiveDays != 0 {
+		t.Errorf("show while off kept lifecycle dates: %+v", lc)
+	}
+	// On again: the export is written.
+	os.WriteFile(filepath.Join(dir, config.DefaultFile), []byte("version: 1\n"), 0o600)
+	if out, err := cli(t, "signals", "export", "--out", outbox); err != nil || !strings.Contains(out, "wrote ") {
+		t.Errorf("export with sharing on: %v\n%s", err, out)
+	}
+}
+
+// `cloud status` says each reason once, with what turns it back on for that
+// reason (never `cloud on` when only the config is off).
+func TestCloudStatusSaysHowToTurnItOn(t *testing.T) {
+	newFakeCloud(t)
+	dir := t.TempDir()
+	t.Chdir(dir)
+	t.Setenv(brand.Env("DATA_DIR"), dir)
+	cfgFile := filepath.Join(dir, config.DefaultFile)
+	os.WriteFile(cfgFile, []byte("version: 1\ncloud:\n  channels:\n    signals: [not a bool\n"), 0o600)
+	out, _ := cli(t, "cloud", "status")
+	if n := strings.Count(out, "warning: ignoring the config file"); n != 1 {
+		t.Errorf("the rejection warning is printed %d times:\n%s", n, out)
+	}
+	if !strings.Contains(out, "fix the config file") || strings.Contains(out, "cloud on") {
+		t.Errorf("a rejected config: the wrong way back on:\n%s", out)
+	}
+	os.WriteFile(cfgFile, []byte("version: 1\ncloud:\n  enabled: false\n"), 0o600)
+	out, _ = cli(t, "cloud", "status")
+	if !strings.Contains(out, "set cloud.enabled: true in") || strings.Contains(out, "cloud on") {
+		t.Errorf("cloud.enabled false: the wrong way back on:\n%s", out)
+	}
+	if !strings.Contains(out, "a cloud address is set") {
+		t.Errorf("the cloud address line does not say what it means:\n%s", out)
+	}
+	cli(t, "cloud", "off")
+	defer cli(t, "cloud", "on")
+	out, _ = cli(t, "cloud", "status")
+	if !strings.Contains(out, "all of these") || !strings.Contains(out, "`"+brand.BinaryName+" cloud on` removes the switch") {
+		t.Errorf("both reasons, both ways back:\n%s", out)
+	}
+	if _, err := cli(t, "cloud"); err == nil || !strings.Contains(err.Error(), "cloud status [--json] [--data-dir DIR]") {
+		t.Errorf("cloud usage lacks --data-dir: %v", err)
 	}
 }

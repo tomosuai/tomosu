@@ -4,8 +4,8 @@ package main
 //
 //   - cloud.enabled: false (config.yaml, .env, <PREFIX>CLOUD_ENABLED, Settings)
 //     sends nothing at all;
-//   - the machine-wide switch (`cloud off`, a file in the data folder) sends
-//     nothing at all, from any folder, with or without a running engine;
+//   - the switch of the user account (`cloud off`, a file in its data folder)
+//     sends nothing at all, from any folder, with or without a running engine;
 //   - a config or environment that was found but rejected sends nothing until
 //     it is fixed;
 //   - DO_NOT_TRACK (consoledonottrack.com) turns off what is sent without a
@@ -69,12 +69,14 @@ func effectiveConfig(cfg *config.Config) *config.Config {
 	return cfg
 }
 
-// machineDataDir is the machine-wide data folder (the default of
-// --data-dir), where `cloud off` always writes its switch.
+// machineDataDir is the user account's data folder (~/.tomosu/data, the
+// default of --data-dir), where `cloud off` always writes its switch. It is
+// per user account, not system-wide.
 // Replaceable in tests.
 var machineDataDir = func() string { return expandHome(brand.ConfigDir + "/data") }
 
-// doNotTrack reports DO_NOT_TRACK: set to anything but "", 0 or false.
+// doNotTrack reports DO_NOT_TRACK: set to anything but "", 0, false or no
+// (any case, spaces ignored). docs/PRIVACY.md says the same.
 func doNotTrack() bool {
 	v := strings.ToLower(strings.TrimSpace(os.Getenv("DO_NOT_TRACK")))
 	return v != "" && v != "0" && v != "false" && v != "no"
@@ -110,7 +112,7 @@ func cloudOffReasons(cfg *config.Config, dataDir string) []string {
 		why = append(why, envVar+" is false")
 	}
 	if p := cloudclient.MachineOff(dataDir, machineDataDir()); p != "" {
-		why = append(why, fmt.Sprintf("turned off on this computer with `%s cloud off` (%s)", brand.BinaryName, p))
+		why = append(why, fmt.Sprintf("it was turned off for your user account with `%s cloud off` (%s)", brand.BinaryName, p))
 	}
 	return why
 }
@@ -212,7 +214,7 @@ func firstSendNotice(dataDir string, cfg func() *config.Config) func() {
 
 // cloudNotice is the first-upload notice.
 func cloudNotice(signals, identity bool) string {
-	off := fmt.Sprintf("Turn it off with `%[1]s cloud off` (nothing is sent from this computer), DO_NOT_TRACK=1 (no learning signals or identity), or Settings → %[2]s cloud.", brand.BinaryName, brand.DisplayName)
+	off := fmt.Sprintf("Turn it off with `%[1]s cloud off` (nothing is sent for your user account on this computer), DO_NOT_TRACK=1 (no learning signals or identity), or Settings → %[2]s cloud.", brand.BinaryName, brand.DisplayName)
 	if !signals {
 		return fmt.Sprintf("note: %[1]s now sends data to %[1]s cloud for what you signed in for (PRI, Pro rules, fix safety); see docs/PRIVACY.md.\n      Turn it off with `%[2]s cloud off` or Settings → %[1]s cloud. This note is shown once.\n", brand.DisplayName, brand.BinaryName)
 	}
