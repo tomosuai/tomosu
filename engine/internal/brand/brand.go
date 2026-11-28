@@ -18,8 +18,8 @@ var (
 	ConfigDir = "~/.tomosu"
 	// RulesRegistryURL is the placeholder rules registry endpoint.
 	RulesRegistryURL = "https://rules.example.invalid"
-	// DocsURL is the placeholder documentation site.
-	DocsURL = "https://docs.example.invalid"
+	// DocsURL is the documentation site.
+	DocsURL = "https://tomosu.ai/docs"
 	// CloudURL is Tomosu cloud, where PRI is unlocked by signing up with
 	// Google or GitHub (placeholder until the real domain exists).
 	CloudURL = "https://cloud.example.invalid"
