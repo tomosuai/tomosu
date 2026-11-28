@@ -2,6 +2,7 @@ package models
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -113,5 +114,31 @@ func TestTomosuRequestsUseTheCloudTransport(t *testing.T) {
 	}
 	if tr.n != 2 {
 		t.Errorf("%d of 2 calls went through the cloud transport", tr.n)
+	}
+}
+
+// When the cloud link's transport cannot be built (an unreadable
+// cloud.ca_file, say), nothing is sent: never a direct connection that skips
+// the configured proxy.
+func TestTomosuRequestsNeverSkipABrokenCloudTransport(t *testing.T) {
+	t.Cleanup(func() { SetTomosuAccount(nil); SetTomosuInstallID(nil); SetTomosuTransport(nil) })
+	calls := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		_, _ = w.Write([]byte(reply(OpenAI)))
+	}))
+	defer srv.Close()
+	SetTomosuAccount(func() (string, string, error) { return srv.URL + "/api/v1/llm", "engine-token", nil })
+	broken := errors.New("cloud.ca_file: open /nope.pem: no such file or directory")
+	SetTomosuTransport(func() (http.RoundTripper, error) { return nil, broken })
+	cfg := Config{Provider: Tomosu, Model: TomosuBedrock}
+	if _, err := Draft(context.Background(), cfg, DraftInput{Function: fixed}, nil); !errors.Is(err, broken) {
+		t.Errorf("model call with a broken cloud transport: %v", err)
+	}
+	if _, err := CIGate(context.Background(), cfg, GateInput{Changes: gateChanges()}, nil); !errors.Is(err, broken) {
+		t.Errorf("CI/CD check with a broken cloud transport: %v", err)
+	}
+	if calls != 0 {
+		t.Errorf("%d calls went out around the cloud transport", calls)
 	}
 }

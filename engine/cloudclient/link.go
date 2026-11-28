@@ -50,7 +50,7 @@ type Config struct {
 	// only while nobody is signed in.
 	LicenseKey string
 	// Off, when set, says why nothing may be sent to the cloud ("" when it
-	// may): cloud.enabled false, the machine-wide `cloud off` switch, or a
+	// may): cloud.enabled false, the per-user `cloud off` switch, or a
 	// config that was rejected. It is asked before every call.
 	Off func() string
 	// InstallKeyOnly (cloud.machine_key: false) makes the install id the
@@ -118,10 +118,10 @@ type Link struct {
 	names map[string][2]string
 	// newClient is replaceable in tests.
 	newClient func(Options) (*Client, error)
-	// The transport for calls made outside this package, built once.
-	trOnce sync.Once
-	tr     *http.Transport
-	trErr  error
+	// The transport for calls made outside this package, built once it
+	// can be (a failure is not kept: fixing cloud.ca_file needs no restart).
+	trMu sync.Mutex
+	tr   *http.Transport
 }
 
 // New returns a link. col may be nil (sign-in works, nothing is measured).
@@ -172,9 +172,14 @@ func (l *Link) Transport() (http.RoundTripper, error) {
 	if err := l.offErr(); err != nil {
 		return nil, err
 	}
-	l.trOnce.Do(func() { l.tr, l.trErr = newTransport(l.cfg.Options) })
-	if l.trErr != nil {
-		return nil, l.trErr
+	l.trMu.Lock()
+	defer l.trMu.Unlock()
+	if l.tr == nil {
+		t, err := newTransport(l.cfg.Options)
+		if err != nil {
+			return nil, err
+		}
+		l.tr = t
 	}
 	return l.tr, nil
 }
