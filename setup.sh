@@ -53,7 +53,7 @@ Usage: ./setup.sh [demo|scan|engine|status|stop] [options]
   --model-name NAME      engine: the model to use (default: a current one for the provider)
   --model-key-env VAR    read the model key from this environment variable (never from the command line)
   --github yes|no        engine: open the console's Connect GitHub page when the engine is up
-  --build native|docker  how to get the CLI (default: native if Go, a C compiler and GNU Make 4.3+ are ready)
+  --build native|docker  how to get the CLI (default: native if Go, a C compiler and GNU Make are ready)
   --ui-port N --grpc-port N --http-port N   engine ports (defaults 7600, 4317, 4318)
   --yes                  accept the default for every question (installs still need your yes, or --yes)
   --no-open              do not open the browser
@@ -173,14 +173,14 @@ need_docker() {
 }
 
 MAKE=""
-find_make() { # GNU Make 4.3 or newer
+find_make() { # GNU Make 3.81 or newer (the make that ships with macOS is 3.81)
   local m v
   for m in gmake make; do
     have "$m" || continue
     v="$("$m" --version 2>/dev/null | sed -n 's/^GNU Make \([0-9]*\.[0-9]*\).*/\1/p' | head -1)"
     [ -n "$v" ] || continue
     local maj min; IFS=. read -r maj min <<<"$v"
-    if [ "$maj" -gt 4 ] || { [ "$maj" -eq 4 ] && [ "${min:-0}" -ge 3 ]; }; then MAKE="$m"; return 0; fi
+    if [ "$maj" -gt 3 ] || { [ "$maj" -eq 3 ] && [ "${min:-0}" -ge 81 ]; }; then MAKE="$m"; return 0; fi
   done
   return 1
 }
@@ -207,13 +207,13 @@ get_cli() {
     if [ -x "$ROOT/bin/$BIN_NAME" ] && [ "$stale" = 0 ]; then BUILD=native
     elif go_ok && cc_ok && find_make; then BUILD=native
     elif [ "$stale" = 1 ] && ! { have docker && docker info >/dev/null 2>&1; }; then
-      warn "bin/$BIN_NAME was built from an older commit than this checkout; using it anyway (rebuild with GNU Make 4.3+: make build)."
+      warn "bin/$BIN_NAME was built from an older commit than this checkout; using it anyway (rebuild with GNU Make: make build)."
       BUILD=native
     elif have docker && docker info >/dev/null 2>&1; then
-      info "Go 1.24+, a C compiler and GNU Make 4.3+ are not all here, so the CLI runs from a Docker image instead."
+      info "Go 1.24+, a C compiler and GNU Make are not all here, so the CLI runs from a Docker image instead."
       BUILD=docker
     else
-      warn "Building needs Go 1.24+, a C compiler and GNU Make 4.3+, or Docker."
+      warn "Building needs Go 1.24+, a C compiler and GNU Make, or Docker."
       go_ok || brew_or_apt "Go" go golang-go || true
       find_make || brew_or_apt "GNU Make" make make || true
       if go_ok && cc_ok && find_make; then BUILD=native; else die "Install the missing tools above (or Docker), then run this again."; fi
@@ -222,7 +222,7 @@ get_cli() {
   if [ "$BUILD" = native ]; then
     if [ ! -x "$ROOT/bin/$BIN_NAME" ] || { [ "$stale" = 1 ] && go_ok && cc_ok && find_make; }; then
       [ "$stale" = 1 ] && info "bin/$BIN_NAME is older than this checkout; rebuilding."
-      find_make || { brew_or_apt "GNU Make 4.3+" make make || true; find_make || die "GNU Make 4.3+ is needed (on macOS: brew install make, which installs gmake)."; }
+      find_make || { brew_or_apt "GNU Make" make make || true; find_make || die "GNU Make is needed (on macOS: xcode-select --install; on Debian/Ubuntu: sudo apt-get install -y make)."; }
       go_ok || die "Go 1.24+ is needed: https://go.dev/dl/"
       cc_ok || die "A C compiler is needed (on macOS: xcode-select --install; on Debian/Ubuntu: sudo apt-get install -y build-essential)."
       info "Building with $MAKE deps snapshot (a few minutes the first time)…"

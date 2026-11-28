@@ -11,13 +11,13 @@ git clone https://github.com/tomosuai/tomosu && cd tomosu
 | Mode | What it does | Needs |
 |---|---|---|
 | `./setup.sh demo` | Starts the demo (an instrumented shop, its traffic, a Collector and the engine), waits for the console and opens it | Docker; ports 7600, 8000, 4317, 4318 |
-| `./setup.sh scan` | Gets the CLI, then scans a folder, or a GitHub repository (a public one straight from GitHub; a private one cloned with your own git access); `--pdf` adds a report | Go 1.24+, a C compiler and GNU Make 4.3+, or Docker |
+| `./setup.sh scan` | Gets the CLI, then scans a folder, or a GitHub repository (a public one straight from GitHub; a private one cloned with your own git access); `--pdf` adds a report | Go 1.24+, a C compiler and GNU Make, or Docker |
 | `./setup.sh engine` | Indexes your code, starts the engine, opens the console, writes your telemetry settings and shows what is left (`tomosu health`) | the same |
 | `./setup.sh status` | What is running, and what is left to set up | |
 | `./setup.sh stop` | Stops the engine it started (`--all` also stops the demo); deletes nothing | |
 
-**The CLI.** With Go 1.24+, a C compiler and GNU Make 4.3+ it builds `bin/tomosu` (`make deps
-snapshot`; on macOS install `gmake` with `brew install make`). Without them it builds a Docker image
+**The CLI.** With Go 1.24+, a C compiler and GNU Make (3.81 or later; the `make` that ships
+with macOS works) it builds `bin/tomosu` (`make deps snapshot`). Without them it builds a Docker image
 from this checkout and runs the same commands in a container. A binary or image built from an older
 commit is rebuilt, never used silently. `--build native|docker` chooses.
 

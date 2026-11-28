@@ -175,8 +175,8 @@ Plain-language walkthroughs of the same stack: [`docs/try-it/`](docs/try-it/READ
 
 ### 🔨 Build from source
 
-Needs **Go 1.24+**, a **C compiler** (tree-sitter is C) and **GNU Make 4.3+** (macOS ships 3.81 —
-`brew install make` and use `gmake`).
+Needs **Go 1.24+**, a **C compiler** (tree-sitter is C) and **GNU Make** (3.81 or later; the
+`make` that ships with macOS works).
 
 ```bash
 make deps snapshot          # resolve modules, build bin/tomosu with its rules embedded
@@ -911,7 +911,6 @@ vulnerability in [SECURITY.md](docs/SECURITY.md).
 | Settings page: `... is set by the environment variable ...` | That value comes from where the engine is started (shell, Docker, Kubernetes); change it there |
 | `.env ... is tracked by git` | Your `.env` may hold a key: `git rm --cached .env` (it is already in `.gitignore`) |
 | Build fails in a tree-sitter package | No C compiler. macOS: `xcode-select --install`. Debian: `apt install build-essential` |
-| ``make: *** unterminated call to function `shell'`` | `make` older than 4.3. `brew install make`, use `gmake` |
 | `port is already allocated` | Something else holds 7600, 8000, 4317 or 4318 |
 | localhost:7600 doesn't load | Wait a minute, then check `docker compose -f demo/docker-compose.yml ps` lists **engine** as running |
 | Services appear but nothing links to code | Give it another minute of traffic; confirm `service.version` matches an index |
