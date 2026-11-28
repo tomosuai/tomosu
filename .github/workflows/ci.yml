@@ -24,6 +24,9 @@ jobs:
         run: make tidy-check
       - name: Format, vet, unit tests, rules, signed bundle, rename
         run: make ci
+      # Separate from make ci, which stays offline: this fetches the vuln database.
+      - name: No known vulnerabilities reachable from our code (govulncheck)
+        run: make vulncheck
 
   # Follows docs/try-it on a clean machine: builds and starts the whole demo
   # with Docker Compose and checks the engine links live traffic to code and

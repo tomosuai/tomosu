@@ -38,6 +38,17 @@ deps:            ## download the modules pinned in engine/go.sum and check them
 tidy-check:
 	@cd engine && go mod tidy -diff || { echo "engine/go.mod or go.sum is not tidy: run 'cd engine && go mod tidy' and commit both"; exit 1; }
 
+# Known vulnerabilities (vuln.go.dev) in the Go standard library and the
+# modules, reported when our code can reach them. Not part of `ci`: it needs
+# the network and its answer changes as advisories are published, while `ci`
+# is deterministic and offline. The CI workflow runs it as its own step.
+# govulncheck is built with the toolchain that builds the engine (go.mod's
+# toolchain line): one built with an older Go cannot load a newer standard library.
+GOVULNCHECK_VERSION := v1.10.0
+.PHONY: vulncheck
+vulncheck:       ## govulncheck ./... in engine/ (needs network)
+	cd engine && GOTOOLCHAIN=$$(go env GOVERSION) go run golang.org/x/vuln/cmd/govulncheck@$(GOVULNCHECK_VERSION) ./...
+
 # Licences of everything compiled into the binary that is not ours (Go
 # modules, the C code they carry, the Go standard library), for release
 # tarballs and the image. Generated, never committed.
