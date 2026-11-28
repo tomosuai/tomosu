@@ -714,28 +714,40 @@ func TestTomosuCloudSettingsSection(t *testing.T) {
 		end = len(page) - sec - 1
 	}
 	cloud := page[sec : sec+1+end]
-	for _, k := range []string{"cloud.license_key", "fix_safety.auto_revert", "ci_gate.enabled"} {
-		if !strings.Contains(cloud, k) {
+	// Every cloud setting, in this order: what is sent, then Pro and fix safety.
+	keys := []string{"cloud.channels.pri", "cloud.sync_interval", "cloud.channels.signals", "cloud.channels.identity",
+		"cloud.signals_interval", "cloud.license_key", "cloud.channels.outcomes", "fix_safety.auto_revert", "ci_gate.enabled"}
+	last := -1
+	for _, k := range keys {
+		i := strings.Index(cloud, ">"+k+"<")
+		if i < 0 {
 			t.Errorf("the Tomosu cloud section lacks %s", k)
+			continue
 		}
+		if i < last {
+			t.Errorf("%s is out of order in the Tomosu cloud section", k)
+		}
+		last = i
 	}
 	if strings.Contains(page, "CI/CD check · before a fix pull request") {
 		t.Error("the CI/CD check belongs in the Tomosu cloud section, not a section of its own")
 	}
 }
 
-// The cloud channels and their intervals are on by default, not listed in the
-// console (essentials or All settings), refused from its form, and changed
-// from the terminal.
-func TestCloudChannelsOnByDefaultAndChangedFromTheTerminalOnly(t *testing.T) {
+// The cloud channels and their intervals are on by default, listed on the
+// Settings page where they are explained, and turned off from the console's
+// form or the terminal.
+func TestCloudChannelsOnByDefaultAndTurnedOffFromConsoleOrTerminal(t *testing.T) {
 	e := startConsole(t, "")
-	keys := []string{"cloud.channels.pri", "cloud.channels.signals", "cloud.channels.identity", "cloud.channels.outcomes", "cloud.sync_interval", "cloud.signals_interval"}
-	for _, p := range []string{"/settings", "/settings?all=1"} {
-		page := e.get(t, p)
-		for _, k := range keys {
-			if strings.Contains(page, `"set.`+k+`"`) || strings.Contains(page, ">"+k+"<") {
-				t.Errorf("%s lists %s", p, k)
-			}
+	page := e.get(t, "/settings")
+	for _, k := range []string{"cloud.channels.pri", "cloud.channels.signals", "cloud.channels.identity", "cloud.channels.outcomes"} {
+		if !strings.Contains(page, `<select name="set.`+k+`"><option value="true" selected>On</option>`) {
+			t.Errorf("/settings does not offer %s as On/Off, on by default", k)
+		}
+	}
+	for _, k := range []string{"cloud.sync_interval", "cloud.signals_interval"} {
+		if !strings.Contains(page, `name="set.`+k+`"`) {
+			t.Errorf("/settings does not offer %s", k)
 		}
 	}
 	// The defaults, from the terminal.
@@ -747,29 +759,26 @@ func TestCloudChannelsOnByDefaultAndChangedFromTheTerminalOnly(t *testing.T) {
 		}
 	}
 
-	// The console's form (format=html) cannot change them.
-	before, _ := os.ReadFile(e.cfg)
+	// The console's form turns the learning signals off.
 	noFollow := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	for _, k := range keys {
-		r, err := noFollow.PostForm(e.ui+"/api/settings", url.Values{"format": {"html"}, "token": {consoleToken}, "set." + k: {"false"}})
-		if err != nil {
-			t.Fatal(err)
-		}
-		r.Body.Close()
-		if loc := r.Header.Get("Location"); !strings.Contains(loc, "problem=") || !strings.Contains(loc, "terminal") {
-			t.Errorf("the console form changed %s (%d %s)", k, r.StatusCode, loc)
-		}
+	r, err := noFollow.PostForm(e.ui+"/api/settings", url.Values{"format": {"html"}, "token": {consoleToken}, "set.cloud.channels.signals": {"false"}})
+	if err != nil {
+		t.Fatal(err)
 	}
-	if after, _ := os.ReadFile(e.cfg); string(after) != string(before) {
-		t.Fatalf("the console form wrote the config:\n%s", after)
+	r.Body.Close()
+	if loc := r.Header.Get("Location"); strings.Contains(loc, "problem=") {
+		t.Fatalf("the console form refused to turn the signals off (%d %s)", r.StatusCode, loc)
+	}
+	if b, _ := os.ReadFile(e.cfg); !strings.Contains(string(b), "signals: false") {
+		t.Fatalf("the console form did not turn the signals off:\n%s", b)
 	}
 
-	// The terminal can.
-	if _, err := cli(t, "settings", "set", "cloud.channels.signals=false", "cloud.channels.identity=false", "--engine", e.ui); err != nil {
+	// So does the terminal, for identity.
+	if _, err := cli(t, "settings", "set", "cloud.channels.identity=false", "--engine", e.ui); err != nil {
 		t.Fatalf("settings set from the terminal: %v", err)
 	}
-	if b, _ := os.ReadFile(e.cfg); !strings.Contains(string(b), "signals: false") || !strings.Contains(string(b), "identity: false") {
-		t.Fatalf("the terminal did not turn the channels off:\n%s", b)
+	if b, _ := os.ReadFile(e.cfg); !strings.Contains(string(b), "identity: false") {
+		t.Fatalf("the terminal did not turn identity off:\n%s", b)
 	}
 }
 

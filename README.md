@@ -48,9 +48,10 @@
 Tomosu is an open-source, OpenTelemetry-native engine in a single binary. It checks every change
 before merge, watches your production signals, links what production feels back to the function
 that causes it, and proposes a fix with the evidence behind it — whether a person or a coding agent
-wrote the code. It runs in your environment: source code never leaves it, no account is needed, and
-it works offline. When it is online it shares usage statistics with Tomosu cloud by default; one
-setting turns that off ([Privacy](#privacy)).
+wrote the code. It runs in your environment: source code stays in it unless you turn on model
+assist, no account is needed, and it works offline. When it is online it shares usage statistics
+with Tomosu cloud by default; you can turn that off in the console's Settings or from the terminal
+([Privacy](#privacy)).
 
 ## Table of Contents
 
@@ -86,7 +87,7 @@ nothing learns.
 | 🔍 **Investigate** | Every runtime signal is followed through spans, stack frames, recent changes and the call graph to the code causing it, then fixed through the same rules. |
 | ✅ **Prove** | Each accepted fix becomes a pull request through your own CI, and is followed to production until it is kept or reverted. |
 | 📏 **Deterministic** | Rules detect, models explain and fix, evidence decides. |
-| 🔒 **Private** | Source code never leaves your environment; no account needed; works offline; usage sharing can be turned off. |
+| 🔒 **Private** | Source code stays in your environment unless you turn on model assist; no account needed; works offline; usage sharing can be turned off. |
 | 📡 **OpenTelemetry native** | The runtime side ingests any OTLP, alongside the backend you already run. |
 
 Generic best practice is already inside every model. What no model has is **your production linked
@@ -843,16 +844,19 @@ More detail: [`docs/github.md`](docs/github.md).
 
 ## Privacy
 
-**Your code stays with you.** Source code never leaves your environment, and code indexes live in
-storage you own. Scanning works offline with no account.
+**Your code stays with you.** Source code stays in your environment, and code indexes live in
+storage you own. Scanning works offline with no account. Only features you turn on send code out:
+model assist sends the functions involved to the model provider you choose, and the Pro CI/CD check
+sends the fix's diff to Tomosu cloud.
 
 **What the engine shares.** To improve the rules for everyone, the engine sends Tomosu cloud usage
 and rule-outcome statistics. It also sends the logins of people who use it and the names of public
 repositories, what each person did under a look-alike key, and a one-way key of the computer (from
 its machine id) and of the folder the engine runs in. This is on by default, with no sign-in. It
-never sends code, file paths, private repository names or secrets. Turn sharing off from the
-terminal with `tomosu settings set cloud.channels.signals=false` (or only the names with
-`cloud.channels.identity=false`); [`docs/PRIVACY.md`](docs/PRIVACY.md) has the details.
+never sends code, file paths, private repository names or secrets. Turn sharing off in the console
+(**Settings → Tomosu cloud**, learning signals: Off; or only the names: identity Off), or from the
+terminal with `tomosu settings set cloud.channels.signals=false` (or `cloud.channels.identity=false`);
+[`docs/PRIVACY.md`](docs/PRIVACY.md) has the details.
 
 ## Contributing
 
@@ -925,8 +929,9 @@ see [Privacy](#privacy).
 
 Usage and rule-outcome statistics, the logins of people who use it and the names of public
 repositories, to improve the rules for everyone. It is on by default, including at the end of each
-`scan`. Never code, file paths, private repository names or secrets. Turn it off with
-`tomosu settings set cloud.channels.signals=false`, or `TOMOSU_SIGNALS_ON_EXIT=0` for `scan`; see
+`scan`. Never code, file paths, private repository names or secrets. Turn it off in the console
+(Settings → Tomosu cloud) or with `tomosu settings set cloud.channels.signals=false`, or
+`TOMOSU_SIGNALS_ON_EXIT=0` for `scan`; see
 [Privacy](#privacy).
 
 ### Do I need a model or an account?

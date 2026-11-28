@@ -49,17 +49,9 @@ func redirectOr(w http.ResponseWriter, r *http.Request, to string, code int, msg
 // --- settings ---
 
 // hiddenSettings are not offered on the Settings page (still settable in
-// config.yaml or the environment).
-var hiddenSettings = map[string]bool{
-	// The cloud channels and their intervals are on by default and changed from the terminal only
-	// (settings set, config.yaml, .env or the environment), so the Settings page does not list them.
-	"cloud.channels.pri":      true,
-	"cloud.channels.signals":  true,
-	"cloud.channels.identity": true,
-	"cloud.channels.outcomes": true,
-	"cloud.sync_interval":     true,
-	"cloud.signals_interval":  true,
-}
+// config.yaml or the environment). The cloud channels are listed, so they can
+// be turned off where they are explained.
+var hiddenSettings = map[string]bool{}
 
 // settingsProvider is one choice of llm.provider on the Settings page.
 type settingsProvider struct{ ID, Label string }
@@ -196,11 +188,17 @@ var essentialSettings = map[string]struct {
 	"run.index_azure_sas":     {indexGroup, "SAS token with read and list on the container.", 11},
 	"run.index_pull_interval": {indexGroup, "How often the engine looks for new indexes in the bucket.", 12},
 	"run.admins":              {"People", "GitHub logins who can change settings. Empty means repository admins.", 1},
-	"cloud.license_key":       {cloudGroup, "License key for Pro rules where nobody signs in (servers, CI). Create one in " + brand.DisplayName + " cloud. A sign-in wins.", 1},
-	"fix_safety.auto_revert":  {cloudGroup, "When a fix makes production worse, open its revert pull request with auto-merge on. Off: every revert needs a click.", 2},
-	"ci_gate.enabled":         {cloudGroup, "Before a fix pull request opens, one model call through " + brand.DisplayName + " cloud checks that the changes are safe and ready to merge. Nothing opens below 70%. Pro.", 3},
-	"ci_gate.mode":            {cloudGroup, "Use " + brand.DisplayName + "'s own review, or add a prompt of your own that says what to check.", 4},
-	"ci_gate.prompt":          {cloudGroup, "What you want checked, in your own words. It is added to " + brand.DisplayName + "'s security and safety checks, which always run.", 5},
+	"cloud.channels.pri":      {cloudGroup, "Send PRI data to " + brand.DisplayName + " cloud.", 1},
+	"cloud.sync_interval":     {cloudGroup, "How often the PRI score refreshes.", 2},
+	"cloud.channels.signals":  {cloudGroup, "Send anonymous learning signals: counts, with no code, paths, names or personal data (identity, below, adds who uses the engine). See what is sent on the Shared data page.", 3},
+	"cloud.channels.identity": {cloudGroup, "Also send who uses this engine (GitHub login, id and name), its GitHub organizations and public repository names. Never private repository names, code or paths.", 4},
+	"cloud.signals_interval":  {cloudGroup, "How often learning signals are sent.", 5},
+	"cloud.license_key":       {cloudGroup, "License key for Pro rules where nobody signs in (servers, CI). Create one in " + brand.DisplayName + " cloud. A sign-in wins.", 6},
+	"cloud.channels.outcomes": {cloudGroup, "Fix safety (paid plan): send what happened to accepted fixes and how their services behaved after the deploy, as codes and numbers only.", 7},
+	"fix_safety.auto_revert":  {cloudGroup, "When a fix makes production worse, open its revert pull request with auto-merge on. Off: every revert needs a click.", 8},
+	"ci_gate.enabled":         {cloudGroup, "Before a fix pull request opens, one model call through " + brand.DisplayName + " cloud checks that the changes are safe and ready to merge. Nothing opens below 70%. Pro.", 9},
+	"ci_gate.mode":            {cloudGroup, "Use " + brand.DisplayName + "'s own review, or add a prompt of your own that says what to check.", 10},
+	"ci_gate.prompt":          {cloudGroup, "What you want checked, in your own words. It is added to " + brand.DisplayName + "'s security and safety checks, which always run.", 11},
 	"notify.slack_webhook":    {"Alerts", "Slack incoming webhook: a message when a person is needed (a fix made production worse).", 1},
 	"notify.email_to":         {"Alerts", "Email addresses for the same alerts, comma-separated.", 2},
 	"notify.email_from":       {"Alerts", "Sender address of alert emails.", 3},
@@ -394,17 +392,6 @@ func (s *server) saveSettings(w http.ResponseWriter, r *http.Request) {
 		if msg := models.ModelMismatch(p, changes["llm.model"]); msg != "" {
 			redirectOr(w, r, "/settings", http.StatusBadRequest, "Nothing saved: "+msg+".", nil)
 			return
-		}
-	}
-	// The settings the page does not list (the cloud channels and their
-	// intervals) are changed from the terminal only (settings set,
-	// config.yaml, .env or the environment), never from the console's form.
-	if wantsHTML(r) {
-		for k, v := range changes {
-			if hiddenSettings[k] {
-				redirectOr(w, r, "/settings", http.StatusForbidden, "Nothing saved: "+k+" is changed from the terminal only ("+brand.BinaryName+" settings set "+k+"="+v+").", nil)
-				return
-			}
 		}
 	}
 	if changes["ci_gate.enabled"] == "true" && !s.isPro() {
@@ -1177,6 +1164,7 @@ var pagesTmpl = template.Must(template.Must(pageTmpl.Clone()).Parse(`
 <td>{{if .FromEnv}}<span class="code">{{.Value}}</span><div class="chip" title="Set by an environment variable; change it where the engine is started">environment override</div>
 {{else if .Secret}}<input type="password" name="set.{{.Key}}" placeholder="{{if .Value}}{{.Value}} (leave empty to keep){{else if and $.LegacyKey (eq .Key $.LegacyFor)}}using the key saved before (leave empty to keep){{else}}not set{{end}}" autocomplete="off"><input type="hidden" name="secret.{{.Key}}" value="1">
 {{else if eq .Key "llm.enabled"}}<select name="set.{{.Key}}" id="agent" data-was="{{.Value}}" data-off-warn="Turn {{product}} Intelligence off? Scans will use rules only: you won't get {{product}} Intelligence for broader reliability categories, checked findings or drafted fixes."><option value="false"{{if ne .Value "true"}} selected{{end}}>Off</option><option value="true"{{if eq .Value "true"}} selected{{end}}>On</option></select>{{if ne .Value "true"}}<div class="offwarn">Off: scans use rules only. You won't get {{product}} Intelligence for broader reliability categories.</div>{{end}}
+{{else if or (eq .Key "cloud.channels.pri") (eq .Key "cloud.channels.signals") (eq .Key "cloud.channels.identity") (eq .Key "cloud.channels.outcomes")}}<select name="set.{{.Key}}"><option value="true"{{if ne .Value "false"}} selected{{end}}>On</option><option value="false"{{if eq .Value "false"}} selected{{end}}>Off</option></select>
 {{else if eq .Key "cloud.signals_interval"}}<select name="set.{{.Key}}">{{$v := .Value}}{{$known := false}}{{range $o := list "15m" "30m" "1h" "6h" "24h"}}<option value="{{$o}}"{{if eq $o $v}} selected{{$known = true}}{{end}}>{{if eq $o "15m"}}Every 15 minutes{{else if eq $o "30m"}}Every 30 minutes{{else if eq $o "1h"}}Every hour{{else if eq $o "6h"}}Every 6 hours{{else}}Every day{{end}}</option>{{end}}{{if not $known}}<option value="{{$v}}" selected>Every {{$v}}</option>{{end}}</select>
 {{else if eq .Key "ci_gate.enabled"}}{{if $.Pro}}<select name="set.{{.Key}}" id="cigate-on"><option value="false"{{if ne .Value "true"}} selected{{end}}>Off</option><option value="true"{{if eq .Value "true"}} selected{{end}}>On</option></select>{{else}}<div class="muted">{{template "lockicon"}} A Pro feature · <a href="/prorules">Unlock to get this feature</a></div>{{end}}
 {{else if eq .Key "ci_gate.mode"}}{{if $.Pro}}<select name="set.{{.Key}}" id="cigate-mode" class="fixedsel"><option value="tomosu"{{if ne .Value "custom"}} selected{{end}}>{{product}}'s intelligent CI/CD</option><option value="custom"{{if eq .Value "custom"}} selected{{end}}>My own CI/CD (a prompt I write)</option></select>{{end}}

@@ -1,7 +1,8 @@
 # Privacy
 
-The engine runs in your environment. **Your source code never leaves it**, and code indexes stay
-in storage you own. This page sums up what the engine sends outside your environment and how to
+The engine runs in your environment. **Your source code stays in it** unless you turn on a feature
+that sends code (model assist, the Tomosu free account or the Pro CI/CD check, below), and code
+indexes stay in storage you own. This page sums up what the engine sends outside your environment and how to
 turn each part off. Tomosu cloud's own privacy policy covers what happens to the data once it
 arrives.
 
@@ -63,11 +64,15 @@ and numbers only, never an address, error text or content.
 | `cloud.signals_interval` | `1h` | How often uploads are sent |
 | `TOMOSU_SIGNALS_ON_EXIT` | on | `0` stops the brief send when `scan` ends (set it in CI jobs and the GitHub Action's `env` to keep scans silent) |
 
-The four channels (`cloud.channels.pri`, `signals`, `identity` and `outcomes`) are on by default and
-are turned off from the terminal, not the console: `tomosu settings set cloud.channels.signals=false`
-(then `tomosu settings restart`), or in `config.yaml`, a `.env` file or a `TOMOSU_*` environment
-variable. The console does not list them; `tomosu settings get cloud.channels.signals` shows the
-current value. The intervals (`cloud.sync_interval`, `cloud.signals_interval`) are set the same way.
+The four channels (`cloud.channels.pri`, `signals`, `identity` and `outcomes`) are on by default.
+Turn any of them off, and change the intervals (`cloud.sync_interval`, `cloud.signals_interval`), in
+any of these places:
+
+- the console: **Settings → Tomosu cloud**, where each one is explained;
+- the terminal, with the engine running: `tomosu settings set cloud.channels.signals=false` (then
+  `tomosu settings restart`); `tomosu settings get cloud.channels.signals` shows the current value;
+- `config.yaml`, a `.env` file or a `TOMOSU_*` environment variable, such as
+  `TOMOSU_CLOUD_CHANNELS_SIGNALS=false`.
 
 ## Evidence and pull requests
 

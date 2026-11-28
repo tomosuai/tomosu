@@ -77,5 +77,5 @@ cloud:
                             # organizations and public repository names; never private repository names, code or paths
     outcomes: true          # fix safety (paid plan): what happened to accepted fixes and how their services behaved after
                             # the deploy, as codes and numbers only
-                            # these four are on by default; turn one off from the terminal (tomosu settings set KEY=false),
-                            # here, in .env or with a TOMOSU_* variable, not from the console
+                            # these four are on by default; turn one off in the console (Settings → Tomosu cloud),
+                            # from the terminal (tomosu settings set KEY=false), here, in .env or with a TOMOSU_* variable
