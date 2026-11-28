@@ -6,7 +6,7 @@
 # .git is not in the build context (.dockerignore): pass VERSION and COMMIT
 # to stamp the binary, for example
 #   docker build --build-arg VERSION="$(git describe --tags --always)" --build-arg COMMIT="$(git rev-parse --short HEAD)" .
-FROM golang:1.24-bookworm AS build
+FROM golang:1.27.4-bookworm AS build
 ARG RELEASE=0
 ARG VERSION=dev
 ARG COMMIT=unknown

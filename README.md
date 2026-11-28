@@ -28,7 +28,7 @@
     <img src="https://img.shields.io/github/last-commit/tomosuai/tomosu" alt="Last Commit">
 </a>
 <a href="engine/go.mod" target="_blank">
-    <img src="https://img.shields.io/badge/go-1.24%2B-00ADD8?logo=go&logoColor=white" alt="Go 1.24+">
+    <img src="https://img.shields.io/badge/go-1.26%2B-00ADD8?logo=go&logoColor=white" alt="Go 1.26+">
 </a>
 <a href="https://opentelemetry.io/" target="_blank">
     <img src="https://img.shields.io/badge/OpenTelemetry-native-425CC7?logo=opentelemetry&logoColor=white" alt="OpenTelemetry native">
@@ -175,7 +175,7 @@ Plain-language walkthroughs of the same stack: [`docs/try-it/`](docs/try-it/READ
 
 ### 🔨 Build from source
 
-Needs **Go 1.24+**, a **C compiler** (tree-sitter is C) and **GNU Make** (3.81 or later; the
+Needs **Go 1.26+**, a **C compiler** (tree-sitter is C) and **GNU Make** (3.81 or later; the
 `make` that ships with macOS works).
 
 ```bash

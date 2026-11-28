@@ -188,7 +188,7 @@ go_ok() {
   have go || return 1
   local v maj min; v="$(go env GOVERSION 2>/dev/null | sed 's/^go//')"
   IFS=. read -r maj min _ <<<"$v"
-  [ "${maj:-0}" -gt 1 ] || { [ "${maj:-0}" -eq 1 ] && [ "${min:-0}" -ge 24 ]; }
+  [ "${maj:-0}" -gt 1 ] || { [ "${maj:-0}" -eq 1 ] && [ "${min:-0}" -ge 26 ]; }
 }
 cc_ok() { have cc || have gcc || have clang; }
 
@@ -210,10 +210,10 @@ get_cli() {
       warn "bin/$BIN_NAME was built from an older commit than this checkout; using it anyway (rebuild with GNU Make: make build)."
       BUILD=native
     elif have docker && docker info >/dev/null 2>&1; then
-      info "Go 1.24+, a C compiler and GNU Make are not all here, so the CLI runs from a Docker image instead."
+      info "Go 1.26+, a C compiler and GNU Make are not all here, so the CLI runs from a Docker image instead."
       BUILD=docker
     else
-      warn "Building needs Go 1.24+, a C compiler and GNU Make, or Docker."
+      warn "Building needs Go 1.26+, a C compiler and GNU Make, or Docker."
       go_ok || brew_or_apt "Go" go golang-go || true
       find_make || brew_or_apt "GNU Make" make make || true
       if go_ok && cc_ok && find_make; then BUILD=native; else die "Install the missing tools above (or Docker), then run this again."; fi
@@ -223,7 +223,7 @@ get_cli() {
     if [ ! -x "$ROOT/bin/$BIN_NAME" ] || { [ "$stale" = 1 ] && go_ok && cc_ok && find_make; }; then
       [ "$stale" = 1 ] && info "bin/$BIN_NAME is older than this checkout; rebuilding."
       find_make || { brew_or_apt "GNU Make" make make || true; find_make || die "GNU Make is needed (on macOS: xcode-select --install; on Debian/Ubuntu: sudo apt-get install -y make)."; }
-      go_ok || die "Go 1.24+ is needed: https://go.dev/dl/"
+      go_ok || die "Go 1.26+ is needed: https://go.dev/dl/"
       cc_ok || die "A C compiler is needed (on macOS: xcode-select --install; on Debian/Ubuntu: sudo apt-get install -y build-essential)."
       info "Building with $MAKE deps snapshot (a few minutes the first time)…"
       "$MAKE" deps snapshot >"$WORK/build.log" 2>&1 || { tail -20 "$WORK/build.log"; die "The build failed; the full log is in $WORK/build.log"; }
