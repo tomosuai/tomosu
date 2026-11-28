@@ -17,10 +17,10 @@ services:
   # Storage or Azure Blob Storage, and is for trying things out only: it
   # does not check credentials.
   bucket:
-    image: adobe/s3mock:latest
+    image: adobe/s3mock:5.2.3
     environment:
       initialBuckets: code-indexes                               # S3Mock 2.x-3.x
-      COM_ADOBE_TESTING_S3MOCK_STORE_INITIAL_BUCKETS: code-indexes # S3Mock 4.x
+      COM_ADOBE_TESTING_S3MOCK_STORE_INITIAL_BUCKETS: code-indexes # S3Mock 4.x and later
     ports:
       - "127.0.0.1:9090:9090"
 
