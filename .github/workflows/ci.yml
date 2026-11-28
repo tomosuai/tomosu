@@ -12,8 +12,8 @@ jobs:
   engine:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: engine/go.mod
           cache-dependency-path: engine/go.sum
@@ -31,7 +31,7 @@ jobs:
   try-it:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Start the demo as the guide describes
         run: docker compose -f demo/docker-compose.yml up -d --build
       - name: The engine links live traffic to code, labels findings, writes fixes, accepts and rejects
@@ -69,7 +69,7 @@ jobs:
   action:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
       - id: run
@@ -96,7 +96,7 @@ jobs:
     env:
       COMPOSE: docker compose -f demo/docker-compose.yml -f demo/docker-compose.indexes.yml
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Start the demo with a bucket (guide step 2)
         run: $COMPOSE up -d --build
       - name: The engine is up and watching the bucket (step 3)
@@ -129,7 +129,7 @@ jobs:
     env:
       COMPOSE: docker compose -f demo/docker-compose.yml -f demo/docker-compose.model.yml
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Start the demo with model assist (guide step 2)
         run: $COMPOSE up -d --build
       - name: Scan the shop with model assist (step 3)
@@ -183,7 +183,7 @@ jobs:
       UI: http://127.0.0.1:7600
       TOKEN: demo-token-change-me
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Start the demo (guide step 2)
         run: |
           $COMPOSE up -d --build
@@ -251,7 +251,7 @@ jobs:
       TOKEN: demo-token-change-me
       JAR: /tmp/jar.txt
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Start the demo with the stand-in GitHub (guide step 2)
         run: |
           $COMPOSE up -d --build
@@ -314,7 +314,7 @@ jobs:
       TOKEN: demo-token-change-me
       JAR: /tmp/jar.txt
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Start the demo and connect GitHub (guide 08, steps 2 and 3)
         run: |
           $COMPOSE up -d --build
@@ -372,7 +372,7 @@ jobs:
       UI: http://127.0.0.1:7600
       TOKEN: demo-token-change-me
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Start the demo (guide 09, step 2)
         run: |
           $COMPOSE up -d --build
@@ -415,7 +415,7 @@ jobs:
       UI: http://127.0.0.1:7600
       JAR: /tmp/jar.txt
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Start the demo (guide 10, step 2)
         run: |
           $COMPOSE up -d --build
@@ -472,7 +472,7 @@ jobs:
       TOKEN: demo-token-change-me
       JAR: /tmp/jar.txt
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Start, connect and sign in (guide 11, steps 1 and 2)
         run: |
           $COMPOSE up -d --build
@@ -535,7 +535,7 @@ jobs:
       UI: http://127.0.0.1:7600
       JAR: /tmp/jar.txt
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Start the demo (guide 12, step 2)
         run: |
           $COMPOSE up -d --build
@@ -576,7 +576,7 @@ jobs:
       UI: http://127.0.0.1:7600
       JAR: /tmp/jar.txt
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Start the demo and set up (guide 14, step 2)
         run: |
           $COMPOSE up -d --build
@@ -657,7 +657,7 @@ jobs:
       UI: http://127.0.0.1:7600
       JAR: /tmp/jar.txt
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Start the demo and set up (guide 13, step 2)
         run: |
           $COMPOSE up -d --build

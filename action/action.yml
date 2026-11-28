@@ -57,7 +57,7 @@ outputs:
 runs:
   using: composite
   steps:
-    - uses: actions/setup-go@v5
+    - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
       with:
         go-version: ${{ inputs.go-version }}
         go-version-file: ${{ github.action_path }}/../engine/go.mod
@@ -82,7 +82,7 @@ runs:
 
     - name: Upload SARIF
       if: (inputs.mode == 'scan' || inputs.mode == 'both') && inputs.sarif == 'true' && steps.scan.outputs.sarif != ''
-      uses: github/codeql-action/upload-sarif@v3
+      uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
       with:
         sarif_file: ${{ steps.scan.outputs.sarif }}
         category: ${{ steps.build.outputs.name }}
