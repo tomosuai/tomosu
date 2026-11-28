@@ -6,9 +6,10 @@
 // authority (cloud.ca_file). A sign-in token is only ever sent to the address it
 // was issued by, over https (http is accepted for localhost development).
 //
-// Nothing here runs unless a person has signed up from the console; and nothing
-// here can delay findings: every call is time-boxed and its failure is recorded,
-// not raised.
+// The learning signals are sent with no sign-up, while cloud.channels.signals
+// is on (the default); everything else needs a person to sign up or turn it on.
+// Nothing here can delay findings: every call is time-boxed and its failure is
+// recorded, not raised.
 package cloudclient
 
 import (

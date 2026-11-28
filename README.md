@@ -49,7 +49,8 @@ Tomosu is an open-source, OpenTelemetry-native engine in a single binary. It che
 before merge, watches your production signals, links what production feels back to the function
 that causes it, and proposes a fix with the evidence behind it — whether a person or a coding agent
 wrote the code. It runs in your environment: source code never leaves it, no account is needed, and
-it works offline.
+it works offline. When it is online it shares usage statistics with Tomosu cloud by default; one
+setting turns that off ([Privacy](#privacy)).
 
 ## Table of Contents
 
@@ -85,7 +86,7 @@ nothing learns.
 | 🔍 **Investigate** | Every runtime signal is followed through spans, stack frames, recent changes and the call graph to the code causing it, then fixed through the same rules. |
 | ✅ **Prove** | Each accepted fix becomes a pull request through your own CI, and is followed to production until it is kept or reverted. |
 | 📏 **Deterministic** | Rules detect, models explain and fix, evidence decides. |
-| 🔒 **Private** | Source code never leaves your environment; no account needed; works offline. |
+| 🔒 **Private** | Source code never leaves your environment; no account needed; works offline; usage sharing can be turned off. |
 | 📡 **OpenTelemetry native** | The runtime side ingests any OTLP, alongside the backend you already run. |
 
 Generic best practice is already inside every model. What no model has is **your production linked
@@ -197,7 +198,9 @@ running the binary, changing `config.yaml` or scanning another project needs no 
 ./bin/tomosu scan . --exit-code                           # exit 1 when there are findings
 ```
 
-Nothing else required — no telemetry, no engine running, no network. Every finding names the file,
+Nothing else required — no production telemetry, no engine running, no account, and it works
+offline. When the computer is online, `scan` sends its usage statistics to Tomosu cloud when it ends
+(for up to 2 seconds); `TOMOSU_SIGNALS_ON_EXIT=0` stops that ([Privacy](#privacy)). Every finding names the file,
 line and function, the production failure it prevents, the fix, and the rules version it came from.
 
 ### ⚙️ Keep your settings in a config file
@@ -273,7 +276,8 @@ opens on hover and **Keep open** pins it) leads to every page:
 - **After that:** people sign in with GitHub; scripts, CI and installs use named access keys made in
   Settings → Access keys or with `tomosu keys create` (the start-up key and the one-click link the
   engine prints still work too).
-- **The dashboard's data** is a local operations log in the data folder that never leaves the machine.
+- **The dashboard's data** is a local operations log in the data folder. The log stays on the machine;
+  the learning signals sent to Tomosu cloud are counts built from it ([Privacy](#privacy)).
 
 Details: [`docs/console.md`](docs/console.md). Walkthrough: [`docs/try-it/06-console.md`](docs/try-it/06-console.md).
 
@@ -709,7 +713,8 @@ main  → index --pack → index push ────► S3 / GCS / Azure ───
 **1. GitHub (code facts).** Add the bundled action ([`action/README.md`](action/README.md)) with two jobs:
 
 - **Every pull request:** `tomosu scan --diff origin/main` checks the changed lines, posts one
-  summary comment and uploads SARIF. This needs no telemetry.
+  summary comment and uploads SARIF. This needs no production telemetry. To keep the scan from
+  sending usage statistics, set `TOMOSU_SIGNALS_ON_EXIT: "0"` in the job's `env`.
 - **Every merge to main:** `tomosu index . --pack --service shop`, then
   `tomosu index push --to s3://your-bucket/shop`, publishes that commit's index.
 
@@ -843,8 +848,11 @@ storage you own. Scanning works offline with no account.
 
 **What the engine shares.** To improve the rules for everyone, the engine sends Tomosu cloud usage
 and rule-outcome statistics. It also sends the logins of people who use it and the names of public
-repositories. It never sends code, file paths, private repository names or secrets. You can turn
-sharing off in **Settings → Tomosu cloud**, and [`docs/PRIVACY.md`](docs/PRIVACY.md) has the details.
+repositories, what each person did under a look-alike key, and a one-way key of the computer (from
+its machine id) and of the folder the engine runs in. This is on by default, with no sign-in. It
+never sends code, file paths, private repository names or secrets. Turn sharing off from the
+terminal with `tomosu settings set cloud.channels.signals=false` (or only the names with
+`cloud.channels.identity=false`); [`docs/PRIVACY.md`](docs/PRIVACY.md) has the details.
 
 ## Contributing
 
@@ -908,14 +916,18 @@ vulnerability in [SECURITY.md](docs/SECURITY.md).
 
 ### Does my source code leave my machine?
 
-No. Source code never leaves your environment, and code indexes stay in storage you own. The one
-exception is the optional model, which you turn on yourself; see [Privacy](#privacy).
+No. Source code never leaves your environment, and code indexes stay in storage you own. The
+exceptions are features you turn on yourself: the optional model (your own provider, or the Tomosu
+free account, which runs in Tomosu cloud) and the Pro CI/CD check, which sends each fix's change;
+see [Privacy](#privacy).
 
 ### What does the engine share with Tomosu cloud?
 
 Usage and rule-outcome statistics, the logins of people who use it and the names of public
-repositories, to improve the rules for everyone. Never code, file paths, private repository names
-or secrets. You can turn it off in **Settings → Tomosu cloud**; see [Privacy](#privacy).
+repositories, to improve the rules for everyone. It is on by default, including at the end of each
+`scan`. Never code, file paths, private repository names or secrets. Turn it off with
+`tomosu settings set cloud.channels.signals=false`, or `TOMOSU_SIGNALS_ON_EXIT=0` for `scan`; see
+[Privacy](#privacy).
 
 ### Do I need a model or an account?
 

@@ -65,7 +65,7 @@ Long lists are paged: findings, the agent's recent work, and the audit report's 
 
 ## The operations log
 
-Everything the dashboard draws comes from a local log in the data folder (`events/events.db`). `scan`, `fix accept|reject`, `publish` and `run` all write to it. The first time the engine opens it, it is filled from earlier Accept and Reject decisions and model-assist runs. Events are kept for `events_days` (default 365; `TOMOSU_EVENTS_DAYS`). The log never leaves the machine.
+Everything the dashboard draws comes from a local log in the data folder (`events/events.db`). `scan`, `fix accept|reject`, `publish` and `run` all write to it. The first time the engine opens it, it is filled from earlier Accept and Reject decisions and model-assist runs. Events are kept for `events_days` (default 365; `TOMOSU_EVENTS_DAYS`). The log stays on the machine; the learning signals sent to Tomosu cloud are counts built from it (see [PRIVACY.md](PRIVACY.md)).
 
 ## Dashboard
 
