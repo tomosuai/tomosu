@@ -160,6 +160,7 @@ func TestCloudMasterSwitch(t *testing.T) {
 
 	// The machine-wide switch, from the terminal, with no engine running:
 	// it wins over cloud.enabled: true and applies to any data folder.
+	t.Setenv(brand.Env("DATA_DIR"), dir)
 	out, err := cli(t, "cloud", "off")
 	if err != nil || !strings.Contains(out, "is off on this computer") {
 		t.Fatalf("cloud off: %v\n%s", err, out)
@@ -171,7 +172,9 @@ func TestCloudMasterSwitch(t *testing.T) {
 	if err := sendOnce(t, t.TempDir(), on); err != nil || len(fc.calls()) != 1 {
 		t.Fatalf("cloud off still sent: %v %v", err, fc.calls())
 	}
-	t.Setenv(brand.Env("DATA_DIR"), dir)
+	if cloudclient.MachineOff(dir) == "" {
+		t.Error("the switch is not in the data folder given by the environment")
+	}
 	t.Setenv("DO_NOT_TRACK", "1")
 	out, _ = cli(t, "cloud", "status")
 	if !strings.Contains(out, "sending    OFF") || !strings.Contains(out, "cloud off") {
