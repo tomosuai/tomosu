@@ -12,15 +12,17 @@ Any "off" wins over every "on".
 
 | How | What it stops | Where |
 |---|---|---|
-| `tomosu cloud off` | Everything sent to Tomosu cloud, from any folder on this computer, with or without a running engine (a running one stops at once). `tomosu cloud on` undoes it | A file in the machine-wide data folder (`~/.tomosu/data/cloud-off`), and in `--data-dir` when you give one |
+| `tomosu cloud off` | Everything sent to Tomosu cloud for your user account on this computer (all folders), with or without a running engine (a running one stops at once). It does not reach engines run by another user account, a container or a CI runner: use `cloud.enabled: false` or `DO_NOT_TRACK=1` there. `tomosu cloud on` undoes it | A file in your user account's data folder (`~/.tomosu/data/cloud-off`), and in `--data-dir` when you give one |
 | `cloud.enabled: false` | Everything sent to Tomosu cloud: learning signals, identity, PRI, fix outcomes, Pro rules, the team lookup, the Tomosu free account, the CI/CD check. Sign-in is refused | Settings → Tomosu cloud (the first row), `tomosu settings set cloud.enabled=false`, `config.yaml`, `.env`, `TOMOSU_CLOUD_ENABLED=false` |
-| `DO_NOT_TRACK=1` ([consoledonottrack.com](https://consoledonottrack.com)) | What is sent without a sign-in: the learning signals and identity. What you sign in for (PRI, Pro rules, fix safety) keeps working. The engine says once on stderr that it honoured it | The environment (any value but empty, `0` or `false`) |
+| `DO_NOT_TRACK=1` ([consoledonottrack.com](https://consoledonottrack.com)) | What is sent without a sign-in: the learning signals and identity. What you sign in for (PRI, Pro rules, fix safety) keeps working. The engine says once on stderr that it honoured it | The environment: any value counts except empty, `0`, `false` and `no` (in any case, spaces ignored) |
 
 A `config.yaml` or environment variable the engine finds but cannot read also turns everything off,
 with a warning, until it is fixed. `tomosu cloud status` shows what is on and why.
 
 Nothing recorded while sharing is off is sent later: the engine skips those events and counts, and
-people seen while identity is off are never named. The first time anything is sent, the engine
+people seen while identity is off are never named. A running engine drops what it records while
+sharing is off every 30 seconds, and at once when a Settings save, `settings set` or `cloud on`
+turns sharing on or off. `signals export` writes nothing while the learning signals are off. The first time anything is sent, the engine
 prints a short note on stderr (never stdout, so `--format json` and `sarif` stay clean) saying what is
 shared and how to turn it off; it is shown once per data folder.
 
@@ -99,15 +101,17 @@ and numbers only, never an address, error text or content.
 | `cloud.channels.identity` | on | `false` stops the "who and where" part |
 | `cloud.signals_interval` | `1h` | How often uploads are sent |
 | `cloud.machine_key` | on | `false`: `install_id` and `X-Install-Id` are the install's random id, not the system key |
-| `TOMOSU_SIGNALS_ON_EXIT` | on | `0` stops the brief send when `scan` ends (set it in CI jobs and the GitHub Action's `env` to keep scans silent) |
+| `TOMOSU_SIGNALS_ON_EXIT` | on | `0` stops the brief send when `scan` ends (set it in CI jobs that run a `make build` binary, the Docker image or `setup.sh`; the GitHub Action's binary sends nothing) |
 
 The four channels (`cloud.channels.pri`, `signals`, `identity` and `outcomes`) are on by default.
 Turn any of them off, and change the intervals (`cloud.sync_interval`, `cloud.signals_interval`), in
 any of these places:
 
 - the console: **Settings → Tomosu cloud**, where each one is explained;
-- the terminal, with the engine running: `tomosu settings set cloud.channels.signals=false` (then
-  `tomosu settings restart`); `tomosu settings get cloud.channels.signals` shows the current value;
+- the terminal, with the engine running: `tomosu settings set cloud.channels.signals=false`;
+  `tomosu settings get cloud.channels.signals` shows the current value. `cloud.enabled` and the
+  signals, identity and outcomes channels apply at once; the PRI channel and the intervals need
+  `tomosu settings restart`;
 - `config.yaml`, a `.env` file or a `TOMOSU_*` environment variable, such as
   `TOMOSU_CLOUD_CHANNELS_SIGNALS=false`.
 

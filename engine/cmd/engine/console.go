@@ -57,7 +57,11 @@ type console struct {
 	tokenSet bool
 	// pro keeps the Pro rules current; nil until the engine has set it up.
 	pro *prorules.Manager
-	mu  sync.Mutex
+	// signals is the running engine's learning signals (nil in tests and
+	// one-shot commands): a save that turns sharing on or off drops what
+	// was recorded until then.
+	signals *signalsService
+	mu      sync.Mutex
 }
 
 func (c *console) customDir() string   { return filepath.Join(c.dataDir, "custom-rules") }
@@ -124,8 +128,24 @@ func (c *console) Digest(since time.Time) *agentmem.Digest {
 var settingGroups = map[string]string{"llm": finding.Agent(), "index": "Index", "run": "Runtime (run)", "integrations": "Code hosts", "contrib": "Contributions", "cloud": brand.DisplayName + " cloud"}
 
 // liveSetting reports a setting the engine reads each time it is used, so a
-// change applies at once and needs no restart.
-func liveSetting(key string) bool { return strings.HasPrefix(key, "ci_gate.") }
+// change applies at once and needs no restart. Of the cloud settings, the
+// switches of what may be sent are read at every call (the cloud link, the
+// learning signals and fix safety read the settings as they are now); the
+// address, proxy, certificate authorities, timeout, intervals, the PRI
+// channel, the machine key and the license key are read at start.
+func liveSetting(key string) bool {
+	switch key {
+	case "cloud.enabled", "cloud.channels.signals", "cloud.channels.identity", "cloud.channels.outcomes":
+		return true
+	}
+	return strings.HasPrefix(key, "ci_gate.")
+}
+
+// sharingState is what may be sent with cfg: the learning signals, and
+// their identity part.
+func sharingState(cfg *config.Config, dataDir string) [2]bool {
+	return [2]bool{signalsAllowed(cfg, dataDir), identityAllowed(cfg, dataDir)}
+}
 
 func (c *console) Settings() []ui.Setting {
 	var out []ui.Setting
@@ -192,34 +212,49 @@ func (c *console) SaveSettings(changes map[string]string, actor string) (ui.Save
 	for _, k := range saved {
 		res.Restart = res.Restart || !liveSetting(k)
 	}
-	if len(plain) > 0 {
-		if err := config.SaveFile(res.File, plain); err != nil {
-			return ui.SaveResult{}, err
-		}
-	}
-	if len(secret) > 0 {
-		res.EnvFile = firstNonEmpty(config.DotEnvPath(), config.DotEnvFile)
-		if err := config.SaveDotEnv(res.EnvFile, secret); err != nil {
-			return ui.SaveResult{}, err
-		}
-		for k, v := range secret {
-			if config.Source(k) == config.DotEnvFile || os.Getenv(k) == "" {
-				os.Setenv(k, v)
+	sort.Strings(saved)
+	apply := func() error {
+		if len(plain) > 0 {
+			if err := config.SaveFile(res.File, plain); err != nil {
+				return err
 			}
 		}
-	}
-	sort.Strings(saved)
-	res.Saved = saved
-	var es []events.Event
-	for _, k := range saved {
-		old, nv := before[k].Value, changes[k]
-		if before[k].Secret {
-			old, nv = "(secret)", "(secret changed)"
+		if len(secret) > 0 {
+			res.EnvFile = firstNonEmpty(config.DotEnvPath(), config.DotEnvFile)
+			if err := config.SaveDotEnv(res.EnvFile, secret); err != nil {
+				return err
+			}
+			for k, v := range secret {
+				if config.Source(k) == config.DotEnvFile || os.Getenv(k) == "" {
+					os.Setenv(k, v)
+				}
+			}
 		}
-		es = append(es, events.Event{Kind: events.KindSetting, Source: "ui", Actor: actor, Detail: k, Data: map[string]any{"from": old, "to": nv}})
+		res.Saved = saved
+		var es []events.Event
+		for _, k := range saved {
+			old, nv := before[k].Value, changes[k]
+			if before[k].Secret {
+				old, nv = "(secret)", "(secret changed)"
+			}
+			es = append(es, events.Event{Kind: events.KindSetting, Source: "ui", Actor: actor, Detail: k, Data: map[string]any{"from": old, "to": nv}})
+		}
+		if c.evlog != nil {
+			_ = c.evlog.Add(es...)
+		}
+		return nil
 	}
-	if c.evlog != nil {
-		_ = c.evlog.Add(es...)
+	// A save that turns sharing on or off (cloud.enabled or a channel) drops
+	// everything recorded until then, this save included, before any upload
+	// can see the new settings: nothing from while sharing was off is sent.
+	var err error
+	if c.signals != nil && sharingState(cur, c.dataDir) != sharingState(&next, c.dataDir) {
+		err = c.signals.Switch(apply)
+	} else {
+		err = apply()
+	}
+	if err != nil {
+		return ui.SaveResult{}, err
 	}
 	return res, nil
 }

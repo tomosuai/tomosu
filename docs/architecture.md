@@ -71,7 +71,7 @@ your environment                                           tomosu cloud (not bui
 │   │                                          │  signed   │  community channel (monthly)  │
 │   ▼                                          │  bundles  │  pro channel (live, licensed) │
 │ OTel Collector ─┬─► your existing backends   │◄──────────┤                               │
-│                 └─► tomosu engine (run)      │           │ Signal intake (anonymized)    │
+│                 └─► tomosu engine (run)      │           │ Learning signal intake        │
 │                      ingest → context graph  │──signals─►│                               │
 │                      runtime evaluator       │           │ PRI service (closed, optional)│
 │                      pre-merge evaluator     │           │                               │
@@ -86,7 +86,9 @@ Everything on the left is this repository: open source, self-hosted, and able to
 offline with the rules snapshot embedded in the binary. The engine is also meant to be a
 production-context layer that coding agents call over MCP and an IDE backend over LSP — both
 are planned. Everything on the right is the minimal proprietary part, which
-distributes rule bundles and collects anonymized learning signals.
+distributes rule bundles and collects learning signals: usage and rule-outcome counts and, with
+identity on (the default), the logins and names of people who use the engine (see
+[PRIVACY.md](PRIVACY.md)).
 
 Inside the engine:
 

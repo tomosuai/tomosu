@@ -2,10 +2,13 @@ package cloudclient
 
 import (
 	"context"
+	"encoding/pem"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
 	"sync"
 	"testing"
 	"time"
@@ -207,5 +210,31 @@ func TestChannelOfEveryRoute(t *testing.T) {
 		if got := channelFor(path); got != want {
 			t.Errorf("%s: %q, want %q", path, got, want)
 		}
+	}
+}
+
+// A transport that cannot be built (an unreadable cloud.ca_file) is an
+// error every time, not a direct connection, and a fix takes effect without
+// a restart: the failure is not kept.
+func TestTransportFailureIsNotKept(t *testing.T) {
+	srv := httptest.NewTLSServer(http.NotFoundHandler())
+	defer srv.Close()
+	ca := filepath.Join(t.TempDir(), "ca.pem")
+	l := New(Config{Options: Options{CAFile: ca}}, OpenStore(t.TempDir()), nil)
+	for i := 0; i < 2; i++ {
+		if tr, err := l.Transport(); err == nil || tr != nil {
+			t.Fatalf("an unreadable cloud.ca_file gives a transport: %v %v", tr, err)
+		}
+	}
+	b := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw})
+	if err := os.WriteFile(ca, b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	tr, err := l.Transport()
+	if err != nil || tr == nil {
+		t.Fatalf("after the fix: %v", err)
+	}
+	if again, _ := l.Transport(); again != tr {
+		t.Error("a working transport is built again on every call")
 	}
 }

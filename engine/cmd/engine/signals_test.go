@@ -97,7 +97,7 @@ func TestLearningSignalsEndToEnd(t *testing.T) {
 	// Off in the settings: show says so.
 	os.WriteFile(e.cfg, []byte("version: 1\ncloud:\n  channels:\n    signals: false\n"), 0o600)
 	out, _ = cli(t, "signals", "show", "--data-dir", e.data, "--config", e.cfg, "--rules", e.rules)
-	if !strings.Contains(out, "Learning signals are off") {
+	if !strings.Contains(out, "Nothing is sent, because the learning signals are off (cloud.channels.signals: false)") {
 		t.Errorf("off:\n%s", out)
 	}
 }

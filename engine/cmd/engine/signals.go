@@ -22,6 +22,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/tomosuai/tomosu/engine/autofix"
@@ -66,6 +67,9 @@ type signalsService struct {
 	// hosts the code host of each known login (lowercase).
 	public map[string]bool
 	hosts  map[string]string
+	// mu keeps an upload, an export and a skip from overlapping, so a
+	// change to what may be sent (Switch) never lands in the middle of one.
+	mu sync.Mutex
 }
 
 // identityOn says the identity part may be sent: the learning signals may,
@@ -327,8 +331,10 @@ func pl(n int) string {
 // Send builds the next payload and sends it; on success the next one starts
 // where this one ended.
 func (s *signalsService) Send(ctx context.Context) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	if !s.on() {
-		return s.skip()
+		return s.skipLocked()
 	}
 	if s.link == nil {
 		return errors.New("no link to Tomosu cloud")
@@ -353,6 +359,25 @@ func (s *signalsService) Send(ctx context.Context) error {
 // nothing recorded while off is ever sent once sharing is on again. It sends
 // nothing and needs no connection.
 func (s *signalsService) skip() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.skipLocked()
+}
+
+// Switch makes a change to what may be sent (change saves it) and then
+// drops everything recorded until then, the change's own audit events
+// included, with no upload in between: turning sharing on sends nothing
+// from while it was off, and turning it off keeps nothing for later.
+func (s *signalsService) Switch(change func() error) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := change(); err != nil {
+		return err
+	}
+	return s.skipLocked()
+}
+
+func (s *signalsService) skipLocked() error {
 	var last int64
 	if s.evlog != nil {
 		if es, err := s.evlog.Query(events.Filter{AfterID: s.store.Cursor().LastID}); err == nil {
@@ -435,7 +460,9 @@ func (s *signalsService) fetchTeamSalt(ctx context.Context) {
 
 // lifecycle brings the install's milestones up to date with these events and
 // returns them for the payload. The first time, the whole operations log is
-// read so an install that sent signals before keeps its real dates.
+// read so an install that sent signals before keeps its real dates. While
+// sharing is off (a preview: `signals show`, the Shared data page) nothing
+// is kept, so no date from while it was off is ever sent.
 func (s *signalsService) lifecycle(es []events.Event, signedIn bool) *signals.Lifecycle {
 	st := s.store.Lifecycle()
 	now := time.Now()
@@ -446,15 +473,26 @@ func (s *signalsService) lifecycle(es []events.Event, signedIn bool) *signals.Li
 		st.Initialized = true
 	}
 	signals.Milestones(&st.Lifecycle, es, signedIn, now)
-	_ = s.store.SetLifecycle(st)
+	if s.on() {
+		_ = s.store.SetLifecycle(st)
+	}
 	l := st.Lifecycle
 	l.UpgradedFrom = signals.Upgraded(st.SentVersion, brand.Version)
 	return &l
 }
 
+// errSignalsOff is an export asked for while the learning signals are off.
+var errSignalsOff = errors.New("the learning signals are off")
+
 // Export writes the next payload to dir (the outbox of an engine with no
-// connection) and moves on as if it had been sent.
+// connection) and moves on as if it had been sent. While the learning
+// signals are off it writes nothing and moves nothing (errSignalsOff).
 func (s *signalsService) Export(dir string) (string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.on() {
+		return "", errSignalsOff
+	}
 	p, last, err := s.Build()
 	if err != nil {
 		return "", err
@@ -481,14 +519,23 @@ func (s *signalsService) Export(dir string) (string, error) {
 	return name, s.advance(last, p)
 }
 
+// offSkipEvery is how often a running engine drops what was recorded while
+// sharing is off (replaceable in tests).
+var offSkipEvery = 30 * time.Second
+
 // Run sends signals in the background: once after first, then every
 // interval. Failures are recorded and retried next time; nothing waits on it.
+// While sharing is off (any reason: Settings, `cloud off`, DO_NOT_TRACK),
+// what is recorded is dropped at start and every offSkipEvery, so turning it
+// on again, however that happens, sends nothing from before.
 func (s *signalsService) Run(ctx context.Context, first, interval time.Duration, logf func(string, ...any)) {
 	if !s.on() {
 		_ = s.skip()
 	}
 	t := time.NewTimer(first)
 	defer t.Stop()
+	off := time.NewTicker(offSkipEvery)
+	defer off.Stop()
 	for {
 		select {
 		case <-ctx.Done():
@@ -496,6 +543,11 @@ func (s *signalsService) Run(ctx context.Context, first, interval time.Duration,
 				_ = s.skip()
 			}
 			return
+		case <-off.C:
+			if !s.on() {
+				_ = s.skip()
+			}
+			continue
 		case <-t.C:
 		}
 		if err := s.Send(ctx); err != nil && !errors.Is(err, cloudclient.ErrClosed) && logf != nil {
@@ -650,7 +702,7 @@ func signalsCmd(args []string, out, errw io.Writer) error {
 	if _, err := parseAnywhere(fs, args[1:]); err != nil {
 		return err
 	}
-	if _, err := agentConfig(fs, *cf, errw); err != nil { // applies the config's data_dir
+	if _, err := agentConfig(fs, *cf, io.Discard); err != nil { // applies the config's data_dir (loadConfig warns, once)
 		return err
 	}
 	cfg, err := loadConfig(*cf, false, errw)
@@ -673,6 +725,9 @@ func signalsCmd(args []string, out, errw io.Writer) error {
 	if args[0] == "export" {
 		if *outDir == "" {
 			return usageError{"signals export needs --out DIR"}
+		}
+		if !s.on() {
+			return fmt.Errorf("signals export: nothing written, because %s; an outbox file is meant to be sent, and nothing recorded while sharing is off is ever sent. `%s cloud status` shows what is on", signalsOffWhy(eff, dataDir), brand.BinaryName)
 		}
 		name, err := s.Export(*outDir)
 		if err != nil {
@@ -697,15 +752,21 @@ func signalsCmd(args []string, out, errw io.Writer) error {
 	if p.EngineID != "" {
 		fmt.Fprintln(errw, "engine_id is this engine on this computer: a one-way hash of the system key and the folder it was started from (the folder is never sent).")
 	}
-	switch {
-	case cloudOff(eff, dataDir) != "":
-		fmt.Fprintf(errw, "%s cloud is off (%s): nothing is sent.\n", brand.DisplayName, cloudOff(eff, dataDir))
-	case doNotTrack():
-		fmt.Fprintln(errw, "DO_NOT_TRACK is set: no learning signals are sent.")
-	case !s.on():
-		fmt.Fprintln(errw, "Learning signals are off (cloud.channels.signals: false): nothing is sent.")
+	if !s.on() {
+		fmt.Fprintf(errw, "Nothing is sent, because %s. This is what would be sent if it were on; what is recorded while it is off is never sent.\n", signalsOffWhy(eff, dataDir))
 	}
 	return nil
+}
+
+// signalsOffWhy says, in words, why the learning signals are off.
+func signalsOffWhy(cfg *config.Config, dataDir string) string {
+	switch {
+	case cloudOff(cfg, dataDir) != "":
+		return brand.DisplayName + " cloud is off (" + cloudOff(cfg, dataDir) + ")"
+	case doNotTrack():
+		return "DO_NOT_TRACK is set"
+	}
+	return "the learning signals are off (cloud.channels.signals: false)"
 }
 
 // signalsInterval is cloud.signals_interval, or its default.

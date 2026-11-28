@@ -32,7 +32,7 @@ A second test (`TestEveryConsoleActionHasACommand`) reads every change the conso
 | Contribute a rejected finding | `rules contribute finding:<id>` | `/contributions` | You see and edit exactly what is sent; DCO sign-off. |
 | Auto Contribute | `rules contribute --all --engine URL` | `/contributions` | A plan of everything not yet sent (send, merge duplicates, leave out with a reason); Apply plan opens one pull request to `contributions/` as you, or GitHub links without a GitHub sign-in. |
 | Learning signals | `signals show`, `signals export --out DIR` | `/audit/signals` | Exactly what the next upload holds; on by default, `cloud.channels.signals` or `DO_NOT_TRACK=1` turns it off. |
-| Tomosu cloud on or off | `cloud off`, `cloud on`, `cloud status` | `/settings` (Tomosu cloud → `cloud.enabled`) | Sends nothing at all to Tomosu cloud; `cloud off` applies to the whole computer and needs no running engine. |
+| Tomosu cloud on or off | `cloud off`, `cloud on`, `cloud status` | `/settings` (Tomosu cloud → `cloud.enabled`) | Sends nothing at all to Tomosu cloud; `cloud off` applies to your user account on this computer (all folders) and needs no running engine. |
 | Contribute your own rule | `rules contribute <rule-id>` | `/rules/catalog` | Custom and proposed rules. |
 | Rules catalogue | `rules stats` | `/rules/catalog` | Every check, its status and scorecard. |
 | Write and test a rule | `rules new\|test\|try` | `/rules/catalog` | Scaffold, run on its examples and on your code. |

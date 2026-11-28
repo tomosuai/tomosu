@@ -26,7 +26,7 @@ func (e *OffError) Error() string {
 }
 func (e *OffError) Unwrap() error { return ErrOff }
 
-// OffFile is the machine-wide off switch (`cloud off`): a file in an engine
+// OffFile is the off switch of a user account (`cloud off`): a file in an engine
 // data folder. While it exists, nothing is sent to the cloud.
 const OffFile = "cloud-off"
 
