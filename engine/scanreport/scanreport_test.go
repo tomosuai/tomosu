@@ -40,7 +40,7 @@ func sample() Input {
 	}
 	return Input{
 		Product: "Tomosu", Agent: "Tomosu Agent", Repo: "acme/shop", Branch: "feature/checkout → v2", Commit: "0123456789abcdef",
-		Visibility: "private", At: at, By: "giri", Files: 14, Lines: 2310, Languages: []string{"python"}, Rules: "dev-19f65a3",
+		Visibility: "private", At: at, By: "ada-example", Files: 14, Lines: 2310, Languages: []string{"python"}, Rules: "dev-19f65a3",
 		Model: "anthropic claude: 3 confirmed", Findings: fs, Generated: at,
 		Detectors: map[string]Rule{
 			"22.retry-repeats-one-time-action": {Name: "Retry repeats payments or other one-time actions", Version: 2, Analyzer: "cel", Prevents: "Duplicate charges."},
