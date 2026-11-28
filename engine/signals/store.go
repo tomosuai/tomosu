@@ -93,6 +93,26 @@ func (s *Store) Advance(lastID int64, at time.Time, usage map[string]int) error 
 	return s.write("usage", u)
 }
 
+// Skip moves the cursor past events up to lastID and time at, and drops
+// every counted use, without counting an upload: while sharing is off,
+// nothing recorded is kept for a later upload.
+func (s *Store) Skip(lastID int64, at time.Time) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var c Cursor
+	s.read("cursor", &c)
+	if lastID > c.LastID {
+		c.LastID = lastID
+	}
+	if at.After(c.LastAt) {
+		c.LastAt = at
+	}
+	if err := s.write("cursor", c); err != nil {
+		return err
+	}
+	return s.write("usage", map[string]int{})
+}
+
 // Failed records why the last upload failed.
 func (s *Store) Failed(err error) {
 	s.mu.Lock()

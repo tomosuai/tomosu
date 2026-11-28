@@ -20,6 +20,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/tomosuai/tomosu/engine/outcome"
 	"github.com/tomosuai/tomosu/engine/state"
@@ -418,11 +419,36 @@ func (s *Store) Status() Status {
 	return Status{Entitled: s.st.Entitled, LastSync: s.st.LastSync, LastErr: s.st.LastErr, Verdicts: len(s.st.Verdicts)}
 }
 
+// cloudText makes text from the cloud's verdict safe to show and to send
+// on to Slack or e-mail: no control characters, no markup or Slack mention
+// syntax (<!channel>, <@U123>, <#C1|x>, @here), and at most n characters.
+func cloudText(s string, n int) string {
+	var b strings.Builder
+	for _, r := range s {
+		switch {
+		case r == '<' || r == '>' || r == '&' || r == '`' || r == '*' || r == '_' || r == '~':
+			continue
+		case r == '@':
+			b.WriteRune('＠')
+		case unicode.IsControl(r) || unicode.Is(unicode.Cf, r):
+			b.WriteRune(' ')
+		default:
+			b.WriteRune(r)
+		}
+	}
+	out := strings.Join(strings.Fields(b.String()), " ")
+	if rs := []rune(out); len(rs) > n {
+		out = strings.TrimSpace(string(rs[:n])) + "…"
+	}
+	return out
+}
+
 // Words says a verdict in plain words, for the console and notifications.
+// What the cloud sent is cleaned first (cloudText).
 func Words(v Verdict) string {
 	parts := []string{}
 	for _, k := range []string{"signal_change", "error_rate_change", "p95_change", "avg_ms_change"} {
-		if x := v.Summary[k]; x != "" {
+		if x := cloudText(v.Summary[k], 40); x != "" {
 			parts = append(parts, strings.ReplaceAll(strings.TrimSuffix(k, "_change"), "_", " ")+" "+x)
 		}
 	}
@@ -442,5 +468,5 @@ func Words(v Verdict) string {
 	case "checks_failed":
 		return "The pull request's checks failed"
 	}
-	return v.Verdict
+	return cloudText(v.Verdict, 80)
 }

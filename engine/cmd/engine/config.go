@@ -32,8 +32,12 @@ func configFlag(fs *flag.FlagSet) *string {
 // command that did not need it. A file the user named with --config or the
 // environment must always be valid.
 //
-// It returns nil, nil when there is no config to apply.
+// It returns nil, nil when there is no config to apply. When a config or
+// environment was found but rejected, it is still nil, nil, and nothing is
+// sent to the cloud by this command (see cloudOffReasons): a broken file
+// must never turn sharing back on.
 func loadConfig(flagPath string, required bool, errw io.Writer) (*config.Config, error) {
+	setConfigRejected("")
 	path, explicit, err := config.Find(flagPath)
 	if err != nil {
 		switch {
@@ -45,7 +49,8 @@ func loadConfig(flagPath string, required bool, errw io.Writer) (*config.Config,
 				if required {
 					return nil, codeError{code: exitScanError, msg: "environment settings: " + eerr.Error()}
 				}
-				fmt.Fprintf(errw, "warning: ignoring environment settings: %v\n", eerr)
+				fmt.Fprintf(errw, "warning: ignoring environment settings: %v (nothing is sent to %s cloud until this is fixed)\n", eerr, brand.DisplayName)
+				setConfigRejected(eerr.Error())
 				return nil, nil
 			}
 			return cfg, nil
@@ -59,7 +64,8 @@ func loadConfig(flagPath string, required bool, errw io.Writer) (*config.Config,
 		case explicit || required:
 			return nil, codeError{code: exitScanError, msg: err.Error()}
 		}
-		fmt.Fprintf(errw, "warning: ignoring the config file: %v\n", err)
+		fmt.Fprintf(errw, "warning: ignoring the config file: %v (nothing is sent to %s cloud until this is fixed)\n", err, brand.DisplayName)
+		setConfigRejected(err.Error())
 		return nil, nil
 	}
 	cfg, err := config.Load(path)
@@ -67,7 +73,8 @@ func loadConfig(flagPath string, required bool, errw io.Writer) (*config.Config,
 		if explicit || required {
 			return nil, codeError{code: exitScanError, msg: err.Error()}
 		}
-		fmt.Fprintf(errw, "warning: ignoring the config file: %v\n", err)
+		fmt.Fprintf(errw, "warning: ignoring the config file: %v (nothing is sent to %s cloud until this is fixed)\n", err, brand.DisplayName)
+		setConfigRejected(err.Error())
 		return nil, nil
 	}
 	for _, w := range cfg.Warnings {

@@ -700,8 +700,8 @@ func TestSettingsShowsOpenTelemetryFirst(t *testing.T) {
 	}
 }
 
-// The Tomosu cloud section lists only the license key, automatic revert and
-// the CI/CD check; the cloud channels and their intervals are not on the page.
+// The Tomosu cloud section lists the master switch first, then what is sent,
+// the license key, automatic revert and the CI/CD check.
 func TestTomosuCloudSettingsSection(t *testing.T) {
 	e := startConsole(t, "")
 	page := e.get(t, "/settings")
@@ -714,8 +714,9 @@ func TestTomosuCloudSettingsSection(t *testing.T) {
 		end = len(page) - sec - 1
 	}
 	cloud := page[sec : sec+1+end]
-	// Every cloud setting, in this order: what is sent, then Pro and fix safety.
-	keys := []string{"cloud.channels.pri", "cloud.sync_interval", "cloud.channels.signals", "cloud.channels.identity",
+	// Every cloud setting, in this order: the master switch first, what is
+	// sent, then Pro and fix safety.
+	keys := []string{"cloud.enabled", "cloud.channels.pri", "cloud.sync_interval", "cloud.channels.signals", "cloud.channels.identity",
 		"cloud.signals_interval", "cloud.license_key", "cloud.channels.outcomes", "fix_safety.auto_revert", "ci_gate.enabled"}
 	last := -1
 	for _, k := range keys {
@@ -740,7 +741,7 @@ func TestTomosuCloudSettingsSection(t *testing.T) {
 func TestCloudChannelsOnByDefaultAndTurnedOffFromConsoleOrTerminal(t *testing.T) {
 	e := startConsole(t, "")
 	page := e.get(t, "/settings")
-	for _, k := range []string{"cloud.channels.pri", "cloud.channels.signals", "cloud.channels.identity", "cloud.channels.outcomes"} {
+	for _, k := range []string{"cloud.enabled", "cloud.channels.pri", "cloud.channels.signals", "cloud.channels.identity", "cloud.channels.outcomes"} {
 		if !strings.Contains(page, `<select name="set.`+k+`"><option value="true" selected>On</option>`) {
 			t.Errorf("/settings does not offer %s as On/Off, on by default", k)
 		}
@@ -751,7 +752,7 @@ func TestCloudChannelsOnByDefaultAndTurnedOffFromConsoleOrTerminal(t *testing.T)
 		}
 	}
 	// The defaults, from the terminal.
-	for k, want := range map[string]string{"cloud.channels.pri": "true", "cloud.channels.signals": "true", "cloud.channels.identity": "true",
+	for k, want := range map[string]string{"cloud.enabled": "true", "cloud.channels.pri": "true", "cloud.channels.signals": "true", "cloud.channels.identity": "true",
 		"cloud.channels.outcomes": "true", "cloud.sync_interval": "1m0s", "cloud.signals_interval": "1h"} {
 		out, err := cli(t, "settings", "get", k, "--engine", e.ui)
 		if err != nil || !strings.Contains(out, k+" = "+want) {
@@ -779,6 +780,16 @@ func TestCloudChannelsOnByDefaultAndTurnedOffFromConsoleOrTerminal(t *testing.T)
 	}
 	if b, _ := os.ReadFile(e.cfg); !strings.Contains(string(b), "identity: false") {
 		t.Fatalf("the terminal did not turn identity off:\n%s", b)
+	}
+	// And the master switch, which the running engine obeys at once.
+	if _, err := cli(t, "settings", "set", "cloud.enabled=false", "--engine", e.ui); err != nil {
+		t.Fatalf("settings set cloud.enabled: %v", err)
+	}
+	if b, _ := os.ReadFile(e.cfg); !strings.Contains(string(b), "enabled: false") {
+		t.Fatalf("the terminal did not turn the cloud off:\n%s", b)
+	}
+	if page := e.get(t, "/audit/signals"); !strings.Contains(page, "cloud.enabled is false") {
+		t.Error("the Shared data page does not say the cloud is off")
 	}
 }
 

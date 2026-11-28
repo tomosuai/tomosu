@@ -84,6 +84,10 @@ type Config struct {
 	// Sources records which keys an environment variable set, as
 	// "env VAR" or ".env VAR", for `config check`.
 	Sources map[string]string `yaml:"-"`
+	// Rejected, when set, says the config or environment that was found
+	// could not be used (why): the command runs on defaults, but nothing is
+	// sent to Tomosu cloud until it is fixed.
+	Rejected string `yaml:"-"`
 }
 
 // Key is the key sent to the chosen provider: its own key, otherwise
@@ -247,10 +251,15 @@ type Run struct {
 	IndexAzureSAS    string `yaml:"index_azure_sas"`
 }
 
-// Cloud holds the settings of the link to Tomosu cloud: where it is and how to
-// reach it through a proxy or a gateway. Nothing is sent to it until a person
-// signs up; these settings only say how.
+// Cloud holds the settings of the link to Tomosu cloud: where it is, how to
+// reach it through a proxy or a gateway, and what is sent to it. The learning
+// signals (and identity) are sent without a sign-up; PRI, outcomes and Pro
+// rules need one. Enabled false sends nothing at all.
 type Cloud struct {
+	// Enabled is the master switch. false: nothing at all is sent to the
+	// cloud and sign-in is refused. Default true. The machine-wide
+	// `cloud off` switch and a rejected config also turn everything off.
+	Enabled *bool `yaml:"enabled"`
 	// URL is the cloud's address. Empty means the address built into this
 	// binary (branding.yaml cloud_url). http is accepted for localhost only.
 	URL string `yaml:"url"`
@@ -266,7 +275,7 @@ type Cloud struct {
 	// once signed in, on top of the syncs any change sets off (an Accept, a
 	// Reject, a finished scan, a fix pull request closing). Default 1m.
 	SyncInterval time.Duration `yaml:"sync_interval"`
-	// SignalsInterval is how often anonymous learning signals are sent
+	// SignalsInterval is how often learning signals are sent
 	// (package signals). Default 1h, at least 10m.
 	SignalsInterval time.Duration `yaml:"signals_interval"`
 	Channels        CloudChannels `yaml:"channels"`
@@ -276,6 +285,11 @@ type Cloud struct {
 	// account's Pro rules. A sign-in wins
 	// when there is one. Secret: kept in .env, never in the config file.
 	LicenseKey string `yaml:"license_key"`
+	// MachineKey makes the install id every request carries a one-way hash
+	// of this computer's machine id (the same for every data folder on it).
+	// false uses this install's random id, which is new when the data folder
+	// is deleted. Default true.
+	MachineKey *bool `yaml:"machine_key"`
 }
 
 // CloudProRules sets how Pro rules are kept current.
@@ -294,14 +308,17 @@ type CloudChannels struct {
 	// PRI sends per-index PRI measurements (opaque handles, numbers only)
 	// once signed in. Default true.
 	PRI *bool `yaml:"pri"`
-	// Signals sends anonymous learning signals: how rules and fixes fare,
-	// what Tomosu Agent did, how the product is used and set up. Never code,
-	// paths, real names or personal data (`signals show`). Default true.
+	// Signals sends learning signals, with no sign-in: how rules and fixes
+	// fare, what Tomosu Agent did, how the product is used and set up, and
+	// what each person did under a look-alike key. Never code or file paths
+	// (`signals show`). DO_NOT_TRACK also turns it off. Default true.
 	Signals *bool `yaml:"signals"`
-	// Identity also sends, with the learning signals, who uses the engine
-	// (GitHub login, user id and name), the organizations of its GitHub App
-	// and the names of public repositories. Never private
-	// repository names, code, paths or secrets. Default true.
+	// Identity also sends, with the learning signals, the logins, user ids
+	// and names of people who sign in to or act in the engine (GitHub,
+	// GitLab, Bitbucket), their organizations, the owner of each repository
+	// and the names of public repositories, so the look-alike keys can be
+	// matched to people. Never private repository names, e-mail addresses,
+	// code, paths or secrets. Default true.
 	Identity *bool `yaml:"identity"`
 	// Outcomes sends what happened to accepted fixes and how their services
 	// behaved before and after the deploy (codes and numbers only), for fix

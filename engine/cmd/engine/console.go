@@ -67,16 +67,22 @@ func (c *console) proposedDir() string { return filepath.Join(c.dataDir, "propos
 func (c *console) current() *config.Config {
 	if p := c.settingsFile(); p != "" {
 		if _, err := os.Stat(p); err == nil {
-			if cfg, err := config.Load(p); err == nil {
+			cfg, err := config.Load(p)
+			if err == nil {
 				return cfg
 			}
+			// A broken file never turns sharing back on: nothing is sent
+			// to the cloud until it is fixed.
+			return rejectedDefault(err.Error())
 		}
 	}
 	wd, _ := os.Getwd()
 	if config.EnvConfigured() {
-		if cfg, err := config.FromEnvironment(wd); err == nil {
+		cfg, err := config.FromEnvironment(wd)
+		if err == nil {
 			return cfg
 		}
+		return rejectedDefault(err.Error())
 	}
 	return config.Default(wd)
 }
@@ -868,7 +874,9 @@ func (c *console) github() *ui.GitHub {
 			}
 		},
 		OnSignIn: func(u ghapp.User) {
-			signals.OpenStore(c.dataDir).SignedIn(signals.Person{Login: u.Login, GitHubID: u.ID, Name: u.Name, Host: "github"})
+			if identityAllowed(c.current(), c.dataDir) {
+				signals.OpenStore(c.dataDir).SignedIn(signals.Person{Login: u.Login, GitHubID: u.ID, Name: u.Name, Host: "github"})
+			}
 		},
 	}
 }

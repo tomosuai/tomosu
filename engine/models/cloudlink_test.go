@@ -80,3 +80,38 @@ func TestTomosuRequestsCarryTheInstallIDAndAreCounted(t *testing.T) {
 		t.Errorf("without an install id: %q (called %v)", v, ok)
 	}
 }
+
+// countingTransport counts the round trips it carries.
+type countingTransport struct{ n int }
+
+func (c *countingTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	c.n++
+	return http.DefaultTransport.RoundTrip(r)
+}
+
+// The Tomosu free account and the CI/CD check go through the cloud link's
+// transport (cloud.proxy, cloud.ca_file) when the caller gives none.
+func TestTomosuRequestsUseTheCloudTransport(t *testing.T) {
+	t.Cleanup(func() { SetTomosuAccount(nil); SetTomosuInstallID(nil); SetTomosuTransport(nil) })
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v1/llm/ci-gate" {
+			_, _ = w.Write([]byte(verdictJSON(true, GateThreshold, "")))
+			return
+		}
+		_, _ = w.Write([]byte(reply(OpenAI)))
+	}))
+	defer srv.Close()
+	tr := &countingTransport{}
+	SetTomosuAccount(func() (string, string, error) { return srv.URL + "/api/v1/llm", "engine-token", nil })
+	SetTomosuTransport(func() (http.RoundTripper, error) { return tr, nil })
+	cfg := Config{Provider: Tomosu, Model: TomosuBedrock}
+	if _, err := Draft(context.Background(), cfg, DraftInput{Function: fixed}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := CIGate(context.Background(), cfg, GateInput{Changes: gateChanges()}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if tr.n != 2 {
+		t.Errorf("%d of 2 calls went through the cloud transport", tr.n)
+	}
+}

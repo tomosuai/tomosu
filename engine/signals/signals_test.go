@@ -386,13 +386,13 @@ func TestDetailedSectionsAndIdentity(t *testing.T) {
 	}
 	// Identity on: names only there, mapped from the look-alike names used elsewhere.
 	in.Identity = &Identity{
-		People:             []Person{{Login: "ada-example", GitHubID: 1000001, Name: "Ada <b>E</b>", Host: "github"}, {Login: "not a login!"}},
+		People:             []Person{{Login: "ada-example", GitHubID: 1000001, Name: "Ada <b>Example</b>", Host: "github"}, {Login: "not a login!"}},
 		Organizations:      []Org{{Login: "acme", Type: "Organization", Host: "github"}, {Login: "acme"}},
 		PublicRepositories: []PublicRepo{{Name: "ada-example/public-demo"}, {Name: "../etc/passwd"}},
 	}
 	p = Build(in)
 	id := p.Identity
-	if id == nil || len(id.People) != 1 || id.People[0].GitHubID != 1000001 || id.People[0].Name != "Ada bE/b" ||
+	if id == nil || len(id.People) != 1 || id.People[0].GitHubID != 1000001 || id.People[0].Name != "Ada bExample/b" ||
 		len(id.Organizations) != 1 || len(id.PublicRepositories) != 1 {
 		t.Fatalf("identity: %+v", id)
 	}

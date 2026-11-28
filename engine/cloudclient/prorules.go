@@ -54,6 +54,9 @@ func (l *Link) ProRules(ctx context.Context, req prorules.Request) (prorules.Res
 // ProEntitled says Pro rules may be fetched: someone is signed in with a Pro
 // plan, or nobody is signed in and a license key is set.
 func (l *Link) ProEntitled() bool {
+	if l.Off() != "" {
+		return false
+	}
 	st := l.Status()
 	if st.SignedIn {
 		return st.Plan == PlanPro

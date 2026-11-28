@@ -670,7 +670,7 @@ func runEngineCtx(ctx context.Context, args []string, out, errw io.Writer) error
 	// The link to Tomosu cloud: idle until someone signs up from the PRI card,
 	// and never in the way of findings (every call is time-boxed and any
 	// failure is only recorded for the console).
-	cloud = newCloudLink(cfg, dataDir, &priCollector{recs: recs, view: view, code: code, ev: ev, branches: branchScans, prs: fixpr.OpenStore(dataDir)})
+	cloud = newCloudLinkLive(cfg, con.current, dataDir, &priCollector{recs: recs, view: view, code: code, ev: ev, branches: branchScans, prs: fixpr.OpenStore(dataDir)})
 	go cloud.Run(ctx, 45*time.Second, func(f string, a ...any) { fmt.Fprintf(errw, "warning: "+f+"\n", a...) })
 	// Pro rules: for a Pro account, fetched encrypted to this install, opened
 	// in memory only, and kept working offline until they expire.
@@ -681,9 +681,10 @@ func runEngineCtx(ctx context.Context, args []string, out, errw io.Writer) error
 		fmt.Fprintf(errw, "warning: pro rules: %v\n", err)
 	}
 	go pro.Run(ctx, 30*time.Second, proInterval(cfg), func(f string, a ...any) { fmt.Fprintf(errw, "warning: "+f+"\n", a...) })
-	// Learning signals: anonymous counts of how rules, fixes, the agent and
-	// the product fare, sent every few hours (never code, paths, real names
-	// or personal data; `signals show`). Never in the way of findings.
+	// Learning signals: counts of how rules, fixes, the agent and the
+	// product fare, and, with identity on, who uses the engine; sent every
+	// hour with no sign-in (never code or paths; `signals show`). Never in
+	// the way of findings.
 	sig := newSignals(dataDir, evlog, cloud, con.current)
 	sig.known = func(id string) bool {
 		if src := live.p.Load(); src != nil {
@@ -820,6 +821,9 @@ func runEngineCtx(ctx context.Context, args []string, out, errw io.Writer) error
 		// GitLab and Bitbucket on Connect: the customer's own OAuth application.
 		cfg.Forges = forge.OpenStore(con.dataDir)
 		cfg.OnForgeSignIn = func(host string, u forge.User, groups []string) {
+			if !identityAllowed(con.current(), con.dataDir) {
+				return
+			}
 			st := signals.OpenStore(con.dataDir)
 			st.SignedIn(signals.Person{Login: u.Login, Name: u.Name, Host: host, UserID: u.ID})
 			st.AddOrgs(host, groups)
@@ -863,7 +867,7 @@ func runEngineCtx(ctx context.Context, args []string, out, errw io.Writer) error
 		// with a Tomosu cloud sign-in whose plan includes them.
 		if cloud != nil {
 			fsvc := &fixSafetyService{store: fixsafety.OpenStore(dataDir), tracker: fixes, link: cloud, graph: store, recs: recs, prs: prs.store,
-				gh: ghapp.OpenStore(dataDir), cfg: con.current, now: time.Now, evlog: evlog,
+				gh: ghapp.OpenStore(dataDir), cfg: con.current, now: time.Now, evlog: evlog, known: sig.known,
 				logf: func(format string, a ...any) { fmt.Fprintf(errw, "warning: "+format+"\n", a...) }}
 			if *uiAddr != "" {
 				fsvc.console = consoleURL(*uiAddr)

@@ -491,6 +491,7 @@ tomosu login github | logout | auth status  sign in with GitHub on this machine,
 tomosu keys create --name NAME   an access key for scripts, CI and agents (keys list, keys revoke ID)
 tomosu unlock-link               a one-time link that opens the console ready to make changes
 tomosu cloud status | logout     the Tomosu cloud sign-in (PRI) on this engine
+tomosu cloud off | on            stop or allow everything sent to Tomosu cloud, on this whole computer
 tomosu memory show|stats|reset   what Tomosu Agent remembers locally
 tomosu digest [--since 7d]       summary of the agent's work
 tomosu audit [--since 30d]       audit report (text, JSON or CSV)
@@ -850,13 +851,24 @@ model assist sends the functions involved to the model provider you choose, and 
 sends the fix's diff to Tomosu cloud.
 
 **What the engine shares.** To improve the rules for everyone, the engine sends Tomosu cloud usage
-and rule-outcome statistics. It also sends the logins of people who use it and the names of public
-repositories, what each person did under a look-alike key, and a one-way key of the computer (from
-its machine id) and of the folder the engine runs in. This is on by default, with no sign-in. It
-never sends code, file paths, private repository names or secrets. Turn sharing off in the console
-(**Settings → Tomosu cloud**, learning signals: Off; or only the names: identity Off), or from the
-terminal with `tomosu settings set cloud.channels.signals=false` (or `cloud.channels.identity=false`);
-[`docs/PRIVACY.md`](docs/PRIVACY.md) has the details.
+and rule-outcome statistics. With identity on, it also sends the logins, user ids and names of
+people who use it and the names of public repositories. It sends what each person did under a
+look-alike key, and a one-way key of the computer (from its machine id) and of the folder the engine
+runs in. This is on by default, with no sign-in, in builds made with `make build`, the Docker images,
+`setup.sh` and the demo (a plain `go build` or `go install` has no cloud address and sends nothing).
+It never sends code, file paths, private repository names or secrets.
+
+**Turn it off.** Any of these wins:
+
+| To stop | Do this |
+|---|---|
+| Everything sent to Tomosu cloud, on this computer, from any folder | `tomosu cloud off` (`tomosu cloud on` undoes it) |
+| Everything sent to Tomosu cloud, for this engine | **Settings → Tomosu cloud** → `cloud.enabled`: Off, or `TOMOSU_CLOUD_ENABLED=false` |
+| What is sent without a sign-in (learning signals and identity) | `DO_NOT_TRACK=1` |
+| Only the learning signals, or only the names | `tomosu settings set cloud.channels.signals=false` (or `cloud.channels.identity=false`) |
+
+`tomosu cloud status` shows what is on and why. Nothing recorded while sharing is off is sent later.
+[`docs/PRIVACY.md`](docs/PRIVACY.md) lists everything that leaves the engine.
 
 ## Contributing
 
@@ -926,12 +938,12 @@ see [Privacy](#privacy).
 
 ### What does the engine share with Tomosu cloud?
 
-Usage and rule-outcome statistics, the logins of people who use it and the names of public
-repositories, to improve the rules for everyone. It is on by default, including at the end of each
-`scan`. Never code, file paths, private repository names or secrets. Turn it off in the console
-(Settings → Tomosu cloud) or with `tomosu settings set cloud.channels.signals=false`, or
-`TOMOSU_SIGNALS_ON_EXIT=0` for `scan`; see
-[Privacy](#privacy).
+Usage and rule-outcome statistics and, with identity on, the logins, user ids and names of people
+who use it and the names of public repositories, to improve the rules for everyone. It is on by
+default, including at the end of each `scan`. Never code, file paths, private repository names or
+secrets. `tomosu cloud off` stops everything sent to Tomosu cloud from this computer;
+`DO_NOT_TRACK=1` stops what is sent without a sign-in; Settings → Tomosu cloud has each part, and
+`TOMOSU_SIGNALS_ON_EXIT=0` stops only the send at the end of `scan`. See [Privacy](#privacy).
 
 ### Do I need a model or an account?
 
