@@ -18,7 +18,7 @@ variables:
   image: golang:1.24-bookworm
   before_script:
     - git clone --depth 1 https://github.com/tomosuai/tomosu /tmp/engine-src
-    - (cd /tmp/engine-src/engine && go mod tidy && go build -trimpath -o /usr/local/bin/tomosu ./cmd/engine)
+    - (cd /tmp/engine-src/engine && go mod download && go build -trimpath -o /usr/local/bin/tomosu ./cmd/engine)
 
 reliability-scan:
   <<: *engine

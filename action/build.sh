@@ -7,10 +7,10 @@ name="$(val binary_name)"
 display="$(val display_name)"
 out="${RUNNER_TEMP:-/tmp}/bin"
 mkdir -p "$out"
-# go.sum is not committed: resolve modules (verified against sum.golang.org)
-# when the first build cannot.
+# Modules are pinned by the committed go.sum; download and check them, never re-resolve.
 cd "$root/engine"
-go build -trimpath -o "$out/$name" ./cmd/engine 2>/dev/null || { go mod tidy && go build -trimpath -o "$out/$name" ./cmd/engine; }
+go mod download && go mod verify
+go build -trimpath -o "$out/$name" ./cmd/engine
 cd - >/dev/null
 echo "bin=$out/$name" >> "$GITHUB_OUTPUT"
 echo "name=$name" >> "$GITHUB_OUTPUT"

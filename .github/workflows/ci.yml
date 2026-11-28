@@ -16,10 +16,12 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: engine/go.mod
-          cache-dependency-path: engine/go.mod
-      # go.sum is generated here and verified against sum.golang.org.
-      - name: Resolve modules
+          cache-dependency-path: engine/go.sum
+      # Modules come from the committed go.sum (download and verify, no re-resolving).
+      - name: Download modules
         run: make deps
+      - name: go.mod and go.sum are tidy
+        run: make tidy-check
       - name: Format, vet, unit tests, rules, signed bundle, rename
         run: make ci
 

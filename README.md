@@ -179,7 +179,7 @@ Needs **Go 1.24+**, a **C compiler** (tree-sitter is C) and **GNU Make 4.3+** (m
 `brew install make` and use `gmake`).
 
 ```bash
-make deps snapshot          # resolve modules, build bin/tomosu with its rules embedded
+make deps snapshot          # download the pinned modules, build bin/tomosu with its rules embedded
 export PATH="$PWD/bin:$PATH"   # so `tomosu` is found; or run ./bin/tomosu
 tomosu scan demo/shop       # 17 findings
 ```

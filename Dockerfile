@@ -7,12 +7,15 @@ FROM golang:1.24-bookworm AS build
 ARG RELEASE=0
 ARG VERSION=dev
 WORKDIR /src
+# Modules first, so this layer is cached until go.mod or go.sum change.
+COPY engine/go.mod engine/go.sum engine/
+RUN cd engine && go mod download && go mod verify
 COPY . .
 RUN --mount=type=secret,id=rules_key \
     if [ "$RELEASE" = 1 ]; then \
-      make deps snapshot-release RELEASE_KEY=/run/secrets/rules_key VERSION="$VERSION"; \
+      make snapshot-release RELEASE_KEY=/run/secrets/rules_key VERSION="$VERSION"; \
     else \
-      make deps snapshot; \
+      make snapshot; \
     fi
 
 FROM debian:bookworm-slim
