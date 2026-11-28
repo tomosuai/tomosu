@@ -291,6 +291,8 @@ mode_demo() {
     [ -z "$busy" ] || die "These ports are in use:$busy. Stop what uses them (./setup.sh stop stops an engine this script started) and run this again."
   fi
   info "Starting it (5 to 10 minutes the first time)…"
+  TOMOSU_VERSION="$(git -C "$ROOT" describe --tags --always --dirty 2>/dev/null || echo dev)" \
+  TOMOSU_COMMIT="$(git -C "$ROOT" rev-parse --short HEAD 2>/dev/null || echo unknown)" \
   "${COMPOSE[@]}" up -d --build >"$WORK/demo.log" 2>&1 || { tail -20 "$WORK/demo.log"; die "The demo did not start; the log is in $WORK/demo.log"; }
   info "Waiting for the console…"
   wait_http "http://localhost:7600/api/runtime/status" 600 || die "The console did not answer on :7600. See: docker compose -f demo/docker-compose.yml logs engine"

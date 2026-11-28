@@ -21,6 +21,11 @@ services:
     build:
       context: ..
       dockerfile: Dockerfile
+      # The build context leaves .git out, so the version comes in from the
+      # environment (setup.sh demo sets both); "dev (unknown)" without them.
+      args:
+        VERSION: ${TOMOSU_VERSION:-dev}
+        COMMIT: ${TOMOSU_COMMIT:-unknown}
     # Settings saved in the UI go to /data/config.yaml (the data volume).
     working_dir: /data
     # Index the demo's code (in real use CI does this per commit), then run.
