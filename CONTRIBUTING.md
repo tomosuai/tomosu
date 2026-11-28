@@ -39,7 +39,7 @@ in shadow mode, and set the tier when they merge.
 ## Pull requests
 
 ```bash
-make ci      # formatting, vet, tests, every rule's examples, the facts contract, rule evals, bundle and smoke scan
+make ci      # go.mod/go.sum tidy, formatting, vet, tests, every rule's examples, the facts contract, rule evals, bundle and smoke scan
 make evals   # also every rule on pinned open-source repositories (downloads about 2 GB the first time)
 ```
 
@@ -48,6 +48,8 @@ For a rule, `make evals` must pass too: its findings on the corpus are labelled 
 with the labels.
 
 - Keep changes small and tested; add tests next to the code.
+- Changing a Go dependency: run `cd engine && go mod tidy` and commit `go.mod` and `go.sum`
+  together. CI fails if they are not tidy.
 - **No breaking changes**: config keys, flags, file formats and API answers stay compatible.
 - If your change adds anything the engine sends outside the user's environment, update
   [PRIVACY.md](docs/PRIVACY.md) and the payload tests in `engine/signals`.
@@ -65,6 +67,12 @@ This adds `Signed-off-by: Your Name <you@example.com>` and certifies that you wr
 have the right to submit it under the project's license. There is no contributor license
 agreement, and the project never asks for relicensing rights. To keep your e-mail private, use
 your GitHub no-reply address.
+
+A check on every pull request (`.github/workflows/dco.yml`) fails if a commit has no
+`Signed-off-by:` line with its author's e-mail. To fix it, sign off the last commit with
+`git commit --amend --no-edit -s`, or every commit on your branch with
+`git rebase --signoff <base branch>`, then `git push --force-with-lease`. Commits made before the
+public launch predate the check.
 
 ## License
 

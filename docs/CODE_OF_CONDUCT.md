@@ -6,6 +6,6 @@ In short: be welcoming, be respectful, assume good intent, and focus on what is 
 community. Harassment, personal attacks and publishing others' private information are not
 accepted, in any project space.
 
-**Reporting.** Write to the maintainers privately, at the contact address on the project
-organization's GitHub profile. Reports are handled in confidence. Maintainers may warn, suspend
-or ban anyone who breaks this code, following the Covenant's enforcement guidelines.
+**Reporting.** Write to the maintainers privately, at [contact@tomosu.ai](mailto:contact@tomosu.ai).
+Reports are handled in confidence. Maintainers may warn, suspend or ban anyone who breaks this
+code, following the Covenant's enforcement guidelines.

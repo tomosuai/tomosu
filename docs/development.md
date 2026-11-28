@@ -36,7 +36,9 @@
 ## Common tasks
 
 ```bash
-make deps            # resolve Go modules and write engine/go.sum
+make deps            # download the Go modules pinned in engine/go.sum and verify them
+make tidy-check      # fails if `go mod tidy` would change engine/go.mod or go.sum
+make third-party-licenses  # dist/THIRD_PARTY_LICENSES: licences of everything compiled into the binary
 make build           # bin/<binary_name>
 make test            # unit tests
 make dev-keys        # throwaway signing key in .dev-keys/ (gitignored, never commit)
@@ -51,6 +53,24 @@ make ci              # everything CI runs
 ```
 
 Building needs a C compiler, because the language parsers (tree-sitter) are C. GitHub's Ubuntu runners and most Linux and macOS machines have one.
+
+## Dependencies
+
+`engine/go.mod` and `engine/go.sum` are committed. Builds (`make deps`, CI, the release workflow,
+the Dockerfile and the GitHub Action) only download and verify the modules they pin; nothing runs
+`go mod tidy` at build time. To add, upgrade or remove a dependency, change it in `engine/`, run
+`go mod tidy`, and commit both files together; `make tidy-check` (part of `make ci`) fails if they
+are out of step. A new dependency needs a licence file in its module, or
+`make third-party-licenses` fails. Dependabot proposes weekly updates for Go modules, GitHub
+Actions, the demo's Python packages and the Docker base images (`.github/dependabot.yml`).
+
+Third-party GitHub Actions, in the workflows and in `action/action.yml`, are pinned to a full
+commit SHA with the version in a comment. Keep it that way when you add or bump one:
+
+```bash
+gh api repos/<owner>/<repo>/git/ref/tags/<tag>     # an annotated tag gives a tag object:
+gh api repos/<owner>/<repo>/git/tags/<sha>          # its object.sha is the commit
+```
 
 ## Naming
 
@@ -76,15 +96,49 @@ Pushing a tag such as `v0.1.0` runs `.github/workflows/release.yml`: binaries fo
 in `branding.yaml` (`container_registry`). A tag with a hyphen (`v0.2.0-rc.1`) is a pre-release and
 does not move the image's `latest` tag.
 
-**Once, before the first release:**
+Each tarball holds the binary, `LICENSE`, `NOTICE`, `README.md` and `THIRD_PARTY_LICENSES`
+(generated at release time by `make third-party-licenses`, for that platform); the image has the
+same three licence files in `/usr/share/doc/tomosu/`. The tarballs and `checksums.txt` get a
+build provenance attestation, and the image gets an SBOM and provenance from BuildKit, a
+provenance attestation and a keyless cosign signature:
 
 ```bash
-make build
-./bin/tomosu keys generate --out ~/tomosu-release-key     # keep this folder offline, with a backup
-cp ~/tomosu-release-key/signing.pub.json engine/internal/snapshot/release.pub.json
-git add engine/internal/snapshot/release.pub.json && git commit -s -m "Release signing public key"
-gh secret set RULES_RELEASE_KEY < ~/tomosu-release-key/signing.json
+gh attestation verify tomosu_v0.1.0_linux_amd64.tar.gz --repo <owner>/<repo>
+gh attestation verify oci://ghcr.io/<owner>/tomosu:v0.1.0 --repo <owner>/<repo>
+cosign verify ghcr.io/<owner>/tomosu:v0.1.0 \
+  --certificate-identity-regexp '^https://github.com/<owner>/<repo>/.github/workflows/release.yml@refs/tags/v' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
+
+### Before the first release
+
+The workflow's first job (`preflight`) stops the release in seconds, with a message pointing
+here, if the first two items are missing.
+
+1. **Release signing key.** Generate it, commit the public half, and store the private half as a
+   secret:
+
+   ```bash
+   make build
+   ./bin/tomosu keys generate --out ~/tomosu-release-key     # keep this folder offline, with a backup
+   cp ~/tomosu-release-key/signing.pub.json engine/internal/snapshot/release.pub.json
+   git add engine/internal/snapshot/release.pub.json && git commit -s -m "Release signing public key"
+   ```
+
+2. **The `RULES_RELEASE_KEY` secret:** `gh secret set RULES_RELEASE_KEY < ~/tomosu-release-key/signing.json`.
+3. **Packages.** The image job pushes to `ghcr.io` with the workflow token. After the first push,
+   make the package public (organization **Packages**, package settings) and link it to the
+   repository, or `docker pull` needs a login.
+4. **Actions settings.** Keep the default workflow token read-only (the workflows ask for what
+   they need per job), and allow the actions the workflows use (GitHub's own, `docker/*` and
+   `sigstore/cosign-installer`) if the organization restricts them.
+5. **Rulesets.** Only maintainers may create `v*` tags, since a tag push publishes a release; and
+   pull requests to `main` must pass the `ci` and `dco` checks.
+6. **Dry run.** Push a pre-release tag (`v0.1.0-rc.1`) first; it does not move `latest`. If a
+   run fails, fix it, delete the tag (and the release, if one was created), and tag again.
+
+If a tag was pushed before `release.pub.json` was committed, delete the tag
+(`git push --delete origin <tag>`), commit the key, and tag the new commit.
 
 **Each release:**
 
