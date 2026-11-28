@@ -11,7 +11,7 @@ package prorules
 // Regenerate after changing the Node sealer or the rule YAML:
 //
 //	(in the Tomosu cloud backend) npm run golden:pro-rules   (writes envelope.json)
-//	cd tomosu/engine && go test ./prorules
+//	cd engine && go test ./prorules
 //
 // The keys are rewritten only with UPDATE_NODE_GOLDEN=1 go test ./prorules -run TestWriteNodeGoldenInputs.
 

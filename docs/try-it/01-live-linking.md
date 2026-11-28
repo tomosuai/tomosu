@@ -11,7 +11,7 @@
 ## 1. One-time setup
 
 1. **Install Docker Desktop:** download it from <https://www.docker.com/products/docker-desktop/>, install it and open it. Wait until it says it's running (on a Mac, the whale icon in the menu bar stops animating). It's free for personal use and small companies.
-2. **Download the code:** go to <https://github.com/tomosuai/tomosu>, signed in to GitHub. Click the green **Findings** button, then **Download ZIP**. Unzip it somewhere easy, such as your Desktop. You'll get a folder called `tomosu-main`.
+2. **Download the code:** go to <https://github.com/tomosuai/tomosu>, signed in to GitHub. Click the green **Code** button, then **Download ZIP**. Unzip it somewhere easy, such as your Desktop. You'll get a folder called `tomosu-main`.
 3. **Open a terminal in that folder:**
    - **Mac:** open the **Terminal** app (Applications → Utilities). Type `cd` and a space, drag the `tomosu-main` folder into the Terminal window, and press Enter.
    - **Windows:** open the folder in File Explorer. Click the address bar, type `powershell`, and press Enter.
@@ -26,7 +26,7 @@ docker compose -f demo/docker-compose.yml up -d --build
 
 It prints a lot while it builds; that's normal. It's done when you see lines ending in `Started` and get your prompt back.
 
-This starts six small programs:
+This starts five small programs:
 
 | Program | Plays the part of |
 |---|---|

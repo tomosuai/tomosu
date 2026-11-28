@@ -100,7 +100,7 @@ type Dev struct {
 	// passed, 0 to 100, over every category including the model's own. The
 	// plugin computes the same number (its back end replaces the LLM's own
 	// figure with passed weights over total weights), minus a cap when one of
-	// five critical rules fails; tomosu's rules carry no cap yet.
+	// five critical rules fails; this engine's rules carry no cap yet.
 	PreAnalysisScore *float64 `json:"pre_analysis_score,omitempty"`
 }
 

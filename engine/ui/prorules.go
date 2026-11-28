@@ -24,7 +24,7 @@ type ProRules interface {
 	Readable() bool
 }
 
-// proCovers is what the Pro rules add, in words (the brief's Pro proposal).
+// proCovers is what the Pro rules add, in words.
 var proCovers = []string{
 	"Concurrency and resource lifecycle: locks, connections and files released on every path",
 	"Retries and partial failure: retry safety, idempotency, timers and backoff",
