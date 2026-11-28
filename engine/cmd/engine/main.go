@@ -160,7 +160,7 @@ Rule delivery (online and air-gapped; see docs/air-gapped.md):
   %[1]s auth status [--json]             show the GitHub connection, who is signed in, and the engines this terminal is signed in to
   %[1]s signals show | export --out DIR   the learning signals the next upload holds, or write them to an outbox
 
-Everything the console does, on a running engine (--engine URL, or %[16]s; see docs/parity.md).
+Everything the console does, on a running engine (--engine URL, or %[3]s; see docs/parity.md).
 Sign this terminal in first to act as you (pull and merge requests as you, your branches):
   %[1]s login github|gitlab|bitbucket --engine URL [--no-browser]   sign this terminal in to the engine, like the console's sign-in
   %[1]s logout --engine URL               sign this terminal out of the engine
@@ -195,20 +195,42 @@ Sign this terminal in first to act as you (pull and merge requests as you, your 
   %[1]s dev practice-model [flags]       a stand-in model with recorded answers, to try model assist without a key
   %[1]s dev fake-github [flags]          a stand-in GitHub, to try Connect GitHub and sign-in without an organisation
 
-Environment:
-  %[3]s   rules directory (default ./rules)
-  %[4]s    engine data directory (default %[5]s/data)
-  %[6]s         comma-separated trusted public key files
-  %[7]s    license id (needed to accept Pro bundles)
-  %[8]s license token for rules pull (or --license-file)
-  %[9]s  rules registry URL
-  %[10]s       local UI token (or --token-file)
-  %[11]s  model provider for fix draft: openai, anthropic, gemini, openai-compatible (off when unset)
-  %[12]s, %[13]s, %[14]s  model name, endpoint, API key
-  %[15]s       config file (default ./config.yaml)
-`, b, brand.DisplayName, brand.Env("RULES_DIR"), brand.Env("DATA_DIR"), brand.ConfigDir,
-		brand.Env("TRUST"), brand.Env("LICENSE_ID"), brand.Env("LICENSE_TOKEN"), brand.Env("REGISTRY_URL"), brand.Env("UI_TOKEN"),
-		brand.Env("MODELS_PROVIDER"), brand.Env("MODELS_MODEL"), brand.Env("MODELS_BASE_URL"), brand.Env("MODELS_API_KEY"), brand.Env("CONFIG"), brand.Env("ENGINE"))
+Environment (every variable, and the older names still accepted: %[1]s config init --env):
+`, b, brand.DisplayName, brand.Env("ENGINE")) + envHelp()
+}
+
+// envHelp is the Environment part of usage(): the variables people set most.
+func envHelp() string {
+	e := brand.Env
+	rows := [][2]string{
+		{e("CONFIG"), "config file (default ./config.yaml)"},
+		{e("ENGINE"), "the running engine commands talk to (default http://" + defaultUIAddr + ")"},
+		{e("UI_TOKEN"), "the start-up key: a fixed console key for scripts and CI (or --token-file)"},
+		{e("DATA_DIR"), "engine data directory (default " + brand.ConfigDir + "/data)"},
+		{e("RULES_DIR"), "rules directory (default ./rules)"},
+		{e("TRUST"), "comma-separated trusted public key files"},
+		{e("LICENSE_ID"), "license id (needed to accept Pro bundles)"},
+		{e("LICENSE_TOKEN"), "license token for rules pull (or --license-file)"},
+		{e("REGISTRY_URL"), "rules registry URL"},
+		{e("LLM_ENABLED"), "true turns on model assist with your own model (off by default)"},
+		{e("LLM_PROVIDER"), "anthropic, openai, gemini, ollama, openai-compatible, ... (docs/model-providers.md)"},
+		{e("LLM_MODEL"), "model name, matching the provider"},
+		{e("LLM_API_KEY"), "the provider's API key"},
+		{e("LLM_BASE_URL"), "the provider's endpoint, when it is not the usual one"},
+		{e("CLOUD_ENABLED"), "false sends nothing at all to " + brand.DisplayName + " cloud (as cloud off)"},
+		{"DO_NOT_TRACK", "1 turns off the learning signals and identity sent without a sign-in"},
+		{e("SIGNALS_ON_EXIT"), "0 stops scan from sending learning signals when it ends"},
+	}
+	w := 0
+	for _, r := range rows {
+		w = max(w, len(r[0]))
+	}
+	var b strings.Builder
+	for _, r := range rows {
+		fmt.Fprintf(&b, "  %-*s  %s\n", w, r[0], r[1])
+	}
+	b.WriteString("A .env file in the working directory fills in variables the environment does not set.\n")
+	return b.String()
 }
 
 func run(args []string, out, errw io.Writer) error {

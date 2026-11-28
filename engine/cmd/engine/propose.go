@@ -56,7 +56,7 @@ func rulesPropose(args []string, out, errw io.Writer) error {
 	ef := addEngineFlags(fs)
 	cf := configFlag(fs)
 	minAcc := fs.Int("min", agentmem.ProposeMinAccepted, "accepted findings a pattern needs")
-	pattern := fs.String("pattern", "", "propose only this pattern key (from `digest --json`)")
+	pattern := fs.String("pattern", "", "propose only this pattern key (from 'digest --json')")
 	dest := fs.String("out", "", "where to write rule folders (default <data-dir>/proposed-rules)")
 	attempts := fs.Int("attempts", 3, "condition attempts with the model before giving up")
 	asJSON := fs.Bool("json", false, "print the result as JSON")
