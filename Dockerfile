@@ -16,12 +16,14 @@ RUN --mount=type=secret,id=rules_key \
       make snapshot-release RELEASE_KEY=/run/secrets/rules_key VERSION="$VERSION"; \
     else \
       make snapshot; \
-    fi
+    fi \
+ && make third-party-licenses
 
 FROM debian:bookworm-slim
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates && rm -rf /var/lib/apt/lists/* \
  && useradd --system --uid 10001 --home /data engine && mkdir -p /data && chown engine /data
 COPY --from=build /src/bin/tomosu /usr/local/bin/tomosu
+COPY --from=build /src/LICENSE /src/NOTICE /src/dist/THIRD_PARTY_LICENSES /usr/share/doc/tomosu/
 USER engine
 VOLUME /data
 # OTLP/gRPC, OTLP/HTTP, local UI

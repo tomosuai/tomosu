@@ -26,7 +26,7 @@ LDFLAGS := -s -w \
   -X '$(PKG).DocsURL=$(DOCS_URL)' -X '$(PKG).CloudURL=$(CLOUD_URL)' -X '$(PKG).Version=$(VERSION)' -X '$(PKG).Commit=$(COMMIT)' \
   -X '$(PKG).ContainerRegistry=$(call brand,container_registry)' -X '$(PKG).Org=$(call brand,org)' -X '$(PKG).Repo=$(call brand,repo)'
 
-.PHONY: all build test vet fmt-check deps tidy-check dev-keys rules-validate rules-test rules-eval evals demo-e2e rules-pro-stage rules-pro-test check-no-pro-in-snapshot bundle-dev snapshot scan-smoke rename-test ci clean eval eval-live
+.PHONY: all build test vet fmt-check deps tidy-check third-party-licenses dev-keys rules-validate rules-test rules-eval evals demo-e2e rules-pro-stage rules-pro-test check-no-pro-in-snapshot bundle-dev snapshot scan-smoke rename-test ci clean eval eval-live
 
 all: build
 
@@ -37,6 +37,12 @@ deps:            ## download the modules pinned in engine/go.sum and check them
 # `cd engine && go mod tidy` and commit both. CI fails if they are not tidy.
 tidy-check:
 	@cd engine && go mod tidy -diff || { echo "engine/go.mod or go.sum is not tidy: run 'cd engine && go mod tidy' and commit both"; exit 1; }
+
+# Licences of everything compiled into the binary that is not ours (Go
+# modules, the C code they carry, the Go standard library), for release
+# tarballs and the image. Generated, never committed.
+third-party-licenses:  ## dist/THIRD_PARTY_LICENSES
+	scripts/third-party-licenses.sh dist/THIRD_PARTY_LICENSES
 
 build:           ## build bin/<binary_name>
 	cd engine && go build -trimpath -ldflags "$(LDFLAGS)" -o ../bin/$(BINARY) ./cmd/engine
@@ -140,7 +146,7 @@ eval:
 eval-live: build
 	bench/llm/eval-live.sh
 
-ci: tidy-check fmt-check vet test rules-validate rules-test rules-eval bundle-dev snapshot check-no-pro-in-snapshot scan-smoke rename-test
+ci: tidy-check fmt-check vet test rules-validate rules-test rules-eval bundle-dev snapshot check-no-pro-in-snapshot scan-smoke third-party-licenses rename-test
 
 clean:
 	rm -rf bin dist $(SNAPSHOT_DIR)/bundle.json $(SNAPSHOT_DIR)/bundle.json.sig $(SNAPSHOT_DIR)/trust.pub.json
