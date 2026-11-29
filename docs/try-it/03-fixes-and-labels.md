@@ -65,7 +65,7 @@ Click **Retry policy with backoff** (the one in `checkout`). Its page shows:
   3. How the code and production were linked, and how sure the engine is (for example *confidence 90%*).
   4. Why it matters.
   5. Why this fix, and the safety checks it passed (✓ only adds code, ✓ still parses, ✓ signatures unchanged, ✓ the problem is gone in the changed code). It also says the fix is unverified until your own tests run.
-  6. Track record: empty for now; collected in a later milestone.
+  6. Track record: how often your team accepted or rejected this rule.
   7. How it was ranked.
 
 ## 5. Accept one, reject one
@@ -108,7 +108,7 @@ This stops everything and deletes the demo's data, including your Accept and Rej
 
 ## Something worth noticing
 
-On the **Runtime** tab you'll also see **extreme tail latency** on `GET /quote/{sku}`, while the **missing timeout** in `quote` sits under **Pre-merge review**. They are very likely the same problem, but they are not joined. That's because the rules matrix pairs the timeout check with "calls timing out" and "p99 far slower", not with "extreme tail". Pairings are your rules-matrix decisions; the milestone summary lists the pairings I suggest adding.
+On the **Runtime** tab you'll also see **extreme tail latency** on `GET /quote/{sku}`, while the **missing timeout** in `quote` sits under **Pre-merge review**. They are very likely the same problem, but they are not joined. That's because the rules matrix pairs the timeout check with "calls timing out" and "p99 far slower", not with "extreme tail". Pairings are rules-matrix decisions, made in each rule's `pairs_with`.
 
 ## If something goes wrong
 

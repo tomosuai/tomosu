@@ -3,8 +3,8 @@ package ui
 // The PRI card: the Production Reliability Index on the Findings page (for the
 // chosen repository), on each service page and as a column on Runtime.
 //
-// It is locked until someone signs up for Tomosu cloud with Google or GitHub
-// (CLAUDE.md §7): the card shows a partly filled ring with a blurred sample,
+// It is locked until someone signs up for Tomosu cloud with Google or GitHub:
+// the card shows a partly filled ring with a blurred sample,
 // the three bands, and the way to unlock it. Signing up links this engine to
 // the cloud, which scores the measurements the engine sends (package pri, run
 // by package cloudclient); then the card shows the real score.
@@ -216,9 +216,9 @@ func (s *server) priRoutes(mux *http.ServeMux) {
 	if s.cfg.PRI != nil {
 		mux.HandleFunc("POST /pri/start", s.priStart)
 		mux.HandleFunc("GET /pri/callback", s.priCallback)
-		mux.HandleFunc("POST /pri/signout", s.priSignOut)
-		mux.HandleFunc("POST /pri/backfill", s.priBackfill)
-		mux.HandleFunc("POST /pri/sync", s.priSync)
+		mux.HandleFunc("POST /pri/signout", jsonAnswers(s.priSignOut))
+		mux.HandleFunc("POST /pri/backfill", jsonAnswers(s.priBackfill))
+		mux.HandleFunc("POST /pri/sync", jsonAnswers(s.priSync))
 		mux.HandleFunc("GET /api/pri/preview", s.priPreview)
 	}
 }
@@ -334,17 +334,30 @@ func (s *server) priStart(w http.ResponseWriter, r *http.Request) {
 	}
 	actor, msg, ok := s.allow(r, scopeAdmin, "")
 	if !ok {
+		if wantsJSON(r) {
+			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": msg})
+			return
+		}
 		http.Redirect(w, r, s.priTo(forWhat, kind, back, "problem", msg), http.StatusSeeOther)
 		return
 	}
 	addr, err := s.cfg.PRI.Start(r.FormValue("provider"), baseURL(r)+"/pri/callback")
 	if err != nil {
+		if wantsJSON(r) {
+			writeJSON(w, http.StatusBadGateway, map[string]string{"error": "Could not start sign-up: " + err.Error()})
+			return
+		}
 		http.Redirect(w, r, s.priTo(forWhat, kind, back, "problem", "Could not start sign-up: "+err.Error()), http.StatusSeeOther)
 		return
 	}
 	http.SetCookie(w, &http.Cookie{Name: priReturnCookie, Value: url.QueryEscape(s.priTo(forWhat, kind, back, "", "")), Path: "/pri",
 		MaxAge: 600, HttpOnly: true, Secure: secureCookie(r), SameSite: http.SameSiteLaxMode})
 	s.event("cloud", actor, "started sign-up with "+r.FormValue("provider")+" for the PRI")
+	if wantsJSON(r) {
+		// A terminal opens the address itself (cloud login).
+		writeJSON(w, http.StatusOK, map[string]string{"open": addr})
+		return
+	}
 	// Not a redirect: the console's Content-Security-Policy says form-action
 	// 'self', and browsers apply it to the redirect that follows a form post,
 	// so a 303 to the cloud would be silently refused. This page moves on by an

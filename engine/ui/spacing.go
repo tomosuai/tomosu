@@ -1,7 +1,7 @@
 package ui
 
-// spacingCSS keeps text, buttons and cards from touching or overlapping
-// (owner, 2026-11-16): headings and forms inside table cards get the same
+// spacingCSS keeps text, buttons and cards from touching or overlapping:
+// headings and forms inside table cards get the same
 // inset as the table, and button labels never wrap or spill out. Appended
 // last so it applies across every page.
 const spacingCSS = `

@@ -1,6 +1,6 @@
 package main
 
-// Model assist for `scan` (CLAUDE.md §6.4b and §6.4d). One routing point
+// Model assist for `scan`. One routing point
 // decides what a model the customer chose is asked, case by case:
 //
 //  1. A rule matched and its template fix exists: the model validates the
@@ -41,6 +41,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/tomosuai/tomosu/engine/agentbudget"
 	"github.com/tomosuai/tomosu/engine/agentmem"
 	"github.com/tomosuai/tomosu/engine/config"
 	"github.com/tomosuai/tomosu/engine/correlate"
@@ -127,6 +128,13 @@ type llmStage struct {
 	// mem is the local agent memory (nil: none); mode is "scan" or "run".
 	mem  *agentmem.Memory
 	mode string
+	// daily is the data folder's daily budget (nil: no daily cap), and
+	// limits its caps as they are now (nil: from cfg), so a change in
+	// Settings applies to the running engine at once.
+	daily  *agentbudget.Budget
+	limits func() agentbudget.Limits
+	// dailyOut is set when the daily budget stopped a request.
+	dailyOut bool
 	// prodEvidence, by finding id, is the redacted production summary sent
 	// with a draft request for a rule finding production points at.
 	prodEvidence map[string]string
@@ -233,6 +241,11 @@ func (s *llmStage) begin() time.Duration {
 	}
 	fmt.Fprintf(s.errw, "note: model assist is %s. Code of the functions involved is sent to it after likely secrets are redacted; never other files and never any check's detection logic. Budget: %d request(s), about %d tokens, %s.\n",
 		s.mc.Describe(), s.calls, s.tokens, limit)
+	if l := s.dailyLimits(); s.daily != nil && (l.Calls > 0 || l.Tokens > 0) {
+		if st := s.daily.Status(l); st.Exhausted {
+			fmt.Fprintf(s.errw, "note: %s\n", s.dailyNote())
+		}
+	}
 	return limit
 }
 
@@ -407,6 +420,15 @@ func budgeted[T any](s *llmStage, batches [][]T, cost func(T) int, overhead int)
 			}
 			return kept, leftOut, byTokens
 		}
+		// The daily budget is taken last, so a request the run's own
+		// budget refuses never counts against the day.
+		if !s.daily.Take(est, s.dailyLimits()) {
+			s.dailyOut = true
+			for _, r := range batches[i:] {
+				leftOut += len(r)
+			}
+			return kept, leftOut, false
+		}
 		s.calls--
 		s.tokens -= est
 		s.sum.Requests++
@@ -431,10 +453,39 @@ func (s *llmStage) reportSkipped(tooBig, leftOut, overhead int) {
 	}
 }
 
+// dailyLimits are the daily caps as they are now.
+func (s *llmStage) dailyLimits() agentbudget.Limits {
+	if s.limits != nil {
+		return s.limits()
+	}
+	if s.cfg == nil {
+		return agentbudget.Limits{}
+	}
+	return agentbudget.Limits{Calls: s.cfg.LLM.DailyCalls(), Tokens: s.cfg.LLM.MaxDailyTokens}
+}
+
+// dailyNote says the daily budget is used up, and when it starts again.
+func (s *llmStage) dailyNote() string {
+	l := s.dailyLimits()
+	st := s.daily.Status(l)
+	cap := fmt.Sprintf("llm.max_daily_calls (%d)", l.Calls)
+	if l.Tokens > 0 && st.Tokens >= l.Tokens {
+		cap = fmt.Sprintf("llm.max_daily_tokens (%d)", l.Tokens)
+	}
+	return fmt.Sprintf("%s is used up for today; model work starts again at %s", cap, st.ResumeAt.Format("15:04"))
+}
+
 // pack batches items, applies the budget and reports what was skipped.
 func pack[T any](s *llmStage, items []T, cost func(T) int, overhead int) [][]T {
 	batches, tooBig := models.Pack(items, cost, overhead, s.cfg.LLM.MaxBatchTokens)
 	batches, leftOut, byTokens := budgeted(s, batches, cost, overhead)
+	if s.dailyOut && leftOut > 0 {
+		fmt.Fprintf(s.errw, "note: %s; %d function(s) were not sent\n", s.dailyNote(), leftOut)
+		if s.sum != nil && s.sum.Stopped == "" {
+			s.sum.Stopped = s.dailyNote()
+		}
+		leftOut = 0
+	}
 	if byTokens {
 		fmt.Fprintf(s.errw, "note: llm.max_run_tokens (%d) was reached, so %d function(s) were not sent\n", s.cfg.LLM.MaxRunTokens, leftOut)
 		leftOut = 0

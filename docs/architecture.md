@@ -71,7 +71,7 @@ your environment                                           tomosu cloud (not bui
 │   │                                          │  signed   │  community channel (monthly)  │
 │   ▼                                          │  bundles  │  pro channel (live, licensed) │
 │ OTel Collector ─┬─► your existing backends   │◄──────────┤                               │
-│                 └─► tomosu engine (run)      │           │ Signal intake (anonymized)    │
+│                 └─► tomosu engine (run)      │           │ Learning signal intake        │
 │                      ingest → context graph  │──signals─►│                               │
 │                      runtime evaluator       │           │ PRI service (closed, optional)│
 │                      pre-merge evaluator     │           │                               │
@@ -85,9 +85,10 @@ your environment                                           tomosu cloud (not bui
 Everything on the left is this repository: open source, self-hosted, and able to run fully
 offline with the rules snapshot embedded in the binary. The engine is also meant to be a
 production-context layer that coding agents call over MCP and an IDE backend over LSP — both
-arrive in milestone 10. Everything on the right is the minimal proprietary part, which
-distributes rule bundles and collects anonymized learning signals; **none of it exists yet**,
-and v1 is built and run entirely locally.
+are planned. Everything on the right is the minimal proprietary part, which
+distributes rule bundles and collects learning signals: usage and rule-outcome counts and, with
+identity on (the default), the logins and names of people who use the engine (see
+[PRIVACY.md](PRIVACY.md)).
 
 Inside the engine:
 
@@ -120,7 +121,7 @@ with the Collector's load-balancing exporter.
 | Who sees it | You only | Tomosu |
 | Default | **Isolated, always** | **Shared by default**, printable in full with `tomosu signals show` or on **Shared data**, one-line opt-out |
 
-The full list, with every setting: [`PRIVACY.md`](../PRIVACY.md).
+The full list, with every setting: [`PRIVACY.md`](PRIVACY.md).
 
 Source code never leaves your environment. Evidence is redacted by default — log templates, not
 raw log lines — GenAI prompt and response content is dropped or hashed, and runtime evidence is

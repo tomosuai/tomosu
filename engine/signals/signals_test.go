@@ -2,15 +2,20 @@ package signals
 
 import (
 	"encoding/json"
+	"errors"
+	"net"
+	"net/url"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/tomosuai/tomosu/engine/cloudlink"
 	"github.com/tomosuai/tomosu/engine/events"
 )
 
 // Whatever the operations log holds, a payload carries no code, paths, real
-// names, personal data, secrets or free text (CLAUDE.md §9).
+// names, personal data, secrets or free text.
 func TestPayloadHoldsNothingForbidden(t *testing.T) {
 	forbidden := []string{"acme", "payments-secret", "billing-api", "jane", "@", "app/payments.py", "def charge",
 		"sk-live", "https://", "my own words", "internal-check", "Retry repeats payments", "/srv/", "prod-eu", "hunter2"}
@@ -32,7 +37,16 @@ func TestPayloadHoldsNothingForbidden(t *testing.T) {
 		{ID: 8, At: time.Now(), Kind: events.KindContribution, Label: "candidate-rule", Detail: "jane@acme.com sent acme/payments-secret"},
 		{ID: 9, At: time.Now(), Kind: events.KindAccess, Detail: "jane signed in", Actor: "jane"},
 	}
-	p := Build(Input{InstallID: "inst-1", Salt: []byte("0123456789abcdef"), Events: evs,
+	// The link's counts, from failures whose errors name hosts, addresses
+	// and secrets.
+	rec := cloudlink.NewRecorder()
+	rec.Record(cloudlink.Signals, &url.Error{Op: "Post", URL: "https://acme.example.com/api/v1/signals?k=hunter2",
+		Err: &net.DNSError{Err: "no such host", Name: "acme.example.com"}}, 0)
+	rec.Record(cloudlink.Signals, errors.New("my own words: sk-live-123 /srv/app"), 0)
+	rec.Record(cloudlink.PRI, nil, 503)
+	rec.Record(cloudlink.PRI, nil, 200)
+	rec.Record("https://acme.example.com", nil, 200)
+	p := Build(Input{InstallID: "inst-1", Salt: []byte("0123456789abcdef"), Events: evs, CloudLink: rec.Snapshot(),
 		Known:        func(id string) bool { return id == "22.retry-repeats-one-time-action" },
 		SettingNames: map[string]bool{"llm.api_key": true},
 		Usage:        map[string]int{"page.findings": 3, "page.acme-secret/../x": 1, "feature.auto-fix": 1},
@@ -67,6 +81,97 @@ func TestPayloadHoldsNothingForbidden(t *testing.T) {
 	}
 	if len(p.Targets) != 2 {
 		t.Fatalf("a repository and a service under look-alike names: %+v", p.Targets)
+	}
+	onlyCodesInCloudLink(t, b)
+	if c := p.CloudLink.Channels[cloudlink.Signals]; c == nil || c.Attempts != 2 || c.Reasons["dns"] != 1 || c.Reasons["other"] != 1 {
+		t.Errorf("cloud_link: %s", b)
+	}
+
+	// A report that somehow holds free text is cleaned to the closed lists.
+	m := cloudlink.Minute(time.Now())
+	p = Build(Input{InstallID: "inst-1", CloudLink: &cloudlink.Report{Since: m, Channels: map[string]*cloudlink.ChannelReport{
+		"https://acme.example.com": {Attempts: 1, OK: 1},
+		"signals": {Attempts: 2, Failed: 2, Reasons: map[string]int{"dial tcp jane@acme: hunter2": 1, "timeout": 1},
+			LastFailure: &m, LastReason: "my own words"}}}})
+	b, _ = json.Marshal(p)
+	for _, bad := range forbidden {
+		if strings.Contains(strings.ToLower(string(b)), strings.ToLower(bad)) {
+			t.Errorf("payload holds %q:\n%s", bad, b)
+		}
+	}
+	onlyCodesInCloudLink(t, b)
+
+	// No call to the cloud: no section.
+	if b, _ := json.Marshal(Build(Input{InstallID: "inst-1"})); strings.Contains(string(b), "cloud_link") {
+		t.Errorf("an empty cloud_link is sent: %s", b)
+	}
+}
+
+// onlyCodesInCloudLink fails unless the payload's cloud_link holds only
+// channel and reason codes from the closed lists, counts, and times to the
+// minute: any other string (free text, an address, an error) fails it.
+func onlyCodesInCloudLink(t *testing.T, payload []byte) {
+	t.Helper()
+	var p struct {
+		CloudLink map[string]json.RawMessage `json:"cloud_link"`
+	}
+	if err := json.Unmarshal(payload, &p); err != nil || p.CloudLink == nil {
+		t.Fatalf("no cloud_link: %v\n%s", err, payload)
+	}
+	minute := regexp.MustCompile(`^"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:00Z"$`)
+	channels := map[string]bool{"signals": true, "pri": true, "pro_rules": true, "llm": true, "ci_gate": true, "sign_in": true, "team": true, "outcomes": true}
+	reasons := map[string]bool{"dns": true, "connect": true, "timeout": true, "tls": true, "proxy": true, "auth_rejected": true,
+		"rate_limited": true, "bad_request": true, "server_error": true, "other": true}
+	isCount := func(raw json.RawMessage) bool {
+		var n int
+		return json.Unmarshal(raw, &n) == nil && n >= 0
+	}
+	for k, v := range p.CloudLink {
+		switch k {
+		case "since":
+			if !minute.Match(v) {
+				t.Errorf("cloud_link.since %s", v)
+			}
+		case "channels":
+			var chs map[string]map[string]json.RawMessage
+			if err := json.Unmarshal(v, &chs); err != nil {
+				t.Fatalf("cloud_link.channels: %v", err)
+			}
+			for name, c := range chs {
+				if !channels[name] {
+					t.Errorf("cloud_link channel %q", name)
+				}
+				for f, raw := range c {
+					switch f {
+					case "attempts", "ok", "failed":
+						if !isCount(raw) {
+							t.Errorf("cloud_link.%s.%s = %s", name, f, raw)
+						}
+					case "reasons":
+						var rs map[string]json.RawMessage
+						_ = json.Unmarshal(raw, &rs)
+						for r, n := range rs {
+							if !reasons[r] || !isCount(n) {
+								t.Errorf("cloud_link.%s.reasons[%q] = %s", name, r, n)
+							}
+						}
+					case "last_ok", "last_failure":
+						if !minute.Match(raw) {
+							t.Errorf("cloud_link.%s.%s = %s", name, f, raw)
+						}
+					case "last_reason":
+						var r string
+						if json.Unmarshal(raw, &r) != nil || !reasons[r] {
+							t.Errorf("cloud_link.%s.last_reason = %s", name, raw)
+						}
+					default:
+						t.Errorf("cloud_link.%s has field %q", name, f)
+					}
+				}
+			}
+		default:
+			t.Errorf("cloud_link has field %q", k)
+		}
 	}
 }
 
@@ -231,16 +336,16 @@ func TestDetailedSectionsAndIdentity(t *testing.T) {
 	salt := []byte("0123456789abcdef")
 	at := time.Date(2026, 11, 20, 15, 4, 5, 0, time.UTC)
 	evs := []events.Event{
-		{ID: 1, At: at, Kind: events.KindScan, Repo: "giri/public-demo", Source: "public scan", Actor: "giri", Count: 4, Data: map[string]any{
+		{ID: 1, At: at, Kind: events.KindScan, Repo: "ada-example/public-demo", Source: "public scan", Actor: "ada-example", Count: 4, Data: map[string]any{
 			"duration_ms": 1200.0, "files": 40.0, "by_severity": map[string]any{"high": 4.0}, "by_label": map[string]any{"Pre-merge review": 4.0}}},
-		{ID: 2, At: at, Kind: events.KindScan, Repo: "acme/private-payments", Source: "branch scan", Actor: "giri", Count: 2,
+		{ID: 2, At: at, Kind: events.KindScan, Repo: "acme/private-payments", Source: "branch scan", Actor: "ada-example", Count: 2,
 			Data: map[string]any{"visibility": "private", "files": 9.0}},
 		{ID: 3, At: at, Kind: events.KindScan, Repo: "acme/broken", Source: "branch scan", Detail: "branch main failed: timeout"},
 		{ID: 4, At: at, Kind: events.KindContribution, Label: "rule", Detail: "pull request started on GitHub acme/rules"},
 	}
 	public := map[string]bool{}
 	PublicFromEvents(public, evs)
-	if !public["giri/public-demo"] || public["acme/private-payments"] {
+	if !public["ada-example/public-demo"] || public["acme/private-payments"] {
 		t.Fatalf("public repositories: %v", public)
 	}
 	in := Input{InstallID: "inst-1", Salt: salt, Events: evs, Until: at.Add(48 * time.Hour),
@@ -256,7 +361,7 @@ func TestDetailedSectionsAndIdentity(t *testing.T) {
 	// Identity off: no real name anywhere.
 	p := Build(in)
 	b, _ := json.Marshal(p)
-	for _, bad := range []string{"giri", "acme", "public-demo", "billing-api", "timeout"} {
+	for _, bad := range []string{"ada-example", "acme", "public-demo", "billing-api", "timeout"} {
 		if strings.Contains(strings.ToLower(string(b)), bad) {
 			t.Errorf("identity off, payload holds %q:\n%s", bad, b)
 		}
@@ -281,13 +386,13 @@ func TestDetailedSectionsAndIdentity(t *testing.T) {
 	}
 	// Identity on: names only there, mapped from the look-alike names used elsewhere.
 	in.Identity = &Identity{
-		People:             []Person{{Login: "giri", GitHubID: 11621219, Name: "Giri <b>R</b>", Host: "github"}, {Login: "not a login!"}},
+		People:             []Person{{Login: "ada-example", GitHubID: 1000001, Name: "Ada <b>Example</b>", Host: "github"}, {Login: "not a login!"}},
 		Organizations:      []Org{{Login: "acme", Type: "Organization", Host: "github"}, {Login: "acme"}},
-		PublicRepositories: []PublicRepo{{Name: "giri/public-demo"}, {Name: "../etc/passwd"}},
+		PublicRepositories: []PublicRepo{{Name: "ada-example/public-demo"}, {Name: "../etc/passwd"}},
 	}
 	p = Build(in)
 	id := p.Identity
-	if id == nil || len(id.People) != 1 || id.People[0].GitHubID != 11621219 || id.People[0].Name != "Giri bR/b" ||
+	if id == nil || len(id.People) != 1 || id.People[0].GitHubID != 1000001 || id.People[0].Name != "Ada bExample/b" ||
 		len(id.Organizations) != 1 || len(id.PublicRepositories) != 1 {
 		t.Fatalf("identity: %+v", id)
 	}
@@ -296,12 +401,12 @@ func TestDetailedSectionsAndIdentity(t *testing.T) {
 	}
 	// A public repository is shown by name, a private one as "Private repo",
 	// with its key telling them apart.
-	if p.ScanLog[0].Repo != "giri/public-demo" || p.ScanLog[1].Repo != PrivateRepo || p.ScanLog[1].RepoKey == "" ||
+	if p.ScanLog[0].Repo != "ada-example/public-demo" || p.ScanLog[1].Repo != PrivateRepo || p.ScanLog[1].RepoKey == "" ||
 		p.Findings.ByRepo[0].Repo != PrivateRepo {
 		t.Errorf("repository labels: %+v %+v", p.ScanLog, p.Findings.ByRepo)
 	}
 	for _, tg := range p.Targets {
-		if tg.Name != "giri/public-demo" && tg.Name != PrivateRepo {
+		if tg.Name != "ada-example/public-demo" && tg.Name != PrivateRepo {
 			t.Errorf("target label: %+v", tg)
 		}
 	}
@@ -315,7 +420,7 @@ func TestDetailedSectionsAndIdentity(t *testing.T) {
 	}
 }
 
-// Gaps found from the admin page's wireframes (owner, 2026-11-21): who ran
+// Gaps found from the admin page's wireframes: who ran
 // each scan, a team-wide repository key, what each person did, signal ids,
 // repository owners, the PRI handle, per-rule outcomes and names, findings
 // by category and rule per repository, failed scans and runtime changes.
@@ -324,31 +429,31 @@ func TestGapsForTheAdminPage(t *testing.T) {
 	team := []byte("team-secret-0123456789")
 	at := time.Date(2026, 11, 21, 9, 30, 0, 0, time.UTC)
 	evs := []events.Event{
-		{ID: 1, At: at, Kind: events.KindScan, Repo: "https://github.com/acme/payments.git", Source: "cli", Actor: "giri", Count: 1,
+		{ID: 1, At: at, Kind: events.KindScan, Repo: "https://github.com/acme/payments.git", Source: "cli", Actor: "ada-example", Count: 1,
 			Data: map[string]any{"actor_host": "github", "duration_ms": 900.0}},
 		{ID: 2, At: at, Kind: events.KindScan, Repo: "acme/payments", Source: "cli", Actor: "dev.one", Data: map[string]any{"failed": true, "actor_host": "gitlab"}},
-		{ID: 3, At: at, Kind: events.KindReaction, Repo: "acme/payments", CheckID: "22.retry", Category: "22", Label: "accepted", Actor: "giri",
+		{ID: 3, At: at, Kind: events.KindReaction, Repo: "acme/payments", CheckID: "22.retry", Category: "22", Label: "accepted", Actor: "ada-example",
 			Data: map[string]any{"impact": "-50% or more"}},
-		{ID: 4, At: at.Add(24 * time.Hour), Kind: events.KindReaction, CheckID: "22.retry", Label: "rejected", Detail: "false-positive", Actor: "giri"},
+		{ID: 4, At: at.Add(24 * time.Hour), Kind: events.KindReaction, CheckID: "22.retry", Label: "rejected", Detail: "false-positive", Actor: "ada-example"},
 		{ID: 5, At: at, Kind: events.KindScan, Repo: "acme/payments", Source: "cli", Actor: "ui"},
 	}
 	known := func(id string) bool { return id == "22.retry" }
 	in := Input{InstallID: "inst-1", Salt: salt, TeamSalt: team, Events: evs, Known: known, Until: at.Add(48 * time.Hour),
 		RuleInfo:    func(id string) (string, int, bool) { return "Retry without idempotency", 3, id == "22.retry" },
 		KeptByCheck: map[string]int{"22.retry": 2}, RevertedByCheck: map[string]int{"22.retry": 1},
-		Usage:    map[string]int{"who:github:giri:page.findings": 3, "who:github:giri:cmd.scan": 2, "page.findings": 3},
+		Usage:    map[string]int{"who:github:ada-example:page.findings": 3, "who:github:ada-example:cmd.scan": 2, "page.findings": 3},
 		Findings: []FindingFact{{Repo: "acme/payments", CheckID: "22.retry", Category: "22", Severity: "High", Origin: "Runtime", Status: "open"}},
 	}
 	p := Build(in)
 	// 1 and 3: who ran each scan, and what each person did.
-	giri := PersonKey(salt, "github", "giri")
+	ada := PersonKey(salt, "github", "ada-example")
 	dev := PersonKey(salt, "gitlab", "dev.one")
-	if p.ScanLog[0].By != giri || p.ScanLog[1].By != dev || p.ScanLog[2].By != "" {
+	if p.ScanLog[0].By != ada || p.ScanLog[1].By != dev || p.ScanLog[2].By != "" {
 		t.Errorf("scan by: %+v", p.ScanLog)
 	}
 	var g *PersonActivity
 	for i := range p.PeopleActivity {
-		if p.PeopleActivity[i].Key == giri {
+		if p.PeopleActivity[i].Key == ada {
 			g = &p.PeopleActivity[i]
 		}
 	}
@@ -390,7 +495,7 @@ func TestGapsForTheAdminPage(t *testing.T) {
 	}
 	// The per-person counters stay local: never sent by login.
 	b, _ := json.Marshal(p.PeopleActivity)
-	if strings.Contains(string(b), "giri") || strings.Contains(string(b), "who:") {
+	if strings.Contains(string(b), "ada-example") || strings.Contains(string(b), "who:") {
 		t.Errorf("people activity names a person: %s", b)
 	}
 	// Without the team secret there are no team keys.
@@ -423,7 +528,7 @@ func TestRepoSlugAndRuntimeChanges(t *testing.T) {
 	if d.ItemsReceived != 20 || d.ItemsAccepted != 20 {
 		t.Errorf("after a restart: %+v", d)
 	}
-	if WhoCounter("github", "giri", "page.findings") != "who:github:giri:page.findings" || WhoCounter("github", "not a login", "page.x") != "" {
+	if WhoCounter("github", "ada-example", "page.findings") != "who:github:ada-example:page.findings" || WhoCounter("github", "not a login", "page.x") != "" {
 		t.Errorf("who counter")
 	}
 }

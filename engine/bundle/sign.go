@@ -23,7 +23,7 @@ type Signature struct {
 
 // Signer signs bundle digests. The local ed25519 signer is for development;
 // production uses an owner-held KMS key via Sigstore/cosign behind this same
-// interface (CLAUDE.md §21).
+// interface.
 type Signer interface {
 	KeyID() string
 	Algorithm() string
@@ -45,6 +45,9 @@ func Sign(s Signer, data []byte) (*Signature, error) {
 		Signature: base64.StdEncoding.EncodeToString(sig)}, nil
 }
 
+// Errors a bundle check can return: no signature, a signature that does not
+// verify, a signing key outside the keyring, content that differs from its
+// signed digest, and a license that does not allow the bundle.
 var (
 	ErrUnsigned       = errors.New("bundle is not signed")
 	ErrBadSignature   = errors.New("bundle signature is invalid")
@@ -224,7 +227,7 @@ type Candidate struct {
 
 // SelectBest installs Pro when it verifies for this license, otherwise falls
 // back to community, so a lapsed license degrades to the free tier instead of
-// breaking (CLAUDE.md §6.5). The returned error explains why Pro was skipped.
+// breaking. The returned error explains why Pro was skipped.
 func SelectBest(kr Keyring, pro, community *Candidate, licenseID string, now time.Time) (*Bundle, error) {
 	var proErr error
 	if pro != nil && licenseID != "" {

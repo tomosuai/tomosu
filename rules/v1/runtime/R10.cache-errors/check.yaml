@@ -1,5 +1,5 @@
 # Detection logic for one runtime signal. Overlays the catalogue entry with the same id.
-# Production coverage (2026-11-24, the design notes): Catches any cache error so none goes unseen. Steps aside when a specific signal fires on the same call (fallback).
+# Production coverage: Catches any cache error so none goes unseen. Steps aside when a specific signal fires on the same call (fallback).
 checks:
   - id: R10.cache-errors
     category: 'R10'

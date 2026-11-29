@@ -1,4 +1,4 @@
-// Package cloudclient is the engine's link to Tomosu cloud (the design notes).
+// Package cloudclient is the engine's link to Tomosu cloud.
 //
 // It is outbound HTTPS only: the engine calls the cloud, the cloud never calls
 // the engine. The link can go straight out, through a proxy (cloud.proxy or the
@@ -6,9 +6,11 @@
 // authority (cloud.ca_file). A sign-in token is only ever sent to the address it
 // was issued by, over https (http is accepted for localhost development).
 //
-// Nothing here runs unless a person has signed up from the console; and nothing
-// here can delay findings: every call is time-boxed and its failure is recorded,
-// not raised (CLAUDE.md §13).
+// The learning signals are sent with no sign-up, while cloud.channels.signals
+// is on (the default); everything else needs a person to sign up or turn it on.
+// With the link off (cloud.enabled: false, `cloud off`), nothing is sent.
+// Nothing here can delay findings: every call is time-boxed and its failure is
+// recorded, not raised.
 package cloudclient
 
 import (
@@ -29,6 +31,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tomosuai/tomosu/engine/cloudlink"
 	"github.com/tomosuai/tomosu/engine/pri"
 )
 
@@ -72,6 +75,9 @@ type Options struct {
 	CAFile  string        // PEM bundle of extra certificate authorities
 	Timeout time.Duration // per request; default 15s
 	Version string        // engine version, sent as the User-Agent
+	// InstallID is sent as X-Install-Id on every request (the install id the
+	// learning signals carry); "" sends no header.
+	InstallID string
 }
 
 // Client calls Tomosu cloud.
@@ -79,6 +85,7 @@ type Client struct {
 	base        *url.URL
 	http        *http.Client
 	ua          string
+	installID   string
 	maxAttempts int
 	// backoff is how long to wait before attempt n+1 (n starts at 1); a test replaces it.
 	backoff func(n int) time.Duration
@@ -115,6 +122,31 @@ func NewClient(o Options) (*Client, error) {
 		o.Timeout = 15 * time.Second
 	}
 
+	tr, err := newTransport(o)
+	if err != nil {
+		return nil, err
+	}
+
+	ua := "tomosu-engine"
+	if o.Version != "" {
+		ua += "/" + o.Version
+	}
+	return &Client{
+		base: u, ua: ua, installID: strings.TrimSpace(o.InstallID), maxAttempts: 3,
+		http: &http.Client{
+			Transport: tr, Timeout: o.Timeout,
+			// The API never redirects; following one could carry the token to another host.
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		},
+		backoff: func(n int) time.Duration {
+			d := time.Duration(500*(1<<(n-1))) * time.Millisecond
+			return d + time.Duration(rand.Int64N(int64(d/4)+1)) // jitter up to 25%
+		},
+	}, nil
+}
+
+// newTransport builds the transport for cloud.proxy and cloud.ca_file.
+func newTransport(o Options) (*http.Transport, error) {
 	tr := http.DefaultTransport.(*http.Transport).Clone()
 	if p := strings.TrimSpace(o.Proxy); p != "" {
 		pu, err := url.Parse(p)
@@ -141,23 +173,15 @@ func NewClient(o Options) (*Client, error) {
 		tlsCfg.RootCAs = pool
 	}
 	tr.TLSClientConfig = tlsCfg
-
-	ua := "tomosu-engine"
-	if o.Version != "" {
-		ua += "/" + o.Version
+	// A proxy that refuses the CONNECT is told apart from the cloud refusing
+	// (for the link's health counts).
+	tr.OnProxyConnectResponse = func(_ context.Context, _ *url.URL, _ *http.Request, resp *http.Response) error {
+		if resp.StatusCode != http.StatusOK {
+			return fmt.Errorf("%w (%s)", cloudlink.ErrProxy, resp.Status)
+		}
+		return nil
 	}
-	return &Client{
-		base: u, ua: ua, maxAttempts: 3,
-		http: &http.Client{
-			Transport: tr, Timeout: o.Timeout,
-			// The API never redirects; following one could carry the token to another host.
-			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-		},
-		backoff: func(n int) time.Duration {
-			d := time.Duration(500*(1<<(n-1))) * time.Millisecond
-			return d + time.Duration(rand.Int64N(int64(d/4)+1)) // jitter up to 25%
-		},
-	}, nil
+	return tr, nil
 }
 
 // BaseURL is the address calls go to.
@@ -186,6 +210,9 @@ func (c *Client) doWith(ctx context.Context, method, path, token string, attempt
 		}
 		req.Header.Set("Accept", "application/json")
 		req.Header.Set("User-Agent", c.ua)
+		if c.installID != "" {
+			req.Header.Set(cloudlink.HeaderInstallID, c.installID)
+		}
 		if in != nil {
 			req.Header.Set("Content-Type", "application/json")
 		}
@@ -200,6 +227,7 @@ func (c *Client) doWith(ctx context.Context, method, path, token string, attempt
 
 		retry := false
 		resp, err := c.http.Do(req)
+		c.count(ctx, path, resp, err)
 		switch {
 		case err != nil:
 			if ctx.Err() != nil {
@@ -242,6 +270,43 @@ func (c *Client) doWith(ctx context.Context, method, path, token string, attempt
 		case <-time.After(c.backoff(n)):
 		}
 	}
+}
+
+// count records one attempt for the link's health (package cloudlink):
+// the channel from the path, the outcome as a code.
+func (c *Client) count(ctx context.Context, path string, resp *http.Response, err error) {
+	status := 0
+	if resp != nil {
+		status = resp.StatusCode
+	}
+	if err != nil && ctx.Err() != nil {
+		err = ctx.Err()
+	}
+	cloudlink.Record(channelFor(path), err, status)
+}
+
+// channelFor is the channel of a cloud route ("" for none).
+func channelFor(path string) string {
+	p, _, _ := strings.Cut(path, "?")
+	switch {
+	case p == "/api/v1/signals" || strings.HasPrefix(p, "/api/v1/signals/"):
+		return cloudlink.Signals
+	case strings.HasPrefix(p, "/api/v1/pri/"):
+		return cloudlink.PRI
+	case p == "/api/v1/rules/pro" || strings.HasPrefix(p, "/api/v1/rules/pro/"):
+		return cloudlink.ProRules
+	case p == "/api/v1/team":
+		return cloudlink.Team
+	case strings.HasPrefix(p, "/api/v1/auth/"):
+		return cloudlink.SignIn
+	case p == "/api/v1/outcomes" || p == "/api/v1/verdicts":
+		return cloudlink.Outcomes
+	case strings.HasPrefix(p, "/api/v1/llm/ci-gate"):
+		return cloudlink.CIGate
+	case p == "/api/v1/llm" || strings.HasPrefix(p, "/api/v1/llm/"):
+		return cloudlink.LLM
+	}
+	return ""
 }
 
 // detail pulls a short, safe message out of an error body.

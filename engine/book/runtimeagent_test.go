@@ -216,3 +216,84 @@ func TestRuntimeDraftsForCausesWithoutAFix(t *testing.T) {
 		t.Errorf("off note = %q", note(off[0]))
 	}
 }
+
+// The signals routed to a finding come and go and change order under steady
+// load. A drafted fix is reused through all of that: the model is asked once
+// per finding, not once per combination of signals.
+func TestRuntimeDraftIsNotRepeatedWhenSignalsChange(t *testing.T) {
+	var mu sync.Mutex
+	calls := 0
+	b := New(Config{Sources: map[string]string{"demo/partners": "/src"}, Code: indexed(t),
+		Draft: func(_ context.Context, _ *codestore.Entry, _ string, fs []finding.Finding) []finding.Finding {
+			mu.Lock()
+			calls++
+			mu.Unlock()
+			out := append([]finding.Finding(nil), fs...)
+			for i := range out {
+				out[i].Fix = &finding.Fix{Kind: finding.FixAIDraft, Patch: "--- a\n+++ b\n", Safety: []string{"parses"}}
+			}
+			return out
+		}})
+	mk := func(signals ...string) finding.Finding {
+		return finding.Finding{ID: "p1", CheckID: "01.http-no-timeout.pre-merge", Category: "01", Origin: finding.OriginBoth,
+			Location:      finding.Location{Repo: "demo/partners", Commit: "c1", File: "app.py", StartLine: 20, Symbol: "charge"},
+			Fix:           &finding.Fix{Kind: finding.FixGuidance, Guidance: "set a timeout"},
+			Investigation: &finding.Investigation{Signals: signals}}
+	}
+	b.draftCauses([]finding.Finding{mk("R02.extreme-tail")})
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		out := b.draftCauses([]finding.Finding{mk("R02.extreme-tail")})
+		if out[0].Fix.Kind == finding.FixAIDraft {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the first draft was never attached")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	for _, sigs := range [][]string{
+		{"R02.extreme-tail", "R02.bimodal-latency"},
+		{"R02.bimodal-latency", "R02.extreme-tail"},
+		{"E01.http-429.runtime", "R03.traffic-drop", "E02.http-500.runtime"},
+		{},
+	} {
+		out := b.draftCauses([]finding.Finding{mk(sigs...)})
+		if out[0].Fix.Kind != finding.FixAIDraft {
+			t.Errorf("signals %v: the saved draft was not reused (note %q)", sigs, note(out[0]))
+		}
+	}
+	time.Sleep(50 * time.Millisecond) // a wrongly started draft would have run by now
+	mu.Lock()
+	defer mu.Unlock()
+	if calls != 1 {
+		t.Fatalf("the model was asked %d times for one finding; want 1", calls)
+	}
+}
+
+// Answers saved under the older keys ("draft|<id>|<signals>") fold into one
+// per finding, keeping a drafted fix over an empty answer.
+func TestFoldDraftKeysKeepsTheDraft(t *testing.T) {
+	t0 := time.Date(2026, 11, 25, 0, 0, 0, 0, time.UTC)
+	drafted := agentAnswer{At: t0, Findings: []finding.Finding{{ID: "p1", Fix: &finding.Fix{Kind: finding.FixAIDraft}}}}
+	m := map[string]agentAnswer{
+		"draft|p1|R02.extreme-tail":                     drafted,
+		"draft|p1|R02.bimodal-latency,R02.extreme-tail": {At: t0.Add(time.Hour)}, // newer, but no draft
+		"draft|p2|E02.http-500.runtime":                 {At: t0},
+		"draft|p2|R02.extreme-tail":                     {At: t0.Add(2 * time.Hour)},
+		"r-1|app.py:charge":                             {At: t0},
+	}
+	foldDraftKeys(m)
+	if len(m) != 3 {
+		t.Fatalf("keys after folding: %v", m)
+	}
+	if !hasDraft(m["draft|p1"]) {
+		t.Errorf("the drafted fix was lost: %+v", m["draft|p1"])
+	}
+	if !m["draft|p2"].At.Equal(t0.Add(2 * time.Hour)) {
+		t.Errorf("of two empty answers the newer should stay: %v", m["draft|p2"].At)
+	}
+	if _, ok := m["r-1|app.py:charge"]; !ok {
+		t.Errorf("investigation answers must be left alone")
+	}
+}

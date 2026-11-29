@@ -1,9 +1,21 @@
 # Security policy
 
+## Supported versions
+
+Tomosu is before 1.0. Security fixes go into the latest release only; upgrade to it to get them.
+Older releases are not patched.
+
+| Version | Supported |
+|---|---|
+| Latest release | Yes |
+| Any earlier release | No |
+
 ## Reporting a vulnerability
 
 Please report vulnerabilities **privately**, through this repository's **Security → Report a
-vulnerability** page on GitHub. Do not open a public issue.
+vulnerability** page on GitHub. If you cannot use it, e-mail
+[contact@tomosu.ai](mailto:contact@tomosu.ai?subject=Security) with the subject "Security". Do not
+open a public issue.
 
 Include what you found, how to reproduce it, and the version (`tomosu version`). We aim to
 acknowledge a report within three working days and to agree a disclosure date with you.

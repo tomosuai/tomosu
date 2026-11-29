@@ -23,7 +23,7 @@ import (
 	"github.com/tomosuai/tomosu/engine/ui"
 )
 
-// Auto Contribute (owner, 2026-11-17): one click on the Contributions page
+// Auto Contribute: one click on the Contributions page
 // makes a plan for everything not yet sent: examples cleaned (contributions
 // are open source), each rule tested against its examples, duplicates
 // merged (by name, and by Tomosu Agent when it is on) and items with

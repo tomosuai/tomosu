@@ -25,6 +25,9 @@ func runKeys(args []string, out, errw io.Writer) error {
 	if args[0] == "generate" { // development signing keys
 		return keysGenerate(args[1:], out)
 	}
+	if wantsEngine(args[1:]) { // Settings → Access keys on a running engine
+		return keysOnEngine(args[0], args[1:], out)
+	}
 	fs := flag.NewFlagSet("keys "+args[0], flag.ContinueOnError)
 	ef := addEngineFlags(fs)
 	cf := configFlag(fs)

@@ -63,7 +63,7 @@ type Identity struct {
 	Salt      []byte `json:"salt"`
 	// SignKey is the seed of this install's Ed25519 key, which signs its
 	// learning-signals uploads so Tomosu cloud can tell installs apart and
-	// reject forged or altered uploads (the cloud API notes). Only the
+	// reject forged or altered uploads. Only the
 	// public half is ever sent.
 	SignKey []byte `json:"sign_key,omitempty"`
 }

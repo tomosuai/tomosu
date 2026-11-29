@@ -8,7 +8,7 @@ import (
 	"github.com/tomosuai/tomosu/engine/pri"
 )
 
-// PRI charts (owner, 2026-11-17): the Dashboard's second row shows the PRI
+// PRI charts: the Dashboard's second row shows the PRI
 // over time, service PRI trends, the PRI now per repository and service,
 // and what the score is made of; the PRI page shows its target's score and
 // indices over time. They are drawn from the engine's own history of the

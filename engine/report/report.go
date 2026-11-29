@@ -1,5 +1,5 @@
-// Package report renders findings as text, JSON or SARIF 2.1.0 (CLAUDE.md
-// §5.2 item 12). Reports carry what a check is called, what it protects
+// Package report renders findings as text, JSON or SARIF 2.1.0.
+// Reports carry what a check is called, what it protects
 // against and how to fix it; they never carry detection logic.
 package report
 

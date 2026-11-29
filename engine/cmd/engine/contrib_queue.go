@@ -1,7 +1,7 @@
 package main
 
 // The "Rejected findings → your rules" queue and contributing a rejected finding from
-// the command line (CLAUDE.md §6.4e): the same draft and the same sending as
+// the command line: the same draft and the same sending as
 // the console, shown in full before anything is sent.
 
 import (
@@ -28,8 +28,11 @@ type contribFlags struct {
 }
 
 func runContrib(args []string, out, errw io.Writer) error {
+	if len(args) > 0 && (args[0] == "list" || args[0] == "correct" || args[0] == "propose" || args[0] == "apply") {
+		return runContribAction(args[0], args[1:], out)
+	}
 	if len(args) == 0 || args[0] != "queue" {
-		return usageError{"usage: contrib queue [--engine URL] [--json]"}
+		return usageError{"usage: contrib queue [--engine URL] [--json] | contrib list | contrib correct <finding-id> | contrib propose <pattern> | contrib apply <plan-id>"}
 	}
 	fs := flag.NewFlagSet("contrib queue", flag.ContinueOnError)
 	ef := addEngineFlags(fs)

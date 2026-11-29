@@ -50,7 +50,7 @@ func (c *console) ListModels(changes map[string]string) ([]string, error) {
 // runtimeAgentReadiness says whether Tomosu Agent can turn production
 // problems into fixes on the running engine (drafts for rule findings
 // production points at, causes for problems no rule explains), and if not,
-// exactly what is missing (docs/plans: runtime fix routes).
+// exactly what is missing.
 func runtimeAgentReadiness(cfg *config.Config, code *codestore.Store, recs *book.Book) (ok bool, detail, fix string) {
 	var off []string
 	if !config.On(cfg.LLM.Runtime) {

@@ -5,7 +5,7 @@ import (
 	"time"
 )
 
-// Reactions people can give a recommendation (§6.4c, §10).
+// Reactions people can give a recommendation.
 const (
 	ReactionAccepted = "accepted"
 	ReactionRejected = "rejected"

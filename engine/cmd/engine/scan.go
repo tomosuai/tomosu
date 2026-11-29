@@ -1,6 +1,6 @@
 package main
 
-// scan and index: pre-merge analysis (CLAUDE.md §5.1).
+// scan and index: pre-merge analysis.
 
 import (
 	"context"
@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tomosuai/tomosu/engine/agentbudget"
 	"github.com/tomosuai/tomosu/engine/agentmem"
 	"github.com/tomosuai/tomosu/engine/bundle"
 	"github.com/tomosuai/tomosu/engine/config"
@@ -193,7 +194,7 @@ func runScan(args []string, out, errw io.Writer) error {
 	outFile := fs.String("out", "", "write the report to this file instead of stdout")
 	diff := fs.String("diff", "", "only report findings on lines changed since the merge base with this git ref (e.g. origin/main)")
 	rulesFlag := fs.String("rules", "", "rules directory or signed bundle file (env "+brand.Env("RULES_DIR")+")")
-	indexFile := fs.String("index", "", "evaluate a prebuilt code index (from `index`) instead of reading source")
+	indexFile := fs.String("index", "", "evaluate a prebuilt code index (from the index command) instead of reading source")
 	includeTests := fs.Bool("include-tests", false, "also report findings in test files")
 	excludeThirdParty := fs.Bool("exclude-third-party", false, "leave vendored and generated files out (by default their findings are reported, labeled third-party)")
 	exitCode := fs.Bool("exit-code", false, fmt.Sprintf("exit %d when there are findings", exitFindings))
@@ -201,9 +202,10 @@ func runScan(args []string, out, errw io.Writer) error {
 	engine := fs.String("engine", "", "running engine (e.g. http://localhost:7600): findings it sees in production are labeled Pre-merge + Runtime")
 	repoFlag := fs.String("repo", "", "repository name to record (default: git origin); use the engine's name so ids and code links match")
 	cf := configFlag(fs)
-	ghRepo := fs.String("github", "", "scan a repository on GitHub (owner/name) through your GitHub App, instead of a folder (needs `login github`)")
+	ghRepo := fs.String("github", "", "scan a repository on GitHub (owner/name) through your GitHub App, instead of a folder (needs 'login github')")
 	ghBranch := fs.String("branch", "", "with --github: the branch to scan (default: the repository's default branch)")
 	ghPublic := fs.Bool("public", false, "with --github: a public repository, read without the GitHub App or sign-in")
+	reportShadow := fs.Bool("report-shadow", false, "also report rules in shadow (rules try uses it to show what a new rule finds)")
 	pdfFile := fs.String("pdf", "", "also write a PDF report (summary, charts, categories, detectors, findings, recommended fixes) to this file")
 	var excludes listFlag
 	fs.Var(&excludes, "exclude", "directory names to skip (repeatable or comma-separated)")
@@ -275,6 +277,22 @@ func runScan(args []string, out, errw io.Writer) error {
 		return fail(err)
 	}
 	addScanProRules(cfg, ef, src, errw)
+	if *reportShadow {
+		// A rule in shadow is evaluated but never shown; someone trying a
+		// rule wants to see what it finds, so report it this once.
+		shown := 0
+		for i, c := range src.checks {
+			if c.Status == rules.StatusShadow {
+				cp := *c
+				cp.Status = rules.StatusActive
+				src.checks[i] = &cp
+				shown++
+			}
+		}
+		if shown > 0 {
+			fmt.Fprintf(errw, "note: %d rule(s) in shadow are reported for this run; set status: active to report them in every scan\n", shown)
+		}
+	}
 	ev, err := rules.NewEvaluator(rules.DefaultLimits)
 	if err != nil {
 		return fail(err)
@@ -348,6 +366,7 @@ func runScan(args []string, out, errw io.Writer) error {
 	stage := &llmStage{cfg: cfg, src: src, ev: ev, checks: byID, idx: idx, errw: errw, mode: "scan"}
 	if cfg != nil && cfg.LLM.Enabled {
 		stage.mem = agentmem.Open(ef.dir(), cfg.LLM.MemoryDays)
+		stage.daily = agentbudget.Open(ef.dir())
 		if cfg.ModelsConfig().Provider == models.Tomosu {
 			newCloudLink(cfg, ef.dir(), nil) // registers the Tomosu cloud sign-in
 		}

@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"net/url"
 	"strings"
 	"sync"
@@ -48,6 +49,16 @@ type Config struct {
 	// engine nobody signs in to (servers, CI). Used only for Pro rules, and
 	// only while nobody is signed in.
 	LicenseKey string
+	// Off, when set, says why nothing may be sent to the cloud ("" when it
+	// may): cloud.enabled false, the per-user `cloud off` switch, or a
+	// config that was rejected. It is asked before every call.
+	Off func() string
+	// InstallKeyOnly (cloud.machine_key: false) makes the install id the
+	// cloud sees this install's random id instead of the system key.
+	InstallKeyOnly bool
+	// BeforeSend is called before every call to the cloud that is not
+	// refused (the first-upload notice).
+	BeforeSend func()
 }
 
 // Status is what the console shows.
@@ -69,8 +80,10 @@ type Status struct {
 	Provider   string    `json:"provider,omitempty"`
 	SignedInAt time.Time `json:"signed_in_at,omitempty"`
 	// Plan is the account's plan: what the cloud said, or "pro" for any
-	// Tomosu cloud account when it said nothing (owner, 2026-11-17).
+	// Tomosu cloud account when it said nothing.
 	Plan string `json:"plan,omitempty"`
+	// Off says why nothing is sent to the cloud ("" when the link is on).
+	Off string `json:"off,omitempty"`
 }
 
 type pending struct {
@@ -105,6 +118,10 @@ type Link struct {
 	names map[string][2]string
 	// newClient is replaceable in tests.
 	newClient func(Options) (*Client, error)
+	// The transport for calls made outside this package, built once it
+	// can be (a failure is not kept: fixing cloud.ca_file needs no restart).
+	trMu sync.Mutex
+	tr   *http.Transport
 }
 
 // New returns a link. col may be nil (sign-in works, nothing is measured).
@@ -132,10 +149,82 @@ func (l *Link) CloudURL() string {
 // Open reports whether a real cloud address is set.
 func (l *Link) Open() bool { return !IsPlaceholder(l.CloudURL()) }
 
+// Off says why nothing may be sent to the cloud, "" when it may.
+func (l *Link) Off() string {
+	if l.cfg.Off == nil {
+		return ""
+	}
+	return l.cfg.Off()
+}
+
+// offErr is the error for a call made while the link is off, nil when on.
+func (l *Link) offErr() error {
+	if why := l.Off(); why != "" {
+		return &OffError{Reason: why}
+	}
+	return nil
+}
+
+// Transport is the HTTP transport for calls to the cloud made outside this
+// package (the model provider, the CI/CD check): cloud.proxy, cloud.ca_file,
+// and refused while the link is off.
+func (l *Link) Transport() (http.RoundTripper, error) {
+	if err := l.offErr(); err != nil {
+		return nil, err
+	}
+	l.trMu.Lock()
+	defer l.trMu.Unlock()
+	if l.tr == nil {
+		t, err := newTransport(l.cfg.Options)
+		if err != nil {
+			return nil, err
+		}
+		l.tr = t
+	}
+	return l.tr, nil
+}
+
 func (l *Link) client() (*Client, error) {
+	if err := l.offErr(); err != nil {
+		return nil, err
+	}
 	o := l.cfg.Options
 	o.URL = l.CloudURL()
-	return l.newClient(o)
+	o.InstallID = l.InstallKey()
+	c, err := l.newClient(o)
+	if err == nil && l.cfg.BeforeSend != nil {
+		l.cfg.BeforeSend()
+	}
+	return c, err
+}
+
+// InstallKey is the id every request to Tomosu cloud carries in the
+// X-Install-Id header: the install_id of the learning signals (this
+// computer's system key, or the install's random id where there is no usable
+// machine id). "" when the install identity cannot be read. A label, not a
+// credential.
+func (l *Link) InstallKey() string {
+	id, err := l.store.Identity()
+	if err != nil || id.InstallID == "" {
+		return ""
+	}
+	if l.cfg.InstallKeyOnly {
+		return id.InstallID
+	}
+	return cachedSystemKey(id.InstallID)
+}
+
+// The system key is worked out once per install id (on macOS it runs a
+// command).
+var systemKeys sync.Map
+
+func cachedSystemKey(installID string) string {
+	if k, ok := systemKeys.Load(installID); ok {
+		return k.(string)
+	}
+	k, _ := SystemKey(installID)
+	systemKeys.Store(installID, k)
+	return k
 }
 
 func randToken(n int) string {
@@ -158,6 +247,9 @@ func (l *Link) session() *Session {
 // format) and the sign-in token, for the "Tomosu free account" model
 // provider. It fails when nobody is signed in to this cloud address.
 func (l *Link) ModelAccess() (base, token string, err error) {
+	if err := l.offErr(); err != nil {
+		return "", "", err
+	}
 	se := l.session()
 	if se == nil || se.Token == "" {
 		return "", "", errors.New("the Tomosu free account needs a Tomosu cloud sign-in: sign up or sign in on the Profile page, or choose another provider")
@@ -174,6 +266,9 @@ func (l *Link) Start(provider, returnURL string) (string, error) {
 	}
 	if !l.Open() {
 		return "", ErrNotConfigured
+	}
+	if why := l.Off(); why != "" {
+		return "", fmt.Errorf("sign-in is refused: %s cloud is turned off on this engine (%s); turn it on first (`%s cloud on`, or cloud.enabled: true)", brand.DisplayName, why, brand.BinaryName)
 	}
 	verifier := randToken(32)
 	state := randToken(16)
@@ -276,7 +371,7 @@ func (l *Link) Trigger() {
 
 // Status describes the link for the console.
 func (l *Link) Status() Status {
-	st := Status{Open: l.Open(), CloudURL: l.CloudURL(), Enabled: l.cfg.SendPRI}
+	st := Status{Open: l.Open(), CloudURL: l.CloudURL(), Enabled: l.cfg.SendPRI, Off: l.Off()}
 	cache := l.store.Scores()
 	st.LastSync, st.LastError, st.Scores = cache.LastSync, cache.LastError, len(cache.Scores)
 	if raw := l.store.Session(); raw != nil {
@@ -395,7 +490,7 @@ func (l *Link) Sync(ctx context.Context) error {
 		return nil
 	}
 	defer l.syncing.Unlock()
-	if !l.cfg.SendPRI || l.col == nil {
+	if !l.cfg.SendPRI || l.col == nil || l.Off() != "" {
 		return nil
 	}
 	se := l.session()

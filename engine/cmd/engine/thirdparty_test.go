@@ -9,7 +9,7 @@ import (
 )
 
 // Findings in vendored and generated code are labeled, can be excluded, and
-// never get a drop-in edit (CLAUDE.md §14).
+// never get a drop-in edit.
 func TestThirdPartyFindings(t *testing.T) {
 	rulesDir, src, data := fixFixture(t)
 	code := "import requests\n\n\ndef fetch(u):\n    return requests.get(u)\n"

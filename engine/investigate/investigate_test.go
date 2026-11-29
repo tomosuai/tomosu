@@ -106,8 +106,7 @@ func TestRoutesSignalToRuleFindingDownTheCallGraph(t *testing.T) {
 }
 
 // Only related rule findings can be the cause, paired first, then related
-// categories; an unrelated finding in the same code is not taken (owner
-// 2026-11-24).
+// categories; an unrelated finding in the same code is not taken.
 func TestRanksPairedAndRelatedCategoriesAboveOthers(t *testing.T) {
 	rt := runtimeFinding("r1", "R11.calls-timing-out", "R11",
 		finding.Clue{Kind: finding.ClueLinked, File: "pay.py", Line: 7, Symbol: "charge", Weight: 1, Detail: "where the call is made"})

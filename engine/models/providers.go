@@ -7,10 +7,13 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"sort"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/tomosuai/tomosu/engine/cloudlink"
 )
 
 // More provider names. Every provider speaks one of three wire formats
@@ -206,6 +209,66 @@ func SetTomosuAccount(f func() (base, token string, err error)) {
 	tomosuMu.Lock()
 	tomosuAccount = f
 	tomosuMu.Unlock()
+}
+
+// tomosuInstallID, when set, gives the id the Tomosu cloud requests carry
+// in the X-Install-Id header (the install_id of the learning signals).
+var tomosuInstallID func() string
+
+// SetTomosuInstallID registers where the install id for Tomosu cloud
+// requests comes from.
+func SetTomosuInstallID(f func() string) {
+	tomosuMu.Lock()
+	tomosuInstallID = f
+	tomosuMu.Unlock()
+}
+
+// tomosuTransport, when set, gives the transport for Tomosu cloud requests:
+// the cloud link's proxy (cloud.proxy) and certificate authorities
+// (cloud.ca_file).
+var tomosuTransport func() (http.RoundTripper, error)
+
+// SetTomosuTransport registers the transport Tomosu cloud requests use when
+// the caller gives none.
+func SetTomosuTransport(f func() (http.RoundTripper, error)) {
+	tomosuMu.Lock()
+	tomosuTransport = f
+	tomosuMu.Unlock()
+}
+
+// tomosuHTTP is client with every round trip to the Tomosu cloud endpoint
+// (base) marked with the install id and counted for the link's health under
+// channel (package cloudlink). Requests to any other host pass untouched.
+// When the caller gives no transport, the cloud link's is used (cloud.proxy,
+// cloud.ca_file); if it cannot be built (an unreadable cloud.ca_file, say),
+// the error is returned and nothing is sent, never a direct connection that
+// skips the configured proxy.
+func tomosuHTTP(client *http.Client, base, channel string) (*http.Client, error) {
+	if client == nil {
+		client = &http.Client{}
+	}
+	u, err := url.Parse(base)
+	if err != nil || u.Host == "" {
+		return client, nil
+	}
+	tomosuMu.RLock()
+	f, tf := tomosuInstallID, tomosuTransport
+	tomosuMu.RUnlock()
+	id := ""
+	if f != nil {
+		id = strings.TrimSpace(f())
+	}
+	rt := client.Transport
+	if rt == nil && tf != nil {
+		t, err := tf()
+		if err != nil {
+			return nil, fmt.Errorf("the connection to %s cannot be set up, so nothing is sent (cloud.proxy, cloud.ca_file): %w", u.Host, err)
+		}
+		rt = t
+	}
+	c := *client
+	c.Transport = &cloudlink.Transport{Base: rt, Channel: channel, Host: u.Host, InstallID: id}
+	return &c, nil
 }
 
 // ErrNoTomosuAccount says the Tomosu provider needs a cloud sign-in.

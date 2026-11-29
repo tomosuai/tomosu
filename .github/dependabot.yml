@@ -1,0 +1,42 @@
+# Weekly dependency updates. Minor and patch updates arrive as one grouped
+# pull request per ecosystem; major updates come one by one.
+version: 2
+updates:
+  - package-ecosystem: gomod
+    directory: /engine
+    schedule: { interval: weekly }
+    groups:
+      minor-and-patch:
+        update-types: [minor, patch]
+
+  # Workflows in .github/workflows and the composite action other
+  # repositories run (action/action.yml). Actions are pinned by commit SHA.
+  - package-ecosystem: github-actions
+    directories: [/, /action]
+    schedule: { interval: weekly }
+    groups:
+      minor-and-patch:
+        update-types: [minor, patch]
+
+  - package-ecosystem: pip
+    directory: /demo
+    schedule: { interval: weekly }
+    groups:
+      minor-and-patch:
+        update-types: [minor, patch]
+
+  # The engine image (Dockerfile) and the demo services image (demo/Dockerfile).
+  - package-ecosystem: docker
+    directories: [/, /demo]
+    schedule: { interval: weekly }
+    groups:
+      minor-and-patch:
+        update-types: [minor, patch]
+
+  # Images the demo's Compose files pull (Collector, S3 stand-in).
+  - package-ecosystem: docker-compose
+    directory: /demo
+    schedule: { interval: weekly }
+    groups:
+      minor-and-patch:
+        update-types: [minor, patch]

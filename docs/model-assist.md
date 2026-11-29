@@ -25,7 +25,7 @@ TOMOSU_LLM_API_KEY=<your key>
 | **2.** A finding with no template fix | Give a verdict and draft a fix, in the same request | An *AI-drafted* fix, only if it passes the same checks as a template fix: the file still parses, no signature changes, and the rule stops matching. A draft that fails is sent back with the reason, up to `llm.repair_attempts` times. If none passes, the written guidance stays |
 | **3.** Nothing, in some functions | Review the riskiest functions (chosen from the index: outbound calls, error handling, loops, concurrency). It must name one of the loaded rules' categories and the exact lines | *AI-suggested* findings, ranked below rule findings. Each claim is **grounded**: if the quoted code is not on the lines named, or the category needs a dependency the function does not use (for example a caching claim with no cache call), the claim is dropped. Kept claims get a drafted fix like case 2 |
 
-Case 3 suggestions are **shown** next to rule findings, labelled AI-suggested and ranked below them (owner 2026-11-14: hiding them whenever any rule matched elsewhere hid exactly the weaknesses the rules miss). Set `llm.show_suggested: false` to keep them in shadow (counted and remembered, not shown) until `make eval-live` passes with your model; see `bench/llm/README.md`.
+Case 3 suggestions are **shown** next to rule findings, labelled AI-suggested and ranked below them. Set `llm.show_suggested: false` to keep them in shadow (counted and remembered, not shown) until `make eval-live` passes with your model; see `bench/llm/README.md`.
 
 Every step is recorded on the finding and shown by `tomosu explain`, in the JSON and SARIF reports, in the pull request comment ("Why (agent steps)") and in the local UI.
 
@@ -35,7 +35,29 @@ Every step is recorded on the finding and shown by `tomosu explain`, in the JSON
 - **Never blocking:** the model works on a copy of the findings. If the provider is missing, fails, is slow or runs out of time, you get exactly the rules' findings. This is enforced by tests.
 - **What is sent:** the function involved (every line numbered, likely secrets replaced by placeholders and restored locally), the file's import lines, the check's public name, risk and guidance, and the template fix's diff (case 1). Never other files, runtime evidence, or any check's detection logic.
 - **Visibility:** an opening notice says what is sent and to which provider, and a closing line counts what the model did, for example `model (openai gpt-x): 9 confirmed, 1 doubted, 3 fixes drafted, 0 new patterns, 5 of 30 requests used`.
-- **Nothing is applied automatically.** Drafted fixes are shown as patches. You apply them only by choosing Accept (§6.4c).
+- **Nothing is applied automatically.** Drafted fixes are shown as patches. You apply them only by choosing Accept.
+- **A daily budget:** `llm.max_daily_calls` (default 200) caps the model requests the engine sends in a day, for everything it does with the model: the running engine's agent, scans from the console and `tomosu scan`. `llm.max_daily_tokens` can cap their estimated tokens too (default 0, no cap). Every request takes from it before it is sent, so the cap holds whatever the schedule. When it is used up, findings and rule fixes carry on unchanged, findings say when the agent starts again, and the count starts again at local midnight. It is kept in the data folder, so a restart does not reset it. 0 turns a cap off.
+
+## When the agent works (the running engine)
+
+`llm.runtime_schedule` decides when Tomosu Agent works on what `tomosu run` finds. It applies at once, with no restart.
+
+| Schedule | What happens |
+|---|---|
+| `continuous` (default) | The agent works on new findings as they appear, as before. A fix it has drafted for a finding is reused until the code changes. |
+| `hourly`, `daily`, `every 6h` (at least 10 minutes) | New findings wait. At each run the agent works through what is waiting, then stops until the next run. A waiting finding says when the next run is. |
+| `on-signal` | The agent works only on findings of at least `llm.runtime_min_severity` (`critical`, `high` (default) or `low`) and, when `llm.runtime_signals` lists signal ids or categories (for example `R08, E02`), only on findings with one of those signals routed to them. |
+| `manual` | The agent works only when someone asks on a finding. |
+
+Whatever the schedule, a finding the agent is waiting on has **Ask Tomosu Agent now** on its page (`tomosu agent ask <finding-id>`, or `POST /api/findings/{id}/agent`): the agent starts on it at once. The daily budget still applies. **Setup health** has a line with the schedule, the next run and today's use of the budget; `tomosu agent status` (and `GET /api/agent/schedule`) shows the same.
+
+```
+tomosu agent schedule hourly --engine URL
+tomosu agent schedule on-signal --min-severity critical --signals R08,E02
+tomosu agent budget 100 --tokens 500000      # requests a day, and estimated tokens a day (0 = no cap)
+tomosu agent status
+tomosu agent ask <finding-id>
+```
 
 ## In the running engine
 
@@ -43,7 +65,7 @@ With `llm.runtime` on (the default when model assist is on), `tomosu run` does t
 
 ## On a branch scan
 
-**Pre-Merge** in the console uses **Tomosu Intelligence** on every scan whenever the agent is on in Settings (owner, 2026-11-18; there is no tick box). It runs the same three cases over that branch's findings, under the same budget, while the downloaded code is still on the engine's machine; the code is deleted when the scan ends, as it is for a scan without the model. Public repositories get it only when the person may make changes in the console. With the agent off or not set up, the Scan page shows what rules-only scans miss and links to Settings, and turning it off in Settings asks first. Scripts can still ask for a rules-only scan with `assist=0`. From the terminal, `tomosu scan --github owner/name --branch x` has had model assist all along, since it runs the ordinary scan over the downloaded branch.
+**Pre-Merge** in the console uses **Tomosu Intelligence** on every scan whenever the agent is on in Settings (there is no tick box). It runs the same three cases over that branch's findings, under the same budget, while the downloaded code is still on the engine's machine; the code is deleted when the scan ends, as it is for a scan without the model. Public repositories get it only when the person may make changes in the console. With the agent off or not set up, the Scan page shows what rules-only scans miss and links to Settings, and turning it off in Settings asks first. Scripts can still ask for a rules-only scan with `assist=0`. From the terminal, `tomosu scan --github owner/name --branch x` has had model assist all along, since it runs the ordinary scan over the downloaded branch.
 
 ## Memory and digest
 
@@ -60,7 +82,7 @@ Verdicts, drafts and suggestions are kept locally in the engine's state database
 
 **Rejected findings:** under **Contributions → Rejected findings → your rules**, **Correct the rule** copies the finding's rule into your rules (`<data-dir>/custom-rules/<rule>.custom/`) with the rejected code as a negative example, and opens it to edit and test. It stays in shadow until you make it active. **Contribute** prepares the same as a contribution to the shared rules.
 
-**Sending a contribution:** on its review page, **Open a pull request on GitHub** opens GitHub in a new tab with a proposal for the rules repository (`contrib.github_repo`, default `tomosuai/tomosu` for now) filled in, and brings you back to Contributions: one file directly in the `contributions/` folder (`<rule folder>-<kind>-<id>.md`) holding the description, your sign-off and each file. When you are signed in with GitHub, the credit and sign-off are filled in with your name and GitHub no-reply address. Press **Propose new file** and **Create pull request**; GitHub forks the repository and opens it from your own account, with no token. **Sent and saved** then follows it, by the contribution id the pull request carries: *Proposed on GitHub* (with a **Create PR** button) until you create the pull request, then its number: *PR #42 open*, and *PR #42 merged* or *PR #42 closed without merging*. It reads GitHub as you, else with the GitHub App when it is installed on the rules repository. **Other ways to send** keeps the previous options: a private rules repository you have a token for, or a file saved in `<data-dir>/contributions/`.
+**Sending a contribution:** on its review page, **Open a pull request on GitHub** opens GitHub in a new tab with a proposal for the rules repository (`contrib.github_repo`, default `tomosuai/tomosu`) filled in, and brings you back to Contributions: one file directly in the `contributions/` folder (`<rule folder>-<kind>-<id>.md`) holding the description, your sign-off and each file. When you are signed in with GitHub, the credit and sign-off are filled in with your name and GitHub no-reply address. Press **Propose new file** and **Create pull request**; GitHub forks the repository and opens it from your own account, with no token. **Sent and saved** then follows it, by the contribution id the pull request carries: *Proposed on GitHub* (with a **Create PR** button) until you create the pull request, then its number: *PR #42 open*, and *PR #42 merged* or *PR #42 closed without merging*. It reads GitHub as you, else with the GitHub App when it is installed on the rules repository. **Other ways to send** keeps the previous options: a private rules repository you have a token for, or a file saved in `<data-dir>/contributions/`.
 
 **From the terminal:** when people accept the same pattern at least twice, `tomosu rules propose` does the same for every such pattern:
 
@@ -76,7 +98,7 @@ Making a proposed rule active is always a person's decision.
 
 Each provider keeps its own key, so switching provider in Settings needs no new key: the chosen provider's key is used, and `llm.api_key` only when that provider has none.
 
-Model settings are read when the engine starts. After saving one, every page shows **Settings changed. Restart the engine to apply them.** with a **Restart now** button for admins: the engine shuts down cleanly and starts again in place, with the same command and environment, and nobody is signed out. Where the engine runs under a supervisor that you prefer to use, restart it there instead.
+Model settings are read when the engine starts, except the schedule and the daily budget (`llm.runtime_schedule`, `llm.runtime_min_severity`, `llm.runtime_signals`, `llm.max_daily_calls`, `llm.max_daily_tokens`), which apply at once. After saving one of the others, every page shows **Settings changed. Restart the engine to apply them.** with a **Restart now** button for admins: the engine shuts down cleanly and starts again in place, with the same command and environment, and nobody is signed out. Where the engine runs under a supervisor that you prefer to use, restart it there instead.
 
 Every setting can also be an environment variable; `engine/.env.example` lists them all with a comment each (copy it to `.env`, which git ignores).
 
@@ -105,6 +127,11 @@ Every setting can also be an environment variable; `engine/.env.example` lists t
 | `llm.max_run_tokens` | `TOMOSU_LLM_MAX_RUN_TOKENS` | max_calls × max_batch_tokens | Estimated tokens per run |
 | `llm.max_run_time` | `TOMOSU_LLM_MAX_RUN_TIME` | `10m` | Time per run |
 | `llm.concurrency` | `TOMOSU_LLM_CONCURRENCY` | `4` | Requests in flight at once (1 sends them one by one) |
+| `llm.runtime_schedule` | `TOMOSU_LLM_RUNTIME_SCHEDULE` | `continuous` | When the running engine's agent works: `continuous`, `hourly`, `daily`, `every <duration>`, `on-signal` or `manual`. Applies at once |
+| `llm.runtime_min_severity` | `TOMOSU_LLM_RUNTIME_MIN_SEVERITY` | `high` | `on-signal`: the lowest severity worked on (`critical`, `high` or `low`) |
+| `llm.runtime_signals` | `TOMOSU_LLM_RUNTIME_SIGNALS` | (any) | `on-signal`: only findings with one of these signal ids or categories, comma-separated |
+| `llm.max_daily_calls` | `TOMOSU_LLM_MAX_DAILY_CALLS` | `200` | Model requests a day, for everything the engine does with the model; `0` = no cap. Applies at once |
+| `llm.max_daily_tokens` | `TOMOSU_LLM_MAX_DAILY_TOKENS` | `0` | Estimated tokens a day; `0` = no cap. Applies at once |
 
 The earlier variable names `TOMOSU_MODELS_PROVIDER`, `TOMOSU_MODELS_MODEL`, `TOMOSU_MODELS_BASE_URL` and `TOMOSU_MODELS_API_KEY` still work.
 

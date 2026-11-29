@@ -293,7 +293,7 @@ func get2(t *testing.T, target string, c *http.Cookie) *http.Response {
 }
 
 // A cloud that is down, slow or refusing must not change a single finding:
-// the link only feeds the card (CLAUDE.md §13).
+// the link only feeds the card.
 func TestFindingsIdenticalWhenTheCloudIsDown(t *testing.T) {
 	b, _, _ := booktest.Setup(t, "../..", true)
 	plain, err := Handler(Config{Recs: b, Runtime: stubRuntime{}, Token: testToken})

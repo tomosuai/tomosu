@@ -1,6 +1,6 @@
 package fixpr
 
-// Revert pull requests (fix safety, phase 3; the design notes): when
+// Revert pull requests (fix safety): when
 // Tomosu cloud judges that a merged fix made production worse, the engine
 // prepares a pull request that takes exactly that fix's change out of the
 // code as it is now. A person opens it with one click; with automatic revert

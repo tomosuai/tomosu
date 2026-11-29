@@ -1,6 +1,6 @@
 // Package objstore is the storage the code indexes travel through: CI
 // writes packaged indexes to the customer's own bucket and the engine reads
-// them from there (CLAUDE.md §4.1, §5.2 item 2, §21). Backends:
+// them from there. Backends:
 //
 //	/path or file:///path                 a local or mounted folder
 //	s3://bucket/prefix                    Amazon S3 and S3-compatible stores
@@ -52,6 +52,8 @@ type Store interface {
 // DefaultMaxObject bounds a Get: 2 GiB, the decompressed index limit.
 const DefaultMaxObject = 2 << 30
 
+// Errors every backend maps its own failures to, so callers handle one set: a
+// missing object, one over the size limit, and refused credentials.
 var (
 	ErrNotExist = errors.New("object does not exist")
 	ErrTooLarge = errors.New("object is larger than allowed")

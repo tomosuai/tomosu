@@ -1,6 +1,6 @@
 // Package outcome follows each accepted fix after its pull request opens:
 // merged, present in later code, reverted, deployed, and kept. It is phase 1
-// of fix safety (the design notes) and free: everything here is
+// of fix safety and free: everything here is
 // worked out on the customer's side from what the engine already has, the
 // fix pull request records, the code indexes CI publishes (with the fix
 // markers in them) and the services production reports.
@@ -35,7 +35,7 @@ const (
 )
 
 // KeptAfter is how long a merged fix must stay in the code to count as kept
-// (brief §10: 14 days by default).
+// (14 days by default).
 const KeptAfter = 14 * 24 * time.Hour
 
 // Timeline is one fix's way from its pull request to production.

@@ -1,4 +1,4 @@
-# All names and URLs come from branding.yaml (CLAUDE.md §22). Do not hard-code them here.
+# All names and URLs come from branding.yaml. Do not hard-code them here.
 brand = $(shell awk '/^$(1):/{sub(/^[^:]*: */,""); sub(/ +\#.*/,""); print}' branding.yaml)
 
 PRODUCT      := $(call brand,product_name)
@@ -15,6 +15,14 @@ CLOUD_URL    := $(call brand,cloud_url)
 # the working directory. Model behaviour is covered by `make eval` against
 # recorded answers, and by `make eval-live` when you ask for it explicitly.
 NO_MODEL     := $(ENV_PREFIX)LLM_ENABLED=false
+# Tests and CI never send anything to Tomosu cloud: every command these
+# targets run (the binary, go test, the scripts) sees DO_NOT_TRACK=1 (no
+# learning signals or identity) and <PREFIX>SIGNALS_ON_EXIT=0 (no upload at
+# the end of a scan), even though `make build` puts the cloud address in.
+# They are set only for the commands make runs, never in your shell.
+export DO_NOT_TRACK := 1
+$(ENV_PREFIX)SIGNALS_ON_EXIT := 0
+export $(ENV_PREFIX)SIGNALS_ON_EXIT
 VERSION      ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 COMMIT       ?= $(shell git rev-parse --short HEAD 2>/dev/null || echo unknown)
 
@@ -26,12 +34,34 @@ LDFLAGS := -s -w \
   -X '$(PKG).DocsURL=$(DOCS_URL)' -X '$(PKG).CloudURL=$(CLOUD_URL)' -X '$(PKG).Version=$(VERSION)' -X '$(PKG).Commit=$(COMMIT)' \
   -X '$(PKG).ContainerRegistry=$(call brand,container_registry)' -X '$(PKG).Org=$(call brand,org)' -X '$(PKG).Repo=$(call brand,repo)'
 
-.PHONY: all build test vet fmt-check deps dev-keys rules-validate rules-test rules-eval evals demo-e2e rules-pro-stage rules-pro-test check-no-pro-in-snapshot bundle-dev snapshot scan-smoke rename-test ci clean eval eval-live
+.PHONY: all build test vet fmt-check deps tidy-check third-party-licenses dev-keys rules-validate rules-test rules-eval evals demo-e2e rules-pro-stage rules-pro-test check-no-pro-in-snapshot bundle-dev snapshot scan-smoke rename-test ci clean eval eval-live
 
 all: build
 
-deps:            ## resolve modules and write go.sum (verified against sum.golang.org)
-	cd engine && go mod tidy
+deps:            ## download the modules pinned in engine/go.sum and check them
+	cd engine && go mod download && go mod verify
+
+# go.mod and go.sum are committed: after changing a dependency, run
+# `cd engine && go mod tidy` and commit both. CI fails if they are not tidy.
+tidy-check:
+	@cd engine && go mod tidy -diff || { echo "engine/go.mod or go.sum is not tidy: run 'cd engine && go mod tidy' and commit both"; exit 1; }
+
+# Known vulnerabilities (vuln.go.dev) in the Go standard library and the
+# modules, reported when our code can reach them. Not part of `ci`: it needs
+# the network and its answer changes as advisories are published, while `ci`
+# is deterministic and offline. The CI workflow runs it as its own step.
+# govulncheck is built with the toolchain that builds the engine (go.mod's
+# toolchain line): one built with an older Go cannot load a newer standard library.
+GOVULNCHECK_VERSION := v1.10.0
+.PHONY: vulncheck
+vulncheck:       ## govulncheck ./... in engine/ (needs network)
+	cd engine && GOTOOLCHAIN=$$(go env GOVERSION) go run golang.org/x/vuln/cmd/govulncheck@$(GOVULNCHECK_VERSION) ./...
+
+# Licences of everything compiled into the binary that is not ours (Go
+# modules, the C code they carry, the Go standard library), for release
+# tarballs and the image. Generated, never committed.
+third-party-licenses:  ## dist/THIRD_PARTY_LICENSES
+	scripts/third-party-licenses.sh dist/THIRD_PARTY_LICENSES
 
 build:           ## build bin/<binary_name>
 	cd engine && go build -trimpath -ldflags "$(LDFLAGS)" -o ../bin/$(BINARY) ./cmd/engine
@@ -73,11 +103,11 @@ evals: build
 demo-e2e: build
 	bench/evals/demo-e2e.sh
 
-# Pro rules are NOT in this repository (it is open source): they are the YAML files in the Tomosu cloud backend/pro-rules/rules (the
-# private backend repository), which Tomosu cloud sends to signed-in engines encrypted (CLAUDE.md §23). There is no bundle
+# Pro rules are NOT in this repository (it is open source): they are YAML files kept in a private repository, which
+# Tomosu cloud sends to signed-in engines encrypted. There is no bundle
 # to build. This target only CHECKS them (validate + run their examples) before you deploy, by staging them with the public
 # catalogue (categories and runtime signals) they refer to. Nothing here ever reads a Pro rule from this repository.
-#   make rules-pro-test PRO_RULES_DIR=/path/to/the Tomosu cloud backend/pro-rules/rules
+#   make rules-pro-test PRO_RULES_DIR=/path/to/pro-rules
 PRO_STAGE := dist/pro-src
 rules-pro-stage:
 	@test -n "$(PRO_RULES_DIR)" -a -d "$(PRO_RULES_DIR)" || { echo "set PRO_RULES_DIR to the private Pro rules folder (outside this repository)"; exit 1; }
@@ -106,9 +136,25 @@ snapshot: bundle-dev  ## embed the signed dev bundle in the binary so `scan` wor
 	cp .dev-keys/signing.pub.json $(SNAPSHOT_DIR)/trust.pub.json
 	$(MAKE) build
 
+# Release builds: the same, but the community channel signed with the release
+# key (a GitHub Actions secret in CI) and checked against the committed public key.
+#   make snapshot-release RELEASE_KEY=/path/to/signing.json VERSION=v0.1.0
+RELEASE_PUB ?= engine/internal/snapshot/release.pub.json
+snapshot-release: rules-validate
+	@test -f "$(RELEASE_KEY)" || { echo "set RELEASE_KEY to the release signing key file (docs/development.md, Releases)"; exit 1; }
+	@test -f "$(RELEASE_PUB)" || { echo "$(RELEASE_PUB) is missing (docs/development.md, Releases)"; exit 1; }
+	./bin/$(BINARY) rules bundle --channel community --version $(VERSION) --key $(RELEASE_KEY) --out dist/rules-community-$(VERSION).json
+	./bin/$(BINARY) rules verify --pubkey $(RELEASE_PUB) dist/rules-community-$(VERSION).json
+	cp dist/rules-community-$(VERSION).json $(SNAPSHOT_DIR)/bundle.json
+	cp dist/rules-community-$(VERSION).json.sig $(SNAPSHOT_DIR)/bundle.json.sig
+	cp $(RELEASE_PUB) $(SNAPSHOT_DIR)/trust.pub.json
+	$(MAKE) build check-no-pro-in-snapshot
+
+# Its own data folder under dist/, so the scans never touch the operations
+# log in your home folder.
 scan-smoke: snapshot  ## the built binary finds the planted issues in the check examples using its embedded rules
-	cd engine && $(NO_MODEL) ../bin/$(BINARY) scan ../rules/v1 --include-tests --exit-code > /dev/null; test $$? -eq 1
-	cd engine && $(NO_MODEL) ../bin/$(BINARY) scan ../rules/v1 --include-tests --format sarif --out ../dist/examples.sarif
+	cd engine && $(NO_MODEL) ../bin/$(BINARY) scan ../rules/v1 --include-tests --data-dir ../dist/scan-smoke-data --exit-code > /dev/null; test $$? -eq 1
+	cd engine && $(NO_MODEL) ../bin/$(BINARY) scan ../rules/v1 --include-tests --data-dir ../dist/scan-smoke-data --format sarif --out ../dist/examples.sarif
 
 rename-test:     ## prove a rename is a one-step change
 	scripts/test-rename.sh
@@ -121,7 +167,7 @@ eval:
 eval-live: build
 	bench/llm/eval-live.sh
 
-ci: fmt-check vet test rules-validate rules-test rules-eval bundle-dev snapshot check-no-pro-in-snapshot scan-smoke rename-test
+ci: tidy-check fmt-check vet test rules-validate rules-test rules-eval bundle-dev snapshot check-no-pro-in-snapshot scan-smoke third-party-licenses rename-test
 
 clean:
 	rm -rf bin dist $(SNAPSHOT_DIR)/bundle.json $(SNAPSHOT_DIR)/bundle.json.sig $(SNAPSHOT_DIR)/trust.pub.json

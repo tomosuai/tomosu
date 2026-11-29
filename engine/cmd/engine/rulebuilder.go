@@ -15,12 +15,55 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/tomosuai/tomosu/engine/fixes"
+	"github.com/tomosuai/tomosu/engine/indexer"
 	"github.com/tomosuai/tomosu/engine/internal/brand"
 	"github.com/tomosuai/tomosu/engine/premerge"
 	"github.com/tomosuai/tomosu/engine/rulegen"
 	"github.com/tomosuai/tomosu/engine/rules"
 	"github.com/tomosuai/tomosu/engine/ui"
 )
+
+// fixedExample applies a rule's drop-in fix to its bad example, the way
+// `rules test` checks a tests/fixes example: the first site the rule matches
+// gets the fix. ok is false when the rule has no fix template or the
+// template does not apply to the example.
+func fixedExample(ev *rules.Evaluator, ch *rules.Check, src string) (string, bool) {
+	if ch.Remediation.Fix == nil || ch.Detect == nil {
+		return "", false
+	}
+	lang, _ := indexer.ForExtension(".py")
+	ix, err := indexer.New(lang)
+	if err != nil {
+		return "", false
+	}
+	f, err := ix.Index("example.py", []byte(src))
+	ix.Close()
+	if err != nil {
+		return "", false
+	}
+	one := &indexer.Index{Files: []indexer.File{f}}
+	indexer.LinkCalls(one)
+	f = one.Files[0]
+	run := *ch
+	run.Status = rules.StatusActive
+	for i := range f.Sites {
+		site := &f.Sites[i]
+		if run.Detect.Target != "" && run.Detect.Target != site.Kind {
+			continue
+		}
+		m, err := ev.Eval(context.Background(), &run, rules.Facts{Site: site.Facts, Code: f.Facts})
+		if err != nil || !m.Matched {
+			continue
+		}
+		a, err := fixes.Generate(context.Background(), ev, &run, &f, []byte(src), site)
+		if err != nil {
+			return "", false
+		}
+		return string(a.NewSource), true
+	}
+	return "", false
+}
 
 // flaggedLines runs one check on a snippet and returns the lines it flags.
 func flaggedLines(ev *rules.Evaluator, ch *rules.Check, src string) ([]int, error) {
@@ -98,6 +141,18 @@ func buildRule(ev *rules.Evaluator, spec rulegen.Spec, dir string) (*rules.Check
 		}
 	}
 	files["tests/positive/example.py"] = rulegen.MarkBad(spec.Bad, bad)
+	// A rule with a drop-in fix needs a fix example (rules test checks that
+	// the fix turns the bad code into the .fixed version), so the rule it
+	// writes passes its own tests.
+	if fixed, ok := fixedExample(ev, ch, spec.Bad); ok {
+		files["tests/fixes/example.py"] = spec.Bad
+		files["tests/fixes/example.py.fixed"] = fixed
+		// With no good example given, the fixed code is one: the rule must
+		// leave it alone.
+		if _, ok := files["tests/negative/example.py"]; !ok {
+			files["tests/negative/example.py"] = fixed
+		}
+	}
 	for p, c := range files {
 		full := filepath.Join(dir, filepath.FromSlash(p))
 		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {

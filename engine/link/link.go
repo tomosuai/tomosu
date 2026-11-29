@@ -1,5 +1,5 @@
-// Package link connects runtime events to the code that produced them
-// (CLAUDE.md §5.2 item 3). Strategies, from most to least confident:
+// Package link connects runtime events to the code that produced them.
+// Strategies, from most to least confident:
 //
 //  1. code attributes on a span or log record (code.function, code.filepath,
 //     code.lineno) and the HTTP route of a server span
@@ -9,7 +9,7 @@
 //
 // Every link says which method produced it and how confident it is. When no
 // code index covers a service, nothing is linked: the engine says so rather
-// than guess (§14).
+// than guess.
 package link
 
 import (

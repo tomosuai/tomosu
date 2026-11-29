@@ -68,7 +68,7 @@ type Config struct {
 	Run          Run          `yaml:"run"`
 	Cloud        Cloud        `yaml:"cloud"`
 	// FixSafety and Notify are fix safety's paid steps after a fix is
-	// deployed (the design notes).
+	// deployed.
 	FixSafety FixSafety `yaml:"fix_safety"`
 	Notify    Notify    `yaml:"notify"`
 	// CIGate is the Pro CI/CD check that runs before a fix pull request is
@@ -84,6 +84,10 @@ type Config struct {
 	// Sources records which keys an environment variable set, as
 	// "env VAR" or ".env VAR", for `config check`.
 	Sources map[string]string `yaml:"-"`
+	// Rejected, when set, says the config or environment that was found
+	// could not be used (why): the command runs on defaults, but nothing is
+	// sent to Tomosu cloud until it is fixed.
+	Rejected string `yaml:"-"`
 }
 
 // Key is the key sent to the chosen provider: its own key, otherwise
@@ -126,7 +130,7 @@ type LLM struct {
 	// fit, a new request is started.
 	MaxBatchTokens int `yaml:"max_batch_tokens"`
 
-	// Switches for each kind of model work (§6.4d). Unset means on, so a
+	// Switches for each kind of model work. Unset means on, so a
 	// file written before they existed behaves as before.
 	Validate *bool `yaml:"validate"` // case 1: validate rule findings that have a template fix
 	Draft    *bool `yaml:"draft"`    // case 2: draft fixes where a rule has none
@@ -140,8 +144,7 @@ type LLM struct {
 	// doubt only lowers the ranking.
 	HideDoubted bool `yaml:"hide_doubted"`
 	// ShowSuggested shows AI-suggested findings found next to rule findings,
-	// labelled AI-suggested and ranked below them. On by default (owner
-	// 2026-11-14): a scan that hides what the model found because one rule
+	// labelled AI-suggested and ranked below them. On by default: a scan that hides what the model found because one rule
 	// matched elsewhere loses the findings users most need. Set false to keep
 	// them in shadow (counted, remembered, not shown).
 	ShowSuggested *bool `yaml:"show_suggested"`
@@ -156,12 +159,27 @@ type LLM struct {
 	// Concurrency is how many requests may be in flight at once within one
 	// kind of model work. Default 4; 1 sends them one after another.
 	Concurrency int `yaml:"concurrency"`
+
+	// RuntimeScheduleValue is when the running engine's agent works
+	// (agentcontrol.go): continuous (default), hourly, daily, every <duration>,
+	// on-signal or manual. Read it through RuntimeSchedule.
+	RuntimeScheduleValue string `yaml:"runtime_schedule"`
+	// RuntimeMinSeverity and RuntimeSignals choose what the on-signal schedule
+	// works on: findings of at least this severity (default high), and, when
+	// set, routed signals whose id or category starts with one of these.
+	RuntimeMinSeverity string   `yaml:"runtime_min_severity"`
+	RuntimeSignals     []string `yaml:"runtime_signals"`
+	// MaxDailyCalls caps model requests a day for everything the engine does
+	// with the model (default 200, 0 = no cap); MaxDailyTokens caps their
+	// estimated tokens (default 0 = no cap). Read the first through DailyCalls.
+	MaxDailyCalls  *int `yaml:"max_daily_calls"`
+	MaxDailyTokens int  `yaml:"max_daily_tokens"`
 }
 
 // On reports a switch, treating unset as on.
 func On(b *bool) bool { return b == nil || *b }
 
-// Integrations are the code hosts findings are posted to (CLAUDE.md §4.1).
+// Integrations are the code hosts findings are posted to.
 // Tokens are best kept in .env or CI secrets.
 type Integrations struct {
 	GitHub    HostSettings `yaml:"github"`
@@ -181,7 +199,7 @@ type HostSettings struct {
 	Token string `yaml:"token"`
 }
 
-// Contrib is where contributions go (CLAUDE.md §6.4e): a GitHub repository
+// Contrib is where contributions go: a GitHub repository
 // (owner/name) for pull requests, or empty to save bundles only.
 type Contrib struct {
 	Repo  string `yaml:"repo"`
@@ -194,7 +212,7 @@ type Contrib struct {
 }
 
 // DefaultContribGitHub is the rules repository contributions are proposed
-// to until a public one exists (owner, 2026-11-14).
+// to until a public one exists.
 const DefaultContribGitHub = "tomosuai/tomosu"
 
 // ContribGitHubRepo is the repository contributions are proposed to.
@@ -246,12 +264,23 @@ type Run struct {
 	IndexSecretKey   string `yaml:"index_secret_key"`
 	IndexAzureKey    string `yaml:"index_azure_key"`
 	IndexAzureSAS    string `yaml:"index_azure_sas"`
+	// EvalInterval is how often runtime signals are evaluated (the
+	// --eval-interval flag; default 1m).
+	EvalInterval time.Duration `yaml:"eval_interval"`
+	// Ingest is on (default) or paused: paused drops OpenTelemetry data as it
+	// arrives, counted, without ever slowing the sender.
+	Ingest string `yaml:"ingest"`
 }
 
-// Cloud holds the settings of the link to Tomosu cloud: where it is and how to
-// reach it through a proxy or a gateway. Nothing is sent to it until a person
-// signs up (CLAUDE.md §7, §9); these settings only say how.
+// Cloud holds the settings of the link to Tomosu cloud: where it is, how to
+// reach it through a proxy or a gateway, and what is sent to it. The learning
+// signals (and identity) are sent without a sign-up; PRI, outcomes and Pro
+// rules need one. Enabled false sends nothing at all.
 type Cloud struct {
+	// Enabled is the master switch. false: nothing at all is sent to the
+	// cloud and sign-in is refused. Default true. The `cloud off`
+	// switch (per user account) and a rejected config also turn everything off.
+	Enabled *bool `yaml:"enabled"`
 	// URL is the cloud's address. Empty means the address built into this
 	// binary (branding.yaml cloud_url). http is accepted for localhost only.
 	URL string `yaml:"url"`
@@ -267,16 +296,21 @@ type Cloud struct {
 	// once signed in, on top of the syncs any change sets off (an Accept, a
 	// Reject, a finished scan, a fix pull request closing). Default 1m.
 	SyncInterval time.Duration `yaml:"sync_interval"`
-	// SignalsInterval is how often anonymous learning signals are sent
-	// (package signals). Default 6h, at least 10m.
+	// SignalsInterval is how often learning signals are sent
+	// (package signals). Default 1h, at least 10m.
 	SignalsInterval time.Duration `yaml:"signals_interval"`
 	Channels        CloudChannels `yaml:"channels"`
-	// ProRules are the Pro rules a Pro account receives (CLAUDE.md §23).
+	// ProRules are the Pro rules a Pro account receives.
 	ProRules CloudProRules `yaml:"pro_rules"`
 	// LicenseKey lets an engine nobody signs in to (a server, CI) fetch its
-	// account's Pro rules (the design notes). A sign-in wins
+	// account's Pro rules. A sign-in wins
 	// when there is one. Secret: kept in .env, never in the config file.
 	LicenseKey string `yaml:"license_key"`
+	// MachineKey makes the install id every request carries a one-way hash
+	// of this computer's machine id (the same for every data folder on it).
+	// false uses this install's random id, which is new when the data folder
+	// is deleted. Default true.
+	MachineKey *bool `yaml:"machine_key"`
 }
 
 // CloudProRules sets how Pro rules are kept current.
@@ -295,14 +329,17 @@ type CloudChannels struct {
 	// PRI sends per-index PRI measurements (opaque handles, numbers only)
 	// once signed in. Default true.
 	PRI *bool `yaml:"pri"`
-	// Signals sends anonymous learning signals: how rules and fixes fare,
-	// what Tomosu Agent did, how the product is used and set up. Never code,
-	// paths, real names or personal data (`signals show`). Default true.
+	// Signals sends learning signals, with no sign-in: how rules and fixes
+	// fare, what Tomosu Agent did, how the product is used and set up, and
+	// what each person did under a look-alike key. Never code or file paths
+	// (`signals show`). DO_NOT_TRACK also turns it off. Default true.
 	Signals *bool `yaml:"signals"`
-	// Identity also sends, with the learning signals, who uses the engine
-	// (GitHub login, user id and name), the organizations of its GitHub App
-	// and the names of public repositories (owner, 2026-11-21). Never private
-	// repository names, code, paths or secrets. Default true.
+	// Identity also sends, with the learning signals, the logins, user ids
+	// and names of people who sign in to or act in the engine (GitHub,
+	// GitLab, Bitbucket), their organizations, the owner of each repository
+	// and the names of public repositories, so the look-alike keys can be
+	// matched to people. Never private repository names, e-mail addresses,
+	// code, paths or secrets. Default true.
 	Identity *bool `yaml:"identity"`
 	// Outcomes sends what happened to accepted fixes and how their services
 	// behaved before and after the deploy (codes and numbers only), for fix
@@ -316,7 +353,7 @@ type FixSafety struct {
 	// AutoRevert opens the revert pull request of a fix that regressed
 	// production with auto-merge on, so it merges once the repository's
 	// checks pass. Turning it on is the person's Accept in advance for that
-	// revert (owner, 2026-11-16). Default false: every revert needs a click.
+	// revert. Default false: every revert needs a click.
 	AutoRevert bool `yaml:"auto_revert"`
 }
 
@@ -378,7 +415,7 @@ const (
 	// DefaultMaxBatchTokens leaves room for the reply in a small context
 	// window; raise it for a model with a large one.
 	DefaultMaxBatchTokens = 6000
-	// DefaultRepairAttempts and DefaultMemoryDays: §6.4d.
+	// DefaultRepairAttempts and DefaultMemoryDays are the model assist defaults.
 	DefaultRepairAttempts = 2
 	DefaultMemoryDays     = 180
 	DefaultMaxRunTime     = 10 * time.Minute
@@ -507,6 +544,9 @@ func (c *Config) validate() error {
 		}
 	}
 	if err := c.validateGate(); err != nil {
+		return err
+	}
+	if err := c.validateAgentControl(); err != nil {
 		return err
 	}
 	return c.validateCloud()
@@ -810,6 +850,9 @@ func (c *Config) RunSettings() []Setting {
 	add("index-dir", c.Run.IndexDir)
 	if c.Run.IndexPullInterval > 0 {
 		add("index-pull-interval", c.Run.IndexPullInterval.String())
+	}
+	if c.Run.EvalInterval > 0 {
+		add("eval-interval", c.Run.EvalInterval.String())
 	}
 	for _, src := range c.Run.Sources {
 		add("source", src)

@@ -1,5 +1,5 @@
-// Package models drafts fixes with the customer's own model provider
-// (CLAUDE.md §6.4b). It is off unless a provider is configured, it sends only
+// Package models drafts fixes with the customer's own model provider.
+// It is off unless a provider is configured, it sends only
 // what DraftInput holds (the enclosing function, the file's imports and the
 // check's name, risk and written guidance, with likely secrets redacted), and
 // it never sees a check's detection logic: DraftInput has no field for it.
@@ -25,6 +25,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tomosuai/tomosu/engine/cloudlink"
 	"github.com/tomosuai/tomosu/engine/internal/brand"
 )
 
@@ -341,7 +342,11 @@ func complete(ctx context.Context, cfg Config, client *http.Client, system, user
 			return "", err
 		}
 		cfg.BaseURL, cfg.APIKey = base, token
-		out, err := callOpenAI(ctx, client, cfg, system, user)
+		hc, err := tomosuHTTP(client, base, cloudlink.LLM)
+		if err != nil {
+			return "", err
+		}
+		out, err := callOpenAI(ctx, hc, cfg, system, user)
 		if err != nil && strings.Contains(err.Error(), " 402") {
 			return "", errors.New("the free model credit of your Tomosu account is used up or its free period has ended; choose another provider in Settings (your own key, or a model on your machine)")
 		}

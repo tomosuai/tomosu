@@ -1,6 +1,6 @@
 # Model-assist benchmark
 
-This folder measures how model assist (your own model, CLAUDE.md §6.4d) behaves
+This folder measures how model assist (your own model, [docs/model-assist.md](../../docs/model-assist.md)) behaves
 on known code, so changes to prompts, grounding or verification can be judged by
 numbers instead of impressions.
 

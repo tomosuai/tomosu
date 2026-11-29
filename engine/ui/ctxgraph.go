@@ -1,6 +1,6 @@
 package ui
 
-// The Production Context Graph page (/graph, the design notes):
+// The Production Context Graph page (/graph):
 // the free local graph of how code and production connect, for up to five
 // repositories. The paid layers (infrastructure, history, community,
 // other customers) are shown locked, like the PRI card, and lead to

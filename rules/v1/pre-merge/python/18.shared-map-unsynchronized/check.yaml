@@ -10,7 +10,7 @@ checks:
     kind: pre-merge
     name: 'Shared map modified without synchronization'
     version: 1
-    # Active (owner 2026-11-14): on real projects both hits were genuine
+    # Active: on real projects both hits were genuine
     # check-then-set races on a module-level dict in thread-pooled handlers.
     status: active
     weight: 0.7

@@ -1,5 +1,4 @@
-// Package indexer turns source code into code facts that checks run against
-// (CLAUDE.md §5.2 item 2).
+// Package indexer turns source code into code facts that checks run against.
 //
 // An index is a list of files, each with "sites": the units a check looks at,
 // such as one call, one except handler, one loop or one function. Each site
@@ -59,7 +58,7 @@ type File struct {
 	Sites       []Site         `json:"sites"`
 	// FixMarkers are the checks whose applied fixes are marked in this file
 	// (the "# tomosu: <check-id>" comment every fix adds), so each commit's
-	// index says which fixes it contains (fix safety, the design notes).
+	// index says which fixes it contains (used by fix safety).
 	FixMarkers []string `json:"fix_markers,omitempty"`
 	// Bindings are the names this file's imports bind, for the link pass
 	// to resolve names re-exported by the repository's own modules

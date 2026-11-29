@@ -1,5 +1,4 @@
 # Detection logic for one check. Overlays the catalogue entry with the same id.
-# Wave 2 of the community rules coverage plan (internal/the design notes).
 # Known gap: a handle passed straight into a call
 # (handles.push(tokio::spawn(...))) also has no assigned variable and is
 # counted; shadow mode measures how often.

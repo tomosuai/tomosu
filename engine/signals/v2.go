@@ -1,12 +1,14 @@
 package signals
 
-// Payload version 2 (owner, 2026-11-21; the design notes):
-// what Tomosu cloud needs to see how each install uses the product. A
-// customer's identity comes from their Tomosu cloud account (the cloud joins
-// a signed-in upload to it); nothing here names a person, a company, a
-// repository or a file. Every value is a count, a bucket, a day-precision
-// date or a word from one of the closed lists below; anything else becomes
-// "other" or is dropped.
+// Payload version 2: what Tomosu cloud needs to see how each install uses
+// the product. Every value here is a count, a bucket, a day-precision date
+// or a word from one of the closed lists below; anything else becomes
+// "other" or is dropped. Nothing in this part names a file, and people and
+// private repositories appear only under look-alike keys. Names are sent
+// only in the identity section (details.go), while cloud.channels.identity
+// is on: the logins, user ids and names of people who use the engine, their
+// organizations, repository owners and public repository names. A signed-in
+// upload is also joined to the Tomosu cloud account.
 
 import (
 	"regexp"
@@ -97,7 +99,7 @@ var (
 	proStates   = wordSet("none", "active", "expired", "not-entitled")
 	// impactBuckets are the change in the paired runtime signal after a fix.
 	impactBuckets = wordSet("-50% or more", "-20% to -50%", "-5% to -20%", "no change", "worse")
-	// frameworks are the libraries the rules care about (CLAUDE.md §4.2).
+	// frameworks are the libraries the rules care about.
 	frameworks = wordSet("fastapi", "flask", "django", "starlette", "requests", "httpx", "aiohttp", "urllib3",
 		"sqlalchemy", "psycopg2", "psycopg", "asyncpg", "redis", "celery", "kafka-python", "confluent-kafka",
 		"pika", "boto3", "grpcio", "openai", "anthropic", "google-generativeai", "langchain", "pydantic")

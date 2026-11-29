@@ -41,7 +41,7 @@ func TestCatalogueLoadsAndValidates(t *testing.T) {
 	// 17 pre-merge checks) and 01.model-call-timeouts (pre-merge, added
 	// 2026-11-14 for model calls without a timeout), and the 4 fallback
 	// runtime signals that catch any database, cache, dependency or consumer
-	// failure (owner 2026-11-24, production coverage). Only the v1 subset (CLAUDE.md §4.2) carries
+	// failure. Only the v1 subset carries
 	// detection logic; the rest are catalogued as candidate or deferred and
 	// are not scored.
 	const catalogue = 261 + 4 + 378 + 151*2

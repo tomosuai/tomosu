@@ -1,6 +1,6 @@
 package models
 
-// Model assist for rule findings (CLAUDE.md §6.4d):
+// Model assist for rule findings:
 //
 //   - Validate (case 1): a rule matched and its template fix exists. The
 //     model is shown the function, the problem the rule found and the

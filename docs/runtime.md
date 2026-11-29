@@ -66,7 +66,7 @@ If no index covers a service, nothing is linked. The UI says so instead of guess
 **Pointing an error at its function.** An error that passes through one shared place (an error handler, a logger) loses where it began, and a database driver raises its errors from its own callback, so the stack may hold no frame in your code. Wrap the function in a span that names its code and the engine links the failure to that exact function, at 95%:
 
 ```js
-const span = tracer.startSpan("employeeList", { attributes: { "code.filepath": "lib/module/employee/employeeDao.js", "code.function": "employeeList" } });
+const span = tracer.startSpan("listOrders", { attributes: { "code.filepath": "src/orders/orderDao.js", "code.function": "listOrders" } });
 // ... run the function; on an error:
 span.recordException(err); span.setStatus({ code: SpanStatusCode.ERROR });
 span.end();
@@ -177,6 +177,14 @@ The **Context graph** page (`/graph`) starts from what the system does: a **syst
 
 With model assist on (your own model; off by default, see [model-assist.md](model-assist.md)) and `llm.runtime` left on, the engine asks your model about the findings of every repository it has a source folder for (`--source repo=dir`). It works in the background: the findings list shows the rules' findings at once, and the model's verdicts and drafts are added when they are ready. If the model is slow or failing, nothing changes. The UI's **Agent** page (`/agent`, or `/api/agent` as JSON) shows the recent agent work and the week's digest. A finding's page shows the model's verdict and any Change drafted by Tomosu Agent, and a **Seen elsewhere** banner when the same check flags code in other repositories or services.
 
+When the agent works is up to you (`llm.runtime_schedule`: continuously, every hour, every day, only on matching signals, or only when someone asks on a finding), and `llm.max_daily_calls` (default 200) caps the model requests it sends in a day. Both apply at once; see [model-assist.md](model-assist.md#when-the-agent-works-the-running-engine). The data the engine takes in and its runtime signals are not affected: they keep running whatever the schedule.
+
+## Pausing what the engine takes in
+
+`run.ingest: paused` (in the OpenTelemetry section of Settings, or `tomosu ingest pause`) makes the engine drop OpenTelemetry data as it arrives, for a maintenance window or a noisy environment. It applies within seconds, with no restart. Senders still get an immediate success, so your collector's queue never fills and nothing upstream slows down; what was dropped is counted on **Setup health** (`tomosu health`). `tomosu ingest resume` (or `run.ingest: on`) takes data in again. While paused, runtime signals see no new data, so they stop firing and later resolve.
+
+To send the engine less data rather than none, sample or filter in your collector: that is where your telemetry pipeline is controlled.
+
 ## Collector settings
 
 Send the engine a copy of what your collector already exports, with these **safe settings**: a small bounded queue, short retries and a short timeout. Then a stopped or overloaded engine can never back up your pipeline.
@@ -197,7 +205,7 @@ service:
     logs:    { receivers: [otlp], processors: [batch], exporters: [your-backend, otlp/engine] }
 ```
 
-[`demo/collector/config.yaml`](../demo/collector/config.yaml) is a complete working example. `doctor` will check these settings when it lands (milestone 9).
+[`demo/collector/config.yaml`](../demo/collector/config.yaml) is a complete working example. `doctor` will check these settings once it is available.
 
 ## Options
 
@@ -218,14 +226,11 @@ service:
 | `--retain-detail`, `--retain-aggregates` | `24h`, `168h` | Retention |
 | `--window` | `15m` | Window the UI summarizes |
 | `--rules` | installed bundle, then the embedded snapshot | Rules directory or signed bundle to evaluate |
-| `--eval-interval` | `1m` | How often runtime signals are evaluated |
+| `--eval-interval` | `1m` | How often runtime signals are evaluated (also `run.eval_interval` in Settings, 10s to 1h; needs a restart) |
 | `--eval-window`, `--eval-baseline` | `5m`, `1h` | The recent window signals judge, and the window before it used for comparison |
 | `--ui-token-file` | one-time token | Fixed UI token for Accept / Reject and rule uploads |
 | `--trust`, `--license-id` | — | Rule bundle management in the UI (see [air-gapped.md](air-gapped.md)) |
 
 ## Not yet
 
-These come in later milestones:
-- Accept opening a pull request through the GitHub App (milestone 9), and AI-drafted fixes with your own model key (milestone 5b).
-- Tracking whether accepted fixes are kept and improve production (milestone 7).
 - Deploy and Kubernetes events, `doctor`, the engine's own telemetry, the Helm chart.

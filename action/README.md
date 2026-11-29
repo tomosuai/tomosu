@@ -20,13 +20,16 @@ jobs:
   scan:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0     # the scan compares with the base branch
       - uses: tomosuai/tomosu/action@main
         with:
           mode: scan
 ```
+
+`@main` follows the latest code. Once a release is tagged, pin to it (for example
+`tomosuai/tomosu/action@v0.1.0`, or that tag's commit SHA) so a change on `main` cannot change your CI.
 
 ## Publishing code indexes
 
@@ -42,7 +45,7 @@ jobs:
   index:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: aws-actions/configure-aws-credentials@v4   # or set AWS_* secrets as env
         with:
           role-to-assume: arn:aws:iam::123456789012:role/code-index-writer

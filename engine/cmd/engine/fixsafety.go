@@ -18,10 +18,10 @@ import (
 	"github.com/tomosuai/tomosu/engine/graph"
 	"github.com/tomosuai/tomosu/engine/notify"
 	"github.com/tomosuai/tomosu/engine/outcome"
+	"github.com/tomosuai/tomosu/engine/signals"
 )
 
-// fixSafetyService carries out fix safety's paid steps on this side
-// (the design notes, phase 3; contract the cloud API notes): it
+// fixSafetyService carries out fix safety's paid steps on this side: it
 // sends Tomosu cloud what happened to accepted fixes and how their services
 // behaved before and after each deploy, reads back the verdicts, and acts on
 // them: an alert, the finding reopened, a revert pull request prepared or,
@@ -46,6 +46,10 @@ type fixSafetyService struct {
 	}
 	logf  func(format string, a ...any)
 	evlog *events.Store
+	// known says a rule id is in the catalogue (community or Pro); other
+	// ids (the customer's own rules) are sent as "custom", as in the
+	// learning signals. nil sends every id as "custom".
+	known func(string) bool
 }
 
 func (s *fixSafetyService) conf() *config.Config {
@@ -94,13 +98,18 @@ func (s *fixSafetyService) events(c fixsafety.Coder) []fixsafety.Event {
 		}
 		return it.CheckID, it.CheckVersion, src, languageOf(it.Location.File)
 	}
-	return fixsafety.Build(s.tracker.All(), c, windows, rule, s.now())
+	es := fixsafety.Build(s.tracker.All(), c, windows, rule, s.now())
+	// A customer's own rule ids may name their systems: never send them.
+	for i := range es {
+		es[i].Rule = signals.CheckID(es[i].Rule, s.known)
+	}
+	return es
 }
 
 // Sync sends what is new and acts on the verdicts. It returns the error a
 // person would want to see on Setup health ("" when all went well).
 func (s *fixSafetyService) Sync(ctx context.Context) error {
-	if s.link == nil || !s.link.Status().SignedIn {
+	if s.link == nil || !s.link.Status().SignedIn || s.link.Off() != "" {
 		return nil
 	}
 	if !config.On(s.conf().Cloud.Channels.Outcomes) {

@@ -5,7 +5,7 @@ import (
 	"strings"
 )
 
-// Third-party kinds a file may be (CLAUDE.md §14: vendored and generated code
+// Third-party kinds a file may be (vendored and generated code
 // is flagged separately from the repository's own code).
 const (
 	ThirdPartyVendored  = "vendored"

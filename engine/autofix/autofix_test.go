@@ -37,7 +37,7 @@ func TestScoreLearnsFromTheTeam(t *testing.T) {
 }
 
 // At 50% or more every finding with a code change is accepted by default,
-// fixes to review included (owner, 2026-11-17); guidance never is.
+// fixes to review included; guidance never is.
 func TestByScoreAcceptsAtFiftyPercentButNeverGuidance(t *testing.T) {
 	p := DefaultPolicy
 	beh := dropIn()

@@ -57,7 +57,11 @@ type console struct {
 	tokenSet bool
 	// pro keeps the Pro rules current; nil until the engine has set it up.
 	pro *prorules.Manager
-	mu  sync.Mutex
+	// signals is the running engine's learning signals (nil in tests and
+	// one-shot commands): a save that turns sharing on or off drops what
+	// was recorded until then.
+	signals *signalsService
+	mu      sync.Mutex
 }
 
 func (c *console) customDir() string   { return filepath.Join(c.dataDir, "custom-rules") }
@@ -67,16 +71,22 @@ func (c *console) proposedDir() string { return filepath.Join(c.dataDir, "propos
 func (c *console) current() *config.Config {
 	if p := c.settingsFile(); p != "" {
 		if _, err := os.Stat(p); err == nil {
-			if cfg, err := config.Load(p); err == nil {
+			cfg, err := config.Load(p)
+			if err == nil {
 				return cfg
 			}
+			// A broken file never turns sharing back on: nothing is sent
+			// to the cloud until it is fixed.
+			return rejectedDefault(err.Error())
 		}
 	}
 	wd, _ := os.Getwd()
 	if config.EnvConfigured() {
-		if cfg, err := config.FromEnvironment(wd); err == nil {
+		cfg, err := config.FromEnvironment(wd)
+		if err == nil {
 			return cfg
 		}
+		return rejectedDefault(err.Error())
 	}
 	return config.Default(wd)
 }
@@ -118,8 +128,28 @@ func (c *console) Digest(since time.Time) *agentmem.Digest {
 var settingGroups = map[string]string{"llm": finding.Agent(), "index": "Index", "run": "Runtime (run)", "integrations": "Code hosts", "contrib": "Contributions", "cloud": brand.DisplayName + " cloud"}
 
 // liveSetting reports a setting the engine reads each time it is used, so a
-// change applies at once and needs no restart.
-func liveSetting(key string) bool { return strings.HasPrefix(key, "ci_gate.") }
+// change applies at once and needs no restart. Of the cloud settings, the
+// switches of what may be sent are read at every call (the cloud link, the
+// learning signals and fix safety read the settings as they are now); the
+// address, proxy, certificate authorities, timeout, intervals, the PRI
+// channel, the machine key and the license key are read at start.
+func liveSetting(key string) bool {
+	switch key {
+	case "cloud.enabled", "cloud.channels.signals", "cloud.channels.identity", "cloud.channels.outcomes":
+		return true
+	// The agent's schedule and daily budget and the ingest switch are read
+	// as they are now on every pass.
+	case "llm.runtime_schedule", "llm.runtime_min_severity", "llm.runtime_signals", "llm.max_daily_calls", "llm.max_daily_tokens", "run.ingest":
+		return true
+	}
+	return strings.HasPrefix(key, "ci_gate.")
+}
+
+// sharingState is what may be sent with cfg: the learning signals, and
+// their identity part.
+func sharingState(cfg *config.Config, dataDir string) [2]bool {
+	return [2]bool{signalsAllowed(cfg, dataDir), identityAllowed(cfg, dataDir)}
+}
 
 func (c *console) Settings() []ui.Setting {
 	var out []ui.Setting
@@ -186,34 +216,49 @@ func (c *console) SaveSettings(changes map[string]string, actor string) (ui.Save
 	for _, k := range saved {
 		res.Restart = res.Restart || !liveSetting(k)
 	}
-	if len(plain) > 0 {
-		if err := config.SaveFile(res.File, plain); err != nil {
-			return ui.SaveResult{}, err
-		}
-	}
-	if len(secret) > 0 {
-		res.EnvFile = firstNonEmpty(config.DotEnvPath(), config.DotEnvFile)
-		if err := config.SaveDotEnv(res.EnvFile, secret); err != nil {
-			return ui.SaveResult{}, err
-		}
-		for k, v := range secret {
-			if config.Source(k) == config.DotEnvFile || os.Getenv(k) == "" {
-				os.Setenv(k, v)
+	sort.Strings(saved)
+	apply := func() error {
+		if len(plain) > 0 {
+			if err := config.SaveFile(res.File, plain); err != nil {
+				return err
 			}
 		}
-	}
-	sort.Strings(saved)
-	res.Saved = saved
-	var es []events.Event
-	for _, k := range saved {
-		old, nv := before[k].Value, changes[k]
-		if before[k].Secret {
-			old, nv = "(secret)", "(secret changed)"
+		if len(secret) > 0 {
+			res.EnvFile = firstNonEmpty(config.DotEnvPath(), config.DotEnvFile)
+			if err := config.SaveDotEnv(res.EnvFile, secret); err != nil {
+				return err
+			}
+			for k, v := range secret {
+				if config.Source(k) == config.DotEnvFile || os.Getenv(k) == "" {
+					os.Setenv(k, v)
+				}
+			}
 		}
-		es = append(es, events.Event{Kind: events.KindSetting, Source: "ui", Actor: actor, Detail: k, Data: map[string]any{"from": old, "to": nv}})
+		res.Saved = saved
+		var es []events.Event
+		for _, k := range saved {
+			old, nv := before[k].Value, changes[k]
+			if before[k].Secret {
+				old, nv = "(secret)", "(secret changed)"
+			}
+			es = append(es, events.Event{Kind: events.KindSetting, Source: "ui", Actor: actor, Detail: k, Data: map[string]any{"from": old, "to": nv}})
+		}
+		if c.evlog != nil {
+			_ = c.evlog.Add(es...)
+		}
+		return nil
 	}
-	if c.evlog != nil {
-		_ = c.evlog.Add(es...)
+	// A save that turns sharing on or off (cloud.enabled or a channel) drops
+	// everything recorded until then, this save included, before any upload
+	// can see the new settings: nothing from while sharing was off is sent.
+	var err error
+	if c.signals != nil && sharingState(cur, c.dataDir) != sharingState(&next, c.dataDir) {
+		err = c.signals.Switch(apply)
+	} else {
+		err = apply()
+	}
+	if err != nil {
+		return ui.SaveResult{}, err
 	}
 	return res, nil
 }
@@ -371,7 +416,7 @@ func (c *console) Rule(id string) (*ui.RuleDetail, error) {
 	d.CategoryName = c.categoryNames()[ch.Category]
 	switch {
 	case d.Pro:
-		// Pro detection logic is never shown (CLAUDE.md §23).
+		// Pro detection logic is never shown.
 	case rf != nil:
 		b, _ := os.ReadFile(filepath.Join(rf.dir, "check.yaml"))
 		d.YAML, d.Editable = string(b), true
@@ -685,6 +730,16 @@ func (c *console) Indexes() ui.IndexesView {
 	return v
 }
 
+// agentControl is the agent's schedule and today's budget, as now.
+func (c *console) agentControl() agentControl {
+	var open bool
+	var next time.Time
+	if c.recs != nil {
+		open, next = c.recs.AgentWindow()
+	}
+	return agentControlOf(c.current(), c.dataDir, open, next)
+}
+
 func (c *console) Health() []ui.HealthCheck {
 	var out []ui.HealthCheck
 	add := func(name string, ok bool, warn bool, detail, fix string) {
@@ -704,7 +759,7 @@ func (c *console) Health() []ui.HealthCheck {
 		"build one in CI with `"+brand.BinaryName+" index` and put it in the index folder or your bucket (docs/code-indexes.md)")
 	add("Telemetry arriving", st.Received > 0, true, firstNonEmpty(st.LastReceived, "nothing received yet"),
 		"point your OpenTelemetry Collector at this engine's OTLP ports with the safe exporter settings (docs/runtime.md)")
-	add("Load", st.Dropped == 0, true, fmt.Sprintf("mode %s, %d dropped", st.Mode, st.Dropped),
+	add("Load", st.Dropped-st.DroppedPaused == 0, true, fmt.Sprintf("mode %s, %d dropped", st.Mode, st.Dropped-st.DroppedPaused),
 		"drops under load are expected and never slow the collector; see the capacity guide if they persist")
 	add("Code index delivery", c.puller != nil, true, map[bool]string{true: "pulling from your bucket", false: "reading the index folder only"}[c.puller != nil],
 		"optional: set --index-source or "+brand.Env("INDEX_STORE")+" to pull indexes from your bucket")
@@ -733,6 +788,13 @@ func (c *console) Health() []ui.HealthCheck {
 	if cfg.LLM.Enabled {
 		ok, detail, fix := runtimeAgentReadiness(cfg, c.code, c.recs)
 		add("Runtime fixes from "+agent, ok, true, detail, fix)
+		ac := c.agentControl()
+		add(agent+" schedule and budget", !ac.Budget.Exhausted, true, ac.Summary,
+			"wait for the new day, or raise llm.max_daily_calls in Settings → "+agent+" (0 = no cap)")
+	}
+	if cfg.Run.IngestPaused() {
+		add("Taking in OpenTelemetry data", false, true, fmt.Sprintf("paused (run.ingest): %d item(s) dropped since the engine started", st.DroppedPaused),
+			"Settings → OpenTelemetry: set run.ingest to on, or run `"+brand.BinaryName+" ingest resume`")
 	}
 	if prs, err := fixpr.OpenStore(c.dataDir).List(); err == nil && len(prs) > 0 {
 		open, merged := 0, 0
@@ -868,7 +930,9 @@ func (c *console) github() *ui.GitHub {
 			}
 		},
 		OnSignIn: func(u ghapp.User) {
-			signals.OpenStore(c.dataDir).SignedIn(signals.Person{Login: u.Login, GitHubID: u.ID, Name: u.Name, Host: "github"})
+			if identityAllowed(c.current(), c.dataDir) {
+				signals.OpenStore(c.dataDir).SignedIn(signals.Person{Login: u.Login, GitHubID: u.ID, Name: u.Name, Host: "github"})
+			}
 		},
 	}
 }

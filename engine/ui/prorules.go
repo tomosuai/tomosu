@@ -24,7 +24,7 @@ type ProRules interface {
 	Readable() bool
 }
 
-// proCovers is what the Pro rules add, in words (the brief's Pro proposal).
+// proCovers is what the Pro rules add, in words.
 var proCovers = []string{
 	"Concurrency and resource lifecycle: locks, connections and files released on every path",
 	"Retries and partial failure: retry safety, idempotency, timers and backoff",
@@ -44,7 +44,7 @@ type proRow struct {
 func (s *server) proRulesRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /prorules", s.proRulesPage)
 	mux.HandleFunc("GET /api/prorules", s.apiProRules)
-	mux.HandleFunc("POST /prorules/refresh", s.proRulesRefresh)
+	mux.HandleFunc("POST /prorules/refresh", jsonAnswers(s.proRulesRefresh))
 }
 
 func (s *server) proRulesData(r *http.Request) map[string]any {
@@ -87,7 +87,7 @@ func (s *server) proRulesData(r *http.Request) map[string]any {
 		all = append(all, row)
 		catSeen[ri.Category] = row.Category1()
 	}
-	// Search, filter, sort and pages (owner, 2026-11-18); all in the
+	// Search, filter, sort and pages; all in the
 	// address, so a view can be shared.
 	f := proFilter{Q: strings.TrimSpace(q.Get("q")), Cat: q.Get("cat"), Open: q.Get("open") == "1", Sort: q.Get("sort")}
 	switch f.Sort {

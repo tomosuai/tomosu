@@ -33,22 +33,40 @@ func main() {
 		reexec()
 		return
 	}
-	if err != nil {
-		var ce codeError
-		if errors.As(err, &ce) {
-			if ce.msg != "" {
-				fmt.Fprintln(os.Stderr, ce.msg)
-			}
-			os.Exit(ce.code)
-		}
-		var ue usageError
-		if errors.As(err, &ue) {
-			fmt.Fprintln(os.Stderr, err)
-			os.Exit(2)
-		}
-		fmt.Fprintln(os.Stderr, "error:", err)
-		os.Exit(1)
+	code, msg := exitFor(err)
+	if msg != "" {
+		fmt.Fprintln(os.Stderr, msg)
 	}
+	if code != 0 {
+		os.Exit(code)
+	}
+}
+
+// exitFor is the exit code for run's error, and what to print first.
+func exitFor(err error) (int, string) {
+	if err == nil || errors.Is(err, flag.ErrHelp) {
+		// -h or --help: the usage is printed already, and help is not an error.
+		return 0, ""
+	}
+	var ce codeError
+	if errors.As(err, &ce) {
+		return ce.code, ce.msg
+	}
+	var ue usageError
+	if errors.As(err, &ue) {
+		return 2, err.Error()
+	}
+	return 1, "error: " + err.Error()
+}
+
+// versionLine is the `version` output: the version and, when the version
+// does not already name it (no tag, so the version is the commit), the commit.
+func versionLine() string {
+	v, c := brand.Version, brand.Commit
+	if v == c || strings.HasPrefix(v, c+"-") {
+		return brand.BinaryName + " " + v
+	}
+	return fmt.Sprintf("%s %s (%s)", brand.BinaryName, v, c)
 }
 
 type usageError struct{ msg string }
@@ -95,8 +113,9 @@ Model assist (your own model, off by default; see docs/model-assist.md):
                                          audit report: repositories, files, when, agents run, weakness rate, decisions
   %[1]s contrib queue [--engine URL]     rejected findings ready to contribute
   %[1]s health [--engine URL]            a running engine's setup health, with fixes
-  %[1]s cloud status [--json]            whether this engine is signed in to Tomosu cloud (PRI), and the last sync
-  %[1]s cloud logout                     sign out of Tomosu cloud and forget its scores (nothing more is sent)
+  %[1]s cloud status [--json]            what is sent to Tomosu cloud and why (switches, DO_NOT_TRACK), the sign-in and the last sync
+  %[1]s cloud off | cloud on              send nothing at all to Tomosu cloud for your user account on this computer (all folders), or allow it again (no running engine needed)
+  %[1]s cloud logout                     sign out of Tomosu cloud and forget its scores (no more PRI is sent)
   %[1]s unlock-link [--open]             a one-time link that opens the console ready to make changes
   %[1]s keys create --name NAME          an access key for scripts, CI and installs (also: keys list, keys revoke ID)
   %[1]s runtime [--engine URL]           services a running engine sees in production
@@ -138,25 +157,85 @@ Rule delivery (online and air-gapped; see docs/air-gapped.md):
   %[1]s disconnect github                forget the GitHub App's keys on this engine
   %[1]s login github [--device]          sign in with GitHub for actions taken as you
   %[1]s logout                           sign out of GitHub on this machine
-  %[1]s auth status [--json]             show the GitHub connection and who is signed in
+  %[1]s auth status [--json]             show the GitHub connection, who is signed in, and the engines this terminal is signed in to
+  %[1]s signals show | export --out DIR   the learning signals the next upload holds, or write them to an outbox
+
+Everything the console does, on a running engine (--engine URL, or %[3]s; see docs/parity.md).
+Sign this terminal in first to act as you (pull and merge requests as you, your branches):
+  %[1]s login github|gitlab|bitbucket --engine URL [--no-browser]   sign this terminal in to the engine, like the console's sign-in
+  %[1]s logout --engine URL               sign this terminal out of the engine
+  %[1]s connect gitlab|bitbucket --client-id ID [--secret-file F] [--url URL]   connect your own GitLab or Bitbucket OAuth application
+  %[1]s disconnect gitlab|bitbucket       disconnect it (everyone signed in with it is signed out)
+  %[1]s integrations test github|gitlab|bitbucket   check a code host's connection
+  %[1]s findings [--view V] [--repo R] [--origin O] [--severity S]   the Findings page
+  %[1]s fix accept --pr <finding-id> --engine URL   Accept: the fix as a pull or merge request as you (GitHub, GitLab, Bitbucket)
+  %[1]s fix accept-all|reject-all --repo R   Accept all / Reject all for one repository
+  %[1]s fix pr --repo R                   one pull or merge request with the repository's accepted fixes
+  %[1]s fix revert <finding-id>           open a pull request that takes an accepted fix out again (fix safety)
+  %[1]s fix gate apply <gate-id> | fix gate use <finding-id> corrected|original   answer the CI/CD check
+  %[1]s autofix plan --repo R|--service S [--apply]   Auto Fix: plan (and apply) for a repository or a service
+  %[1]s autofix show|apply <plan-id> [--only IDS] [--skip IDS]   a plan, or Apply plan
+  %[1]s scans start --github|--gitlab|--bitbucket owner/name [--branch B] [--public]   Pre-Merge: scan a branch on the engine
+  %[1]s scans list | scans forget --id ID|--repo R [--branch B|--all-branches]   scanned branches, or remove them
+  %[1]s settings list|get KEY|set KEY=VALUE...   the Settings page (set.* as on the page)
+  %[1]s settings models [KEY=VALUE...]   Load models for a provider
+  %[1]s settings restart                 Restart now
+  %[1]s settings test-index-store [KEY=VALUE...]   check the code index storage
+  %[1]s keys create|list|revoke --engine URL   access keys on a running engine
+  %[1]s agent status                     the agent's schedule and today's model budget
+  %[1]s agent ask <finding-id>            Ask Tomosu Agent now, whatever the schedule (the daily budget still applies)
+  %[1]s agent schedule continuous|hourly|daily|every 6h|on-signal|manual [--min-severity S] [--signals R08,E02]   when the running engine's agent works
+  %[1]s agent budget <requests-a-day> [--tokens N]   the daily model budget (0 = no cap; default 200)
+  %[1]s ingest status|pause|resume        pause or resume taking in OpenTelemetry data (paused data is dropped and counted)
+  %[1]s memory reset --engine URL --yes  the Memory page's Reset
+  %[1]s rules catalog list|customize|test|save|rollback <rule-id>   Community Rules: one rule on the engine
+  %[1]s rules contribute --all --engine URL   Auto Contribute: plan everything not yet sent (contrib apply sends it)
+  %[1]s contrib list | contrib correct <finding-id> | contrib propose <pattern> | contrib apply <plan-id>   the Contributions page
+  %[1]s cloud login [--provider google|github] | cloud sync | cloud backfill --repo R | cloud logout --engine URL   Tomosu cloud and the PRI
+  %[1]s prorules [list] | prorules update   the Pro Rules page, and Update now
+  %[1]s profile                          the Profile page: plan and accounts
+  %[1]s dashboard                        the Dashboard's headline numbers (--json for everything)
+  %[1]s tasks                            console work running in the background
   %[1]s dev registry [flags]             serve a folder of bundles as a local registry
   %[1]s dev practice-model [flags]       a stand-in model with recorded answers, to try model assist without a key
   %[1]s dev fake-github [flags]          a stand-in GitHub, to try Connect GitHub and sign-in without an organisation
 
-Environment:
-  %[3]s   rules directory (default ./rules)
-  %[4]s    engine data directory (default %[5]s/data)
-  %[6]s         comma-separated trusted public key files
-  %[7]s    license id (needed to accept Pro bundles)
-  %[8]s license token for rules pull (or --license-file)
-  %[9]s  rules registry URL
-  %[10]s       local UI token (or --token-file)
-  %[11]s  model provider for fix draft: openai, anthropic, gemini, openai-compatible (off when unset)
-  %[12]s, %[13]s, %[14]s  model name, endpoint, API key
-  %[15]s       config file (default ./config.yaml)
-`, b, brand.DisplayName, brand.Env("RULES_DIR"), brand.Env("DATA_DIR"), brand.ConfigDir,
-		brand.Env("TRUST"), brand.Env("LICENSE_ID"), brand.Env("LICENSE_TOKEN"), brand.Env("REGISTRY_URL"), brand.Env("UI_TOKEN"),
-		brand.Env("MODELS_PROVIDER"), brand.Env("MODELS_MODEL"), brand.Env("MODELS_BASE_URL"), brand.Env("MODELS_API_KEY"), brand.Env("CONFIG"))
+Environment (every variable, and the older names still accepted: %[1]s config init --env):
+`, b, brand.DisplayName, brand.Env("ENGINE")) + envHelp()
+}
+
+// envHelp is the Environment part of usage(): the variables people set most.
+func envHelp() string {
+	e := brand.Env
+	rows := [][2]string{
+		{e("CONFIG"), "config file (default ./config.yaml)"},
+		{e("ENGINE"), "the running engine commands talk to (default http://" + defaultUIAddr + ")"},
+		{e("UI_TOKEN"), "the start-up key: a fixed console key for scripts and CI (or --token-file)"},
+		{e("DATA_DIR"), "engine data directory (default " + brand.ConfigDir + "/data)"},
+		{e("RULES_DIR"), "rules directory (default ./rules)"},
+		{e("TRUST"), "comma-separated trusted public key files"},
+		{e("LICENSE_ID"), "license id (needed to accept Pro bundles)"},
+		{e("LICENSE_TOKEN"), "license token for rules pull (or --license-file)"},
+		{e("REGISTRY_URL"), "rules registry URL"},
+		{e("LLM_ENABLED"), "true turns on model assist with your own model (off by default)"},
+		{e("LLM_PROVIDER"), "anthropic, openai, gemini, ollama, openai-compatible, ... (docs/model-providers.md)"},
+		{e("LLM_MODEL"), "model name, matching the provider"},
+		{e("LLM_API_KEY"), "the provider's API key"},
+		{e("LLM_BASE_URL"), "the provider's endpoint, when it is not the usual one"},
+		{e("CLOUD_ENABLED"), "false sends nothing at all to " + brand.DisplayName + " cloud (as cloud off)"},
+		{"DO_NOT_TRACK", "1 turns off the learning signals and identity sent without a sign-in"},
+		{e("SIGNALS_ON_EXIT"), "0 stops scan from sending learning signals when it ends"},
+	}
+	w := 0
+	for _, r := range rows {
+		w = max(w, len(r[0]))
+	}
+	var b strings.Builder
+	for _, r := range rows {
+		fmt.Fprintf(&b, "  %-*s  %s\n", w, r[0], r[1])
+	}
+	b.WriteString("A .env file in the working directory fills in variables the environment does not set.\n")
+	return b.String()
 }
 
 func run(args []string, out, errw io.Writer) error {
@@ -164,17 +243,28 @@ func run(args []string, out, errw io.Writer) error {
 		fmt.Fprint(out, usage())
 		return nil
 	}
+	// A config rejected by an earlier command in this process (tests) says
+	// nothing about this one.
+	setConfigRejected("")
+	defer setConfigRejected("")
+	if helpAsked(args[1:]) {
+		return runHelp(args, out, errw)
+	}
+	return runCommand(args, out, errw)
+}
+
+func runCommand(args []string, out, errw io.Writer) error {
 	// A .env file (./.env, or the file named by <PREFIX>ENV_FILE) fills in
 	// variables the environment does not already set.
 	if _, err := config.LoadDotEnv(""); err != nil {
 		return codeError{code: exitScanError, msg: err.Error()}
 	}
-	if countedCommands[args[0]] {
+	if countedCommands[args[0]] && !helpAsked(args[1:]) {
 		countUse(commandDataDir(args[1:]), "cmd."+args[0])
 	}
 	switch args[0] {
 	case "version":
-		fmt.Fprintf(out, "%s %s (%s)\n", brand.BinaryName, brand.Version, brand.Commit)
+		fmt.Fprintln(out, versionLine())
 		return nil
 	case "rules":
 		if len(args) < 2 {
@@ -185,6 +275,24 @@ func run(args []string, out, errw io.Writer) error {
 		return runEngine(args[1:], out, errw)
 	case "scan":
 		return runScan(args[1:], out, errw)
+	case "scans":
+		return runScans(args[1:], out, errw)
+	case "findings":
+		return runFindings(args[1:], out, errw)
+	case "autofix":
+		return runAutofix(args[1:], out, errw)
+	case "settings":
+		return runSettings(args[1:], out, errw)
+	case "integrations":
+		return runIntegrations(args[1:], out, errw)
+	case "prorules":
+		return runProRules(args[1:], out, errw)
+	case "profile":
+		return runShow("profile", "/api/profile", args[1:], out)
+	case "dashboard":
+		return runShow("dashboard", "/api/dashboard", args[1:], out)
+	case "tasks":
+		return runShow("tasks", "/api/tasks", args[1:], out)
 	case "index":
 		return runIndex(args[1:], out, errw)
 	case "config":
@@ -197,6 +305,10 @@ func run(args []string, out, errw io.Writer) error {
 		return runGraph(args[1:], out, errw)
 	case "ui":
 		return runUI(args[1:], out, errw)
+	case "agent":
+		return runAgent(args[1:], out, errw)
+	case "ingest":
+		return runIngest(args[1:], out, errw)
 	case "memory":
 		return runMemory(args[1:], out, errw)
 	case "publish":
@@ -338,11 +450,13 @@ func runRules(sub string, args []string, out, errw io.Writer) error {
 		if len(args) < 2 {
 			return usageError{"usage: rules try <check-dir> <path> [scan flags]"}
 		}
-		return runScan(append([]string{args[1], "--rules", args[0], "--include-tests"}, args[2:]...), out, errw)
+		return runScan(append([]string{args[1], "--rules", args[0], "--include-tests", "--report-shadow"}, args[2:]...), out, errw)
 	case "propose":
 		return rulesPropose(args, out, errw)
 	case "contribute":
 		return rulesContribute(args, out, errw)
+	case "catalog":
+		return runRulesCatalog(args, out, errw)
 	case "new":
 		return rulesNew(args, out)
 	case "bundle":

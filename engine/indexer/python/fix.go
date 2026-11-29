@@ -1,6 +1,6 @@
 package python
 
-// Fix templates for Python (CLAUDE.md §6.4). Every action only inserts text:
+// Fix templates for Python. Every action only inserts text:
 // a keyword argument, a statement in an error handler, a statement before a
 // loop, or an import. Anything the template cannot do safely for this exact
 // code returns fixspec.NotApplicable, and the finding keeps its written

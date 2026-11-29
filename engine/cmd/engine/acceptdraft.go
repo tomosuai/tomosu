@@ -1,7 +1,6 @@
 package main
 
-// `fix accept` for a finding the rules cannot fix with a template (CLAUDE.md
-// §6.4b, §6.4c).
+// `fix accept` for a finding the rules cannot fix with a template.
 //
 // When the user has configured their own model, accepting such a finding asks
 // that model for a fix, verifies it like a template fix, shows the patch and

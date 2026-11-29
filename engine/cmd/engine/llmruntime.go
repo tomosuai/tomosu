@@ -25,7 +25,7 @@ const (
 )
 
 // applyRuntime asks Tomosu Agent about a runtime signal no rule finding
-// explains (CLAUDE.md §6.3a step 5, §6.4d case 3 at runtime). It reads the
+// explains. It reads the
 // investigation's top suspects with a redacted summary of the production
 // evidence, names the cause under a rule category, and, with llm.draft on,
 // drafts a fix verified like any draft. It returns the grounded findings
@@ -164,8 +164,8 @@ func (s *llmStage) runtimeCause(ctx context.Context, r finding.Finding) []findin
 }
 
 // applyRuntimeDrafts drafts fixes, first and with the redacted production
-// summary, for rule findings production points at that have no drop-in fix
-// (CLAUDE.md §6.4d case 2 at runtime): the runtime investigation named them
+// summary, for rule findings production points at that have no drop-in fix:
+// the runtime investigation named them
 // as a signal's cause, so a fix for them is a fix for what production shows.
 // It returns the findings with the drafts that passed verification attached.
 func (s *llmStage) applyRuntimeDrafts(ctx context.Context, fs []finding.Finding) []finding.Finding {

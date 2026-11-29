@@ -1,7 +1,6 @@
 package signals
 
-// Additions for the v1 admin page (owner, 2026-11-21, the design notes
-// "Gaps found from the wireframes"): a repository key shared by a whole team,
+// Additions for the v1 admin page: a repository key shared by a whole team,
 // the owner organization of every repository, the PRI handle, people's keys
 // across GitHub, GitLab and Bitbucket, and what each person did.
 

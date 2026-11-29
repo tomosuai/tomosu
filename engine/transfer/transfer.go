@@ -7,8 +7,7 @@
 // person) copies the set into the engine's inbox, where the engine checks the
 // manifest before it looks at anything else.
 //
-// The same manifest is used by every path, automated or manual (CLAUDE.md §23
-// air-gapped hard requirements).
+// The same manifest is used by every path, automated or manual.
 package transfer
 
 import (

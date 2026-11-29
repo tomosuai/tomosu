@@ -3,7 +3,7 @@ package finding
 import "github.com/tomosuai/tomosu/engine/internal/brand"
 
 // How a finding came to be recommended, in the three cases model assist
-// routes through (CLAUDE.md §6.4d):
+// routes through:
 //
 //	1. a rule matched and its check has a fix          -> the model checks it
 //	2. a rule matched and its check has no fix         -> the model drafts one
@@ -109,7 +109,7 @@ func RouteCounts(fs []Finding) map[string]int {
 }
 
 // RouteName is the plain name of a route key, for a heading, a filter or a
-// chip; every surface takes the name from here (owner, 2026-11-15). The two
+// chip; every surface takes the name from here. The two
 // Agent groups are the ones a person can contribute once accepted: an
 // updated rule (the Agent drafted the fix a rule lacked) and a newly
 // discovered rule (no rule matched; the Agent named the pattern).

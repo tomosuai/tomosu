@@ -1,6 +1,6 @@
 package main
 
-// `publish`: posts a scan's results to a code host from CI (CLAUDE.md §4.1).
+// `publish`: posts a scan's results to a code host from CI.
 // One comment on the pull or merge request, updated in place on every run;
 // on Bitbucket also a Code Insights report with one annotation per finding.
 // GitLab's native report is the Code Quality artifact (`scan --format
@@ -115,7 +115,7 @@ func runPublish(args []string, out, errw io.Writer) error {
 	ef := addEngineFlags(fs)
 	cf := configFlag(fs)
 	to := fs.String("to", "", "github, gitlab or bitbucket")
-	file := fs.String("report", "", "the JSON report written by `scan --format json`")
+	file := fs.String("report", "", "the JSON report written by 'scan --format json'")
 	repo := fs.String("repo", "", "repository (default: from the config or the CI's variables)")
 	api := fs.String("api", "", "API URL for a self-hosted instance")
 	pr := fs.Int("pr", 0, "pull or merge request number (default: from the CI's variables)")

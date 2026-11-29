@@ -1,5 +1,5 @@
 // Package snapshot holds the signed rules bundle embedded in the binary, so
-// the engine works offline with no account (CLAUDE.md §6.5).
+// the engine works offline with no account.
 //
 // `make snapshot` copies a signed bundle, its signature and the public key
 // that verifies it into data/ before the final build. A binary built without

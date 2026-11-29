@@ -16,7 +16,7 @@ import (
 )
 
 // Runtime is what `run` exposes to the UI. Everything it returns is already
-// redacted (§9).
+// redacted.
 type Runtime interface {
 	Services() ([]graph.ServiceSummary, error)
 	Service(id int64) (*graph.ServiceDetail, error)
@@ -28,12 +28,16 @@ type Runtime interface {
 
 // RuntimeStatus is the engine's health as shown on every page.
 type RuntimeStatus struct {
-	Mode           string  `json:"mode"`
-	WarmingUp      bool    `json:"warming_up"`
-	Uptime         string  `json:"uptime"`
-	Received       uint64  `json:"items_received"`
-	Accepted       uint64  `json:"items_accepted"`
-	Dropped        uint64  `json:"items_dropped"`
+	Mode      string `json:"mode"`
+	WarmingUp bool   `json:"warming_up"`
+	Uptime    string `json:"uptime"`
+	Received  uint64 `json:"items_received"`
+	Accepted  uint64 `json:"items_accepted"`
+	Dropped   uint64 `json:"items_dropped"`
+	// Paused is set while run.ingest is paused; DroppedPaused counts what
+	// was dropped because of it (also in Dropped).
+	Paused         bool    `json:"ingest_paused,omitempty"`
+	DroppedPaused  uint64  `json:"items_dropped_paused,omitempty"`
 	QueueFill      float64 `json:"queue_fill"`
 	LastReceived   string  `json:"last_received,omitempty"`
 	Indexes        int     `json:"code_indexes"`
@@ -198,7 +202,7 @@ func fixVersion(keys []string) string {
 
 // serviceFixes is what to fix for one service: every open recommendation
 // carrying its production evidence, after the runtime investigation routed
-// each signal to its cause (CLAUDE.md §6.3a), with how many carry a code
+// each signal to its cause, with how many carry a code
 // change.
 func (s *server) serviceFixes(r *http.Request, service string) ([]ruleCard, int, int) {
 	mine := s.serviceItems(r, service)

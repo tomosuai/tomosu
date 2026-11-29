@@ -1,5 +1,7 @@
 package ui
 
+// The runtime Findings page and its JSON endpoint.
+
 import (
 	"net/http"
 	"strconv"
@@ -8,6 +10,8 @@ import (
 	"github.com/tomosuai/tomosu/engine/internal/brand"
 )
 
+// findingsPage renders the runtime findings, filtered by status (active by
+// default, resolved or all). It is not found when the runtime is not running.
 func (s *server) findingsPage(w http.ResponseWriter, r *http.Request) {
 	if s.cfg.Runtime == nil {
 		http.NotFound(w, r)
@@ -27,6 +31,7 @@ func (s *server) findingsPage(w http.ResponseWriter, r *http.Request) {
 	_ = pageTmpl.ExecuteTemplate(w, "findings", data)
 }
 
+// firstOr returns s, or d when s is empty.
 func firstOr(s, d string) string {
 	if s == "" {
 		return d
@@ -34,6 +39,8 @@ func firstOr(s, d string) string {
 	return s
 }
 
+// runtimeFindings serves the runtime findings as JSON, optionally filtered by
+// status and service id.
 func (s *server) runtimeFindings(w http.ResponseWriter, r *http.Request) {
 	if s.cfg.Runtime == nil {
 		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "runtime is not running"})
@@ -48,6 +55,8 @@ func (s *server) runtimeFindings(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"findings": fs})
 }
 
+// ev0 returns a finding's first piece of evidence, or an empty one when it has
+// none.
 func ev0(f finding.Finding) finding.Evidence {
 	if len(f.Evidence) == 0 {
 		return finding.Evidence{}

@@ -1,7 +1,7 @@
 package ui
 
-// The agent page: model assist's recent work and the weekly digest
-// (CLAUDE.md §6.4d). Read-only; it never calls a model.
+// The agent page: model assist's recent work and the weekly digest.
+// Read-only; it never calls a model.
 
 import (
 	"html/template"

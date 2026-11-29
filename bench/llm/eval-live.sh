@@ -2,6 +2,9 @@
 # Runs the model-assist benchmark scan against your own model and prints the
 # summary. Settings come from .env or TOMOSU_LLM_* (see `config init --env`).
 set -euo pipefail
+# A test run never sends anything to the cloud (the Makefile sets the same).
+export DO_NOT_TRACK=1
+export TOMOSU_SIGNALS_ON_EXIT=0
 here="$(cd "$(dirname "$0")" && pwd)"
 root="$(cd "$here/../.." && pwd)"
 bin="${BIN:-$root/bin/tomosu}"

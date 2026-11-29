@@ -700,16 +700,96 @@ func TestSettingsShowsOpenTelemetryFirst(t *testing.T) {
 	}
 }
 
-// The switch for sending PRI data is on the Settings page people see first,
-// as On/Off, not only under All settings.
-func TestPRISwitchIsInTheEssentialSettings(t *testing.T) {
+// The Tomosu cloud section lists the master switch first, then what is sent,
+// the license key, automatic revert and the CI/CD check.
+func TestTomosuCloudSettingsSection(t *testing.T) {
 	e := startConsole(t, "")
 	page := e.get(t, "/settings")
-	if !strings.Contains(page, "Tomosu cloud") || !strings.Contains(page, `name="set.cloud.channels.pri"`) || !strings.Contains(page, `name="set.cloud.sync_interval"`) {
-		t.Fatal("the PRI switch and interval are not on the default Settings page")
+	sec := strings.Index(page, "<h2>Tomosu cloud</h2>")
+	if sec < 0 {
+		t.Fatal("no Tomosu cloud section")
 	}
-	if !strings.Contains(page, `<option value="true" selected>On</option>`) {
-		t.Error("PRI sending is on by default and shown as On/Off")
+	end := strings.Index(page[sec+1:], "<h2")
+	if end < 0 {
+		end = len(page) - sec - 1
+	}
+	cloud := page[sec : sec+1+end]
+	// Every cloud setting, in this order: the master switch first, what is
+	// sent, then Pro and fix safety.
+	keys := []string{"cloud.enabled", "cloud.channels.pri", "cloud.sync_interval", "cloud.channels.signals", "cloud.channels.identity",
+		"cloud.signals_interval", "cloud.license_key", "cloud.channels.outcomes", "fix_safety.auto_revert", "ci_gate.enabled"}
+	last := -1
+	for _, k := range keys {
+		i := strings.Index(cloud, ">"+k+"<")
+		if i < 0 {
+			t.Errorf("the Tomosu cloud section lacks %s", k)
+			continue
+		}
+		if i < last {
+			t.Errorf("%s is out of order in the Tomosu cloud section", k)
+		}
+		last = i
+	}
+	if strings.Contains(page, "CI/CD check · before a fix pull request") {
+		t.Error("the CI/CD check belongs in the Tomosu cloud section, not a section of its own")
+	}
+}
+
+// The cloud channels and their intervals are on by default, listed on the
+// Settings page where they are explained, and turned off from the console's
+// form or the terminal.
+func TestCloudChannelsOnByDefaultAndTurnedOffFromConsoleOrTerminal(t *testing.T) {
+	e := startConsole(t, "")
+	page := e.get(t, "/settings")
+	for _, k := range []string{"cloud.enabled", "cloud.channels.pri", "cloud.channels.signals", "cloud.channels.identity", "cloud.channels.outcomes"} {
+		if !strings.Contains(page, `<select name="set.`+k+`"><option value="true" selected>On</option>`) {
+			t.Errorf("/settings does not offer %s as On/Off, on by default", k)
+		}
+	}
+	for _, k := range []string{"cloud.sync_interval", "cloud.signals_interval"} {
+		if !strings.Contains(page, `name="set.`+k+`"`) {
+			t.Errorf("/settings does not offer %s", k)
+		}
+	}
+	// The defaults, from the terminal.
+	for k, want := range map[string]string{"cloud.enabled": "true", "cloud.channels.pri": "true", "cloud.channels.signals": "true", "cloud.channels.identity": "true",
+		"cloud.channels.outcomes": "true", "cloud.sync_interval": "1m0s", "cloud.signals_interval": "1h"} {
+		out, err := cli(t, "settings", "get", k, "--engine", e.ui)
+		if err != nil || !strings.Contains(out, k+" = "+want) {
+			t.Errorf("settings get %s: %q %v (want %s)", k, out, err, want)
+		}
+	}
+
+	// The console's form turns the learning signals off.
+	noFollow := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	r, err := noFollow.PostForm(e.ui+"/api/settings", url.Values{"format": {"html"}, "token": {consoleToken}, "set.cloud.channels.signals": {"false"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Body.Close()
+	if loc := r.Header.Get("Location"); strings.Contains(loc, "problem=") {
+		t.Fatalf("the console form refused to turn the signals off (%d %s)", r.StatusCode, loc)
+	}
+	if b, _ := os.ReadFile(e.cfg); !strings.Contains(string(b), "signals: false") {
+		t.Fatalf("the console form did not turn the signals off:\n%s", b)
+	}
+
+	// So does the terminal, for identity.
+	if _, err := cli(t, "settings", "set", "cloud.channels.identity=false", "--engine", e.ui); err != nil {
+		t.Fatalf("settings set from the terminal: %v", err)
+	}
+	if b, _ := os.ReadFile(e.cfg); !strings.Contains(string(b), "identity: false") {
+		t.Fatalf("the terminal did not turn identity off:\n%s", b)
+	}
+	// And the master switch, which the running engine obeys at once.
+	if _, err := cli(t, "settings", "set", "cloud.enabled=false", "--engine", e.ui); err != nil {
+		t.Fatalf("settings set cloud.enabled: %v", err)
+	}
+	if b, _ := os.ReadFile(e.cfg); !strings.Contains(string(b), "enabled: false") {
+		t.Fatalf("the terminal did not turn the cloud off:\n%s", b)
+	}
+	if page := e.get(t, "/audit/signals"); !strings.Contains(page, "cloud.enabled is false") {
+		t.Error("the Shared data page does not say the cloud is off")
 	}
 }
 

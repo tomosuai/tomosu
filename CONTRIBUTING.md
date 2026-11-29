@@ -39,18 +39,25 @@ in shadow mode, and set the tier when they merge.
 ## Pull requests
 
 ```bash
-make ci      # formatting, vet, tests, every rule's examples, the facts contract, rule evals, bundle and smoke scan
+make ci      # go.mod/go.sum tidy, formatting, vet, tests, every rule's examples, the facts contract, rule evals, bundle and smoke scan
 make evals   # also every rule on pinned open-source repositories (downloads about 2 GB the first time)
 ```
+
+Tests and `make` targets never send anything to Tomosu cloud: the Makefile sets `DO_NOT_TRACK=1`
+and `TOMOSU_SIGNALS_ON_EXIT=0` for every command it runs (so does CI, for every job and the demo
+engine), and the Go tests use a temporary home folder and a local stand-in for the cloud. A test
+fails if anything lands in your own `~/.tomosu`.
 
 For a rule, `make evals` must pass too: its findings on the corpus are labelled real or false
 (`bench/evals/labels.yaml`, with a reason) and at least 80% must be real. Maintainers can help
 with the labels.
 
 - Keep changes small and tested; add tests next to the code.
+- Changing a Go dependency: run `cd engine && go mod tidy` and commit `go.mod` and `go.sum`
+  together. CI fails if they are not tidy.
 - **No breaking changes**: config keys, flags, file formats and API answers stay compatible.
 - If your change adds anything the engine sends outside the user's environment, update
-  [PRIVACY.md](PRIVACY.md) and the payload tests in `engine/signals`.
+  [PRIVACY.md](docs/PRIVACY.md) and the payload tests in `engine/signals`.
 - Document every new command and setting.
 
 ## Sign-off (DCO)
@@ -66,12 +73,21 @@ have the right to submit it under the project's license. There is no contributor
 agreement, and the project never asks for relicensing rights. To keep your e-mail private, use
 your GitHub no-reply address.
 
+A check on every pull request (`.github/workflows/dco.yml`) fails if a commit has no
+`Signed-off-by:` line with its author's e-mail. To fix it, sign off the last commit with
+`git commit --amend --no-edit -s`, or every commit on your branch with
+`git rebase --signoff <base branch>`, then `git push --force-with-lease`. Commits made before the
+public launch predate the check.
+
 ## License
 
-By contributing, you agree that your contribution is licensed under the
-[Apache License 2.0](LICENSE), like the rest of the project. Contributed rules stay under that
-license permanently (see [GOVERNANCE.md](GOVERNANCE.md)).
+By contributing, you agree that your contribution is licensed under the license of the folder it
+changes:
+
+- `rules/`, `action/`, `demo/` and `docs/`: the [Apache License 2.0](rules/LICENSE). Contributed rules stay
+  under that license permanently (see [GOVERNANCE.md](docs/GOVERNANCE.md)).
+- `engine/` and everything else: the [GNU Affero General Public License v3](LICENSE).
 
 ## Conduct
 
-Everyone taking part follows the [Code of Conduct](CODE_OF_CONDUCT.md).
+Everyone taking part follows the [Code of Conduct](docs/CODE_OF_CONDUCT.md).

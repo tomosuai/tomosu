@@ -88,7 +88,7 @@ func TestRunReceivesAndLinks(t *testing.T) {
 	if !bytes.Contains(b, []byte("pay</strong>")) {
 		t.Errorf("service page does not show the linked handler")
 	}
-	// Runtime leads to fixes the way Pre-Merge does (CLAUDE.md §6.3a).
+	// Runtime leads to fixes the way Pre-Merge does.
 	if !bytes.Contains(b, []byte(`id="fix">What to fix`)) || !bytes.Contains(b, []byte("No signal is firing on this service.")) {
 		t.Errorf("service page has no What to fix section")
 	}

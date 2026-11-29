@@ -1,6 +1,6 @@
 package ui
 
-// Fix safety in the console (the design notes). Phase 1 is free: a
+// Fix safety in the console. Phase 1 is free: a
 // safety timeline on each finding whose fix went into a pull request
 // (open → merged → in the code → deployed → kept, or reverted), and a
 // "Fixes in flight" panel on the Dashboard. The paid steps — following the

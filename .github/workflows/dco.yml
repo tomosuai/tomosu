@@ -1,0 +1,64 @@
+# Every commit in a pull request must be signed off under the Developer
+# Certificate of Origin (CONTRIBUTING.md, Sign-off). Runs on pull_request, so
+# fork code never sees a write token or secrets; it only reads commits.
+name: dco
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  sign-off:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { fetch-depth: 0, persist-credentials: false }
+      - name: Every commit has a Signed-off-by matching its author
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          bad=0
+          # Merge commits are skipped (for example "Update branch"), and so are
+          # bots such as Dependabot, which cannot certify the DCO themselves.
+          while IFS=$'\x1f' read -r sha name email signoffs; do
+            [ -n "$sha" ] || continue
+            case "$email" in *'[bot]@users.noreply.github.com') continue ;; esac
+            want=$(printf '%s' "$email" | tr '[:upper:]' '[:lower:]')
+            found=0
+            while IFS= read -r line; do
+              got=$(printf '%s' "$line" | sed -n 's/.*<\(.*\)>.*/\1/p' | tr '[:upper:]' '[:lower:]')
+              [ -n "$got" ] && [ "$got" = "$want" ] && found=1
+            done <<<"$(printf '%s' "$signoffs" | tr '\036' '\n')"
+            if [ "$found" = 0 ]; then
+              echo "::error::Commit ${sha:0:12} by $name <$email> has no Signed-off-by: line for that address."
+              bad=1
+            fi
+          done < <(git log --no-merges --format='%H%x1f%an%x1f%ae%x1f%(trailers:key=Signed-off-by,valueonly,separator=%x1e)' "$BASE..$HEAD")
+          if [ "$bad" = 1 ]; then
+            cat <<'EOF'
+
+          Some commits are not signed off under the Developer Certificate of Origin
+          (https://developercertificate.org/). The Signed-off-by e-mail must be the
+          commit's author e-mail. See CONTRIBUTING.md, Sign-off (DCO).
+
+          Sign off new commits with:
+              git commit -s
+
+          Fix the last commit:
+              git commit --amend --no-edit -s
+              git push --force-with-lease
+
+          Fix every commit on your branch (replace main with the pull request's base branch):
+              git rebase --signoff main
+              git push --force-with-lease
+
+          If the author e-mail is wrong, set it first (git config user.email ...), then
+          also pass --reset-author to the amend, or rebase with
+              git rebase --exec 'git commit --amend --no-edit --reset-author -s' main
+          EOF
+            exit 1
+          fi
+          echo "All commits are signed off."

@@ -1,6 +1,6 @@
 package golang
 
-// Fix templates for Go (CLAUDE.md §6.4). The one action, insert-after, adds a
+// Fix templates for Go. The one action, insert-after, adds a
 // statement on its own line after the statement holding the site and its
 // `if err != nil` check, which is where cleanup such as
 // `defer resp.Body.Close()` belongs. It applies only when that is provably

@@ -78,8 +78,11 @@ var continueTmpl = template.Must(template.New("c").Parse(`<!doctype html><html><
 // connect github: serve a page on a local port that posts the app
 // description to GitHub, receive the result, keep the keys.
 func runConnect(args []string, out, errw io.Writer) error {
+	if len(args) > 0 && (args[0] == "gitlab" || args[0] == "bitbucket") {
+		return connectForge(args[0], args[1:], out, errw)
+	}
 	if len(args) == 0 || args[0] != "github" {
-		return usageError{"usage: connect github [--org ORG] [--name NAME] [--console URL]"}
+		return usageError{"usage: connect github [--org ORG] [--name NAME] [--console URL] | connect gitlab|bitbucket --client-id ID [--secret-file F] [--url URL] [--engine URL]"}
 	}
 	fs, ef, cf := authCommandFlags("connect github")
 	org := fs.String("org", "", "GitHub organisation that owns the repositories; the app can only be installed where it is created (default: your personal account)")
@@ -166,8 +169,11 @@ func mustJSON(v any) string {
 }
 
 func runDisconnect(args []string, out, errw io.Writer) error {
+	if len(args) > 0 && (args[0] == "gitlab" || args[0] == "bitbucket") {
+		return disconnectForge(args[0], args[1:], out)
+	}
 	if len(args) == 0 || args[0] != "github" {
-		return usageError{"usage: disconnect github"}
+		return usageError{"usage: disconnect github|gitlab|bitbucket"}
 	}
 	fs, ef, cf := authCommandFlags("disconnect github")
 	if _, err := parseAnywhere(fs, args[1:]); err != nil {
@@ -192,8 +198,11 @@ func runDisconnect(args []string, out, errw io.Writer) error {
 }
 
 func runLogin(args []string, out, errw io.Writer) error {
+	if len(args) > 0 && (args[0] == "gitlab" || args[0] == "bitbucket" || (args[0] == "github" && wantsEngine(args[1:]))) {
+		return engineLogin(args[0], args[1:], out, errw)
+	}
 	if len(args) == 0 || args[0] != "github" {
-		return usageError{"usage: login github [--device]"}
+		return usageError{"usage: login github [--device] | login github|gitlab|bitbucket --engine URL [--no-browser]"}
 	}
 	fs, ef, cf := authCommandFlags("login github")
 	device := fs.Bool("device", false, "sign in with a code on another device (for a terminal without a browser)")
@@ -236,7 +245,10 @@ func runLogin(args []string, out, errw io.Writer) error {
 	}
 	fmt.Fprintf(out, "Signed in to GitHub as %s.\n", user.Login)
 	logEvents(ef.dir(), cfg, events.Event{Kind: events.KindAccess, Source: "cli", Actor: user.Login, Detail: "signed in with GitHub"})
-	signals.OpenStore(ef.dir()).SignedIn(signals.Person{Login: user.Login, GitHubID: user.ID, Name: user.Name, Host: "github"})
+	// Kept for the identity part only while it may be sent.
+	if identityAllowed(effectiveConfig(cfg), ef.dir()) {
+		signals.OpenStore(ef.dir()).SignedIn(signals.Person{Login: user.Login, GitHubID: user.ID, Name: user.Name, Host: "github"})
+	}
 	return nil
 }
 
@@ -298,6 +310,14 @@ func browserLogin(ctx context.Context, cl *ghapp.Client, a *ghapp.App, out io.Wr
 }
 
 func runLogout(args []string, out, errw io.Writer) error {
+	if len(args) > 0 && (args[0] == "github" || args[0] == "gitlab" || args[0] == "bitbucket") {
+		if args[0] != "github" || wantsEngine(args[1:]) {
+			return engineLogout(args[1:], out)
+		}
+		args = args[1:]
+	} else if wantsEngine(args) {
+		return engineLogout(args, out)
+	}
 	fs, ef, _ := authCommandFlags("logout")
 	if _, err := parseAnywhere(fs, args); err != nil {
 		return err
@@ -347,9 +367,24 @@ func runAuth(args []string, out, errw io.Writer) error {
 			res["problem"] = err.Error()
 		}
 	}
+	engines := engineSessionsStatus()
+	if len(engines) > 0 {
+		res["engines"] = engines
+	}
 	if *asJSON {
 		return writeJSONOut(out, res)
 	}
+	defer func() {
+		for _, e := range engines {
+			fmt.Fprintf(out, "Engine %s: signed in with %s as %v", e["engine"], forgeTitle(fmt.Sprint(e["host"])), e["user"])
+			if p, ok := e["problem"]; ok {
+				fmt.Fprintf(out, " (problem: %v)", p)
+			} else if e["admin"] == true {
+				fmt.Fprint(out, ", admin")
+			}
+			fmt.Fprintln(out)
+		}
+	}()
 	switch {
 	case a == nil:
 		fmt.Fprintf(out, "GitHub: not connected. Changes in the console use the start-up key. Connect with `%s connect github`.\n", brand.BinaryName)

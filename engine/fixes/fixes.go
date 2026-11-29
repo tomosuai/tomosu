@@ -1,5 +1,5 @@
-// Package fixes turns a check's fix template into a verified drop-in change
-// (CLAUDE.md §5.2 item 7, §6.4). The language fixer proposes insertions; this
+// Package fixes turns a check's fix template into a verified drop-in change.
+// The language fixer proposes insertions; this
 // package applies them and checks the four safety guarantees it can check
 // without running the project:
 //
@@ -41,7 +41,7 @@ var Safety = []string{
 const Unverified = "unverified: your build and tests have not run with this change yet"
 
 // Marker is appended to every line a fix adds or changes, so applied fixes
-// can be traced later (§6.4, §10). It is the Python form; MarkerFor gives the
+// can be traced later. It is the Python form; MarkerFor gives the
 // form for any language.
 func Marker(checkID string) string { return "  # " + brand.ProductName + ": " + checkID }
 

@@ -20,7 +20,7 @@ import (
 	"github.com/tomosuai/tomosu/engine/outcome"
 )
 
-// standInCloud plays Tomosu cloud's outcomes side (the cloud API notes):
+// standInCloud plays Tomosu cloud's outcomes side:
 // it records what it is sent and judges every fix it hears about as
 // regressed, asking for an alert, a reopen and an automatic revert.
 type standInCloud struct {
@@ -167,6 +167,30 @@ func TestFixSafetySyncActsOnVerdicts(t *testing.T) {
 	}
 	if len(cloud.bodies) != 1 || len(alerts) != 1 {
 		t.Errorf("repeated: %d uploads, %d alerts", len(cloud.bodies), len(alerts))
+	}
+
+	// Rule ids: a catalogue rule as it is, anything else (the customer's
+	// own rules) as "custom", as in the learning signals.
+	c := fixsafety.Coder{Salt: []byte("salt")}
+	for _, e := range s.events(c) {
+		if e.Rule != "custom" {
+			t.Errorf("an unknown rule id is sent as it is: %q", e.Rule)
+		}
+	}
+	s.known = func(id string) bool { return id == "01.external-call-timeouts" }
+	for _, e := range s.events(c) {
+		if e.Rule != "01.external-call-timeouts" {
+			t.Errorf("a catalogue rule id: %q", e.Rule)
+		}
+	}
+
+	// With the cloud turned off, fix safety sends and fetches nothing.
+	calls := len(cloud.bodies)
+	s.link = cloudclient.New(cloudclient.Config{Options: cloudclient.Options{URL: srv.URL, Timeout: 2 * time.Second},
+		Off: func() string { return "cloud.enabled is false" }}, st, nil)
+	prs.Put(fixpr.Record{FindingID: "f-2", CheckID: "01.external-call-timeouts", Repo: "acme/shop", Number: 9, State: fixpr.StateMerged, OpenedAt: merged, MergedAt: &merged})
+	if err := s.Sync(ctx); err != nil || len(cloud.bodies) != calls {
+		t.Errorf("cloud off: %v, %d uploads", err, len(cloud.bodies)-calls)
 	}
 }
 

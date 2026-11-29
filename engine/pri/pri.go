@@ -1,5 +1,5 @@
 // Package pri collects what the engine knows for the Production Reliability
-// Index (CLAUDE.md §7).
+// Index.
 //
 // The engine only reports facts. It does not compute any index, weight or
 // score: the cloud turns these facts into the PRI with the same code that
@@ -15,8 +15,8 @@
 // source.
 //
 // What leaves the engine is a Payload: facts keyed by an opaque handle.
-// Names of repositories, services, files and findings never leave
-// (CLAUDE.md §9); the handle-to-name map stays on this machine.
+// Names of repositories, services, files and findings never leave; the
+// handle-to-name map stays on this machine.
 package pri
 
 import (
@@ -100,7 +100,7 @@ type Dev struct {
 	// passed, 0 to 100, over every category including the model's own. The
 	// plugin computes the same number (its back end replaces the LLM's own
 	// figure with passed weights over total weights), minus a cap when one of
-	// five critical rules fails; tomosu's rules carry no cap yet.
+	// five critical rules fails; this engine's rules carry no cap yet.
 	PreAnalysisScore *float64 `json:"pre_analysis_score,omitempty"`
 }
 

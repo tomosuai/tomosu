@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Rename the product in one step (CLAUDE.md §22).
+# Rename the product in one step.
 #   scripts/rename.sh <new-name> [Display Name]
 # Updates branding.yaml, rewrites every tracked occurrence of the old name
 # (lowercase, Capitalized, UPPERCASE), and fails if any occurrence remains.

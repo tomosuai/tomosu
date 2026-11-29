@@ -12,8 +12,8 @@ import (
 type Kind string
 
 const (
-	KindPreMerge  Kind = "pre-merge"
-	KindRuntime   Kind = "runtime"
+	KindPreMerge  Kind = "pre-merge"  // runs on code, before merge
+	KindRuntime   Kind = "runtime"    // runs on production signals
 	KindErrorCode Kind = "error-code" // catalogue row; expands to one pre-merge and one runtime check
 )
 
@@ -21,21 +21,21 @@ const (
 type Tier string
 
 const (
-	TierUnassigned Tier = "unassigned"
-	TierCommunity  Tier = "community"
-	TierPro        Tier = "pro"
+	TierUnassigned Tier = "unassigned" // not yet placed in a channel; maintainers set the tier
+	TierCommunity  Tier = "community"  // open, in this repository
+	TierPro        Tier = "pro"        // delivered by Tomosu cloud, not in this repository
 )
 
-// Status is the lifecycle stage (CLAUDE.md §6.2).
+// Status is the lifecycle stage.
 type Status string
 
 const (
-	StatusCandidate Status = "candidate"
-	StatusShadow    Status = "shadow"
-	StatusActive    Status = "active"
-	StatusTrusted   Status = "trusted"
-	StatusRetired   Status = "retired"
-	StatusDeferred  Status = "deferred" // not applicable to v1 (language or data not available)
+	StatusCandidate Status = "candidate" // written, not yet evaluated or scored
+	StatusShadow    Status = "shadow"    // evaluated, findings counted but not shown
+	StatusActive    Status = "active"    // findings are shown
+	StatusTrusted   Status = "trusted"   // active with a proven precision record
+	StatusRetired   Status = "retired"   // no longer evaluated
+	StatusDeferred  Status = "deferred"  // not applicable to v1 (language or data not available)
 )
 
 // Detect describes how a check is evaluated. Exactly one of Condition (CEL) or

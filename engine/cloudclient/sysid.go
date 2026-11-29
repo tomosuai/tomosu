@@ -11,7 +11,7 @@ import (
 	"strings"
 )
 
-// The system key names one computer in the learning signals (CLAUDE.md §9): the same on every clone, user account
+// The system key names one computer in the learning signals: the same on every clone, user account
 // and data folder of that computer, different on every other computer, and the same whether or not anyone is signed
 // in. It is a one-way hash of the operating system's own machine id, so the machine id itself never leaves the
 // computer and cannot be recovered from the key. It is a label, not a credential: nothing is authorised by it, and

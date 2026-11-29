@@ -1,7 +1,7 @@
 // Package registry downloads rule bundles from the rules registry (the
 // connected side of an air-gapped install, or any engine with internet
 // access) and provides a small directory-backed registry for development and
-// tests. The cloud registry (milestone 8) serves the same HTTP API.
+// tests. The cloud registry serves the same HTTP API.
 //
 // API:
 //
@@ -135,8 +135,8 @@ type PullOptions struct {
 type PullStatus string
 
 const (
-	PullNew      PullStatus = "new"
-	PullUpToDate PullStatus = "up-to-date"
+	PullNew      PullStatus = "new"        // a newer bundle was written
+	PullUpToDate PullStatus = "up-to-date" // nothing newer; nothing was written
 )
 
 // PullResult describes a pull.

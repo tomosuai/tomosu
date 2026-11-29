@@ -1,4 +1,4 @@
-// Package ui is the engine's local, read-only web UI (CLAUDE.md §5.2 item 14).
+// Package ui is the engine's local, read-only web UI.
 //
 // In this milestone it shows rule-bundle status and offers the manual upload
 // path for air-gapped installs. Uploads go through install.Installer.Import,
@@ -136,7 +136,7 @@ func Handler(cfg Config) (http.Handler, error) {
 	if len(cfg.Token) < MinTokenLen {
 		return nil, errors.New("ui: token must be at least 16 characters")
 	}
-	s := &server{cfg: cfg, sess: &sessions{m: map[string]*session{}}, conn: &connecting{m: map[string]time.Time{}}, unlock: &unlockCodes{m: map[string]time.Time{}}}
+	s := &server{cfg: cfg, sess: &sessions{m: map[string]*session{}}, conn: &connecting{m: map[string]time.Time{}}, unlock: &unlockCodes{m: map[string]time.Time{}}, cli: &cliLogins{m: map[string]*cliLogin{}}}
 	if cfg.GitHub != nil && cfg.GitHub.Store != nil {
 		if db := cfg.GitHub.Store.DB(); db != nil {
 			// sessions.json is what older versions kept in <data dir>/github.
@@ -186,6 +186,7 @@ func Handler(cfg Config) (http.Handler, error) {
 	s.forgeRoutes(mux)
 	s.consoleRoutes(mux)
 	s.authRoutes(mux)
+	s.cliLoginRoutes(mux)
 	s.unlockRoutes(mux)
 	s.ruleNewRoutes(mux)
 	s.restartRoutes(mux)
@@ -194,6 +195,7 @@ func Handler(cfg Config) (http.Handler, error) {
 	s.memoryRoutes(mux)
 	s.auditRoutes(mux)
 	s.keyRoutes(mux)
+	s.agentAskRoutes(mux)
 	mux.HandleFunc("GET /agent", s.agentPage)
 	mux.HandleFunc("GET /api/agent", s.apiAgent)
 	mux.HandleFunc("GET /api/rules/status", s.status)
@@ -208,6 +210,8 @@ type server struct {
 	sess   *sessions
 	conn   *connecting
 	unlock *unlockCodes
+	// cli are terminal sign-ins waiting for the person (clilogin.go).
+	cli *cliLogins
 	// restart says a saved change needs a restart to take effect.
 	restart pendingRestart
 	// plans are Auto Fix plans waiting to be applied.
@@ -390,36 +394,38 @@ var pageTmpl = template.Must(template.New("page").Funcs(template.FuncMap{
 		}
 		return fmt.Sprintf("%.0f ms", f)
 	},
-	"base":          func(p string) string { return p[strings.LastIndex(p, "/")+1:] },
-	"sev":           severity,
-	"stats":         explain.StatRows,
-	"ev0":           ev0,
-	"diffrows":      diffRows,
-	"preview":       func(p string) []diffRow { return previewRows(p, 5) },
-	"originclass":   originClass,
-	"route":         finding.RouteOf,
-	"routename":     func(k string) string { return finding.RouteName[k] },
-	"routes":        routeCounts,
-	"reasonlabel":   reasonLabel,
-	"rejectreasons": func() []string { return graph.RejectReasons },
-	"count":         countFor,
-	"sub":           func(a, b int) int { return a - b },
-	"add":           func(a, b int) int { return a + b },
-	"stagelabel":    stageLabel,
-	"gcolor":        gColor,
-	"fixlock":       func(back, what string) fixSafetyLock { return fixSafetyLock{Back: back, What: what} },
-	"navitems":      func() []navItem { return navItems },
-	"icon":          func(s string) template.HTML { return template.HTML(s) },
-	"logo":          func() template.HTML { return template.HTML(logoSVG()) },
-	"product":       func() string { return brand.DisplayName },
-	"asset":         assetURL,
-	"hasprefix":     strings.HasPrefix,
-	"hassuffix":     strings.HasSuffix,
-	"contribkind":   contribKind,
-	"agentline":     agentLine,
-	"agentshort":    agentShort,
-	"list":          func(v ...string) []string { return v },
-	"join":          strings.Join,
+	"base":            func(p string) string { return p[strings.LastIndex(p, "/")+1:] },
+	"sev":             severity,
+	"stats":           explain.StatRows,
+	"ev0":             ev0,
+	"diffrows":        diffRows,
+	"preview":         func(p string) []diffRow { return previewRows(p, 5) },
+	"originclass":     originClass,
+	"route":           finding.RouteOf,
+	"routename":       func(k string) string { return finding.RouteName[k] },
+	"routes":          routeCounts,
+	"reasonlabel":     reasonLabel,
+	"rejectreasons":   func() []string { return graph.RejectReasons },
+	"count":           countFor,
+	"sub":             func(a, b int) int { return a - b },
+	"add":             func(a, b int) int { return a + b },
+	"stagelabel":      stageLabel,
+	"gcolor":          gColor,
+	"fixlock":         func(back, what string) fixSafetyLock { return fixSafetyLock{Back: back, What: what} },
+	"navitems":        func() []navItem { return navItems },
+	"icon":            func(s string) template.HTML { return template.HTML(s) },
+	"logo":            func() template.HTML { return template.HTML(logoSVG()) },
+	"product":         func() string { return brand.DisplayName },
+	"scheduleChoices": func() any { return scheduleChoices },
+	"bin":             func() string { return brand.BinaryName },
+	"asset":           assetURL,
+	"hasprefix":       strings.HasPrefix,
+	"hassuffix":       strings.HasSuffix,
+	"contribkind":     contribKind,
+	"agentline":       agentLine,
+	"agentshort":      agentShort,
+	"list":            func(v ...string) []string { return v },
+	"join":            strings.Join,
 	// hasword says a space-separated list holds a word ("s3 gcs" has "s3").
 	"hasword": func(list, w string) bool {
 		for _, x := range strings.Fields(list) {

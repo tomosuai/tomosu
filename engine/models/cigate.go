@@ -5,8 +5,7 @@ package models
 //
 // The prompt is not in this program. The engine sends the changes (and the
 // person's own CI/CD prompt, when they wrote one) to Tomosu cloud, which holds
-// the master prompt, makes the one model call and sends back a verdict
-// (contract: the cloud API notes, "The CI/CD check"). What this file
+// the master prompt, makes the one model call and sends back a verdict. What this file
 // does is shape and redact what is sent, and check what comes back.
 //
 // What is sent, only to Tomosu cloud and only when the person turned the gate
@@ -23,6 +22,8 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/tomosuai/tomosu/engine/cloudlink"
 )
 
 // GateThreshold is the ready score, out of 100, a batch needs to pass.
@@ -173,7 +174,11 @@ func CIGate(ctx context.Context, cfg Config, in GateInput, client *http.Client) 
 		client = &http.Client{}
 	}
 	var out gateReply
-	if err := post(ctx, client, base+"/ci-gate", map[string]string{"Authorization": "Bearer " + token}, body, &out); err != nil {
+	hc, err := tomosuHTTP(client, base, cloudlink.CIGate)
+	if err != nil {
+		return GateVerdict{}, err
+	}
+	if err := post(ctx, hc, base+"/ci-gate", map[string]string{"Authorization": "Bearer " + token}, body, &out); err != nil {
 		return GateVerdict{}, gateError(err)
 	}
 	return out.verdict(in.Changes, redactor)

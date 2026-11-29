@@ -1,5 +1,5 @@
 # Detection logic for one runtime signal. Overlays the catalogue entry with the same id.
-# Production coverage (2026-11-24, the design notes): Catches any database error so none goes unseen, even below the specific E06 signals' thresholds or with a code
+# Production coverage: Catches any database error so none goes unseen, even below the specific E06 signals' thresholds or with a code
 # they do not name. Steps aside when a specific signal fires on the same call (fallback).
 checks:
   - id: R08.database-errors

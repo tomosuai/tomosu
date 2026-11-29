@@ -515,7 +515,7 @@ func (s *server) authRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /connect/github/disconnect", s.disconnect)
 	mux.HandleFunc("GET /auth/github/login", s.login)
 	mux.HandleFunc("GET /auth/github/callback", s.callback)
-	mux.HandleFunc("POST /auth/logout", s.logout)
+	mux.HandleFunc("POST /auth/logout", jsonAnswers(s.logout))
 }
 
 // me tells the page who is signed in, so it can show the right controls.
@@ -985,15 +985,27 @@ func (s *server) callback(w http.ResponseWriter, r *http.Request) {
 	for _, rp := range repos {
 		se.repos[strings.ToLower(rp.FullName)] = rp
 	}
-	// Signing in again from a browser that already had a session replaces it.
-	if old := s.session(r); old != nil {
-		s.sess.drop(old.id)
+	// A sign-in started for a terminal (clilogin.go) goes to that terminal;
+	// the browser keeps whatever session it had.
+	cliCode, forTerminal := cliLoginCode(next)
+	if forTerminal {
+		s.sess.put(se)
+		s.event("sign-in", user.Login, "signed in with GitHub for a terminal")
+	} else {
+		// Signing in again from a browser that already had a session replaces it.
+		if old := s.session(r); old != nil {
+			s.sess.drop(old.id)
+		}
+		s.sess.put(se)
+		setSessionCookies(w, r, se)
+		s.event("sign-in", user.Login, "signed in with GitHub")
 	}
-	s.sess.put(se)
-	setSessionCookies(w, r, se)
-	s.event("sign-in", user.Login, "signed in with GitHub")
 	if s.cfg.GitHub != nil && s.cfg.GitHub.OnSignIn != nil {
 		s.cfg.GitHub.OnSignIn(*user)
+	}
+	if forTerminal {
+		s.cliLoginFinish(w, r, cliCode, se)
+		return
 	}
 	if fromInstall {
 		s.event("github", user.Login, "app installed or updated")

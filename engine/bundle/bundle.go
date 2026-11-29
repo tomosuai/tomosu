@@ -1,4 +1,4 @@
-// Package bundle builds, signs, verifies and serves rule bundles (CLAUDE.md §6.5).
+// Package bundle builds, signs, verifies and serves rule bundles.
 //
 // A bundle is a canonical JSON document holding a manifest, categories and
 // checks. It is signed with a detached signature over its SHA-256 digest.

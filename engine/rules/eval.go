@@ -31,7 +31,7 @@ type Match struct {
 	Matched bool
 	// Evidence lists facts that satisfied the condition, for the reasoning
 	// trail. It never contains the condition itself, so detection logic of
-	// protected (Pro) checks cannot leak into any output (CLAUDE.md §23).
+	// protected (Pro) checks cannot leak into any output.
 	Evidence []string
 }
 
@@ -78,7 +78,7 @@ func AnalyzerNames() []string {
 	return out
 }
 
-// Limits bound the cost of evaluating a single check (CLAUDE.md §13, §14).
+// Limits bound the cost of evaluating a single check.
 type Limits struct {
 	// CostLimit caps CEL's runtime cost units per evaluation, when TrackCost
 	// is on.

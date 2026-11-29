@@ -26,9 +26,9 @@ import (
 type Signal string
 
 const (
-	Traces  Signal = "traces"
-	Metrics Signal = "metrics"
-	Logs    Signal = "logs"
+	Traces  Signal = "traces"  // trace spans
+	Metrics Signal = "metrics" // metric data points
+	Logs    Signal = "logs"    // log records
 )
 
 // Decode converts an OTLP export request into a Batch. The request body of
@@ -294,7 +294,7 @@ func convertLogs(ld *logspb.LogsData, b *Batch) {
 				}
 				// OpenTelemetry events (log records with event.name) are kept by
 				// name only: GenAI events carry prompts and responses in their
-				// body, which must never be stored (§9).
+				// body, which must never be stored.
 				if ev := firstOf(a, "event.name"); ev != "" {
 					l.Template = "event " + truncate(ev, 100)
 					if l.Severity == 0 {

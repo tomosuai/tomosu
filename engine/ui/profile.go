@@ -14,8 +14,8 @@ import (
 // are two separate sign-ins and the page keeps them apart:
 //
 //   - the Tomosu account: signing up on Tomosu cloud with Google or GitHub.
-//     That account carries the plan (Pro for every cloud account for now,
-//     owner 2026-11-17; the cloud may say otherwise and is then believed);
+//     That account carries the plan (taken from the cloud's sign-in answer, which is
+//     always believed over any default);
 //   - this engine: the GitHub (or GitLab, Bitbucket) sign-in through the
 //     customer's own app, or a browser unlocked with a key. It says who you
 //     are on this engine and what you may change here; on its own it is the

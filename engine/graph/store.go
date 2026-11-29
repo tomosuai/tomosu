@@ -1,4 +1,4 @@
-// Package graph is the engine's context graph (CLAUDE.md §5.2 item 3, §12):
+// Package graph is the engine's context graph:
 // environments, services, instances and the versions each instance runs,
 // operations (endpoints and dependencies) with per-minute aggregates, kept
 // error and slow spans, exceptions, log templates, metrics, and links from
@@ -78,7 +78,7 @@ var migrations = []string{
 		first_seen INTEGER NOT NULL, last_seen INTEGER NOT NULL, last_eval INTEGER NOT NULL,
 		evals_true INTEGER NOT NULL, false_streak INTEGER NOT NULL, finding TEXT NOT NULL,
 		PRIMARY KEY(check_id, subject));`,
-	// 3: Accept / Reject on recommendations (§6.4c). The latest reaction per
+	// 3: Accept / Reject on recommendations. The latest reaction per
 	// finding wins; a reject hides the finding for that code location.
 	`CREATE TABLE IF NOT EXISTS reactions (
 		finding_id TEXT NOT NULL, check_id TEXT NOT NULL, reaction TEXT NOT NULL, reason TEXT NOT NULL DEFAULT '',
@@ -159,7 +159,7 @@ func (s *Store) migrate() error {
 // Close closes the store.
 func (s *Store) Close() error { return s.db.Close() }
 
-// DB exposes the database to the runtime evaluator (milestone 4).
+// DB exposes the database to the runtime evaluator.
 func (s *Store) DB() *sql.DB { return s.db }
 
 // Prune deletes detail older than detail and aggregates older than agg.

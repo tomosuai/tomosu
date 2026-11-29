@@ -5,7 +5,7 @@ import (
 	"sync"
 )
 
-// Pro prompts (the design notes, step 3).
+// Pro prompts.
 //
 // A Pro account's encrypted package from Tomosu cloud can carry Pro system prompts next to the Pro rules. The engine
 // opens the package in memory only and installs them here; they replace the open system prompt of one model call, or,

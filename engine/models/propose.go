@@ -1,6 +1,6 @@
 package models
 
-// Rule proposals (CLAUDE.md §6.4d): a pattern people accepted repeatedly as
+// Rule proposals: a pattern people accepted repeatedly as
 // AI-suggested findings is turned into a candidate deterministic rule. The
 // customer's own model writes a CEL condition from the index facts of the
 // flagged code and of the fixed code; the engine then runs the rule against

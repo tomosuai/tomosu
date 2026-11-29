@@ -1,6 +1,6 @@
 package main
 
-// run: the runtime engine (CLAUDE.md §5.1): OTLP receiver, context graph,
+// run: the runtime engine: OTLP receiver, context graph,
 // code linking and the local UI.
 
 import (
@@ -29,6 +29,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/tomosuai/tomosu/engine/agentbudget"
 	"github.com/tomosuai/tomosu/engine/agentmem"
 	"github.com/tomosuai/tomosu/engine/book"
 	"github.com/tomosuai/tomosu/engine/cloudclient"
@@ -50,7 +51,7 @@ import (
 	"github.com/tomosuai/tomosu/engine/ui"
 )
 
-// Default listen addresses. Loopback by default (§11 single node); use
+// Default listen addresses. Loopback by default; use
 // --listen 0.0.0.0 in containers and Kubernetes.
 const (
 	defaultGRPCPort = "4317"
@@ -213,7 +214,7 @@ func (v *runtimeView) Status() ui.RuntimeStatus {
 	st := ui.RuntimeStatus{Mode: is.Mode, WarmingUp: time.Since(v.started) < warmUp, Uptime: time.Since(v.started).Round(time.Second).String(),
 		Received: is.Spans + is.Logs + is.Points, Accepted: is.Accepted, Dropped: dropped, QueueFill: is.QueueFill,
 		Indexes: len(cs.Indexes), IndexErrors: len(cs.Errors),
-		Detail: v.detail(is, cs)}
+		Detail: v.detail(is, cs), Paused: is.Paused, DroppedPaused: is.Dropped[ingest.DropPaused]}
 	_, st.RulesVersion = v.rules.Current()
 	es := v.eval.Stats()
 	st.ActiveFindings, st.Signals = es.Active, es.Checks
@@ -519,6 +520,59 @@ func runEngineCtx(ctx context.Context, args []string, out, errw io.Writer) error
 		// A page asks for the list several times; building it walks every index
 		// and signal, so reuse it for a few seconds.
 		ListCache: 5 * time.Second}
+	// con is the console, set further down; the agent hooks below read the
+	// settings as they are now through it (liveCfg), so the schedule and the
+	// daily budget apply without a restart.
+	var con *console
+	liveCfg := func() *config.Config {
+		if con != nil {
+			return con.current()
+		}
+		return cfg
+	}
+	daily := agentbudget.Open(dataDir)
+	liveLimits := func() agentbudget.Limits {
+		c := liveCfg()
+		if c == nil {
+			return agentbudget.Limits{}
+		}
+		return agentbudget.Limits{Calls: c.LLM.DailyCalls(), Tokens: c.LLM.MaxDailyTokens}
+	}
+	// run.ingest: pausing and resuming applies within seconds, with no
+	// restart. Paused data is dropped as it arrives and counted; the
+	// sender is never slowed.
+	applyIngest := func() {
+		c := liveCfg()
+		p := c != nil && c.Run.IngestPaused()
+		if p != rcv.Paused() {
+			rcv.SetPaused(p)
+			fmt.Fprintf(errw, "note: taking in OpenTelemetry data is %s (run.ingest)\n", map[bool]string{true: "paused", false: "resumed"}[p])
+		}
+	}
+	applyIngest()
+	go func() {
+		t := time.NewTicker(2 * time.Second)
+		defer t.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+				applyIngest()
+			}
+		}
+	}()
+	// The agent's schedule and daily budget, as they are now.
+	bookCfg.AgentGate = func() book.AgentGate {
+		c := liveCfg()
+		if c == nil {
+			return book.AgentGate{Mode: book.GateContinuous}
+		}
+		sch := c.LLM.RuntimeSchedule()
+		st := daily.Status(liveLimits())
+		return book.AgentGate{Mode: sch.Mode, Every: sch.Every, Label: sch.String(), MinSeverity: c.LLM.MinSeverity(),
+			Signals: c.LLM.RuntimeSignals, BudgetOut: st.Exhausted, ResumeAt: st.ResumeAt}
+	}
 	var mem *agentmem.Memory
 	if cfg != nil && cfg.LLM.Enabled {
 		mem = agentmem.Open(dataDir, cfg.LLM.MemoryDays)
@@ -534,7 +588,7 @@ func runEngineCtx(ctx context.Context, args []string, out, errw io.Writer) error
 				for _, c := range src.checks {
 					checks[c.ID] = c
 				}
-				st := &llmStage{cfg: cfg, src: src, ev: ev, checks: checks, idx: e.Index, root: root, errw: errw, mode: "run", mem: mem}
+				st := &llmStage{cfg: cfg, src: src, ev: ev, checks: checks, idx: e.Index, root: root, errw: errw, mode: "run", mem: mem, daily: daily, limits: liveLimits}
 				out := st.apply(actx, len(fs), fs)
 				if sum := st.Summary(); sum != nil {
 					fmt.Fprintf(errw, "%s: %s\n", e.Repo, sum.Line())
@@ -543,8 +597,7 @@ func runEngineCtx(ctx context.Context, args []string, out, errw io.Writer) error
 				return out
 			}
 			// Rule findings production points at with no drop-in fix: the
-			// agent drafts one first, with the production evidence (§6.4d
-			// case 2 at runtime).
+			// agent drafts one first, with the production evidence.
 			bookCfg.DataDir = dataDir
 			if config.On(cfg.LLM.Draft) {
 				bookCfg.Draft = func(actx context.Context, e *codestore.Entry, root string, fs []finding.Finding) []finding.Finding {
@@ -556,7 +609,7 @@ func runEngineCtx(ctx context.Context, args []string, out, errw io.Writer) error
 					for _, c := range src.checks {
 						checks[c.ID] = c
 					}
-					st := &llmStage{cfg: cfg, src: src, ev: ev, checks: checks, idx: e.Index, root: root, errw: errw, mode: "run", mem: mem}
+					st := &llmStage{cfg: cfg, src: src, ev: ev, checks: checks, idx: e.Index, root: root, errw: errw, mode: "run", mem: mem, daily: daily, limits: liveLimits}
 					out := st.applyRuntimeDrafts(actx, fs)
 					if sum := st.Summary(); sum != nil {
 						fmt.Fprintf(errw, "%s: runtime drafts: %s\n", e.Repo, sum.Line())
@@ -568,7 +621,7 @@ func runEngineCtx(ctx context.Context, args []string, out, errw io.Writer) error
 				bookCfg.AgentOff = "llm.draft is off (Settings → " + finding.Agent() + ")"
 			}
 			// Production signals no rule explains: the agent reads the
-			// investigation's suspects with the evidence (§6.3a).
+			// investigation's suspects with the evidence.
 			if !config.On(cfg.LLM.Review) {
 				bookCfg.AgentOff = "llm.review is off (Settings → " + finding.Agent() + ")"
 			} else {
@@ -581,7 +634,7 @@ func runEngineCtx(ctx context.Context, args []string, out, errw io.Writer) error
 					for _, c := range src.checks {
 						checks[c.ID] = c
 					}
-					st := &llmStage{cfg: cfg, src: src, ev: ev, checks: checks, idx: e.Index, root: root, errw: errw, mode: "run", mem: mem}
+					st := &llmStage{cfg: cfg, src: src, ev: ev, checks: checks, idx: e.Index, root: root, errw: errw, mode: "run", mem: mem, daily: daily, limits: liveLimits}
 					found := st.applyRuntime(actx, r)
 					if sum := st.Summary(); sum != nil {
 						fmt.Fprintf(errw, "%s: %s: %s\n", e.Repo, r.CheckID, sum.Line())
@@ -666,12 +719,12 @@ func runEngineCtx(ctx context.Context, args []string, out, errw io.Writer) error
 	} else {
 		cfgFile = firstNonEmpty(*cf, os.Getenv(brand.Env("CONFIG")))
 	}
-	con := &console{cfgFile: cfgFile, dataDir: dataDir, evlog: evlog, live: live, eval: ev, code: code, recs: recs, store: store, puller: puller, view: view, indexDir: *indexDir}
+	con = &console{cfgFile: cfgFile, dataDir: dataDir, evlog: evlog, live: live, eval: ev, code: code, recs: recs, store: store, puller: puller, view: view, indexDir: *indexDir}
 	con.reloadCustom()
 	// The link to Tomosu cloud: idle until someone signs up from the PRI card,
 	// and never in the way of findings (every call is time-boxed and any
 	// failure is only recorded for the console).
-	cloud = newCloudLink(cfg, dataDir, &priCollector{recs: recs, view: view, code: code, ev: ev, branches: branchScans, prs: fixpr.OpenStore(dataDir)})
+	cloud = newCloudLinkLive(cfg, con.current, dataDir, &priCollector{recs: recs, view: view, code: code, ev: ev, branches: branchScans, prs: fixpr.OpenStore(dataDir)})
 	go cloud.Run(ctx, 45*time.Second, func(f string, a ...any) { fmt.Fprintf(errw, "warning: "+f+"\n", a...) })
 	// Pro rules: for a Pro account, fetched encrypted to this install, opened
 	// in memory only, and kept working offline until they expire.
@@ -682,10 +735,12 @@ func runEngineCtx(ctx context.Context, args []string, out, errw io.Writer) error
 		fmt.Fprintf(errw, "warning: pro rules: %v\n", err)
 	}
 	go pro.Run(ctx, 30*time.Second, proInterval(cfg), func(f string, a ...any) { fmt.Fprintf(errw, "warning: "+f+"\n", a...) })
-	// Learning signals: anonymous counts of how rules, fixes, the agent and
-	// the product fare, sent every few hours (never code, paths, real names
-	// or personal data; `signals show`). Never in the way of findings.
+	// Learning signals: counts of how rules, fixes, the agent and the
+	// product fare, and, with identity on, who uses the engine; sent every
+	// hour with no sign-in (never code or paths; `signals show`). Never in
+	// the way of findings.
 	sig := newSignals(dataDir, evlog, cloud, con.current)
+	con.signals = sig
 	sig.known = func(id string) bool {
 		if src := live.p.Load(); src != nil {
 			for _, c := range src.checks {
@@ -821,6 +876,9 @@ func runEngineCtx(ctx context.Context, args []string, out, errw io.Writer) error
 		// GitLab and Bitbucket on Connect: the customer's own OAuth application.
 		cfg.Forges = forge.OpenStore(con.dataDir)
 		cfg.OnForgeSignIn = func(host string, u forge.User, groups []string) {
+			if !identityAllowed(con.current(), con.dataDir) {
+				return
+			}
 			st := signals.OpenStore(con.dataDir)
 			st.SignedIn(signals.Person{Login: u.Login, Name: u.Name, Host: host, UserID: u.ID})
 			st.AddOrgs(host, groups)
@@ -860,11 +918,11 @@ func runEngineCtx(ctx context.Context, args []string, out, errw io.Writer) error
 			return kept, reverted
 		}
 		go watchFixes(ctx, fixes, 5*time.Minute)
-		// Fix safety's paid steps (the design notes, phase 3): only
+		// Fix safety's paid steps: only
 		// with a Tomosu cloud sign-in whose plan includes them.
 		if cloud != nil {
 			fsvc := &fixSafetyService{store: fixsafety.OpenStore(dataDir), tracker: fixes, link: cloud, graph: store, recs: recs, prs: prs.store,
-				gh: ghapp.OpenStore(dataDir), cfg: con.current, now: time.Now, evlog: evlog,
+				gh: ghapp.OpenStore(dataDir), cfg: con.current, now: time.Now, evlog: evlog, known: sig.known,
 				logf: func(format string, a ...any) { fmt.Fprintf(errw, "warning: "+format+"\n", a...) }}
 			if *uiAddr != "" {
 				fsvc.console = consoleURL(*uiAddr)
@@ -894,7 +952,7 @@ func runEngineCtx(ctx context.Context, args []string, out, errw io.Writer) error
 				for _, c := range src.checks {
 					checks[c.ID] = c
 				}
-				st := &llmStage{cfg: econf, src: src, ev: ev, checks: checks, idx: idx, root: root, errw: errw, mode: "scan", mem: mem}
+				st := &llmStage{cfg: econf, src: src, ev: ev, checks: checks, idx: idx, root: root, errw: errw, mode: "scan", mem: mem, daily: daily, limits: liveLimits}
 				out := st.apply(actx, len(fs), fs)
 				line := "model assist was asked for but did not run"
 				if sum := st.Summary(); sum != nil {

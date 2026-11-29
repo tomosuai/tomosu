@@ -12,7 +12,7 @@ checks:
     kind: pre-merge
     name: 'Agent has no effective per-run token or spend budget'
     version: 1
-    # Active (owner 2026-11-14): measured on ~3,700 files of real projects,
+    # Active: measured on ~3,700 files of real projects,
     # including the OpenAI cookbook's agent loops, with no false positives;
     # the condition (model call in a loop with no exit but an error) is
     # strict by construction.

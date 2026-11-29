@@ -1,6 +1,6 @@
 package signals
 
-// Detailed sections of the learning signals (owner, 2026-11-21): every scan,
+// Detailed sections of the learning signals: every scan,
 // the open findings, runtime, the rules catalogue, the context graph and
 // contributions, so Tomosu cloud's admin page can show each customer's scans,
 // repositories, people and organizations.
@@ -225,7 +225,7 @@ func contribTarget(detail string) string {
 	return "other"
 }
 
-// Repository labels (owner, 2026-11-21): a public repository is shown by
+// Repository labels: a public repository is shown by
 // its real name while cloud.channels.identity is on; any other repository is
 // shown as "Private repo" (or "Public repo" with identity off). A hidden key,
 // the look-alike name, still tells repositories apart.

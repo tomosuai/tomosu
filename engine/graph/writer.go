@@ -29,7 +29,7 @@ type Source interface {
 	Next(ctx context.Context) (*telemetry.Batch, bool)
 }
 
-// WriterConfig tunes reduction (§13 "reduce early").
+// WriterConfig tunes reduction.
 type WriterConfig struct {
 	// SampleOneIn keeps 1 in N ordinary traces in detail; errors, slow spans
 	// and the rest of their traces are always kept.

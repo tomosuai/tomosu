@@ -47,6 +47,7 @@ type Public struct {
 	LastUsed  *time.Time `json:"last_used,omitempty"`
 }
 
+// Public returns the key without its hash, for listing.
 func (k Key) Public() Public {
 	return Public{ID: k.ID, Name: k.Name, Prefix: k.Prefix, Created: k.Created, CreatedBy: k.CreatedBy, LastUsed: k.LastUsed}
 }

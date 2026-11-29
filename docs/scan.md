@@ -162,6 +162,7 @@ If the provider fails, times out or answers badly, the scan warns once, stops as
 | `--exclude-third-party` | off | Leave vendored and generated files out. By default they are scanned and their findings are labeled **third-party** (`vendored` or `generated`) so they can be told apart from your own code; they never get a drop-in edit (fix the generator or upstream instead). Vendored: files under `vendor/`, `third_party/`, `Godeps/` and similar. Generated: names such as `*.pb.go`, `*_pb2.py`, `zz_generated.*`, or a generator marker such as `Code generated ... DO NOT EDIT` or `@generated` near the top. |
 | `--exclude <dir>` | — | Directory names to skip. Repeatable or comma-separated. `.git`, virtualenvs, `node_modules`, `build`, `dist`, caches and hidden folders are always skipped. |
 | `--exit-code` | off | Exit with `1` when there are findings, for CI gates you choose to add. |
+| `--report-shadow` | off | Also report rules in `shadow` for this run (`rules try` uses it, so a new rule shows what it finds before you make it active). |
 | `--rules <dir\|bundle>` | see below | Use these rules instead of the default source. |
 | `--index <file>` | — | Evaluate a prebuilt code index from `tomosu index` instead of reading source. |
 | `--workers <n>` | CPU count | Parallel indexing workers. |
@@ -198,7 +199,7 @@ Only checks with detection logic and status `active` or `trusted` are reported. 
 tomosu index . --out code-index.json
 ```
 
-This writes the facts the checks run against, tagged with the repository and commit. It is what CI publishes for the running engine to link production signals to code (§5.2). The index holds facts, such as which function calls `requests.post` and with which keyword arguments, plus short fragments like a SQL string. It does not hold source files. `scan --index code-index.json` evaluates an index without the source.
+This writes the facts the checks run against, tagged with the repository and commit. It is what CI publishes for the running engine to link production signals to code. The index holds facts, such as which function calls `requests.post` and with which keyword arguments, plus short fragments like a SQL string. It does not hold source files. `scan --index code-index.json` evaluates an index without the source.
 
 **Packaged indexes** are what CI should publish:
 
@@ -234,4 +235,4 @@ Before release, checks are also run against large open-source Python projects (D
 
 ## Privacy
 
-`scan` runs entirely locally. Reports contain file paths, line numbers, the flagged lines and each check's name, risk and fix. **They never contain a check's detection logic**, which keeps Pro rules protected (§23). A test fails if any condition or parameter text appears in text, JSON or SARIF output.
+`scan` runs entirely locally. Reports contain file paths, line numbers, the flagged lines and each check's name, risk and fix. **They never contain a check's detection logic**, which keeps Pro rules protected. A test fails if any condition or parameter text appears in text, JSON or SARIF output.

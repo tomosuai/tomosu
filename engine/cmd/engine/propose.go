@@ -1,7 +1,7 @@
 package main
 
 // `rules propose`: AI-suggested patterns people accepted repeatedly become
-// candidate deterministic rules (CLAUDE.md §6.4d). Each proposal is written
+// candidate deterministic rules. Each proposal is written
 // as a rule folder with positive and negative examples taken from local agent
 // memory. With model assist on, the customer's own model writes the
 // condition and the engine tests it against the examples, sending failures
@@ -56,7 +56,7 @@ func rulesPropose(args []string, out, errw io.Writer) error {
 	ef := addEngineFlags(fs)
 	cf := configFlag(fs)
 	minAcc := fs.Int("min", agentmem.ProposeMinAccepted, "accepted findings a pattern needs")
-	pattern := fs.String("pattern", "", "propose only this pattern key (from `digest --json`)")
+	pattern := fs.String("pattern", "", "propose only this pattern key (from 'digest --json')")
 	dest := fs.String("out", "", "where to write rule folders (default <data-dir>/proposed-rules)")
 	attempts := fs.Int("attempts", 3, "condition attempts with the model before giving up")
 	asJSON := fs.Bool("json", false, "print the result as JSON")

@@ -17,7 +17,7 @@ import (
 const agentParallel = 2
 
 // agentRuntimeEligible is a runtime finding no rule explains, which Tomosu
-// Agent may investigate (CLAUDE.md §6.3a step 5).
+// Agent may investigate.
 func agentRuntimeEligible(f finding.Finding) bool {
 	return f.Origin == finding.OriginRuntime && !f.AISuggested() && !f.Fix.HasChange()
 }
@@ -93,6 +93,7 @@ func (b *Book) agentCauses(fs []finding.Finding) []finding.Finding {
 	var out []finding.Finding
 	var pending []agentJob
 	now := b.cfg.Now()
+	g := b.gate()
 	for _, f := range fs {
 		if !agentRuntimeEligible(f) {
 			out = append(out, f)
@@ -107,6 +108,7 @@ func (b *Book) agentCauses(fs []finding.Finding) []finding.Finding {
 		b.mu.Lock()
 		ans, asked := b.agentRT[key]
 		running := b.inflight[key]
+		may, why := b.mayStart(g, f, "looks for causes again")
 		b.mu.Unlock()
 		if asked && len(ans.Findings) > 0 {
 			for _, a := range ans.Findings {
@@ -123,18 +125,26 @@ func (b *Book) agentCauses(fs []finding.Finding) []finding.Finding {
 		case running:
 			out = append(out, withAgentNote(f, finding.Agent()+" is investigating this production problem"))
 		case asked && now.Sub(ans.At) < agentRetry:
-			out = append(out, withAgentNote(f, fmt.Sprintf("%s read the likely causes on %s and named no cause it could confirm in the code; it looks again when the evidence changes",
-				finding.Agent(), ans.At.Local().Format("Jan 2 15:04"))))
+			out = append(out, withAgentNote(f, fmt.Sprintf("%s read the likely causes on %s and named no cause it could confirm in the code; it looks again when the evidence changes. Ask %s on this finding to look again now",
+				finding.Agent(), ans.At.Local().Format("Jan 2 15:04"), finding.Agent())))
+		case !may:
+			out = append(out, withAgentNote(f, why))
 		default:
 			out = append(out, withAgentNote(f, "Queued for "+finding.Agent()))
 			pending = append(pending, agentJob{key: key, f: f, prio: agentPriority(f)})
 		}
 	}
 	sortJobs(pending)
-	for _, j := range pending {
+	for i, j := range pending {
 		if !b.claim(j.key) {
+			b.mu.Lock()
+			b.queued = b.queued || i < len(pending)
+			b.mu.Unlock()
 			break
 		}
+		b.mu.Lock()
+		b.started(j.f.ID)
+		b.mu.Unlock()
 		e, _ := b.cfg.Code.Deployed(j.f.Location.Repo, j.f.Location.Commit)
 		root := b.cfg.Sources[j.f.Location.Repo]
 		go func(j agentJob) {
@@ -161,13 +171,47 @@ func (b *Book) claim(key string) bool {
 }
 
 // draftKey identifies a draft request for a rule finding production points
-// at: the finding and the signals routed to it.
+// at: the finding alone. The finding's id already changes with the code, so
+// a new commit is drafted again. The signals routed to it are not part of
+// the key: under steady load they come and go and change order from one
+// evaluation to the next, and keying on them asked the model for the same
+// function's fix again every few seconds.
 func draftKey(f finding.Finding) string {
-	k := "draft|" + f.ID
-	if f.Investigation != nil {
-		k += "|" + strings.Join(f.Investigation.Signals, ",")
+	return "draft|" + f.ID
+}
+
+// foldDraftKeys merges answers saved under the older keys
+// ("draft|<id>|<signals>") into one per finding, keeping a drafted fix over
+// an empty answer and the newer of two alike, so an upgraded engine reuses
+// the drafts it already paid for instead of asking for them again.
+func foldDraftKeys(m map[string]agentAnswer) {
+	for k, ans := range m {
+		rest, ok := strings.CutPrefix(k, "draft|")
+		if !ok {
+			continue
+		}
+		id, _, legacy := strings.Cut(rest, "|")
+		if !legacy {
+			continue
+		}
+		delete(m, k)
+		nk := "draft|" + id
+		if cur, ok := m[nk]; !ok || betterDraft(ans, cur) {
+			m[nk] = ans
+		}
 	}
-	return k
+}
+
+// betterDraft says whether answer a should replace b.
+func betterDraft(a, b agentAnswer) bool {
+	if ha, hb := hasDraft(a), hasDraft(b); ha != hb {
+		return ha
+	}
+	return a.At.After(b.At)
+}
+
+func hasDraft(a agentAnswer) bool {
+	return len(a.Findings) > 0 && a.Findings[0].Fix != nil && a.Findings[0].Fix.Kind == finding.FixAIDraft
 }
 
 // needsRuntimeDraft is a rule finding a runtime signal was routed to with no
@@ -184,6 +228,7 @@ func (b *Book) draftCauses(fs []finding.Finding) []finding.Finding {
 	byRepo := map[string][]int{}
 	var order []string
 	now := b.cfg.Now()
+	g := b.gate()
 	for i := range fs {
 		f := fs[i]
 		if !needsRuntimeDraft(f) {
@@ -193,8 +238,9 @@ func (b *Book) draftCauses(fs []finding.Finding) []finding.Finding {
 		b.mu.Lock()
 		ans, asked := b.agentRT[key]
 		running := b.inflight["drafts|"+f.Location.Repo]
+		may, why := b.mayStart(g, f, "drafts fixes again")
 		b.mu.Unlock()
-		if asked && len(ans.Findings) > 0 && ans.Findings[0].Fix != nil && ans.Findings[0].Fix.Kind == finding.FixAIDraft {
+		if asked && hasDraft(ans) {
 			d := ans.Findings[0]
 			fs[i].Fix, fs[i].Model = d.Fix, d.Model
 			continue
@@ -207,8 +253,10 @@ func (b *Book) draftCauses(fs []finding.Finding) []finding.Finding {
 		case running:
 			fs[i] = withAgentNote(f, finding.Agent()+" is drafting a fix for what production shows here")
 		case asked && now.Sub(ans.At) < agentRetry:
-			fs[i] = withAgentNote(f, fmt.Sprintf("%s tried to draft a fix on %s and none passed verification; the written guidance applies",
-				finding.Agent(), ans.At.Local().Format("Jan 2 15:04")))
+			fs[i] = withAgentNote(f, fmt.Sprintf("%s tried to draft a fix on %s and none passed verification; the written guidance applies. Ask %s on this finding to try again now",
+				finding.Agent(), ans.At.Local().Format("Jan 2 15:04"), finding.Agent()))
+		case !may:
+			fs[i] = withAgentNote(f, why)
 		default:
 			fs[i] = withAgentNote(f, "Queued for "+finding.Agent()+" to draft a fix")
 			if _, ok := byRepo[f.Location.Repo]; !ok {
@@ -227,12 +275,18 @@ func (b *Book) draftCauses(fs []finding.Finding) []finding.Finding {
 			return x.Weight > y.Weight
 		})
 		if !b.claim("drafts|" + repo) {
+			b.mu.Lock()
+			b.queued = true
+			b.mu.Unlock()
 			break
 		}
 		work := make([]finding.Finding, 0, len(idx))
+		b.mu.Lock()
 		for _, i := range idx {
 			work = append(work, fs[i])
+			b.started(fs[i].ID)
 		}
+		b.mu.Unlock()
 		e, _ := b.cfg.Code.Deployed(repo, work[0].Location.Commit)
 		root := b.cfg.Sources[repo]
 		go func(repo string, work []finding.Finding) {

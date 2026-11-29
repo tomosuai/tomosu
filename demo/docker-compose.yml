@@ -21,6 +21,11 @@ services:
     build:
       context: ..
       dockerfile: Dockerfile
+      # The build context leaves .git out, so the version comes in from the
+      # environment (setup.sh demo sets both); "dev (unknown)" without them.
+      args:
+        VERSION: ${TOMOSU_VERSION:-dev}
+        COMMIT: ${TOMOSU_COMMIT:-unknown}
     # Settings saved in the UI go to /data/config.yaml (the data volume).
     working_dir: /data
     # Index the demo's code (in real use CI does this per commit), then run.
@@ -39,6 +44,10 @@ services:
       # tomosu-demo, so the network is tomosu-demo_default).
       TOMOSU_RUN_OTLP_ADDRESS: engine
       TOMOSU_RUN_DOCKER_NETWORK: tomosu-demo_default
+      # DO_NOT_TRACK from where Compose runs (set in CI, so CI's demo sends
+      # no learning signals); empty, as for a person trying the demo, keeps
+      # the default.
+      DO_NOT_TRACK: ${DO_NOT_TRACK:-}
     volumes:
       - ./shop:/src/shop:ro
       - ./partners:/src/partners:ro

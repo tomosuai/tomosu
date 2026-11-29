@@ -1,6 +1,5 @@
 // Package correlate joins pre-merge findings with runtime findings and
-// assigns every recommendation exactly one origin label (CLAUDE.md §5.2 item
-// 6, §6.3):
+// assigns every recommendation exactly one origin label:
 //
 //   - Pre-merge + Runtime: a pre-merge check matched code where its paired
 //     runtime signal fired;

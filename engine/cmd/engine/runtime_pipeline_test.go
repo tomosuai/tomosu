@@ -22,9 +22,9 @@ import (
 	"github.com/tomosuai/tomosu/engine/internal/otlptest"
 )
 
-// The production pipeline end to end (the design notes, phase 5):
-// OTLP traces go into a running engine with the real rules, and every kind
-// of production problem comes out as a finding with the right fix route.
+// The production pipeline end to end: OTLP traces go into a running engine
+// with the real rules, and every kind of production problem comes out as a
+// finding with the right fix route.
 //
 //	POST /charge   payment calls time out      -> 01.external-call-timeouts, Pre-merge + Runtime, the rule's fix
 //	GET  /items    25 queries per request      -> 13.n-plus-one, Pre-merge + Runtime, guidance, then a fix drafted by the agent

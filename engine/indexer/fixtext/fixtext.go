@@ -1,6 +1,6 @@
 // Package fixtext holds the text helpers language fixers share: finding line
 // boundaries and indentation, and recording insertions (the only kind of edit
-// a fix may make, CLAUDE.md §6.4) with the traceability marker.
+// a fix may make) with the traceability marker.
 package fixtext
 
 import (

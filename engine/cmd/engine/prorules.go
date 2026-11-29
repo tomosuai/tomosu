@@ -17,7 +17,7 @@ import (
 	"github.com/tomosuai/tomosu/engine/rules"
 )
 
-// newProRules keeps the Pro rules of a Pro account current (CLAUDE.md §23):
+// newProRules keeps the Pro rules of a Pro account current:
 // fetched from Tomosu cloud encrypted to this install, opened in memory,
 // added to the rules every scan uses. Without a Pro sign-in it does nothing.
 func newProRules(cfg *config.Config, ef engineFlags, dataDir string, cloud *cloudclient.Link, live *liveRules) *prorules.Manager {

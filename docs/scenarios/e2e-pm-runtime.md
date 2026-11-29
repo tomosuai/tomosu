@@ -49,7 +49,7 @@ jobs:
   scan:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0     # the scan compares with the base branch
       - uses: tomosuai/tomosu/action@main
@@ -72,7 +72,7 @@ jobs:
   index:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: aws-actions/configure-aws-credentials@v4
         with:
           role-to-assume: arn:aws:iam::123456789012:role/code-index-writer
@@ -187,7 +187,7 @@ service:
     logs:    { exporters: [your-backend, otlp/tomosu] }
 ```
 
-The demo uses exactly these settings: [demo/collector/config.yaml](../collector/config.yaml). **Setup health** in the console shows whether data is arriving.
+The demo uses exactly these settings: [demo/collector/config.yaml](../../demo/collector/config.yaml). **Setup health** in the console shows whether data is arriving.
 
 ### 5. Start the engine
 
@@ -407,7 +407,7 @@ Without `--source`, the finding carries guidance rather than a ready change. A d
 
 🧑‍💻 **You do:** nothing.
 
-⚙️ **Tomosu does:** after the fixed version is deployed and indexed, the engine checks whether `R11.retry-amplification` calmed down, and whether the fix was kept or reverted. Only an anonymous learning signal (check, outcome, impact bucket; never code, names or paths) goes to Tomosu cloud. `tomosu signals show` prints exactly what would be sent.
+⚙️ **Tomosu does:** after the fixed version is deployed and indexed, the engine checks whether `R11.retry-amplification` calmed down, and whether the fix was kept or reverted. Only a learning signal (check, outcome, impact bucket; never code or paths) goes to Tomosu cloud. `tomosu signals show` prints exactly what would be sent.
 
 👀 **You see:** the impact on the finding, and the pull request under **Dashboard → Fix pull requests**.
 

@@ -2,7 +2,7 @@ package main
 
 // Integrations and contributions for the console, and `rules contribute`.
 //
-// Contributions (CLAUDE.md §6.4e): a rejected finding (false positive, wrong
+// Contributions: a rejected finding (false positive, wrong
 // fix) or one of the user's rules becomes a contribution. The user reviews
 // and edits exactly what is sent, signs off (DCO), and it goes as a pull
 // request to the configured rules repository or is saved as a bundle. Nothing

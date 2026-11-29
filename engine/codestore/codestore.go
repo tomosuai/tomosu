@@ -1,5 +1,5 @@
 // Package codestore holds the code indexes the running engine links
-// production data to (CLAUDE.md §5.2 item 2). Indexes are built in CI or
+// production data to. Indexes are built in CI or
 // locally (`index`) and delivered to a folder, so the engine never needs
 // repository credentials. Storage sits behind this package so object stores
 // (S3, GCS) can be added later; v1 reads a local folder.
@@ -346,7 +346,7 @@ func (s *Store) Summary() Summary {
 // Deployed returns the index of a repository at a commit (the newest index
 // of the repository when commit is empty or not indexed) and the index
 // delivered before it with a different commit, so a runtime investigation
-// can see what changed since the previous deploy (CLAUDE.md §6.3a). Either
+// can see what changed since the previous deploy. Either
 // may be nil.
 func (s *Store) Deployed(repo, commit string) (cur, prev *Entry) {
 	s.mu.RLock()

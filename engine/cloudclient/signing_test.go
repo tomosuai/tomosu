@@ -102,6 +102,6 @@ func TestSignalsUploadIsSigned(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !ok {
-		t.Error("the upload was not signed as the cloud API notes describes")
+		t.Error("the upload was not signed as the signing contract describes")
 	}
 }

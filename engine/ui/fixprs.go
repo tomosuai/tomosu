@@ -1,6 +1,6 @@
 package ui
 
-// Fix pull requests (CLAUDE.md §6.4c): Accept on a finding opens one as the
+// Fix pull requests: Accept on a finding opens one as the
 // signed-in person; the dashboard counts them; their status is refreshed
 // from GitHub.
 

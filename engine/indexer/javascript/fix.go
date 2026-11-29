@@ -1,6 +1,6 @@
 package javascript
 
-// Fix templates for JavaScript and TypeScript (CLAUDE.md §6.4). Every action
+// Fix templates for JavaScript and TypeScript. Every action
 // only inserts text: a statement in a catch handler, or a property in a call's
 // options object. Anything the template cannot do safely for this exact code
 // returns fixspec.NotApplicable, and the finding keeps its written guidance.

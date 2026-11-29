@@ -28,6 +28,34 @@ Like GitHub, but with an OAuth application you register yourself (gitlab.com, a 
 
 Then people **Sign in with GitLab / Bitbucket**. They see the repositories they are a member of (push access decides who can accept), scan any of their branches on **Pre-Merge**, and **Accept** opens a fix as them: a **merge request** on GitLab, set to merge when the pipeline succeeds, or a **pull request** on Bitbucket, left open for review. Later accepts in the same repository and branch are added to the open request, and **Auto Fix** plans do the same. `run.admins` can name GitLab or Bitbucket logins as `gitlab:name` or `bitbucket:name`.
 
+## From the terminal: the same, on a running engine
+
+Everything above works from a terminal too. The terminal signs in through the engine, so it needs no
+extra setup on the host:
+
+```bash
+# An admin connects the application once (the secret is read from standard input, never a flag)
+tomosu connect gitlab --client-id <application id> --url https://gitlab.example.com --engine http://tomosu:7600 < secret.txt
+tomosu integrations test gitlab --engine http://tomosu:7600
+
+# Each person signs this terminal in once: it opens the engine's page, you check the code and sign in
+tomosu login gitlab --engine http://tomosu:7600      # --no-browser on a remote terminal
+tomosu auth status                                   # the engines this terminal is signed in to
+
+# Then, as you: scan a branch, Accept with a merge request, Accept all, Auto Fix
+tomosu scans start --gitlab group/app --branch feature/x --engine http://tomosu:7600
+tomosu fix accept --pr <finding-id> --engine http://tomosu:7600
+tomosu fix accept-all --repo group/app --engine http://tomosu:7600
+tomosu autofix plan --repo group/app --apply --engine http://tomosu:7600
+
+tomosu logout --engine http://tomosu:7600
+tomosu disconnect gitlab --engine http://tomosu:7600
+```
+
+Bitbucket is the same with `bitbucket` and `--bitbucket workspace/repo`. The terminal's sign-in is
+its own (its own token, not your browser's), kept in `~/.tomosu/engine-sessions.json`, readable only
+by you. Every console action and its command: [parity.md](parity.md).
+
 ## GitLab
 
 Add to `.gitlab-ci.yml` (also shown in the console):

@@ -1,5 +1,5 @@
 // Package prorules receives Pro rules from Tomosu cloud and keeps them so
-// that nobody can read them, the customer included (CLAUDE.md §23, Edition 2).
+// that nobody can read them, the customer included.
 //
 // What reaches the engine is an envelope:
 //

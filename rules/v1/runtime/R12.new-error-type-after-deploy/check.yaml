@@ -1,5 +1,5 @@
 # Detection logic for one runtime signal. Overlays the catalogue entry with the same id.
-# Production coverage (2026-11-24, the design notes): A version that started serving in the recent window raises error types the baseline versions never raised.
+# Production coverage: A version that started serving in the recent window raises error types the baseline versions never raised.
 checks:
   - id: R12.new-error-type-after-deploy
     category: 'R12'

@@ -173,7 +173,7 @@ func readAll(r interface{ Read([]byte) (int, error) }) string {
 // configured the page says so instead of offering a box that would do
 // nothing; with one, ticking it reaches the scanner and leaving it alone
 // does not.
-// Tomosu Intelligence follows Settings (owner, 2026-11-18): there is no
+// Tomosu Intelligence follows Settings: there is no
 // tick box. With the agent on, every scan uses it (assist=0 still asks for
 // rules only); with it off, the page shows what is missed and links to
 // Settings.
@@ -306,7 +306,7 @@ func TestScanAPublicRepository(t *testing.T) {
 	if !strings.Contains(page, "Scan a public repository") || !strings.Contains(page, `value="main" selected`) {
 		t.Fatalf("public branches: %s", page)
 	}
-	// Scan a public repository comes after Scanned branches (owner, 2026-11-16).
+	// Scan a public repository comes after Scanned branches.
 	if a, b := strings.Index(page, `id="scanned"`), strings.Index(page, `id="public"`); a < 0 || b < a {
 		t.Error("Scan a public repository is placed after Scanned branches")
 	}

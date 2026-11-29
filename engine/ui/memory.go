@@ -1,7 +1,7 @@
 package ui
 
 // The Agent memory page: what model assist remembers on this machine, why,
-// and how much (CLAUDE.md §6.4d). Nothing here leaves the machine.
+// and how much. Nothing here leaves the machine.
 
 import (
 	"html/template"

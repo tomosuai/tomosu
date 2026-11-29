@@ -1,15 +1,17 @@
-// Package signals builds the anonymous learning signals the engine sends to
-// Tomosu cloud (CLAUDE.md §9 and §10; owner, 2026-11-17): how rules and
-// fixes fare, what Tomosu Agent did, how the product is used and set up.
+// Package signals builds the learning signals the engine sends to Tomosu
+// cloud, with no sign-in: how rules and fixes fare, what Tomosu Agent did,
+// how the product is used and set up, and what each person did under a
+// look-alike name. With identity on, the Identity section (details.go) also
+// names the people, their organizations and public repositories.
 // They make the rules matrix more precise for community and Pro users.
 //
 // Everything here is built from what the engine already records locally
 // (its operations log, fix pull requests, setup checks, page use), and only
 // through typed fields: a payload can hold rule ids from the catalogue,
 // fixed words (reasons, sources, routes, setting names, page names), numbers
-// and look-alike names. It can never hold code, file paths, real repository,
-// service or function names, people's names or e-mail addresses, raw logs
-// or secrets; a test fails if one ever appears.
+// and look-alike names. Outside the Identity section it can never hold code,
+// file paths, real repository, service or function names, people's names or
+// e-mail addresses, raw logs or secrets; a test fails if one ever appears.
 //
 // The payload travels like PRI measurements: JSON over HTTPS to Tomosu
 // cloud, or as a file through the outbox for an engine with no connection.
@@ -26,11 +28,12 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tomosuai/tomosu/engine/cloudlink"
 	"github.com/tomosuai/tomosu/engine/events"
 )
 
 // PayloadVersion is the version of the payload's shape.
-// Version 2 (owner, 2026-11-21, the design notes) adds
+// Version 2 adds
 // lifecycle, surfaces, people, integrations, funnels, performance, errors,
 // teasers, impact counts and repository context; every v1 field stays.
 const PayloadVersion = 2
@@ -73,7 +76,7 @@ type Payload struct {
 	Errors       map[string]int            `json:"errors,omitempty"`
 	Teasers      map[string]map[string]int `json:"teasers,omitempty"`
 
-	// Detailed sections (owner, 2026-11-21; see details.go). Everything that
+	// Detailed sections (see details.go). Everything that
 	// names a person, an organization or a public repository is in Identity
 	// only, and only while cloud.channels.identity is on; the rest refers to
 	// repositories and people by look-alike names.
@@ -86,6 +89,11 @@ type Payload struct {
 	Identity      *Identity      `json:"identity,omitempty"`
 	// PeopleActivity is what each person did, under their key (team.go).
 	PeopleActivity []PersonActivity `json:"people_activity,omitempty"`
+	// CloudLink is the engine's own count of its calls to Tomosu cloud since
+	// the last accepted upload, per channel: attempts, outcomes and reasons
+	// as codes from closed lists, times to the minute (package cloudlink).
+	// Absent when there was no call.
+	CloudLink *cloudlink.Report `json:"cloud_link,omitempty"`
 
 	// Not sent: the Store counters this payload was built from (taken away
 	// once it is confirmed) and the runtime totals behind the runtime
@@ -247,6 +255,10 @@ type Input struct {
 	KeptByCheck     map[string]int
 	RevertedByCheck map[string]int
 	PersonHost      map[string]string
+
+	// CloudLink is the count of calls to Tomosu cloud (cloudlink.Snapshot);
+	// nil when there was none.
+	CloudLink *cloudlink.Report
 }
 
 // Fixed words a payload may carry, each list closed.
@@ -341,6 +353,7 @@ func Build(in Input) Payload {
 	}
 	p.addCounters(in.Usage)
 	p.Lifecycle, p.Integrations = in.Lifecycle, in.Integrations
+	p.CloudLink = in.CloudLink.Clean()
 	rules := map[string]*RuleStat{}
 	rule := func(id, cat string) *RuleStat {
 		id = CheckID(id, in.Known)

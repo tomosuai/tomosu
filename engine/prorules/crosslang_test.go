@@ -1,6 +1,6 @@
 package prorules
 
-// The cloud (the Tomosu cloud backend, src/helpers/pro-rules-envelope.helper.ts) seals Pro rules in Node. The engine opens
+// The Tomosu cloud backend (a Node service) seals Pro rules in Node. The engine opens
 // them in Go, after re-marshalling the envelope with encoding/json and checking the signature, so the two must
 // agree byte for byte. This test opens an envelope SEALED BY NODE (testdata/node-golden/envelope.json), whose encrypted
 // content is the rule YAML in testdata/node-golden/rules, and checks that it opens and loads, and that every kind of
@@ -10,8 +10,8 @@ package prorules
 //
 // Regenerate after changing the Node sealer or the rule YAML:
 //
-//	cd the Tomosu cloud backend && npm run golden:pro-rules      (writes envelope.json)
-//	cd tomosu/engine && go test ./prorules
+//	(in the Tomosu cloud backend) npm run golden:pro-rules   (writes envelope.json)
+//	cd engine && go test ./prorules
 //
 // The keys are rewritten only with UPDATE_NODE_GOLDEN=1 go test ./prorules -run TestWriteNodeGoldenInputs.
 

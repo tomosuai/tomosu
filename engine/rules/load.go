@@ -21,7 +21,7 @@ type Category struct {
 	Notes    string `yaml:"notes,omitempty" json:"notes,omitempty"`
 	// Investigates (runtime categories) lists the pre-merge categories whose
 	// checks can explain a signal of this category; the runtime
-	// investigation ranks their findings higher as its cause (§6.3a).
+	// investigation ranks their findings higher as its cause.
 	Investigates []string `yaml:"investigates,omitempty" json:"investigates,omitempty"`
 }
 

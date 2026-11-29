@@ -1,7 +1,7 @@
 package main
 
 // `memory` and `digest`: what model assist remembers locally, and a summary
-// of its work over a period (CLAUDE.md §6.4d). Neither command calls a model.
+// of its work over a period. Neither command calls a model.
 
 import (
 	"encoding/json"
@@ -40,6 +40,9 @@ func agentConfig(fs *flag.FlagSet, cfgPath string, errw io.Writer) (int, error) 
 }
 
 func runMemory(args []string, out, errw io.Writer) error {
+	if len(args) > 0 && args[0] == "reset" && wantsEngine(args[1:]) {
+		return memoryResetOnEngine(args[1:], out)
+	}
 	if len(args) == 0 {
 		return usageError{fmt.Sprintf("usage: %s memory show [--json] [-n N] | %s memory stats [--json] | %s memory reset [--yes]", brand.BinaryName, brand.BinaryName, brand.BinaryName)}
 	}
