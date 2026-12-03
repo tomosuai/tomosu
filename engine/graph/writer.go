@@ -24,6 +24,12 @@ type CodeResolver interface {
 	Resolve(service, version string) codestore.Resolution
 }
 
+// thirdPartyMarker is implemented by resolvers that can be told a service is
+// third-party software (codestore.Store).
+type thirdPartyMarker interface {
+	MarkThirdParty(service, software string)
+}
+
 // Source yields batches (ingest.Receiver).
 type Source interface {
 	Next(ctx context.Context) (*telemetry.Batch, bool)
@@ -183,6 +189,7 @@ type Writer struct {
 	links                       map[linkKey]link.Link
 	best                        map[linkKey]float64
 	resolve                     map[string]resolved
+	thirdParty                  map[string]bool // services already recognised as third-party software
 	dedupe                      [2]map[[24]byte]struct{}
 	hot                         map[string]int64
 	avg                         map[int64]float64
@@ -222,7 +229,7 @@ func NewWriter(st *Store, code CodeResolver, cfg WriterConfig) *Writer {
 		svcs: map[svcKey]int64{}, ops: map[opKey]int64{}, tpls: map[tplKey]int64{},
 		opsPer: map[int64]int{}, tplsPer: map[int64]int{}, metricsPer: map[int64]int{}, metricNames: map[int64]map[string]bool{},
 		metricSeries: map[int64]map[string]map[string]bool{},
-		best:         map[linkKey]float64{}, resolve: map[string]resolved{}, hot: map[string]int64{}, avg: map[int64]float64{},
+		best:         map[linkKey]float64{}, resolve: map[string]resolved{}, thirdParty: map[string]bool{}, hot: map[string]int64{}, avg: map[int64]float64{},
 		traces: map[string]*traceBuf{}, opLinks: map[int64]opLink{},
 		dedupe: [2]map[[24]byte]struct{}{{}, {}}}
 	w.reset()
@@ -475,6 +482,7 @@ func (w *Writer) addSpan(s *telemetry.Span, now time.Time) error {
 	if err != nil {
 		return err
 	}
+	w.noteThirdParty(s)
 	ts := s.Start
 	if ts.IsZero() || ts.After(now.Add(5*time.Minute)) {
 		ts = now // tolerate clock skew: never file data in the future
@@ -576,6 +584,26 @@ func (w *Writer) addSpan(s *telemetry.Span, now time.Time) error {
 	}
 	w.linkSpan(svc, op, kind, s)
 	return nil
+}
+
+// noteThirdParty tells the index store when a service's spans come from
+// third-party software (such as the LiteLLM Proxy), so the service is not
+// reported as missing a code index.
+func (w *Writer) noteThirdParty(s *telemetry.Span) {
+	if w.code == nil || s.Scope == "" || w.thirdParty[s.Res.Service] {
+		return
+	}
+	if sw := codestore.ThirdPartyScope(s.Scope); sw != "" {
+		w.thirdParty[s.Res.Service] = true
+		if m, ok := w.code.(thirdPartyMarker); ok {
+			m.MarkThirdParty(s.Res.Service, sw)
+		}
+		for k := range w.resolve {
+			if strings.HasPrefix(k, s.Res.Service+"\x00") {
+				delete(w.resolve, k)
+			}
+		}
+	}
 }
 
 func (w *Writer) resolution(service, version string) codestore.Resolution {

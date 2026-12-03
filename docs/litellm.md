@@ -30,6 +30,7 @@ LITELLM_OTEL_V2=true
 OTEL_EXPORTER=otlp_http
 OTEL_ENDPOINT=http://<your-collector>:4318   # or the engine's OTLP/HTTP address, see below
 OTEL_SERVICE_NAME=litellm-proxy
+OTEL_RESOURCE_ATTRIBUTES=service.version=<litellm version>,deployment.environment.name=<prod, staging…>
 ```
 
 With v2, each proxy request is one trace that **continues the caller's trace** (from the `traceparent` header), with one span per call to the provider, including each retry. Those spans carry the standard GenAI attributes (`gen_ai.provider.name`, `gen_ai.request.model`) and the error type, such as `RateLimitError`.
@@ -68,7 +69,7 @@ Do the same for the services that call LiteLLM, so their traces reach Tomosu too
 
 ## 3. Check it
 
-- In the console, **Services** lists `litellm-proxy` next to your own services. The proxy shows as not linked to code: it is LiteLLM's code, not yours. Your services show their endpoints linked to functions.
+- In the console, **Services** lists `litellm-proxy` next to your own services, marked **LiteLLM Proxy · third-party software, no index needed**. The engine recognises LiteLLM from its traces; it is LiteLLM's code, not yours, so there is nothing to index. Your services show their endpoints linked to functions.
 - **Setup health** lists anything missing, such as a service without `service.version` or without a code index, with the exact fix.
 - Within a few minutes of real traffic, **Findings** shows anything the rules match, labelled **Pre-merge + Runtime** when production confirms it.
 

@@ -105,3 +105,14 @@ func TestGenAIEventBodiesAreNeverKept(t *testing.T) {
 		t.Fatalf("template %q", got)
 	}
 }
+
+func TestDecodeTracesKeepsTheInstrumentationScope(t *testing.T) {
+	body := otlptest.ScopedTraces(res, "litellm", otlptest.SpanSpec{Name: "chat support-model", Kind: tracepb.Span_SPAN_KIND_CLIENT, Dur: time.Second})
+	b, err := telemetry.Decode(telemetry.Traces, body, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := b.Spans[0].Scope; got != "litellm" {
+		t.Errorf("scope %q, want litellm", got)
+	}
+}

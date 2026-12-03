@@ -50,6 +50,8 @@ To accept only indexes your CI signed, give the engine the public key: `--index-
 
 If no index covers a service, nothing is linked. The UI says so instead of guessing.
 
+**Third-party services.** Some services in your traces are someone else's software, such as an AI gateway. The engine recognises them from the instrumentation that made their spans (today: the [LiteLLM Proxy](litellm.md), whose spans come from the `litellm` instrumentation scope) and shows them as third-party software that needs no index, instead of asking you to build one. Their traces still count: they are linked to code through the services that call them. If you index such a service anyway, the index is used.
+
 ## How production is linked to code
 
 | Method | Uses | Confidence |

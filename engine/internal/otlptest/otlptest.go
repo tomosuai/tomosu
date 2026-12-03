@@ -70,6 +70,11 @@ type ExceptionSpec struct{ Type, Message, Stack string }
 
 // Traces encodes one resource's spans as an ExportTraceServiceRequest.
 func Traces(r Res, spans ...SpanSpec) []byte {
+	return ScopedTraces(r, "", spans...)
+}
+
+// ScopedTraces is Traces with the spans' instrumentation scope named.
+func ScopedTraces(r Res, scope string, spans ...SpanSpec) []byte {
 	var out []*tracepb.Span
 	for _, s := range spans {
 		if s.TraceID == nil {
@@ -93,7 +98,7 @@ func Traces(r Res, spans ...SpanSpec) []byte {
 		}
 		out = append(out, sp)
 	}
-	b, _ := proto.Marshal(&tracepb.TracesData{ResourceSpans: []*tracepb.ResourceSpans{{Resource: r.pb(), ScopeSpans: []*tracepb.ScopeSpans{{Spans: out}}}}})
+	b, _ := proto.Marshal(&tracepb.TracesData{ResourceSpans: []*tracepb.ResourceSpans{{Resource: r.pb(), ScopeSpans: []*tracepb.ScopeSpans{{Scope: &commonpb.InstrumentationScope{Name: scope}, Spans: out}}}}})
 	return b
 }
 

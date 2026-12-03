@@ -44,7 +44,7 @@ Open <http://localhost:7600>. Give it about **three minutes**: the engine compar
 **On Services you should see two services:**
 
 - **demo / support-bot** with its endpoints linked to code (`POST /tickets/summarize`, `POST /tickets/classify`).
-- **litellm-proxy**, your gateway. Its traces arrive in the **same trace** as the bot's, because LiteLLM continues the trace the bot started. It shows as not linked to code, which is right: the proxy is someone else's software, and the engine only links code you've indexed.
+- **litellm-proxy**, your gateway. Its traces arrive in the **same trace** as the bot's, because LiteLLM continues the trace the bot started. Its code index column says **LiteLLM Proxy · third-party software, no index needed**: the engine recognises LiteLLM from its traces, and since the proxy is someone else's software there is nothing of yours to index.
 
 **Open Findings.** At the top:
 
