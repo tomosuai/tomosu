@@ -1,4 +1,8 @@
 # syntax=docker/dockerfile:1
+# Copyright 2026 Tomosu AI Inc and the Tomosu contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+# Additional terms under AGPL section 7 apply: see ADDITIONAL-TERMS.md.
+
 # Engine image. Built from source; the binary embeds a signed rules snapshot.
 # A plain build signs it with a throwaway development key. Release builds
 # (RELEASE=1) sign the community rules with the release key, passed as the
@@ -27,7 +31,7 @@ FROM debian:bookworm-slim
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates && rm -rf /var/lib/apt/lists/* \
  && useradd --system --uid 10001 --home /data engine && mkdir -p /data && chown engine /data
 COPY --from=build /src/bin/tomosu /usr/local/bin/tomosu
-COPY --from=build /src/LICENSE /src/NOTICE /src/dist/THIRD_PARTY_LICENSES /usr/share/doc/tomosu/
+COPY --from=build /src/LICENSE /src/ADDITIONAL-TERMS.md /src/TRADEMARKS.md /src/NOTICE /src/dist/THIRD_PARTY_LICENSES /usr/share/doc/tomosu/
 # The embedded community rules are Apache-2.0 (rules/LICENSE).
 COPY --from=build /src/rules/LICENSE /usr/share/doc/tomosu/LICENSE-rules
 USER engine

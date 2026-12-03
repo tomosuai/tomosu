@@ -1,3 +1,7 @@
+// Copyright 2026 Tomosu AI Inc and the Tomosu contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under AGPL section 7 apply: see ADDITIONAL-TERMS.md.
+
 // Package ghapp connects the engine to GitHub through a GitHub App that the
 // customer owns. The app is created in the customer's own account or
 // organisation with GitHub's manifest flow ("Connect GitHub" in the console,

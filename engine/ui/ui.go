@@ -1,3 +1,7 @@
+// Copyright 2026 Tomosu AI Inc and the Tomosu contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under AGPL section 7 apply: see ADDITIONAL-TERMS.md.
+
 // Package ui is the engine's local, read-only web UI.
 //
 // In this milestone it shows rule-bundle status and offers the manual upload
@@ -416,6 +420,7 @@ var pageTmpl = template.Must(template.New("page").Funcs(template.FuncMap{
 	"icon":            func(s string) template.HTML { return template.HTML(s) },
 	"logo":            func() template.HTML { return template.HTML(logoSVG()) },
 	"product":         func() string { return brand.DisplayName },
+	"attribution":     func() string { return brand.Attribution },
 	"scheduleChoices": func() any { return scheduleChoices },
 	"bin":             func() string { return brand.BinaryName },
 	"asset":           assetURL,

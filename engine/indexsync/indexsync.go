@@ -1,3 +1,7 @@
+// Copyright 2026 Tomosu AI Inc and the Tomosu contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under AGPL section 7 apply: see ADDITIONAL-TERMS.md.
+
 // Package indexsync moves packaged code indexes between CI and the running
 // engine through the customer's own storage (objstore): Push uploads a
 // batch of packages from CI, Pull brings new ones into the engine's index

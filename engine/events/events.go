@@ -1,3 +1,7 @@
+// Copyright 2026 Tomosu AI Inc and the Tomosu contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under AGPL section 7 apply: see ADDITIONAL-TERMS.md.
+
 // Package events is the engine's local operations log: what was scanned and
 // found, accepted and rejected, what the model did, which indexes arrived,
 // which rules and settings changed and what was contributed. The dashboard

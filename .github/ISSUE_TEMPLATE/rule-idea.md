@@ -6,7 +6,7 @@ labels: rule-idea
 
 **The failure.** What went wrong in production? (Links to public post-mortems or issues help.)
 
-**Code that causes it.** A short example, written from scratch or from public code.
+**Code that causes it.** A short example, written from scratch (please don't paste code from GPL, AGPL or other copyleft projects, or from private code).
 
 ```
 ```

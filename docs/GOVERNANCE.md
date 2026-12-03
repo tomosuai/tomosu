@@ -3,16 +3,20 @@
 ## Licenses, permanently
 
 - The community rules in `rules/` are licensed under the **Apache License 2.0**, as are the GitHub
-  Action (`action/`), the demo (`demo/`) and the documentation (`docs/`).
+  Action (`action/`), the demo (`demo/`), the documentation (`docs/`), `setup.sh` and `scripts/`.
+  In plain words: [license FAQ](license-faq.md).
 - The engine (`engine/`) and the rest of the repository are licensed under the **GNU Affero General
-  Public License v3**. Tomosu AI Inc also offers the engine under a commercial license.
+  Public License, version 3 only**, with the [additional terms](../ADDITIONAL-TERMS.md) under its
+  section 7. Tomosu AI Inc also offers the engine under a commercial license.
 - **Community rules are never relicensed.** A rule released under the community license stays
   open, permanently, including every version already released. Future versions of a rule may
   change; released versions stay available under the same license.
-- Contributions are accepted under the Developer Certificate of Origin. There is no contributor
-  license agreement, and contributors never grant relicensing rights.
+- Contributions to the rules, the GitHub Action, the demo and the docs are accepted under the
+  Developer Certificate of Origin alone. Engine contributions from outside the Tomosu team are not
+  open yet, and will also need a contributor agreement once they are (see
+  [CONTRIBUTING.md](../CONTRIBUTING.md#engine-contributions-are-not-open-yet)).
 - "Tomosu" and its logo are trademarks of Tomosu AI Inc. The license covers the code
-  and rules, not the name.
+  and rules, not the name (see [TRADEMARKS.md](../TRADEMARKS.md)).
 
 ## How rules are reviewed
 

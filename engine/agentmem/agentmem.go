@@ -1,3 +1,7 @@
+// Copyright 2026 Tomosu AI Inc and the Tomosu contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under AGPL section 7 apply: see ADDITIONAL-TERMS.md.
+
 // Package agentmem is model assist's local memory: the
 // verdicts, drafts and suggestions a model produced, kept in the engine's
 // state database so later runs can reuse verdicts instead of asking again, give

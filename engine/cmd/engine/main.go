@@ -1,3 +1,7 @@
+// Copyright 2026 Tomosu AI Inc and the Tomosu contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under AGPL section 7 apply: see ADDITIONAL-TERMS.md.
+
 // Command engine is the single binary. Its installed name comes from
 // branding.yaml (brand.BinaryName); the source directory name is neutral so a
 // rename never moves files.
@@ -265,6 +269,7 @@ func runCommand(args []string, out, errw io.Writer) error {
 	switch args[0] {
 	case "version":
 		fmt.Fprintln(out, versionLine())
+		fmt.Fprintln(out, brand.Attribution)
 		return nil
 	case "rules":
 		if len(args) < 2 {

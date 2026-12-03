@@ -1,3 +1,7 @@
+// Copyright 2026 Tomosu AI Inc and the Tomosu contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under AGPL section 7 apply: see ADDITIONAL-TERMS.md.
+
 // Package ghtest is a small stand-in for GitHub (web and API on one server),
 // for tests and the try-it guides. It covers the app manifest conversion,
 // user sign-in (web and device flow), the signed-in user, and the

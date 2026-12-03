@@ -5,7 +5,7 @@ Runs the reliability engine in GitHub Actions. It has two modes:
 - **`scan`**, for pull requests. Findings on the changed lines go to code scanning as SARIF, and into one summary comment. The comment is updated on later pushes rather than duplicated. Each finding has its risk and drop-in fix.
 - **`index`**, for pushes to the main branch. It builds a packaged code index for the commit and pushes it to your own storage, where the running engine picks it up ([docs/code-indexes.md](../docs/code-indexes.md)).
 
-The engine is built from this repository's source, so no account or download is needed. Source code never leaves the runner. Pull request comments contain pre-merge results only; production evidence is never posted.
+The engine is built from this repository's source, so no account or download is needed. The scan runs on your runner; see [PRIVACY.md](../docs/PRIVACY.md) for how code and data are handled. Pull request comments contain pre-merge results only; production evidence is never posted.
 
 ## Pull requests
 

@@ -1,3 +1,7 @@
+// Copyright 2026 Tomosu AI Inc and the Tomosu contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under AGPL section 7 apply: see ADDITIONAL-TERMS.md.
+
 // Package forge connects GitLab and Bitbucket the way the console connects
 // GitHub: the customer registers an OAuth application on their own GitLab
 // (gitlab.com or self-managed) or Bitbucket Cloud workspace, pastes its id

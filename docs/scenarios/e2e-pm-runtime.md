@@ -98,7 +98,7 @@ What the engine needs:
 - **The index of the deployed commit.** This links production to the exact code.
 - **The index of the previous deploy.** This lets the runtime investigation see which functions changed and rank them higher as likely causes (Step 7).
 
-Indexing every merge to main gives you both, without anyone having to remember. An index holds code facts, not code: your source never leaves your environment.
+Indexing every merge to main gives you both, without anyone having to remember. An index holds code facts, not code.
 
 ### 3. Add OpenTelemetry to the app
 
@@ -424,7 +424,7 @@ Without `--source`, the finding carries guidance rather than a ready change. A d
 ## Good to know
 
 - **Indexes:** the deployed commit's index links production to code, and the previous deploy's index shows what changed. Indexing every merge to main keeps both current; the engine keeps the newest 20 per repository.
-- **Your code stays with you.** Indexes hold code facts, telemetry stays in your engine, and only your own model provider (if you turn model assist on) ever sees code.
+- **Your code stays with you.** Indexes hold code facts, and telemetry stays in your engine. See [`PRIVACY.md`](../PRIVACY.md) for how code and data are handled.
 - **Nothing reaches your repository without a person's Accept**, and every fix goes through a pull request that your own checks must pass.
 - **Tomosu can't slow your app or pipeline.** It receives a copy of the telemetry; with the safe exporter settings, a stopped engine changes nothing for your app or your current backend.
 

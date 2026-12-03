@@ -1,3 +1,7 @@
+// Copyright 2026 Tomosu AI Inc and the Tomosu contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under AGPL section 7 apply: see ADDITIONAL-TERMS.md.
+
 // Package codehost talks to GitHub, GitLab and Bitbucket: checking a
 // connection, posting one pull/merge request comment that is updated in place
 // (found by a hidden marker), publishing native scan reports (Bitbucket Code

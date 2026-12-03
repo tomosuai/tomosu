@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# Copyright 2026 Tomosu AI Inc and the Tomosu contributors
+# SPDX-License-Identifier: Apache-2.0
+
 # CI check: rename a scratch copy of the repo to a dummy name, then build and
 # test it. Proves the name can be changed in one step without leftovers.
 set -euo pipefail

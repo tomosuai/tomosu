@@ -1,3 +1,7 @@
+// Copyright 2026 Tomosu AI Inc and the Tomosu contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under AGPL section 7 apply: see ADDITIONAL-TERMS.md.
+
 // Package brand holds product naming. Values are injected at build time from
 // branding.yaml via -ldflags -X (see the root Makefile). Never hard-code the
 // product name elsewhere; read it from here so a rename is a one-step change.
@@ -34,6 +38,11 @@ var (
 	Version = "dev"
 	Commit  = "unknown"
 )
+
+// Attribution is the notice ADDITIONAL-TERMS.md (term 1) requires in the
+// Appropriate Legal Notices. Unlike the names above it is not injected at
+// build time: it stays in modified versions, whatever they are called.
+const Attribution = "Based on Tomosu, by Tomosu AI Inc (https://tomosu.ai)."
 
 // Env returns the full environment variable name for key, e.g. Env("RULES_DIR").
 func Env(key string) string { return EnvPrefix + strings.ToUpper(key) }

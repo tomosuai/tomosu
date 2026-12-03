@@ -123,7 +123,7 @@ with the Collector's load-balancing exporter.
 
 The full list, with every setting: [`PRIVACY.md`](PRIVACY.md).
 
-Source code never leaves your environment. Evidence is redacted by default — log templates, not
+The engine runs in your environment. Evidence is redacted by default — log templates, not
 raw log lines — GenAI prompt and response content is dropped or hashed, and runtime evidence is
 never posted to a public repository. These are hard constraints with tests that fail if a
 forbidden field ever appears in a payload.

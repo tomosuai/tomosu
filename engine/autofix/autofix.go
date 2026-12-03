@@ -1,3 +1,7 @@
+// Copyright 2026 Tomosu AI Inc and the Tomosu contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under AGPL section 7 apply: see ADDITIONAL-TERMS.md.
+
 // Package autofix is Auto Fix on the Findings page: a confidence score for
 // every open finding, and Tomosu Agent's plan for a repository (accept,
 // reject or leave each finding for a person).

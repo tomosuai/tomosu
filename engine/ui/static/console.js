@@ -1,3 +1,7 @@
+// Copyright 2026 Tomosu AI Inc and the Tomosu contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under AGPL section 7 apply: see ADDITIONAL-TERMS.md.
+
 // Console behaviour: the menu pin (kept per browser), and drawing the
 // dashboard's charts from the JSON the page carries. Loaded as a file so the
 // page's Content-Security-Policy can forbid inline scripts.

@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# Copyright 2026 Tomosu AI Inc and the Tomosu contributors
+# SPDX-License-Identifier: Apache-2.0
+
 # Waits until the running demo shows live traffic linked to code, then prints
 # a summary. Exits non-zero if that doesn't happen within the time limit.
 # Used by CI and by docs/try-it (optional check).
