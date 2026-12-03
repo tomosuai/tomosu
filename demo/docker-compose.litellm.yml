@@ -1,0 +1,98 @@
+# LiteLLM demo: a support bot that calls its model through a LiteLLM Proxy,
+# a fake AI provider that rate limits, a load generator, an OpenTelemetry
+# Collector and the engine. See docs/try-it/20-litellm.md.
+#
+#   docker compose -f demo/docker-compose.litellm.yml up -d --build
+#   open http://localhost:7600
+#   docker compose -f demo/docker-compose.litellm.yml down -v
+name: tomosu-litellm-demo
+
+x-otel: &otel
+  OTEL_EXPORTER_OTLP_ENDPOINT: http://collector:4318
+  OTEL_EXPORTER_OTLP_PROTOCOL: http/protobuf
+  OTEL_TRACES_EXPORTER: otlp
+  OTEL_METRICS_EXPORTER: otlp
+  OTEL_LOGS_EXPORTER: otlp
+  OTEL_METRIC_EXPORT_INTERVAL: "10000"
+  OTEL_PYTHON_LOGGING_AUTO_INSTRUMENTATION_ENABLED: "true"
+  OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT: "false"
+
+services:
+  engine:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+      args:
+        VERSION: ${TOMOSU_VERSION:-dev}
+        COMMIT: ${TOMOSU_COMMIT:-unknown}
+    working_dir: /data
+    # Index the support bot's code (in real use CI does this per commit), then
+    # run. The proxy is someone else's code, so only its traces come in.
+    entrypoint: ["sh", "-c"]
+    command:
+      - >-
+        tomosu index /src/support --repo demo/support --commit demo-1 --service support-bot --version demo-1 --out /data/indexes/support.json &&
+        exec tomosu run --listen 0.0.0.0 --ui 0.0.0.0:7600 --local-console --data-dir /data --eval-interval 30s --source demo/support=/src/support
+    environment:
+      TOMOSU_UI_TOKEN: demo-token-change-me
+      TOMOSU_RUN_OTLP_ADDRESS: engine
+      TOMOSU_RUN_DOCKER_NETWORK: tomosu-litellm-demo_default
+      DO_NOT_TRACK: ${DO_NOT_TRACK:-}
+    volumes:
+      - ./support:/src/support:ro
+      - engine-data:/data
+    ports:
+      - "127.0.0.1:7600:7600"
+
+  # The same Collector setup as the main demo: one copy of everything to the
+  # debug exporter (standing in for your backend), one to the engine.
+  collector:
+    image: otel/opentelemetry-collector-contrib:0.115.1
+    command: ["--config=/etc/otelcol/config.yaml"]
+    volumes:
+      - ./collector/config.yaml:/etc/otelcol/config.yaml:ro
+    depends_on: [engine]
+
+  # The fake AI provider: half of all calls get 429 with Retry-After: 2.
+  ai-provider:
+    build: .
+    working_dir: /app/partners
+    command: ["uvicorn", "app:app", "--host", "0.0.0.0", "--port", "8001"]
+    environment:
+      AI_RATE_LIMIT_SHARE: "0.5"
+
+  # LiteLLM Proxy with its OpenTelemetry v2 integration: one trace per
+  # request, joined to the caller's trace, one span per call to the provider.
+  litellm:
+    build: ./litellm
+    environment:
+      LITELLM_MASTER_KEY: sk-demo-litellm-key
+      LITELLM_OTEL_V2: "true"
+      OTEL_EXPORTER: otlp_http
+      OTEL_ENDPOINT: http://collector:4318
+      OTEL_SERVICE_NAME: litellm-proxy
+    depends_on: [collector, ai-provider]
+
+  support-bot:
+    build: .
+    working_dir: /app/support
+    command: ["opentelemetry-instrument", "uvicorn", "app:app", "--host", "0.0.0.0", "--port", "8010"]
+    environment:
+      <<: *otel
+      OTEL_SERVICE_NAME: support-bot
+      OTEL_RESOURCE_ATTRIBUTES: service.version=demo-1,deployment.environment.name=demo
+      LITELLM_URL: http://litellm:4000
+      LITELLM_KEY: sk-demo-litellm-key
+    ports:
+      - "127.0.0.1:8010:8010"
+    depends_on: [collector, litellm]
+
+  loadgen:
+    build: .
+    command: ["python", "-u", "/app/support/loadgen.py"]
+    environment:
+      SUPPORT_URL: http://support-bot:8010
+    depends_on: [support-bot]
+
+volumes:
+  engine-data:

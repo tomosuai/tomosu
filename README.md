@@ -991,6 +991,7 @@ after your own checks and reviews pass.
 | [`docs/integrations.md`](docs/integrations.md) | GitHub, GitLab and Bitbucket: sign-in, comments, native reports, `publish`, CI files |
 | [`docs/model-assist.md`](docs/model-assist.md) | Model assist with your own model: the three cases, budget, memory, digest, rule proposals, settings |
 | [`docs/runtime.md`](docs/runtime.md) | Running on live OpenTelemetry data, runtime signals, flags |
+| [`docs/litellm.md`](docs/litellm.md) | Sending a LiteLLM Proxy's OpenTelemetry traces to Tomosu, and what it looks for |
 | [`docs/code-indexes.md`](docs/code-indexes.md) | Building code indexes in CI, where they are stored, how the engine pulls them |
 | [`docs/rules-format.md`](docs/rules-format.md) | Check format, code facts, fix templates |
 | [`docs/architecture.md`](docs/architecture.md) | How it all fits together, privacy, free vs Pro |

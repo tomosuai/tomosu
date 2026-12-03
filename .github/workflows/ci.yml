@@ -74,6 +74,25 @@ jobs:
         if: always()
         run: docker compose -f demo/docker-compose.yml down -v
 
+  # Follows docs/try-it/20-litellm.md: the support bot calling its model
+  # through a LiteLLM Proxy, and the engine joining the proxy's traces to the
+  # bot's code.
+  try-it-litellm:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - name: Start the LiteLLM demo as the guide describes
+        run: docker compose -f demo/docker-compose.litellm.yml up -d --build
+      - name: Traces from the bot and the proxy reach the engine; the planted loop is Pre-merge + Runtime
+        run: scripts/check-litellm-demo.sh
+      - name: Show logs if anything failed
+        if: failure()
+        run: docker compose -f demo/docker-compose.litellm.yml logs --tail 100
+      - name: Remove everything
+        if: always()
+        run: docker compose -f demo/docker-compose.litellm.yml down -v
+
   # The GitHub Action itself, on this repository: scan (no comment or SARIF
   # upload here) and index publishing into a folder store.
   action:
