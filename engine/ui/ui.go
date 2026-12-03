@@ -72,6 +72,8 @@ type Config struct {
 	FixPRs FixPRs
 	// Memory is model assist's local memory, for the Agent memory page.
 	Memory MemoryStore
+	// Purge deletes stored data on request (Indexes & storage). Nil hides it.
+	Purge Purger
 	// Audit builds audit reports.
 	Audit AuditSource
 	// Keys are the access keys admins create (Settings → Access keys or the
@@ -197,6 +199,7 @@ func Handler(cfg Config) (http.Handler, error) {
 	s.scanRoutes(mux)
 	s.fixPRRoutes(mux)
 	s.memoryRoutes(mux)
+	s.purgeRoutes(mux)
 	s.auditRoutes(mux)
 	s.keyRoutes(mux)
 	s.agentAskRoutes(mux)

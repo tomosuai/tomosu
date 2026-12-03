@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/tomosuai/tomosu/engine/agentmem"
 	"github.com/tomosuai/tomosu/engine/finding"
 	"github.com/tomosuai/tomosu/engine/fixpr"
 	"github.com/tomosuai/tomosu/engine/ghapp"
@@ -139,8 +140,14 @@ func runFixPRs(args []string, out, errw io.Writer) error {
 			if err != nil {
 				return codeError{code: exitScanError, msg: err.Error()}
 			}
-			if _, err := st.Refresh(ctx, a.Hosts(), func(context.Context, string) (string, error) { return tok, nil }); err != nil {
+			changed, err := st.Refresh(ctx, a.Hosts(), func(context.Context, string) (string, error) { return tok, nil })
+			if err != nil {
 				fmt.Fprintf(errw, "warning: %v\n", err)
+			}
+			// A merged fix's code is in the repository now: drop the copy
+			// the agent memory kept.
+			if ids := mergedFindings(changed); len(ids) > 0 {
+				_, _ = agentmem.Open(ef.dir(), 0).TrimCode(ids)
 			}
 		}
 		var err error

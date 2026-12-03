@@ -152,7 +152,7 @@ type LLM struct {
 	// matched elsewhere loses the findings users most need. Set false to keep
 	// them in shadow (counted, remembered, not shown).
 	ShowSuggested *bool `yaml:"show_suggested"`
-	// MemoryDays is how long agent memory is kept. Default 180.
+	// MemoryDays is how long agent memory is kept. Default 30.
 	MemoryDays int `yaml:"memory_days"`
 	// MaxRunTokens caps the estimated tokens sent in one run (default:
 	// max_calls × max_batch_tokens). MaxRunTime caps the time model work may
@@ -421,7 +421,7 @@ const (
 	DefaultMaxBatchTokens = 6000
 	// DefaultRepairAttempts and DefaultMemoryDays are the model assist defaults.
 	DefaultRepairAttempts = 2
-	DefaultMemoryDays     = 180
+	DefaultMemoryDays     = 30
 	DefaultMaxRunTime     = 10 * time.Minute
 	DefaultConcurrency    = 4
 	// MinBatchTokens is the smallest max_batch_tokens accepted: below this a

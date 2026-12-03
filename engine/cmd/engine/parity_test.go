@@ -35,6 +35,7 @@ var parity = []struct{ Feature, CLI, UI string }{
 	{"Agent work and weekly digest", "digest", "/agent"},
 	{"Agent memory: what, why, how much", "memory stats", "/memory"},
 	{"Delete agent memory", "memory reset", "/memory"},
+	{"Delete stored data", "purge", "/indexes"},
 	{"Rejected findings → your rules", "contrib queue", "/contributions"},
 	{"Contribute a rejected finding", "rules contribute finding:<id>", "/contributions"},
 	{"Contribute your own rule", "rules contribute <rule-id>", "/rules/catalog"},
@@ -134,6 +135,7 @@ func TestEveryFeatureInTerminalAndConsole(t *testing.T) {
 // command here that is not in the help.
 var consoleActions = map[string]string{
 	"POST /api/memory/reset":                  "memory reset --engine URL",
+	"POST /api/purge":                         "purge --runtime|--memory|--events|--all",
 	"POST /unlock":                            "unlock-link",
 	"POST /api/unlock-link":                   "unlock-link",
 	"POST /setup":                             "unlock-link",

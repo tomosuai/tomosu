@@ -132,7 +132,7 @@ func TestEnvOverridesConfigFile(t *testing.T) {
 	if !strings.HasPrefix(got["llm.max_calls"].Source, "env ") {
 		t.Errorf("max_calls source = %q", got["llm.max_calls"].Source)
 	}
-	if got["llm.repair_attempts"].Value != "2" || got["llm.memory_days"].Value != "180" {
+	if got["llm.repair_attempts"].Value != "2" || got["llm.memory_days"].Value != "30" {
 		t.Errorf("defaults: %+v %+v", got["llm.repair_attempts"], got["llm.memory_days"])
 	}
 }

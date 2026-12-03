@@ -467,7 +467,7 @@ One routing point decides what the model is asked, in `scan` and in `run`:
 | **Budget** | One budget per run (requests, functions, tokens, time), and a daily budget: at most `llm.max_daily_calls` model requests a day (default 200, `0` = no cap). A missing, slow or failing provider, or a used-up budget, leaves the rules' findings exactly as they are. |
 | **Schedule** | In `tomosu run` the agent works continuously by default; `llm.runtime_schedule` makes it work every hour, every day, only on matching signals (`on-signal`, by severity and signal) or only when someone asks on a finding (`manual`). Any waiting finding has **Ask Tomosu Agent now**. Schedule and budget apply at once: `tomosu agent schedule\|budget\|status\|ask`. |
 | **Transparency** | An opening note says what is sent where, and a closing line counts what the model did, in the terminal, JSON, SARIF, the PR comment and the UI. Every step is in `tomosu explain`. |
-| **Memory** | Verdicts are remembered locally (180 days; `tomosu memory show\|reset`), so they are not asked again; `tomosu digest` summarises the week. |
+| **Memory** | Verdicts are remembered locally (30 days; `tomosu memory show\|reset`), so they are not asked again; `tomosu digest` summarises the week. |
 | **New rules** | `tomosu rules propose` turns accepted Tomosu Agent patterns people accepted repeatedly into candidate rules that start in shadow. |
 | **Safety** | Drafts are never applied without your Accept. |
 | **Evals** | `make eval` measures all of this on known code (`make eval-live` with your own model). |

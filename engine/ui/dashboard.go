@@ -212,7 +212,7 @@ func (s *server) indexesPage(w http.ResponseWriter, r *http.Request) {
 	// A branch scan indexes the code into a temporary folder and deletes it
 	// when the scan ends, so it never becomes a loaded index. The page said
 	// nothing about them, which reads as if the scans had not happened.
-	data := map[string]any{"V": v}
+	data := map[string]any{"V": v, "CanPurge": s.cfg.Purge != nil, "Done": r.URL.Query().Get("done"), "Problem": r.URL.Query().Get("problem")}
 	if s.cfg.Branches != nil {
 		data["Scans"], data["Running"] = scanRows(s.cfg.Branches.Scans()), s.cfg.Branches.Running()
 	}
@@ -364,6 +364,7 @@ OTEL_RESOURCE_ATTRIBUTES=service.version=$(git rev-parse HEAD),deployment.enviro
 {{define "indexes"}}<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Indexes & storage</title>{{template "style"}}</head><body>
 {{template "nav" "indexes"}}<main class="wide"><h1>Indexes & storage</h1><div class="muted">Code indexes describe your code at each commit; the engine never needs repository credentials. See docs/code-indexes.md.</div>
+{{with .Problem}}<div class="banner bad">{{.}}</div>{{end}}{{with .Done}}<div class="banner good">{{.}}</div>{{end}}
 {{with .V}}<div class="card" style="margin-top:12px"><dl><dt>Index folder</dt><dd class="code">{{.Dir}}</dd><dt>Pulled from</dt><dd class="code">{{or .Store "— (not configured: set --index-source or TOMOSU_INDEX_STORE)"}}</dd><dt>Last pull</dt><dd>{{or .LastPull "—"}}</dd></dl></div>
 <h2>Loaded indexes</h2><div class="muted">Open one to see what it contains.</div>
 <div class="card table"><table><tr><th>Repository</th><th>Commit</th><th>Version</th><th>Services</th><th>Languages</th><th class="num">Files</th><th class="num">Lines</th><th class="num">Sites</th><th class="num">Size</th><th>Age</th></tr>
@@ -386,6 +387,17 @@ OTEL_RESOURCE_ATTRIBUTES=service.version=$(git rev-parse HEAD),deployment.enviro
 <table class="inner"><tr><th>File</th><th>Language</th><th class="num">Lines</th><th class="num">Sites</th><th>Of which</th></tr>
 {{range .Indexed}}<tr><td class="code">{{.Path}}</td><td>{{.Language}}</td><td class="num">{{.Lines}}</td><td class="num">{{.Sites}}</td><td>{{range $k, $n := .ByKind}}<span class="tag">{{$k}} {{$n}}</span>{{end}}{{if .ParseErrors}}<span class="tag bad">{{.ParseErrors}} parse error(s)</span>{{end}}</td></tr>{{end}}</table></details>{{else}}<span class="muted" style="font-size:12px">{{if eq .Files 0}}No files were indexed: nothing in a language the checks read.{{else}}Scanned before file details were kept; scan again to see them.{{end}}</span>{{end}}</td></tr>
 {{else}}<tr><td colspan="8" class="muted">No branch scanned yet. <a href="/scan">Scan one on Pre-Merge</a>.</td></tr>{{end}}</table></div>
+{{if .CanPurge}}<h2 id="purge">Delete stored data</h2>
+<div class="muted">Stored data ages out on its own (runtime detail after 24 hours, aggregates after 7 days, agent memory after 30 days, the operations log after a year). Delete it sooner here. Count first; nothing is deleted until you type <b>delete</b>. Findings, decisions and code indexes are kept. Admins only; recorded in the audit log.</div>
+<div class="card"><form method="post" action="/api/purge"><input type="hidden" name="format" value="html">
+<label><input type="checkbox" name="runtime" value="1"> Runtime data: spans, per-minute aggregates, exception and log templates</label><br>
+<label style="margin-left:22px">Only this service <input name="service" placeholder="every service" style="width:180px"></label><br>
+<label><input type="checkbox" name="memory" value="1"> {{product}} Agent memory</label><br>
+<label><input type="checkbox" name="events" value="1"> Operations log (dashboard charts and audit history)</label><br>
+<label>Older than <select name="older"><option value="all">everything</option><option value="1d">1 day</option><option value="7d">7 days</option><option value="30d">30 days</option></select></label>
+<div style="margin-top:10px;display:flex;gap:8px;align-items:center;flex-wrap:wrap"><button type="submit" name="action" value="count">Count</button>
+<input name="confirm" placeholder="type delete" style="width:120px" autocomplete="off"><button type="submit" name="action" value="delete" class="secondary">Delete</button></div>
+</form></div>{{end}}
 </main></body></html>{{end}}`))
 
 func fmtPct(f float64) string { return fmt.Sprintf("%.0f%%", f*100) }

@@ -10,7 +10,7 @@
 //
 // Memory never leaves the machine. Learning signals are built elsewhere
 // and carry none of it. Entries older than the retention (llm.memory_days,
-// 180 by default) are dropped, and `memory reset` deletes them.
+// 30 by default) are dropped, and `memory reset` deletes them.
 package agentmem
 
 import (
@@ -67,6 +67,10 @@ type Entry struct {
 	Example  string `json:"example,omitempty"`
 	Fixed    string `json:"fixed,omitempty"`
 	Language string `json:"language,omitempty"`
+	// CodeTrimmed marks an entry whose Code, Example and Fixed were cleared
+	// because the fix for its finding merged: the code now lives in the
+	// repository, so the memory keeps only the verdict and the words.
+	CodeTrimmed bool `json:"code_trimmed,omitempty"`
 	// Runs: the counts of report.ModelSummary.
 	Run *RunCounts `json:"run,omitempty"`
 }
@@ -96,7 +100,7 @@ func PatternKey(category, title string) string {
 }
 
 // DefaultDays is the default retention.
-const DefaultDays = 180
+const DefaultDays = 30
 
 // Memory is the store. It is safe for concurrent use, also across processes
 // (`scan` and `run` share the engine's state database).
@@ -227,6 +231,87 @@ func (m *Memory) Prune() error {
 	defer m.mu.Unlock()
 	_, err := m.db.Exec(`DELETE FROM agent_memory WHERE at <= ?`, m.now().AddDate(0, 0, -m.days).UnixMilli())
 	return err
+}
+
+// TrimCode clears the code an entry holds (Code, Example, Fixed) for the
+// findings in ids, keeping its verdict, reason, pattern and words. It is
+// called when a finding's fix pull request merges: the code is then in the
+// repository and the memory needs no copy. It returns how many entries
+// changed; entries without code are left alone.
+func (m *Memory) TrimCode(ids map[string]bool) (int, error) {
+	if m.err != nil {
+		return 0, m.err
+	}
+	if len(ids) == 0 {
+		return 0, nil
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	rows, err := m.db.Query(`SELECT rowid, finding_id, data FROM agent_memory WHERE finding_id <> ''`)
+	if err != nil {
+		return 0, err
+	}
+	type upd struct {
+		id   int64
+		data string
+	}
+	var ups []upd
+	for rows.Next() {
+		var id int64
+		var fid, data string
+		if err := rows.Scan(&id, &fid, &data); err != nil {
+			rows.Close()
+			return 0, err
+		}
+		if !ids[fid] {
+			continue
+		}
+		var e Entry
+		if json.Unmarshal([]byte(data), &e) != nil || (e.Code == "" && e.Example == "" && e.Fixed == "") {
+			continue
+		}
+		e.Code, e.Example, e.Fixed, e.CodeTrimmed = "", "", "", true
+		b, err := json.Marshal(e)
+		if err != nil {
+			rows.Close()
+			return 0, err
+		}
+		ups = append(ups, upd{id, string(b)})
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return 0, err
+	}
+	for _, u := range ups {
+		if _, err := m.db.Exec(`UPDATE agent_memory SET data=? WHERE rowid=?`, u.data, u.id); err != nil {
+			return 0, err
+		}
+	}
+	return len(ups), nil
+}
+
+// Purge deletes the entries recorded before cutoff (every entry when cutoff
+// is zero). With apply false it only counts them.
+func (m *Memory) Purge(cutoff time.Time, apply bool) (int64, error) {
+	if m.err != nil {
+		return 0, m.err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	where, args := "", []any{}
+	if !cutoff.IsZero() {
+		where, args = ` WHERE at < ?`, []any{cutoff.UnixMilli()}
+	}
+	if !apply {
+		var n int64
+		err := m.db.QueryRow(`SELECT COUNT(*) FROM agent_memory`+where, args...).Scan(&n)
+		return n, err
+	}
+	res, err := m.db.Exec(`DELETE FROM agent_memory`+where, args...)
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
 }
 
 // Reset deletes the memory.

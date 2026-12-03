@@ -44,6 +44,30 @@ type fixPRService struct {
 	// gate is the Pro CI/CD check that runs before a pull request opens. Nil
 	// or off: nothing changes.
 	gate *ciGate
+	// merged is told the findings whose fix pull request merged, so the
+	// agent memory can drop the code it kept for them.
+	merged func(ids map[string]bool)
+}
+
+// mergedFindings returns the findings of the records that merged.
+func mergedFindings(rs []fixpr.Record) map[string]bool {
+	ids := map[string]bool{}
+	for _, r := range rs {
+		if r.State == fixpr.StateMerged && r.FindingID != "" {
+			ids[r.FindingID] = true
+		}
+	}
+	return ids
+}
+
+// noteMerged tells merged about the findings in rs whose fix merged.
+func (s *fixPRService) noteMerged(rs []fixpr.Record) {
+	if s.merged == nil {
+		return
+	}
+	if ids := mergedFindings(rs); len(ids) > 0 {
+		s.merged(ids)
+	}
 }
 
 func (s *fixPRService) fail() {
@@ -203,6 +227,7 @@ func (s *fixPRService) RefreshOn(ctx context.Context, f fixpr.Forge, canRead fun
 	for _, r := range changed {
 		s.log(r.State, r)
 	}
+	s.noteMerged(changed)
 	if len(changed) > 0 && s.changed != nil {
 		s.changed()
 	}
@@ -289,6 +314,7 @@ func (s *fixPRService) Refresh(ctx context.Context) error {
 	for _, r := range changed {
 		s.log(r.State, r)
 	}
+	s.noteMerged(changed)
 	return err
 }
 
