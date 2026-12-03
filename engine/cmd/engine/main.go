@@ -270,8 +270,9 @@ func runCommand(args []string, out, errw io.Writer) error {
 	}
 	switch args[0] {
 	case "version":
-		fmt.Fprintln(out, versionLine())
-		fmt.Fprintln(out, brand.Attribution)
+		// One write: a reader that stops after the first line (grep -q) must not
+		// break the pipe before the second.
+		fmt.Fprint(out, versionLine()+"\n"+brand.Attribution+"\n")
 		return nil
 	case "rules":
 		if len(args) < 2 {
