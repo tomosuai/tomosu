@@ -315,6 +315,9 @@ func Build(in Input) *Graph {
 		label := s.Name
 		sub := strings.Trim(s.Env+" / "+s.Cluster, " /")
 		p := map[string]any{"requests": s.Requests, "error_rate": s.ErrorRate, "p95_ms": s.P95Ms, "versions": s.Versions, "instances": s.Instances}
+		if s.Code.ThirdParty != "" {
+			p["third_party"] = s.Code.ThirdParty
+		}
 		g.add(Node{ID: id, Type: Service, Label: label, Sub: sub, Props: p})
 		byName[norm(s.Name)] = id
 		if s.Code.Repo != "" && shown[norm(s.Code.Repo)] {

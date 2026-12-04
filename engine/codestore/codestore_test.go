@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -91,5 +92,33 @@ func TestLoadsPackagesOnce(t *testing.T) {
 	s2.Reload()
 	if sum := s2.Summary(); len(sum.Indexes) != 0 || len(sum.Errors) != 2 {
 		t.Errorf("signed-only summary = %+v", sum)
+	}
+}
+
+// A service recognised as third-party software (from its spans) is not
+// reported as missing an index, but an index built for it still wins.
+func TestThirdPartyServices(t *testing.T) {
+	dir := t.TempDir()
+	write(t, dir, "bot.json", indexer.Index{Repo: "github.com/acme/bot", Commit: "4444444", Services: []string{"support-bot"}}, time.Now())
+	s := Open(dir, nil)
+	if err := s.Reload(); err != nil {
+		t.Fatal(err)
+	}
+	if r := s.Resolve("litellm-proxy", ""); r.ThirdParty != "" || r.Entry != nil {
+		t.Fatalf("before any span: %+v", r)
+	}
+	sw := ThirdPartyScope("litellm")
+	if sw != "LiteLLM Proxy" || ThirdPartyScope("opentelemetry.instrumentation.fastapi") != "" {
+		t.Fatalf("scope lookup: %q", sw)
+	}
+	s.MarkThirdParty("litellm-proxy", sw)
+	r := s.Resolve("litellm-proxy", "")
+	if r.Entry != nil || r.ThirdParty != "LiteLLM Proxy" || !strings.Contains(r.Reason, "no code index needed") {
+		t.Errorf("third-party: %+v", r)
+	}
+	// Marked by mistake (an app emitting LiteLLM spans itself): its own index is used.
+	s.MarkThirdParty("support-bot", sw)
+	if r := s.Resolve("support-bot", "4444444"); r.Entry == nil || r.ThirdParty != "" {
+		t.Errorf("indexed service: %+v", r)
 	}
 }

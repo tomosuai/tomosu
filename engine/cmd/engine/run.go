@@ -182,7 +182,7 @@ func (v *runtimeView) annotate(s *graph.ServiceSummary) {
 		version = s.Versions[n-1]
 	}
 	res := v.code.Resolve(s.Name, version)
-	s.Code = graph.CodeStatus{Indexed: res.Entry != nil, Match: res.Match, Reason: res.Reason}
+	s.Code = graph.CodeStatus{Indexed: res.Entry != nil, Match: res.Match, Reason: res.Reason, ThirdParty: res.ThirdParty}
 	if res.Entry != nil {
 		s.Code.Repo, s.Code.Commit = res.Entry.Repo, res.Entry.Commit
 	}

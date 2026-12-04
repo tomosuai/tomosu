@@ -275,6 +275,9 @@ func (s *server) actions(ctx context.Context, g *ctxgraph.Graph) actionSet {
 		if n.Type != ctxgraph.Service || num(n.Props["requests"]) == 0 || hasRuns(g, n.ID) {
 			continue
 		}
+		if tp, _ := n.Props["third_party"].(string); tp != "" {
+			continue // someone else's software (such as the LiteLLM Proxy): no index expected
+		}
 		a := Action{Title: n.Label + " has no code index", Button: "Fix setup →", Href: "/indexes", Target: n.ID}
 		lane(&a, LaneUnblock)
 		a.Detail = count(n.Props["requests"]) + " requests can't be linked to code"

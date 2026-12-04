@@ -1,0 +1,20 @@
+# LiteLLM Proxy for the demo. One model, served by the demo's fake AI
+# provider (the partners container), which rate limits often and sends
+# Retry-After with every 429.
+model_list:
+  - model_name: support-model
+    litellm_params:
+      model: openai/demo-model
+      api_base: http://ai-provider:8001/v1
+      api_key: demo-provider-key
+
+router_settings:
+  # The proxy's own retries. The support bot's planted loop retries on top
+  # of these, which is the stacking the demo shows.
+  num_retries: 2
+
+litellm_settings:
+  # OpenTelemetry traces for every request (switched to the v2 integration
+  # by LITELLM_OTEL_V2 in docker-compose.litellm.yml). See
+  # docs/integrations/litellm.md.
+  callbacks: ["otel"]

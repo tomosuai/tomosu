@@ -48,6 +48,23 @@ type Resolution struct {
 	// running version could not be matched to an indexed commit.
 	Factor float64
 	Reason string
+	// ThirdParty names the software a service was recognised as, such as
+	// "LiteLLM Proxy", when it has no index: someone else's code, whose
+	// traces are linked through the services that call it, so no index is
+	// expected. Empty otherwise.
+	ThirdParty string
+}
+
+// thirdPartyScopes maps the instrumentation scope of spans that only
+// third-party software produces to that software's name.
+var thirdPartyScopes = map[string]string{
+	"litellm": "LiteLLM Proxy",
+}
+
+// ThirdPartyScope returns the software that spans from this instrumentation
+// scope come from, or "" when the scope is not one of them.
+func ThirdPartyScope(scope string) string {
+	return thirdPartyScopes[scope]
 }
 
 // Store loads indexes from a folder.
@@ -58,6 +75,9 @@ type Store struct {
 	entries map[string]*Entry // by path
 	errs    map[string]string
 	verify  indexpack.Options
+	// thirdParty holds services recognised from their spans as
+	// third-party software (service -> software name).
+	thirdParty map[string]string
 }
 
 // SetVerify sets how packaged indexes are verified: a keyring for their
@@ -71,7 +91,29 @@ func (s *Store) SetVerify(o indexpack.Options) {
 // Open returns a Store for dir. maps assigns services to repositories
 // explicitly (service name -> repo name or URL).
 func Open(dir string, maps map[string]string) *Store {
-	return &Store{dir: dir, maps: maps, entries: map[string]*Entry{}, errs: map[string]string{}}
+	return &Store{dir: dir, maps: maps, entries: map[string]*Entry{}, errs: map[string]string{}, thirdParty: map[string]string{}}
+}
+
+// MarkThirdParty records that a service's spans come from third-party
+// software (see ThirdPartyScope). It only changes what Resolve says when the
+// service has no index: an index built for it is always used.
+func (s *Store) MarkThirdParty(service, software string) {
+	if service == "" || software == "" {
+		return
+	}
+	s.mu.Lock()
+	if s.thirdParty == nil {
+		s.thirdParty = map[string]string{}
+	}
+	s.thirdParty[service] = software
+	s.mu.Unlock()
+}
+
+// ThirdParty reports the software a service was recognised as, or "".
+func (s *Store) ThirdParty(service string) string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.thirdParty[service]
 }
 
 // Reload loads new or changed index files and forgets deleted ones.
@@ -189,6 +231,9 @@ func (s *Store) Resolve(service, version string) Resolution {
 	defer s.mu.RUnlock()
 	cs := s.candidates(service)
 	if len(cs) == 0 {
+		if sw := s.thirdParty[service]; sw != "" {
+			return Resolution{ThirdParty: sw, Reason: sw + " (third-party software): no code index needed; its traces are linked to code through the services that call it. If this is your own service, build an index with `index --service " + service + "`"}
+		}
 		return Resolution{Reason: "no code index for service " + service + " (build one with `index --service " + service + "` and put it in the index folder)"}
 	}
 	if version != "" {

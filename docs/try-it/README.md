@@ -22,6 +22,7 @@ Step-by-step guides to see each part of the product working on your own computer
 | [Fix safety](17-fix-safety.md) | Following an accepted fix after its pull request: merged, in the code, deployed, kept 14 days or reverted, on the finding, the Dashboard and from the terminal; the paid steps shown locked |
 | [The Production Context Graph](18-context-graph.md) | How code and production connect, on one page: functions, endpoints, services, dependencies and findings; exports for your own tools; the paid layers shown locked |
 | [Profile, Pro rules and the PRI banner](19-profile-pro-rules-pri.md) | Your plan, the Pro rules in use, the PRI as a strip of all its indices, and PRI for repositories scanned before sign-up |
+| [LiteLLM traces turned into a code fix](20-litellm.md) | A support bot calling its model through a LiteLLM Proxy; the proxy's OpenTelemetry traces joined to the bot's code, pointing at the retry loop that makes rate limits worse, with the fix |
 
 For a longer walk-through of one application from its first scan to a production incident and back
 to a merged fix, see the end-to-end scenarios: [in the terminal](../scenarios/e2e-pm-runtime.md)

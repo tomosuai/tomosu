@@ -228,9 +228,10 @@ func convertTraces(td *tracepb.TracesData, b *Batch) {
 	for _, rs := range td.GetResourceSpans() {
 		res := resourceOf(rs.GetResource())
 		for _, ss := range rs.GetScopeSpans() {
+			scope := truncate(ss.GetScope().GetName(), 100)
 			for _, sp := range ss.GetSpans() {
 				s := Span{
-					Res: res, TraceID: hex.EncodeToString(sp.GetTraceId()), SpanID: hex.EncodeToString(sp.GetSpanId()),
+					Res: res, Scope: scope, TraceID: hex.EncodeToString(sp.GetTraceId()), SpanID: hex.EncodeToString(sp.GetSpanId()),
 					ParentID: hex.EncodeToString(sp.GetParentSpanId()), Name: truncate(sp.GetName(), 200),
 					Kind: kinds[sp.GetKind()], Start: ts(sp.GetStartTimeUnixNano()),
 					Error: sp.GetStatus().GetCode() == tracepb.Status_STATUS_CODE_ERROR,

@@ -57,6 +57,9 @@ type Span struct {
 	StatusMsg  string            // redacted
 	Attrs      map[string]string // allowlisted, redacted
 	Exceptions []Exception
+	// Scope is the name of the instrumentation library that made the span
+	// (OTLP InstrumentationScope), such as "litellm".
+	Scope string
 }
 
 // Attr returns the first present attribute among keys (old and new semantic

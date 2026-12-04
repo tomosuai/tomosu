@@ -23,6 +23,9 @@ type CodeStatus struct {
 	Commit  string `json:"commit,omitempty"`
 	Match   string `json:"match,omitempty"`
 	Reason  string `json:"reason"`
+	// ThirdParty names the software the service was recognised as (such as
+	// "LiteLLM Proxy") when it has no index and none is expected.
+	ThirdParty string `json:"third_party,omitempty"`
 }
 
 // ServiceSummary is one row of the services list.

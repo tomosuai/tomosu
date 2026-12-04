@@ -318,7 +318,7 @@ var servicesHTML = statusBar + linkCell + `{{define "services"}}<!doctype html>
 <td><div class="cell2"><span class="code clip" title="{{range $i, $v := .Versions}}{{if $i}}, {{end}}{{$v}}{{end}}">{{with .Versions}}{{with index . 0}}{{printf "%.12s" .}}{{else}}(none){{end}}{{else}}(none){{end}}</span><span class="sub">{{.Instances}} instance{{if ne .Instances 1}}s{{end}}{{if gt (len .Versions) 1}} · {{len .Versions}} versions{{end}}</span></div></td>
 <td class="num">{{.Requests}}</td><td class="num{{if ge .ErrorRate 0.05}} bad{{end}}">{{pct1 .ErrorRate}}</td><td class="num">{{msf .P95Ms}}</td>
 <td class="nowrap{{if and .Endpoints (not .LinkedEndpoints)}} warn{{end}}">{{.LinkedEndpoints}} of {{.Endpoints}}</td>
-<td>{{if .Code.Indexed}}<div class="cell2"><span class="code">{{base .Code.Repo}}</span><span class="sub"><span class="code">@{{printf "%.7s" .Code.Commit}}</span> · {{.Code.Match}}</span></div>{{else}}<span class="sub warn">{{.Code.Reason}}</span>{{end}}</td>
+<td>{{if .Code.Indexed}}<div class="cell2"><span class="code">{{base .Code.Repo}}</span><span class="sub"><span class="code">@{{printf "%.7s" .Code.Commit}}</span> · {{.Code.Match}}</span></div>{{else if .Code.ThirdParty}}<span class="sub" title="{{.Code.Reason}}">{{.Code.ThirdParty}} · third-party software, no index needed</span>{{else}}<span class="sub warn">{{.Code.Reason}}</span>{{end}}</td>
 <td>{{template "primini" (pricard $.PRI .ServiceKeyString "service" "/runtime")}}</td>
 {{if $.RecsOn}}<td>{{with index $.Fixes .ServiceKeyString}}{{if .All}}<div class="cell2"><a class="strong" href="/services/{{$sv.ID}}#fix">{{.All}} signal{{if ne .All 1}}s{{end}}</a><span class="sub">{{.Change}} with a code change</span></div>{{else}}<span class="muted">none</span>{{end}}{{else}}<span class="muted">none</span>{{end}}</td>
 <td><span class="report" data-report="{{$sv.ID}}" data-report-version="{{with index $.Fixes .ServiceKeyString}}{{.Version}}{{end}}"><a class="rbtn" href="/runtime/report?service={{$sv.ID}}" target="_blank" rel="noopener" title="Open the PDF report of {{$sv.ServiceKeyString}}; download it from the viewer"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3h7l5 5v13H7zM14 3v5h5M10 13h6M10 17h6"/></svg>Report<span class="newtag" title="What to fix changed since you last opened this report">New</span></a></span></td>{{end}}
@@ -341,7 +341,7 @@ var serviceHTML = `{{define "optable"}}{{if .}}<table><tr><th>Operation</th><th 
 <h1>{{$s.ServiceKeyString}}</h1>
 <div class="chips"><span class="chip">{{$s.Requests}} requests</span><span class="chip">{{pct1 $s.ErrorRate}} errors</span><span class="chip">p95 {{msf $s.P95Ms}}</span>
 <span class="chip">{{$s.Instances}} instance{{if ne $s.Instances 1}}s{{end}}</span>
-<span class="chip">{{if $s.Code.Indexed}}code <span class="code">{{$s.Code.Repo}}@{{printf "%.7s" $s.Code.Commit}}</span> ({{$s.Code.Match}}){{else}}<span class="warn">{{$s.Code.Reason}}</span>{{end}}</span></div>
+<span class="chip">{{if $s.Code.Indexed}}code <span class="code">{{$s.Code.Repo}}@{{printf "%.7s" $s.Code.Commit}}</span> ({{$s.Code.Match}}){{else if $s.Code.ThirdParty}}<span title="{{$s.Code.Reason}}">{{$s.Code.ThirdParty}} · third-party software, no index needed</span>{{else}}<span class="warn">{{$s.Code.Reason}}</span>{{end}}</span></div>
 {{range $s.Warnings}}<div class="conf warn">{{.}}</div>{{end}}
 </div></div>
 {{template "pribanner" (pricard $.PRI $s.ServiceKeyString "service" (printf "/services/%d" $s.ID))}}

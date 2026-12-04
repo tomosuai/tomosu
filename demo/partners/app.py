@@ -2,12 +2,16 @@
 and an AI provider. Each misbehaves now and then the way real dependencies
 do: slow responses, 5xx errors and 429 rate limits with Retry-After."""
 
+import os
 import random
 import time
 
 from fastapi import FastAPI, Response
 
 app = FastAPI(title="demo-partners")
+
+# How often the AI provider answers 429 (the LiteLLM demo raises it).
+AI_RATE_LIMIT_SHARE = float(os.environ.get("AI_RATE_LIMIT_SHARE", "0.3"))
 
 
 @app.post("/charge")
@@ -36,7 +40,7 @@ def notify(event: dict, response: Response):
 
 @app.post("/v1/chat/completions")
 def completions(body: dict, response: Response):
-    if random.random() < 0.3:
+    if random.random() < AI_RATE_LIMIT_SHARE:
         response.status_code = 429
         response.headers["Retry-After"] = "2"
         return {"error": {"message": "Rate limit reached", "type": "rate_limit_error", "code": "rate_limit_exceeded"}}
