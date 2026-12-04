@@ -1,3 +1,7 @@
+// Copyright 2026 Tomosu AI Inc and the Tomosu contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under AGPL section 7 apply: see ADDITIONAL-TERMS.md.
+
 // Package signals builds the learning signals the engine sends to Tomosu
 // cloud, with no sign-in: how rules and fixes fare, what Tomosu Agent did,
 // how the product is used and set up, and what each person did under a

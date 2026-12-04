@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# Copyright 2026 Tomosu AI Inc and the Tomosu contributors
+# SPDX-License-Identifier: Apache-2.0
+
 # Writes the licence and notice texts of everything compiled into the engine
 # binary that is not this project's own code: every third-party Go module
 # (including the C sources some of them carry, such as the tree-sitter

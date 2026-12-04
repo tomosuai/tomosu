@@ -1,3 +1,7 @@
+// Copyright 2026 Tomosu AI Inc and the Tomosu contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under AGPL section 7 apply: see ADDITIONAL-TERMS.md.
+
 // Package spans records which code runs inside a trace span the code opens
 // itself: a `with tracer.start_as_current_span(...)` block, a function
 // decorated to be traced (@tracer.start_as_current_span, @observe,

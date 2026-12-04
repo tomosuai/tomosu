@@ -1,3 +1,7 @@
+// Copyright 2026 Tomosu AI Inc and the Tomosu contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under AGPL section 7 apply: see ADDITIONAL-TERMS.md.
+
 // Package fixsafety is the engine side of fix safety's paid steps: it tells Tomosu cloud what
 // happened to each accepted fix and how its service behaved before and after
 // the fix was deployed, reads back the cloud's verdicts, and keeps them so

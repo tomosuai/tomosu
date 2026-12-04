@@ -1,3 +1,7 @@
+// Copyright 2026 Tomosu AI Inc and the Tomosu contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under AGPL section 7 apply: see ADDITIONAL-TERMS.md.
+
 // Package events is the engine's local operations log: what was scanned and
 // found, accepted and rejected, what the model did, which indexes arrived,
 // which rules and settings changed and what was contributed. The dashboard
@@ -207,6 +211,27 @@ func (s *Store) Prune() error {
 	defer s.mu.Unlock()
 	_, err := s.db.Exec(`DELETE FROM events WHERE at < ?`, s.now().AddDate(0, 0, -s.days).UnixMilli())
 	return err
+}
+
+// Purge deletes the events recorded before cutoff (every event when cutoff is
+// zero). With apply false it only counts them.
+func (s *Store) Purge(cutoff time.Time, apply bool) (int64, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	where, args := "", []any{}
+	if !cutoff.IsZero() {
+		where, args = ` WHERE at < ?`, []any{cutoff.UnixMilli()}
+	}
+	if !apply {
+		var n int64
+		err := s.db.QueryRow(`SELECT COUNT(*) FROM events`+where, args...).Scan(&n)
+		return n, err
+	}
+	res, err := s.db.Exec(`DELETE FROM events`+where, args...)
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
 }
 
 // Seeded reports whether a one-time seed with this name ran, and marks it.

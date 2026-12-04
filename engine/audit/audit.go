@@ -1,3 +1,7 @@
+// Copyright 2026 Tomosu AI Inc and the Tomosu contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under AGPL section 7 apply: see ADDITIONAL-TERMS.md.
+
 // Package audit builds audit reports: which repositories and files were
 // checked and when, what was found and how much of the code it touches
 // (the reliability weakness rate), which agents ran, what people decided

@@ -87,7 +87,7 @@ nothing learns.
 | 🔍 **Investigate** | Every runtime signal is followed through spans, stack frames, recent changes and the call graph to the code causing it, then fixed through the same rules. |
 | ✅ **Prove** | Each accepted fix becomes a pull request through your own CI, and is followed to production until it is kept or reverted. |
 | 📏 **Deterministic** | Rules detect, models explain and fix, evidence decides. |
-| 🔒 **Private** | Source code stays in your environment unless you turn on model assist; no account needed; works offline; usage sharing can be turned off. |
+| 🔒 **Private** | The engine runs in your environment; no account needed; works offline; usage sharing can be turned off. |
 | 📡 **OpenTelemetry native** | The runtime side ingests any OTLP, alongside the backend you already run. |
 
 Generic best practice is already inside every model. What no model has is **your production linked
@@ -116,7 +116,7 @@ reliability patterns and anti-patterns, with the same category IDs before merge 
 - **Learning:** the checks get sharper from what people contribute back — rules made from accepted
   fixes and corrections from false positives, each sent as a pull request you review first
   (see [Contributing](#contributing)).
-- **Private:** source code never leaves your environment; what the engine shares is described in
+- **Private:** the engine runs in your environment; how it handles code and data is described in
   [Privacy](#privacy).
 
 Full design: [`docs/architecture.md`](docs/architecture.md).
@@ -467,7 +467,7 @@ One routing point decides what the model is asked, in `scan` and in `run`:
 | **Budget** | One budget per run (requests, functions, tokens, time), and a daily budget: at most `llm.max_daily_calls` model requests a day (default 200, `0` = no cap). A missing, slow or failing provider, or a used-up budget, leaves the rules' findings exactly as they are. |
 | **Schedule** | In `tomosu run` the agent works continuously by default; `llm.runtime_schedule` makes it work every hour, every day, only on matching signals (`on-signal`, by severity and signal) or only when someone asks on a finding (`manual`). Any waiting finding has **Ask Tomosu Agent now**. Schedule and budget apply at once: `tomosu agent schedule\|budget\|status\|ask`. |
 | **Transparency** | An opening note says what is sent where, and a closing line counts what the model did, in the terminal, JSON, SARIF, the PR comment and the UI. Every step is in `tomosu explain`. |
-| **Memory** | Verdicts are remembered locally (180 days; `tomosu memory show\|reset`), so they are not asked again; `tomosu digest` summarises the week. |
+| **Memory** | Verdicts are remembered locally (30 days; `tomosu memory show\|reset`), so they are not asked again; `tomosu digest` summarises the week. |
 | **New rules** | `tomosu rules propose` turns accepted Tomosu Agent patterns people accepted repeatedly into candidate rules that start in shadow. |
 | **Safety** | Drafts are never applied without your Accept. |
 | **Evals** | `make eval` measures all of this on known code (`make eval-live` with your own model). |
@@ -850,7 +850,7 @@ Full details: [`docs/code-indexes.md`](docs/code-indexes.md). To try the whole f
 Connecting GitHub lets your team sign in with their GitHub accounts, and lets **Accept** open a pull request with the fix. GitLab and Bitbucket work the same way with your own OAuth application: its secret stays in the engine's data folder, people act as themselves, and only findings are kept.
 
 - **It is your app, not ours.** *Connect GitHub* sends you to GitHub to create a small, private app in your own account or organisation. Its keys go straight to your engine and are kept in one file only the engine can read; we never see them. You choose which repositories it may use, and can change that or delete the app at any time.
-- **Your code stays on your machine.** Accept fetches the one file it is fixing; **Pre-Merge** (scan a branch) downloads that branch to a temporary folder and deletes it when the scan ends. Only findings and a pull request number are kept. Nothing reaches Tomosu's servers — not your code, not the keys, not your sign-ins.
+- **It works from your engine.** Accept fetches the one file it is fixing; **Pre-Merge** (scan a branch) downloads that branch to a temporary folder and deletes it when the scan ends. Only findings and a pull request number are kept. How code and data are handled is described in [Privacy](#privacy).
 - **People make the changes.** A pull request is opened as whoever clicked Accept, only if they have write access, never straight to your main branch, and it merges only after your own checks and reviews pass. Fix pull requests on public repositories never mention what was seen in production.
 - **Easy to undo.** *Disconnect* (or `tomosu disconnect github`) deletes the keys; deleting the app on GitHub removes its access entirely.
 
@@ -858,10 +858,11 @@ More detail: [`docs/github.md`](docs/github.md).
 
 ## Privacy
 
-**Your code stays with you.** Source code stays in your environment, and code indexes live in
-storage you own. Scanning works offline with no account. Only features you turn on send code out:
-model assist sends the functions involved to the model provider you choose, and the Pro CI/CD check
-sends the fix's diff to Tomosu cloud.
+**Your code stays with you.** The engine runs in your environment, and code indexes live in
+storage you own. Scanning works offline with no account. Code goes out only through features you
+turn on (model assist sends the functions involved to the model provider you choose, and the Pro
+CI/CD check sends the fix's diff to Tomosu cloud) and through fixes and contributions a person sends
+to your code host. Details: [`docs/PRIVACY.md`](docs/PRIVACY.md).
 
 **What the engine shares.** To improve the rules for everyone, the engine sends Tomosu cloud usage
 and rule-outcome statistics. With identity on, it also sends the logins, user ids and names of
@@ -869,7 +870,7 @@ people who use it and the names of public repositories. It sends what each perso
 look-alike key, and a one-way key of the computer (from its machine id) and of the folder the engine
 runs in. This is on by default, with no sign-in, in builds made with `make build`, the Docker images,
 `setup.sh` and the demo (a plain `go build` or `go install` has no cloud address and sends nothing).
-It never sends code, file paths, private repository names or secrets.
+These statistics never include code, file paths, private repository names or secrets.
 
 **Turn it off.** Any of these wins:
 
@@ -906,7 +907,8 @@ The rules matrix is the point of the project, and rules are the easiest place to
   Agent spots them when it is on) and what to leave out, with the reason. **Apply plan** opens one
   pull request to `contributions/` as you, with your GitHub sign-in; without one you get GitHub
   links short enough for GitHub. Maintainers review and merge. Terminal: `tomosu rules contribute --all --engine URL`.
-- **Engine work** — `make ci` is what CI runs. Layout and conventions:
+- **Engine code** — [not open to outside contributions yet](CONTRIBUTING.md#engine-contributions-are-not-open-yet);
+  open an issue instead. `make ci` is what CI runs. Layout and conventions:
   [`docs/development.md`](docs/development.md).
 
 Every check needs the production failure it prevents, public sources for it, and a fix that makes
@@ -944,10 +946,8 @@ vulnerability in [SECURITY.md](docs/SECURITY.md).
 
 ### Does my source code leave my machine?
 
-No. Source code never leaves your environment, and code indexes stay in storage you own. The
-exceptions are features you turn on yourself: the optional model (your own provider, or the Tomosu
-free account, which runs in Tomosu cloud) and the Pro CI/CD check, which sends each fix's change;
-see [Privacy](#privacy).
+The engine runs in your environment, and code indexes stay in storage you own. See
+[Privacy](#privacy) for how code and data are handled, and the settings you control.
 
 ### What does the engine share with Tomosu cloud?
 
@@ -999,21 +999,27 @@ after your own checks and reviews pass.
 | [`docs/development.md`](docs/development.md) | Layout, signing keys, channels, conventions |
 | [`CLAUDE.md`](CLAUDE.md) | Ground rules and commands for coding agents working in this repository |
 | [`docs/PRIVACY.md`](docs/PRIVACY.md) | What the engine sends to Tomosu cloud, what it never sends, and how to turn it off |
-| [`CONTRIBUTING.md`](CONTRIBUTING.md) | How to contribute rules and code (DCO sign-off) |
+| [`CONTRIBUTING.md`](CONTRIBUTING.md) | How to contribute (DCO sign-off), and what is open to contributions now |
+| [`ADDITIONAL-TERMS.md`](ADDITIONAL-TERMS.md) | Additional terms on the engine's license (AGPL section 7) |
+| [`TRADEMARKS.md`](TRADEMARKS.md) | Using the Tomosu name and logo |
+| [`docs/license-faq.md`](docs/license-faq.md) | What the licenses mean for you: answers for your legal team |
 
 ## License
 
 | Part | License |
 |---|---|
-| **The engine** (`engine/`) and everything not listed below | [AGPL-3.0](LICENSE) |
+| **The engine** (`engine/`) and everything not listed below | [AGPL-3.0-only](LICENSE), with [additional terms](ADDITIONAL-TERMS.md) under section 7 |
 | **The community rules** (`rules/`) | [Apache-2.0](rules/LICENSE), permanently |
-| **The GitHub Action** (`action/`), **the demo** (`demo/`) and **the documentation** (`docs/`) | Apache-2.0 |
+| **The GitHub Action** (`action/`), **the demo** (`demo/`), **the documentation** (`docs/`), `setup.sh` and `scripts/` | Apache-2.0 |
 
 - **Using Tomosu is free.** Running the engine in your own environment, unchanged or changed, for
-  your own teams, needs nothing from you. The AGPL asks for one thing only: if you change the
-  engine and let others use it over a network, you offer them the source of your changes.
+  your own teams, needs nothing from you. If you change the engine and let others use it over
+  a network, the AGPL asks you to offer them the source of your changes. The
+  [additional terms](ADDITIONAL-TERMS.md) cover attribution, naming, trademarks, publicity and
+  indemnification.
 - **The rules are yours to reuse** in any tool or product, under Apache-2.0, and they stay that way.
 - **Commercial license.** If your organisation cannot use AGPL software, a commercial license for
   the engine is available from Tomosu AI Inc.
-- Contributions are taken under DCO sign-off. See [`docs/GOVERNANCE.md`](docs/GOVERNANCE.md) and
+- Contributions to the rules, the Action, the demo and the docs are taken under DCO sign-off; engine
+  contributions [are not open yet](CONTRIBUTING.md#engine-contributions-are-not-open-yet). See [`docs/GOVERNANCE.md`](docs/GOVERNANCE.md) and
   [`NOTICE`](NOTICE).

@@ -1,3 +1,7 @@
+// Copyright 2026 Tomosu AI Inc and the Tomosu contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under AGPL section 7 apply: see ADDITIONAL-TERMS.md.
+
 // Package booktest builds a recommendations book over the demo shop's code
 // for tests: the real rules, the demo's index, and one runtime finding
 // (retries piling up on the payment call made by checkout).

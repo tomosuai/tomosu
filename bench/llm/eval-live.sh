@@ -1,4 +1,8 @@
 #!/usr/bin/env bash
+# Copyright 2026 Tomosu AI Inc and the Tomosu contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+# Additional terms under AGPL section 7 apply: see ADDITIONAL-TERMS.md.
+
 # Runs the model-assist benchmark scan against your own model and prints the
 # summary. Settings come from .env or TOMOSU_LLM_* (see `config init --env`).
 set -euo pipefail

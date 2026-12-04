@@ -1,3 +1,7 @@
+// Copyright 2026 Tomosu AI Inc and the Tomosu contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under AGPL section 7 apply: see ADDITIONAL-TERMS.md.
+
 // Package report renders findings as text, JSON or SARIF 2.1.0.
 // Reports carry what a check is called, what it protects
 // against and how to fix it; they never carry detection logic.

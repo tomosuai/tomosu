@@ -1,3 +1,7 @@
+// Copyright 2026 Tomosu AI Inc and the Tomosu contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under AGPL section 7 apply: see ADDITIONAL-TERMS.md.
+
 package ui
 
 // The console layout: a left navigation bar with icons, collapsed by default,
@@ -154,6 +158,7 @@ main.wide{max-width:1200px}
 .side .who a,.side .who button{color:var(--accent);background:none;border:0;padding:0;font:inherit;cursor:pointer;text-decoration:none}
 .side .who .dot{width:20px;height:20px;flex:none;border-radius:50%;background:var(--accent);color:var(--on-accent);display:grid;place-items:center;font-size:11px;font-weight:700}
 .side .who[hidden]{display:none}.side .who:not([hidden]) + .pin{margin-top:0}
+.side .legal{padding:0 16px 10px;font-size:11px;line-height:1.4;color:var(--muted);white-space:normal;width:232px;box-sizing:border-box;flex:none}
 .signin-note{font-size:13px;color:var(--muted)}
 `
 
@@ -162,4 +167,5 @@ const navHTML = `{{define "nav"}}<script src="{{asset "console.js"}}"></script>
 {{$on := .}}{{$g := ""}}{{range navitems}}{{if ne .Group $g}}<div class="grp"><span class="label">{{.Group}}</span></div>{{$g = .Group}}{{end}}<a class="item{{if eq .Key $on}} on{{end}}" href="{{.Href}}" title="{{.Label}}"{{if eq .Key $on}} aria-current="page"{{end}}{{if .External}} target="_blank" rel="noopener"{{end}}><svg viewBox="0 0 24 24" aria-hidden="true">{{icon .Icon}}</svg><span class="label">{{.Label}}</span></a>{{end}}
 <div class="who" hidden></div>
 <button class="pin" type="button" title="Keep the menu open"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4h6l-1 6 3 3H7l3-3zM12 13v7"/></svg><span class="label">Keep open</span></button>
+<div class="legal"><span class="label">{{attribution}}</span></div>
 </aside>{{end}}`

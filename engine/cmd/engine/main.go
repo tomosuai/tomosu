@@ -1,3 +1,7 @@
+// Copyright 2026 Tomosu AI Inc and the Tomosu contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under AGPL section 7 apply: see ADDITIONAL-TERMS.md.
+
 // Command engine is the single binary. Its installed name comes from
 // branding.yaml (brand.BinaryName); the source directory name is neutral so a
 // rename never moves files.
@@ -109,6 +113,8 @@ Model assist (your own model, off by default; see docs/model-assist.md):
   %[1]s memory show [--json] [-n N]      what model assist remembers locally (verdicts, drafts, suggestions)
   %[1]s memory stats [--json]            what the agent memory stores, why, and how much
   %[1]s memory reset --yes               delete the local agent memory
+  %[1]s purge --runtime|--memory|--events|--all [--service NAME] [--before 7d] [--yes]
+                                         delete stored data now; shows what it would delete unless --yes
   %[1]s audit [--since 30d] [--format text|json|csv] [--engine URL | path]
                                          audit report: repositories, files, when, agents run, weakness rate, decisions
   %[1]s contrib queue [--engine URL]     rejected findings ready to contribute
@@ -264,7 +270,9 @@ func runCommand(args []string, out, errw io.Writer) error {
 	}
 	switch args[0] {
 	case "version":
-		fmt.Fprintln(out, versionLine())
+		// One write: a reader that stops after the first line (grep -q) must not
+		// break the pipe before the second.
+		fmt.Fprint(out, versionLine()+"\n"+brand.Attribution+"\n")
 		return nil
 	case "rules":
 		if len(args) < 2 {
@@ -311,6 +319,8 @@ func runCommand(args []string, out, errw io.Writer) error {
 		return runIngest(args[1:], out, errw)
 	case "memory":
 		return runMemory(args[1:], out, errw)
+	case "purge":
+		return runPurge(args[1:], out, errw)
 	case "publish":
 		return runPublish(args[1:], out, errw)
 	case "digest":

@@ -1,7 +1,11 @@
+# Copyright 2026 Tomosu AI Inc and the Tomosu contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+# Additional terms under AGPL section 7 apply: see ADDITIONAL-TERMS.md.
+
 # Pushing a tag such as v0.1.0 publishes a release:
-#   - binaries for Linux and macOS (amd64 and arm64), each tarball with LICENSE, LICENSE-rules,
-#     NOTICE and THIRD_PARTY_LICENSES, plus checksums.txt, on the GitHub Release, all with build
-#     provenance;
+#   - binaries for Linux and macOS (amd64 and arm64), each tarball with LICENSE,
+#     ADDITIONAL-TERMS.md, TRADEMARKS.md, LICENSE-rules, NOTICE and THIRD_PARTY_LICENSES, plus
+#     checksums.txt, on the GitHub Release, all with build provenance;
 #   - the engine image on the container registry named in branding.yaml, with an SBOM,
 #     build provenance and a keyless cosign signature.
 # Both embed the community rules signed with the release key (secret RULES_RELEASE_KEY,
@@ -82,7 +86,7 @@ jobs:
         run: |
           bin=$(awk '/^binary_name:/{print $2}' branding.yaml)
           dir="${bin}_${GITHUB_REF_NAME}_${TARGET_OS}_${TARGET_ARCH}"
-          mkdir "$dir" && cp "bin/$bin" LICENSE NOTICE README.md dist/THIRD_PARTY_LICENSES "$dir/"
+          mkdir "$dir" && cp "bin/$bin" LICENSE ADDITIONAL-TERMS.md TRADEMARKS.md NOTICE README.md dist/THIRD_PARTY_LICENSES "$dir/"
           cp rules/LICENSE "$dir/LICENSE-rules"   # the embedded community rules are Apache-2.0
           tar -czf "$dir.tar.gz" "$dir"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

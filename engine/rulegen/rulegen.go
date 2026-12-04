@@ -1,3 +1,7 @@
+// Copyright 2026 Tomosu AI Inc and the Tomosu contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under AGPL section 7 apply: see ADDITIONAL-TERMS.md.
+
 // Package rulegen builds a rule from a few plain answers: what it is called,
 // what it catches, which calls it looks at and when they are a problem, how
 // to fix it, and one bad and one good example. The result is the same

@@ -1,3 +1,7 @@
+// Copyright 2026 Tomosu AI Inc and the Tomosu contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under AGPL section 7 apply: see ADDITIONAL-TERMS.md.
+
 // Package notify tells a person when one is needed (fix safety: a fix made
 // production worse). Slack and email only. A message
 // says what happened and where to look; it never carries code, logs or

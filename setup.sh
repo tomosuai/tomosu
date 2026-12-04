@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# Copyright 2026 Tomosu AI Inc and the Tomosu contributors
+# SPDX-License-Identifier: Apache-2.0
+
 # One-step setup for the engine: try the demo, scan your code, or run the engine for your services.
 #
 #   ./setup.sh                 asks what you want, then asks only what that needs

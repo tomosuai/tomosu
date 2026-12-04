@@ -3,6 +3,19 @@
 Thank you for helping. The rules matrix is the heart of the project, and rules are the easiest
 place to start.
 
+## Engine contributions are not open yet
+
+We are not accepting code contributions to the engine (`engine/`) from outside the Tomosu team
+yet. They will open once our contributor agreement is in place, and this page will say so.
+
+Until then:
+
+- **Found a bug, or want a new language or integration?** Open an issue and we'll take it from
+  there.
+- **Rules, the GitHub Action, the demo and the docs** are open for contributions now (see below).
+
+Pull requests that change `engine/` will be closed with a pointer to this section.
+
 ## Ways to contribute
 
 - **A rule idea, no code needed.** Open a *Rule idea* issue: the failure you saw in production,
@@ -12,8 +25,9 @@ place to start.
   on your own code. Format: [docs/rules-format.md](docs/rules-format.md).
 - **From the product.** Reject a false positive or write a custom rule in the console, then choose
   **Contribute**. You review exactly what is sent, and nothing is sent without your click.
-- **Code.** Bug fixes, new languages, integrations and docs are all welcome. For anything large,
-  open an issue first so we can agree on the approach.
+- **Code.** Engine code isn't open to outside contributions yet (see
+  [above](#engine-contributions-are-not-open-yet)); open an issue instead. Fixes to the GitHub
+  Action, the demo and the docs are welcome now.
 
 ## What a rule needs
 
@@ -22,8 +36,10 @@ place to start.
    maintainers only).
 2. Positive examples in `tests/positive/` (code the rule must flag, each line marked
    `# expect-finding`) and negative examples in `tests/negative/` (safe code it must not flag).
-   Write them from scratch or take them from public code you may share; never copy from
-   proprietary sources.
+   Write them from scratch, or copy them only from code under a permissive license (MIT, BSD or
+   Apache-2.0) and name the source in the pull request. Never copy from code under the GPL, AGPL
+   or another copyleft license, or from proprietary sources: rules are Apache-2.0, and such code
+   can't be shared under it.
 3. The production failure it prevents, with public sources (post-mortems, issues, docs).
 4. `pairs_with` when a runtime signal exists for the same failure, so findings can be confirmed by
    production data.
@@ -31,7 +47,7 @@ place to start.
    change to signatures or behaviour beyond what the rule states.
 6. Facts the indexer really gives your rule's languages: `tomosu rules facts --lang <language>`
    lists them, and `rules test` fails if any branch reads one that is never there. Need a new
-   fact? Add it to the indexer, with a test, in the same pull request.
+   fact? Open an issue describing it, and maintainers will add it to the indexer.
 
 New rules start as `tier: unassigned` and `status: candidate`. Maintainers review them, run them
 in shadow mode, and set the tier when they merge.
@@ -69,9 +85,11 @@ git commit -s -m "your message"
 ```
 
 This adds `Signed-off-by: Your Name <you@example.com>` and certifies that you wrote the change or
-have the right to submit it under the project's license. There is no contributor license
-agreement, and the project never asks for relicensing rights. To keep your e-mail private, use
-your GitHub no-reply address.
+have the right to submit it under the project's license. For rules, the GitHub Action, the demo
+and the docs, the sign-off is all that is needed. Contributions to `engine/` will also need our
+contributor agreement once they open (see
+["Engine contributions are not open yet"](#engine-contributions-are-not-open-yet) above). To keep your e-mail
+private, use your GitHub no-reply address.
 
 A check on every pull request (`.github/workflows/dco.yml`) fails if a commit has no
 `Signed-off-by:` line with its author's e-mail. To fix it, sign off the last commit with
@@ -84,9 +102,10 @@ public launch predate the check.
 By contributing, you agree that your contribution is licensed under the license of the folder it
 changes:
 
-- `rules/`, `action/`, `demo/` and `docs/`: the [Apache License 2.0](rules/LICENSE). Contributed rules stay
-  under that license permanently (see [GOVERNANCE.md](docs/GOVERNANCE.md)).
-- `engine/` and everything else: the [GNU Affero General Public License v3](LICENSE).
+- `rules/`, `action/`, `demo/`, `docs/`, `scripts/` and `setup.sh`: the
+  [Apache License 2.0](rules/LICENSE). Contributed rules stay under that license permanently (see [GOVERNANCE.md](docs/GOVERNANCE.md)).
+- `engine/` and everything else: the [GNU Affero General Public License, version 3 only](LICENSE),
+  with the additional terms in [ADDITIONAL-TERMS.md](ADDITIONAL-TERMS.md).
 
 ## Conduct
 

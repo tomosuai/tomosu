@@ -1,3 +1,7 @@
+# Copyright 2026 Tomosu AI Inc and the Tomosu contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+# Additional terms under AGPL section 7 apply: see ADDITIONAL-TERMS.md.
+
 # Every commit in a pull request must be signed off under the Developer
 # Certificate of Origin (CONTRIBUTING.md, Sign-off). Runs on pull_request, so
 # fork code never sees a write token or secrets; it only reads commits.

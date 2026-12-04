@@ -1,3 +1,7 @@
+// Copyright 2026 Tomosu AI Inc and the Tomosu contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under AGPL section 7 apply: see ADDITIONAL-TERMS.md.
+
 // Package errcheck records which errors code tells apart: the HTTP statuses,
 // gRPC codes, errno values, SQLSTATE codes and error types a function
 // compares against, matches on or catches. Error-code rules read these facts

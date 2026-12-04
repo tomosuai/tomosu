@@ -1,3 +1,7 @@
+// Copyright 2026 Tomosu AI Inc and the Tomosu contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under AGPL section 7 apply: see ADDITIONAL-TERMS.md.
+
 // Package explain builds the deterministic reasoning trail behind a finding:
 // what matched, the runtime evidence, how code and
 // production were linked, why it matters, why this fix, the check's track

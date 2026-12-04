@@ -1,3 +1,7 @@
+// Copyright 2026 Tomosu AI Inc and the Tomosu contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under AGPL section 7 apply: see ADDITIONAL-TERMS.md.
+
 package ui
 
 import (
@@ -1201,7 +1205,7 @@ var pagesTmpl = template.Must(template.Must(pageTmpl.Clone()).Parse(`
 {{if .CanName}}<label>Your name, for the audit log (optional)<input type="text" name="actor" maxlength="80" value="{{.Person}}" placeholder="for example Ana"></label>{{with .RecordedAs}}<div class="muted" style="font-size:12px;margin-bottom:8px">Changes from this browser are recorded as <strong>{{.}}</strong>.</div>{{end}}
 {{else}}<div class="muted" style="margin-bottom:8px">Changes are recorded in the audit log as <strong>{{.RecordedAs}}</strong>, the GitHub account you signed in with.</div>{{end}}
 <button type="submit">Validate and save</button><div class="muted" style="font-size:12px">Nothing is saved unless every value is valid.</div></div>
-</form></main></body></html>{{end}}
+</form><footer class="muted" style="font-size:12px;margin-top:16px">{{attribution}}</footer></main></body></html>{{end}}
 
 {{define "catalog"}}` + head + `<title>Community Rules</title>{{template "style"}}</head><body><main class="wide">
 {{template "nav" "rules"}}<div class="pagehead"><div><h1>Community Rules</h1><div class="sub">Shipped rules, your own rules and rules made from accepted {{product}} Agent findings. Pro rules are under <a href="/prorules">Pro Rules</a>.</div></div><div><a class="btn" href="/rules/new">+ New rule</a></div></div>

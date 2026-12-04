@@ -1,3 +1,7 @@
+// Copyright 2026 Tomosu AI Inc and the Tomosu contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under AGPL section 7 apply: see ADDITIONAL-TERMS.md.
+
 // Package objstore is the storage the code indexes travel through: CI
 // writes packaged indexes to the customer's own bucket and the engine reads
 // them from there. Backends:

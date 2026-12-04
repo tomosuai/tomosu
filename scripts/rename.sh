@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# Copyright 2026 Tomosu AI Inc and the Tomosu contributors
+# SPDX-License-Identifier: Apache-2.0
+
 # Rename the product in one step.
 #   scripts/rename.sh <new-name> [Display Name]
 # Updates branding.yaml, rewrites every tracked occurrence of the old name

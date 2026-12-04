@@ -1,3 +1,7 @@
+// Copyright 2026 Tomosu AI Inc and the Tomosu contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under AGPL section 7 apply: see ADDITIONAL-TERMS.md.
+
 // Package redact turns raw runtime text into templates that keep the shape
 // of a message and drop its values (evidence is redacted by
 // default; templates, not raw log lines).

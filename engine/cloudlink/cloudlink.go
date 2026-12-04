@@ -1,3 +1,7 @@
+// Copyright 2026 Tomosu AI Inc and the Tomosu contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under AGPL section 7 apply: see ADDITIONAL-TERMS.md.
+
 // Package cloudlink keeps count of the engine's calls to Tomosu cloud, so the
 // cloud can see the calls that never reached it, and names the header that
 // tells the cloud which install a call comes from.

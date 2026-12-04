@@ -69,7 +69,7 @@ With `llm.runtime` on (the default when model assist is on), `tomosu run` does t
 
 ## Memory and digest
 
-Verdicts, drafts and suggestions are kept locally in the engine's state database (`<data-dir>/state/state.db`, readable by you only) for `llm.memory_days` (default 180). Nothing in it leaves the machine.
+Verdicts, drafts and suggestions are kept locally in the engine's state database (`<data-dir>/state/state.db`, readable by you only) for `llm.memory_days` (default 30). Nothing in it leaves the machine. When a finding's fix pull request merges, its entry drops the code it kept (the flagged function and the verified draft) and keeps the verdict, reason and pattern. `tomosu purge --memory` deletes the memory on request (see [runtime.md](runtime.md#deleting-stored-data)).
 
 - A finding that already has a verdict is not asked about again (the summary counts it as *reused*).
 - Earlier verdicts on the same check are shown to the model as examples.
@@ -119,7 +119,7 @@ Every setting can also be an environment variable; `engine/.env.example` lists t
 | `llm.repair_attempts` | `TOMOSU_LLM_REPAIR_ATTEMPTS` | `2` | Retries after a draft fails verification |
 | `llm.hide_doubted` | `TOMOSU_LLM_HIDE_DOUBTED` | `false` | Hide rule findings the model doubts |
 | `llm.show_suggested` | `TOMOSU_LLM_SHOW_SUGGESTED` | `true` | Show AI-suggested findings next to rule findings (`false` keeps them in shadow) |
-| `llm.memory_days` | `TOMOSU_LLM_MEMORY_DAYS` | `180` | How long memory is kept |
+| `llm.memory_days` | `TOMOSU_LLM_MEMORY_DAYS` | `30` | How long memory is kept |
 | `llm.timeout` | `TOMOSU_LLM_TIMEOUT` | `60s` | Per request |
 | `llm.max_calls` | `TOMOSU_LLM_MAX_CALLS` | `30` | Requests per run |
 | `llm.max_functions` | `TOMOSU_LLM_MAX_FUNCTIONS` | `20` | Functions reviewed per run (case 3) |

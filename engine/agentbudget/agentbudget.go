@@ -1,3 +1,7 @@
+// Copyright 2026 Tomosu AI Inc and the Tomosu contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under AGPL section 7 apply: see ADDITIONAL-TERMS.md.
+
 // Package agentbudget keeps the agent's daily budget: how many model
 // requests, and about how many tokens, the engine has sent today, against the
 // caps in llm.max_daily_calls and llm.max_daily_tokens.

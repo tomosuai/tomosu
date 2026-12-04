@@ -1,3 +1,7 @@
+// Copyright 2026 Tomosu AI Inc and the Tomosu contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under AGPL section 7 apply: see ADDITIONAL-TERMS.md.
+
 package main
 
 // run: the runtime engine: OTLP receiver, context graph,
@@ -899,7 +903,16 @@ func runEngineCtx(ctx context.Context, args []string, out, errw io.Writer) error
 		if c := con.current(); c != nil && c.LLM.MemoryDays > 0 {
 			memDays = c.LLM.MemoryDays
 		}
-		cfg.Memory = memoryView{mem: agentmem.Open(dataDir, memDays)}
+		memStore := agentmem.Open(dataDir, memDays)
+		cfg.Memory = memoryView{mem: memStore}
+		cfg.Purge = purgeView{dataDir: dataDir}
+		// A merged fix's code is in the repository: the agent memory keeps
+		// only its verdict and words. Merges recorded before this version
+		// are trimmed once at start.
+		prs.merged = func(ids map[string]bool) { _, _ = memStore.TrimCode(ids) }
+		if rs, err := prs.store.List(); err == nil {
+			prs.noteMerged(rs)
+		}
 		cfg.Audit = auditView{code: code, recs: recs, evlog: evlog, prs: prs.store}
 		go prs.watch(ctx, 5*time.Minute)
 		fixes := newFixTracker(dataDir, prs.store, recs, code, view)

@@ -28,6 +28,7 @@ A second test (`TestEveryConsoleActionHasACommand`) reads every change the conso
 | Agent work and weekly digest | `digest` | `/agent` | What model assist did this week. |
 | Agent memory: what, why, how much | `memory stats` | `/memory` | What is remembered locally, why, and statistics. |
 | Delete agent memory | `memory reset` | `/memory` | Model assist starts again from nothing. |
+| Delete stored data | `purge` | `/indexes` | Runtime data, agent memory or the operations log, all or older than a date; counts first, deletes only when confirmed. |
 | When the agent works, and its daily budget | `agent schedule` · `agent budget` · `agent status` | `/settings` · `/health` | Continuously, every hour or day, on matching signals, or only when asked; at most `llm.max_daily_calls` model requests a day (default 200). Apply at once. |
 | Ask the agent about one finding now | `agent ask <finding-id>` | `/findings/{id}` | **Ask Tomosu Agent now** on a finding the agent is waiting on; the daily budget still applies. |
 | Pause taking in OpenTelemetry data | `ingest pause\|resume\|status` | `/settings` · `/health` | Data that arrives while paused is dropped and counted; senders are never slowed. |

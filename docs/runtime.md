@@ -25,9 +25,34 @@ By default the ports bind to `127.0.0.1` only. In a container or Kubernetes, pas
 | **Redact** | Only an allowlist of attributes is kept. URLs lose their query strings. SQL loses its literal values. Log messages and exception messages become templates (`payment failed for <email> after <num> attempts`). Raw log lines, request payloads, headers, user ids and GenAI prompt or response content are never stored. |
 | **Reduce** | Every span is counted in per-minute aggregates per service, version and operation (count, errors, latency histogram, status codes). Errors, slow spans and the rest of their traces are kept in detail, along with 1 in 20 ordinary traces (`--sample`). Spans exported twice, for example by two collectors, are counted once. |
 | **Link** | Endpoints, exceptions and log messages are linked to functions in the code index (see below). |
-| **Store** | Embedded SQLite in `<data-dir>/graph/`. Detail is kept for 24 hours (`--retain-detail`) and aggregates for 7 days (`--retain-aggregates`). After a restart everything resumes from disk. |
+| **Store** | Embedded SQLite in `<data-dir>/graph/`. Detail is kept for 24 hours (`--retain-detail`) and aggregates for 7 days (`--retain-aggregates`). After a restart everything resumes from disk. To delete it sooner, see [Deleting stored data](#deleting-stored-data). |
 
 Services are identified by environment (`deployment.environment.name`), cluster (`k8s.cluster.name`), namespace and name. So two services called `checkout` in staging and production stay separate. The version is tracked **per instance**, so canary and rolling deploys are seen as they happen.
+
+## Deleting stored data
+
+Stored data ages out on its own: runtime detail after 24 hours, aggregates after 7 days, Tomosu Agent memory after 30 days (`llm.memory_days`) and the operations log after a year (`events_days`). To delete it sooner, use `purge` or **Indexes & storage → Delete stored data** in the console (admins only).
+
+```bash
+tomosu purge --runtime                          # show what would be deleted: nothing is deleted
+tomosu purge --runtime --service shop --yes     # delete one service's telemetry, every environment
+tomosu purge --all --before 7d --yes            # delete everything older than 7 days
+```
+
+| Flag | What it deletes |
+|---|---|
+| `--runtime` | Spans, per-minute aggregates (operations, dependencies, metrics, logs), exception and log templates. Services, code links, findings and Accept/Reject decisions are kept. |
+| `--memory` | Tomosu Agent memory (verdicts, suggestions, examples). |
+| `--events` | The operations log behind the dashboard and the audit history. |
+| `--all` | All three. |
+| `--service NAME` | With `--runtime`: only that service, in every environment. |
+| `--before 7d\|24h\|DATE` | Only data older than that. Without it, everything named. |
+| `--yes` | Delete. Without it, `purge` only counts. |
+| `--json` | Print the counts as JSON. |
+
+Each deletion is recorded in the operations log (who, which stores, how many rows). Code indexes are kept; `--index-keep` decides how many stay per repository. In the console, **Count** shows the numbers first, and **Delete** asks you to type `delete`.
+
+When a fix pull request merges, Tomosu Agent memory also drops the code it kept for that finding (the flagged function and the verified draft): the code is in the repository by then, so only the verdict, reason and pattern stay.
 
 ## Code indexes
 

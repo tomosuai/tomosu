@@ -1,3 +1,7 @@
+// Copyright 2026 Tomosu AI Inc and the Tomosu contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under AGPL section 7 apply: see ADDITIONAL-TERMS.md.
+
 // Package fixspec defines the fix templates a check carries (the
 // remediation.template of a check). A template is data, never code: a short list
 // of steps from a fixed set of actions, each of which only inserts text. A

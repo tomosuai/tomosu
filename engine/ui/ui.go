@@ -1,3 +1,7 @@
+// Copyright 2026 Tomosu AI Inc and the Tomosu contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under AGPL section 7 apply: see ADDITIONAL-TERMS.md.
+
 // Package ui is the engine's local, read-only web UI.
 //
 // In this milestone it shows rule-bundle status and offers the manual upload
@@ -68,6 +72,8 @@ type Config struct {
 	FixPRs FixPRs
 	// Memory is model assist's local memory, for the Agent memory page.
 	Memory MemoryStore
+	// Purge deletes stored data on request (Indexes & storage). Nil hides it.
+	Purge Purger
 	// Audit builds audit reports.
 	Audit AuditSource
 	// Keys are the access keys admins create (Settings → Access keys or the
@@ -193,6 +199,7 @@ func Handler(cfg Config) (http.Handler, error) {
 	s.scanRoutes(mux)
 	s.fixPRRoutes(mux)
 	s.memoryRoutes(mux)
+	s.purgeRoutes(mux)
 	s.auditRoutes(mux)
 	s.keyRoutes(mux)
 	s.agentAskRoutes(mux)
@@ -416,6 +423,7 @@ var pageTmpl = template.Must(template.New("page").Funcs(template.FuncMap{
 	"icon":            func(s string) template.HTML { return template.HTML(s) },
 	"logo":            func() template.HTML { return template.HTML(logoSVG()) },
 	"product":         func() string { return brand.DisplayName },
+	"attribution":     func() string { return brand.Attribution },
 	"scheduleChoices": func() any { return scheduleChoices },
 	"bin":             func() string { return brand.BinaryName },
 	"asset":           assetURL,

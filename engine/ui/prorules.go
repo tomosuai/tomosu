@@ -1,3 +1,7 @@
+// Copyright 2026 Tomosu AI Inc and the Tomosu contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under AGPL section 7 apply: see ADDITIONAL-TERMS.md.
+
 package ui
 
 import (
@@ -268,7 +272,7 @@ const proRulesHTML = `{{define "prorules"}}<!doctype html>
 <section class="card"><h2>{{if and .SignedIn (ne .Plan "pro")}}Your account has no Pro plan{{else}}Get Pro{{end}}</h2>
 {{if .SignedIn}}<p>Signed in to {{product}} cloud as <strong>{{.Email}}</strong>.{{if ne .Plan "pro"}} Pro rules come with the Pro plan.{{else}} Your Pro rules are on their way.{{end}}</p>
 {{else}}<p>Sign up for {{product}} cloud with your Google or GitHub account. Pro rules then arrive here by themselves, encrypted to this engine, and every scan uses them.</p><a class="btn" href="/pri?back=/prorules">Sign up for Pro</a>{{end}}
-<p class="muted">Your code never leaves this computer. Only the rules come in.</p></section></div>{{end}}
+<p class="muted">Pro rules come to this engine, and scans run here.</p></section></div>{{end}}
 </main></body></html>{{end}}`
 
 const proRulesCSS = `.prfilters{display:flex;flex-wrap:wrap;gap:10px;align-items:end;margin:4px 0 6px}.prfilters .grow{flex:1 1 260px}.prfilters .grow input{width:100%}.prcount{margin:0 0 8px}

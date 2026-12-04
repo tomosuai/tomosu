@@ -1,3 +1,7 @@
+// Copyright 2026 Tomosu AI Inc and the Tomosu contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under AGPL section 7 apply: see ADDITIONAL-TERMS.md.
+
 // Package models drafts fixes with the customer's own model provider.
 // It is off unless a provider is configured, it sends only
 // what DraftInput holds (the enclosing function, the file's imports and the

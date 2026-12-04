@@ -1,3 +1,7 @@
+// Copyright 2026 Tomosu AI Inc and the Tomosu contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under AGPL section 7 apply: see ADDITIONAL-TERMS.md.
+
 // Package book keeps the running engine's list of recommendations: pre-merge
 // findings on the code it has indexes for, joined with the runtime signals
 // that fire in production, minus anything people

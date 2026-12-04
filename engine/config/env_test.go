@@ -1,3 +1,7 @@
+// Copyright 2026 Tomosu AI Inc and the Tomosu contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under AGPL section 7 apply: see ADDITIONAL-TERMS.md.
+
 package config
 
 import (
@@ -128,7 +132,7 @@ func TestEnvOverridesConfigFile(t *testing.T) {
 	if !strings.HasPrefix(got["llm.max_calls"].Source, "env ") {
 		t.Errorf("max_calls source = %q", got["llm.max_calls"].Source)
 	}
-	if got["llm.repair_attempts"].Value != "2" || got["llm.memory_days"].Value != "180" {
+	if got["llm.repair_attempts"].Value != "2" || got["llm.memory_days"].Value != "30" {
 		t.Errorf("defaults: %+v %+v", got["llm.repair_attempts"], got["llm.memory_days"])
 	}
 }

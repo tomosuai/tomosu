@@ -1,3 +1,7 @@
+// Copyright 2026 Tomosu AI Inc and the Tomosu contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under AGPL section 7 apply: see ADDITIONAL-TERMS.md.
+
 // Package accesskeys keeps the access keys an admin creates in the console
 // or with the `keys` command, for scripts, CI and installs that have no
 // person signing in. A key is shown once when it is created; only its
