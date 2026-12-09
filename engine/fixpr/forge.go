@@ -128,18 +128,11 @@ func OpenOn(ctx context.Context, r Request, f Forge) (*Record, error) {
 	}
 	title := fmt.Sprintf("%s: %s in %s", brand.DisplayName, name, firstNonEmpty(fd.Location.Symbol, path.Base(fp)))
 	body := Body(r, fresh, public)
-	if host == "gitlab" {
-		body = strings.Replace(body, "(auto-merge)", "(merge when the pipeline succeeds)", 1)
-	}
 	u, n, err := f.OpenRequest(ctx, repo, branch, base, title, body)
 	if err != nil {
 		return nil, fmt.Errorf("opening the %s: %w", word, err)
 	}
 	out2 := rec(branch, u, n)
-	out2.Note = f.AutoMerge(ctx, repo, n)
-	out2.AutoMerge = out2.Note == ""
-	if out2.AutoMerge {
-		out2.Note = "it merges once the repository's pipeline passes"
-	}
+	out2.Note = waitsForReview // never set to merge by itself (security review S6)
 	return out2, nil
 }

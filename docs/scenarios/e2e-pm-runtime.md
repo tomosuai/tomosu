@@ -249,21 +249,20 @@ You can also leave a finding open for later. Say you accept the timeout fix now 
 ⚙️ **Tomosu does:**
 1. Recomputes the fix on the current default branch. If the problem is already gone, nothing is opened.
 2. Opens a fix pull request **as you**. Later Accepts on the same repository and branch are added to it.
-3. Turns on GitHub auto-merge, so the pull request merges only once your required checks and reviews pass.
+3. Leaves it open: a person reviews and merges it after your required checks pass. Tomosu never merges it.
 
 Tomosu **never pushes to your main branch** and never bypasses branch protection.
 
 | Repository setting | Result |
 |---|---|
-| Auto-merge allowed, and required checks set | The pull request merges by itself once your checks and reviews pass |
-| Auto-merge off, or no required checks | The pull request stays open until someone merges it; the console says why |
+| Any repository | The pull request stays open until someone merges it |
 | Not signed in with GitHub (machine key only) | No pull request: you get the patch to apply yourself |
 
 👀 **You see:** the fix pull request on GitHub and on the finding, and its status under **Dashboard → Fix pull requests**.
 
 #### Step 3. Merge, and the index is built
 
-🧑‍💻 **You do:** nothing new. The fix pull request merges, by auto-merge or by a reviewer.
+🧑‍💻 **You do:** nothing new. A reviewer merges the fix pull request.
 
 ⚙️ **Tomosu does:**
 1. The Action's `code-index` workflow builds the code index for the merge commit and pushes it to your bucket.

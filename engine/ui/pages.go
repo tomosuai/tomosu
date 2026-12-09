@@ -207,7 +207,7 @@ var essentialSettings = map[string]struct {
 	"cloud.signals_interval":   {cloudGroup, "How often learning signals are sent.", 5},
 	"cloud.license_key":        {cloudGroup, "License key for Pro rules where nobody signs in (servers, CI). Create one in " + brand.DisplayName + " cloud. A sign-in wins.", 6},
 	"cloud.channels.outcomes":  {cloudGroup, "Fix safety (paid plan): send what happened to accepted fixes and how their services behaved after the deploy, as codes and numbers only.", 7},
-	"fix_safety.auto_revert":   {cloudGroup, "When a fix makes production worse, open its revert pull request with auto-merge on. Off: every revert needs a click.", 8},
+	"fix_safety.auto_revert":   {cloudGroup, "When a fix makes production worse, open its revert pull request by itself; a person still merges it. Off: every revert needs a click.", 8},
 	"ci_gate.enabled":          {cloudGroup, "Before a fix pull request opens, one model call through " + brand.DisplayName + " cloud checks that the changes are safe and ready to merge. Nothing opens below 70%. Pro.", 9},
 	"ci_gate.mode":             {cloudGroup, "Use " + brand.DisplayName + "'s own review, or add a prompt of your own that says what to check.", 10},
 	"ci_gate.prompt":           {cloudGroup, "What you want checked, in your own words. It is added to " + brand.DisplayName + "'s security and safety checks, which always run.", 11},

@@ -73,11 +73,11 @@ Signed in with GitHub, **Accept** on a finding with a drop-in fix (on its page o
 1. reads the file **as it is now on the repository's default branch** and runs the check and its fix template on it again. If the problem is no longer there, it says so and opens nothing. If the fix no longer applies cleanly, it says so instead of forcing it;
 2. creates the branch `tomosu/fix-<finding>` from the default branch and commits the fix there, **as you** (the fix is marked in the code);
 3. opens a pull request as you, with the risk, the change, the checks the fix passed and a link back to the full reasoning. **No runtime evidence is included when the repository is public**;
-4. turns on **GitHub auto-merge**, so it merges once the repository's **required checks and reviews** pass. It never pushes to the default branch and never bypasses branch protection. If auto-merge is off in the repository's settings, or there are no required checks to wait for, the pull request stays open for review and the page says why.
+4. leaves it open for a person to review and merge. Tomosu never turns on auto-merge, never merges anything itself, never pushes to the default branch and never bypasses branch protection.
 
 Accepting the same finding again shows the pull request that is already open. With the machine key (no sign-in), Accept works as before: you get the change to apply yourself.
 
-The engine checks open fix pull requests on GitHub every 5 minutes with the app's own access, so merges and closes show up without anyone signed in. The **Dashboard → Fix pull requests** section shows how many were opened, merged, still open (and with auto-merge), closed without merging, the median time to merge, the counts by fix source (template or AI-drafted) and the latest ones. They are kept in the engine's state database (`<data-dir>/state/state.db`).
+The engine checks open fix pull requests on GitHub every 5 minutes with the app's own access, so merges and closes show up without anyone signed in. The **Dashboard → Fix pull requests** section shows how many were opened, merged, still open, closed without merging, the median time to merge, the counts by fix source (template or AI-drafted) and the latest ones. They are kept in the engine's state database (`<data-dir>/state/state.db`).
 
 From the terminal:
 
@@ -95,7 +95,7 @@ tomosu fix timeline [<finding-id>] [--engine URL] [--index-dir D] [--json]  # fi
 | Setting | Default | Effect |
 |---|---|---|
 | `cloud.channels.outcomes` | on | `false` sends nothing; the paid steps stay locked |
-| `fix_safety.auto_revert` | off | On: a fix that regressed gets its revert pull request opened with auto-merge, with your GitHub App. Turning it on is your Accept in advance for that revert |
+| `fix_safety.auto_revert` | off | On: a fix that regressed gets its revert pull request opened by itself, with your GitHub App. A person still reviews and merges it |
 | `notify.slack_webhook` | — | Slack incoming webhook for alerts (secret) |
 | `notify.email_to`, `notify.email_from`, `notify.smtp_url` | — | Alert emails through your mail server, `smtp://user:password@host:587` (secret) |
 
@@ -122,7 +122,7 @@ Turn it on in Settings, then choose:
 
 These are read each time, so a change applies at once with no restart. If the check cannot run (nobody signed in to Tomosu cloud, the free credit is used up, no answer in time, or the changes are too large for one request), no pull request is opened and the page says why; turn the check off in Settings to open them without it. What is sent is in [PRIVACY.md](PRIVACY.md).
 
-To let pull requests merge by themselves, turn on **Settings → General → Allow auto-merge** in the repository and protect the default branch with required status checks. The code index must name the repository as on GitHub (`owner/name`).
+Fix pull requests always wait for a person to merge them; protect the default branch with required status checks so reviewers see the results first. The code index must name the repository as on GitHub (`owner/name`).
 
 ## Pre-Merge: scan a branch
 

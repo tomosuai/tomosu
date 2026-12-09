@@ -186,7 +186,7 @@ func OpenBatch(ctx context.Context, rs []Request) (*BatchResult, error) {
 		out.Records = append(out.Records, *newRecord(r, repo, branch, info, p))
 	}
 	out.PR = out.Records[0]
-	out.PR.Note = enableAutoMerge(ctx, cl, rs[0].Token, info, p)
+	out.PR.Note = waitsForReview
 	return out, nil
 }
 
@@ -198,7 +198,7 @@ func batchBody(landed []Request, lines []string, skipped map[string]string, publ
 	fmt.Fprintf(&b, "%s found these and **%s** accepted them in the %s console.\n\n", brand.DisplayName, who, brand.DisplayName)
 	fmt.Fprintf(&b, "**%d fix(es) in this pull request**\n\n%s\n\n", len(landed), strings.Join(lines, "\n"))
 	b.WriteString("Each fix is its own commit, so one can be dropped without losing the rest. ")
-	b.WriteString("They are additive and drop-in: no logic changed, no signature changed. They are unverified until this repository's own checks run.\n\n")
+	b.WriteString("They only add code and keep every signature; added code can still change behaviour, so review them. They are unverified until this repository's own checks run.\n\n")
 	if !public {
 		b.WriteString("Production evidence for each finding is in the console.\n\n")
 	} else {

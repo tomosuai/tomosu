@@ -389,7 +389,7 @@ func TestAcceptOpensAFixPullRequestAsTheUser(t *testing.T) {
 		t.Fatal("the list says a pull request was opened")
 	}
 	ps := gh.Pulls("demo/shop")
-	if len(ps) != 1 || ps[0].AutoMerge == "" || !strings.Contains(ps[0].Body, "@octo") {
+	if len(ps) != 1 || ps[0].AutoMerge != "" || !strings.Contains(ps[0].Body, "@octo") {
 		t.Fatalf("pull: %+v", ps)
 	}
 	if !strings.Contains(get(t, srv.URL+"/findings/"+id), "demo/shop#1") {

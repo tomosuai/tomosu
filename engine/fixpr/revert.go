@@ -8,9 +8,9 @@ package fixpr
 // Tomosu cloud judges that a merged fix made production worse, the engine
 // prepares a pull request that takes exactly that fix's change out of the
 // code as it is now. A person opens it with one click; with automatic revert
-// on (fix_safety.auto_revert) the engine opens it with auto-merge, so it
-// merges once the repository's checks pass. It never pushes to a protected
-// branch and never merges without the repository's checks.
+// on (fix_safety.auto_revert) the engine opens it by itself. Either way it
+// waits for a person to merge it: the engine never turns on auto-merge and
+// never pushes to a protected branch.
 
 import (
 	"context"
@@ -37,7 +37,8 @@ type RevertRequest struct {
 	// Why is the verdict in words, for the description. No runtime evidence
 	// goes into a public repository's description.
 	Why string
-	// AutoMerge turns on auto-merge (automatic revert).
+	// AutoMerge marks an automatic revert (fix_safety.auto_revert). It no
+	// longer turns on auto-merge: the pull request waits for a person.
 	AutoMerge bool
 }
 
@@ -164,13 +165,8 @@ func OpenRevert(ctx context.Context, r RevertRequest) (*Record, error) {
 	}
 	rec := &Record{FindingID: r.Fix.FindingID, CheckID: r.Fix.CheckID, Repo: repo, Number: p.Number, URL: p.HTMLURL, Branch: branch,
 		Base: base, State: StateOpen, Public: public, FixSource: "revert"}
-	if r.AutoMerge {
-		rec.Note = enableAutoMerge(ctx, cl, r.Token, info, p)
-		rec.AutoMerge = rec.Note == ""
-	}
-	if !rec.AutoMerge && rec.Note == "" {
-		rec.Note = "the revert pull request waits for a person to merge it"
-	}
+	// Never auto-merged, even when opened automatically (security review S6).
+	rec.Note = "the revert pull request waits for a person to merge it"
 	return rec, nil
 }
 

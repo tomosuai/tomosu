@@ -363,9 +363,8 @@ type CloudChannels struct {
 // FixSafety sets what the engine does with Tomosu cloud's verdicts.
 type FixSafety struct {
 	// AutoRevert opens the revert pull request of a fix that regressed
-	// production with auto-merge on, so it merges once the repository's
-	// checks pass. Turning it on is the person's Accept in advance for that
-	// revert. Default false: every revert needs a click.
+	// production by itself, instead of waiting for a click. It is never
+	// merged automatically: a person reviews and merges it. Default false.
 	AutoRevert bool `yaml:"auto_revert"`
 }
 

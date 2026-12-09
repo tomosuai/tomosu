@@ -26,7 +26,7 @@ Like GitHub, but with an OAuth application you register yourself (gitlab.com, a 
 2. GitLab: scopes `api` and `read_user`, *Confidential* ticked. Bitbucket: a private OAuth consumer with *Account: Read*, *Repositories: Write* and *Pull requests: Write*.
 3. Paste the application id (Bitbucket: key) and secret. The secret is kept in the engine's state database, `<data-dir>/state/state.db` (readable by the engine only) and never shown again. *Disconnect* deletes it and signs everyone out of that host.
 
-Then people **Sign in with GitLab / Bitbucket**. They see the repositories they are a member of (push access decides who can accept), scan any of their branches on **Pre-Merge**, and **Accept** opens a fix as them: a **merge request** on GitLab, set to merge when the pipeline succeeds, or a **pull request** on Bitbucket, left open for review. Later accepts in the same repository and branch are added to the open request, and **Auto Fix** plans do the same. `run.admins` can name GitLab or Bitbucket logins as `gitlab:name` or `bitbucket:name`.
+Then people **Sign in with GitLab / Bitbucket**. They see the repositories they are a member of (push access decides who can accept), scan any of their branches on **Pre-Merge**, and **Accept** opens a fix as them: a **merge request** on GitLab or a **pull request** on Bitbucket, left open for a person to review and merge. Later accepts in the same repository and branch are added to the open request, and **Auto Fix** plans do the same. `run.admins` can name GitLab or Bitbucket logins as `gitlab:name` or `bitbucket:name`.
 
 ## From the terminal: the same, on a running engine
 

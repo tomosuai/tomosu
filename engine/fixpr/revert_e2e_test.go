@@ -43,7 +43,7 @@ func TestRevertPullRequest(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if rev.Branch != fixpr.RevertBranch(r.req.Finding.ID) || !rev.AutoMerge || rev.FixSource != "revert" {
+	if rev.Branch != fixpr.RevertBranch(r.req.Finding.ID) || rev.AutoMerge || rev.FixSource != "revert" {
 		t.Fatalf("record %+v", rev)
 	}
 	reverted, _ := r.gh.File("demo/shop", rev.Branch, file)
@@ -55,7 +55,7 @@ func TestRevertPullRequest(t *testing.T) {
 	}
 	ps := r.gh.Pulls("demo/shop")
 	last := ps[len(ps)-1]
-	if !strings.Contains(last.Title, "revert") || !strings.Contains(last.Body, "error rate +40%") || last.AutoMerge == "" {
+	if !strings.Contains(last.Title, "revert") || !strings.Contains(last.Body, "error rate +40%") || last.AutoMerge != "" {
 		t.Fatalf("pull %+v", last)
 	}
 

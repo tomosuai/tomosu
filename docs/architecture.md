@@ -21,9 +21,10 @@ in [`CLAUDE.md`](../CLAUDE.md).
 
 The matrix is the product's core: evidence-backed reliability patterns and anti-patterns, each
 with the production failure it prevents, a weight, positive and negative test cases, and a fix
-template that must satisfy four guarantees — **no logic changes**, **compilable**, **atomic and
-drop-in**, **no breaking changes** to signatures or public contracts. Fixes are always proposals,
-applied through your own review.
+template that must satisfy four guarantees — **only adds code** (nothing existing is removed or
+rewritten; added code can still change behaviour, so templates are reviewed as code), **compilable**,
+**atomic and drop-in**, **no breaking changes** to signatures or public contracts. Fixes are always
+proposals: a person reviews and merges every fix pull request, and nothing is merged automatically.
 
 `tomosu rules stats` prints the current size of `rules/v1/`. V1 covers a deliberately narrow
 slice so correlation works end to end: runtime categories R02, R03, R05, R06, R08–R11, R16, R17

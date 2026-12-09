@@ -305,7 +305,7 @@ One card per rule with every place it matched, each with a **confidence score**;
 | Host | How it connects | What Accept opens |
 |---|---|---|
 | **GitHub** | On *Connect*, **Sign in with GitHub** asks one question: an organisation or your personal account. The first time, it creates **your own private GitHub App** for that account (contents and pull requests write, no webhook, only the repositories you pick); connecting the same account again reuses it. | A **pull request**, as you |
-| **GitLab** | An admin registers your own OAuth application on gitlab.com or your self-managed GitLab (the page shows the callback address and scopes to paste), and pastes its id and secret once. | A **merge request**, set to merge when the pipeline succeeds |
+| **GitLab** | An admin registers your own OAuth application on gitlab.com or your self-managed GitLab (the page shows the callback address and scopes to paste), and pastes its id and secret once. | A **merge request**, left open for review |
 | **Bitbucket** | The same, for a Bitbucket Cloud workspace. | A **pull request**, left open for review |
 
 - People then **Sign in with GitHub / GitLab / Bitbucket**, see the repositories they can open
@@ -322,7 +322,7 @@ Details: [`docs/github.md`](docs/github.md), [`docs/integrations.md`](docs/integ
 
 - Signed in with GitHub, **Accept** puts the fix into the repository and branch's pull request
   **as you**, opening it if there is none.
-- Auto-merge is on: it merges once the repository's own checks pass.
+- It waits for a person to review and merge it: Tomosu never merges anything by itself.
 - Fixes drafted by Tomosu Agent go in too.
 - From a terminal: `tomosu fix accept --pr <id>`.
 
@@ -485,7 +485,7 @@ tomosu scan --github owner/name [--branch b] [--public]   scan a branch through 
 tomosu index . --out index.json  build a code index (CI publishes these); index push|pull to your storage
 tomosu explain <finding-id>      the full reasoning trail behind a finding
 tomosu fix accept|reject <id>    write a fix into your checkout, or dismiss the finding
-tomosu fix accept --pr <id>      open the fix as a pull request as you, with auto-merge
+tomosu fix accept --pr <id>      open the fix as a pull request as you, for review
 tomosu fix draft <id>            ask your own model for a fix as a patch file (never applied for you)
 tomosu fix prs | fix timeline    fix pull requests from Accept, and each fix on its way to production
 tomosu run                       OTLP receiver, context graph, runtime signals, console on :7600
@@ -911,8 +911,9 @@ The rules matrix is the point of the project, and rules are the easiest place to
   open an issue instead. `make ci` is what CI runs. Layout and conventions:
   [`docs/development.md`](docs/development.md).
 
-Every check needs the production failure it prevents, public sources for it, and a fix that makes
-no logic change. Every commit is signed off under the DCO (`git commit -s`); community rules stay
+Every check needs the production failure it prevents, public sources for it, and a fix that only
+adds code (it never removes or rewrites existing lines). A maintainer reviews every fix template as
+code before it ships. Every commit is signed off under the DCO (`git commit -s`); community rules stay
 open under the Apache License 2.0 permanently.
 
 **Names come from [`branding.yaml`](branding.yaml).** The product name, hostnames and registries

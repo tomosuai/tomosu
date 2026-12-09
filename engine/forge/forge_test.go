@@ -247,7 +247,8 @@ func TestGitLabSignInScanAndMergeRequest(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if rec.Host != GitLab || rec.Number != 7 || !rec.AutoMerge || !f.merged || f.opened != 1 {
+	// Never set to merge when the pipeline succeeds (security review S6).
+	if rec.Host != GitLab || rec.Number != 7 || rec.AutoMerge || f.merged || f.opened != 1 {
 		t.Fatalf("merge request: %+v merged=%v opened=%d", rec, f.merged, f.opened)
 	}
 	if len(f.commits) != 1 || f.commits[0]["from"] != "main" || !strings.Contains(f.commits[0]["app.py"], "timeout=10") {
@@ -293,7 +294,7 @@ func TestBitbucketSignInScanAndPullRequest(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if rec.Host != Bitbucket || rec.Number != 3 || rec.AutoMerge || !strings.Contains(rec.Note, "stays open") {
+	if rec.Host != Bitbucket || rec.Number != 3 || rec.AutoMerge || !strings.Contains(rec.Note, "waits for a person") {
 		t.Fatalf("pull request: %+v", rec)
 	}
 	if len(f.commits) != 1 || f.commits[0]["from"] != "h1" || !strings.Contains(f.commits[0]["app.py"], "timeout=10") {

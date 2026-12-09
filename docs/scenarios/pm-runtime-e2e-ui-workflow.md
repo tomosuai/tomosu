@@ -134,7 +134,7 @@ tomosu index push --to s3://acme-tomosu/shop dist/indexes
 ⚙️ **Tomosu does:**
 1. On Accept, recomputes the fix on the current main branch.
 2. Opens a fix pull request **as you**. Later Accepts on the same repository and branch are added to it.
-3. Turns on GitHub auto-merge, so it merges only once your required checks and reviews pass.
+3. Leaves it open for review: Tomosu never merges it.
 
 It never pushes to main. A rejected finding stays away for that code until the code changes.
 
@@ -145,7 +145,7 @@ It never pushes to main. A rejected finding stays away for that code until the c
 
 #### Step 3. Merge, and the index is built
 
-🖱️ **You do:** merge on GitHub if your repository needs a reviewer. With auto-merge on, it merges by itself.
+🖱️ **You do:** review and merge it on GitHub once your checks pass.
 
 ⚙️ **Tomosu does:** the `code-index` workflow builds and pushes the merge commit's index, and the engine loads it within a minute.
 
@@ -214,7 +214,7 @@ It never pushes to main. A rejected finding stays away for that code until the c
 
 🖱️ **You do, in the console:** **Accept** on the card, as in Step 2.
 
-⚙️ **Tomosu does:** opens the fix pull request as you, with the production evidence in its description (never on public repositories). It merges once your checks pass. Steps 3 and 4 repeat.
+⚙️ **Tomosu does:** opens the fix pull request as you, with the production evidence in its description (never on public repositories). A person merges it once your checks pass. Steps 3 and 4 repeat.
 
 #### Step 10. Measure
 

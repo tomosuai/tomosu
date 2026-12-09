@@ -40,7 +40,7 @@ Wait two minutes and open <http://127.0.0.1:7600/findings>. If the top says **Vi
 
 - Connect says **Signed in as <you>** and lists your repositories.
 - **Pre-Merge** lists them too. Scan a branch: the finished scan shows **· GitLab** under its name.
-- Accept a finding with a fix: a **merge request** opens on GitLab as you, set to merge when the pipeline succeeds (on Bitbucket: a pull request, left open for review).
+- Accept a finding with a fix: a **merge request** opens on GitLab as you (on Bitbucket: a pull request), left open for review.
 
 ## 4. The agent's week and Memory
 
