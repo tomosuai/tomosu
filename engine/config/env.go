@@ -341,6 +341,16 @@ var envKeys = []envKey{
 		c.Run.EvalInterval, err = time.ParseDuration(strings.TrimSpace(v))
 		return
 	}, "how often runtime signals are evaluated, e.g. 1m (default; 10s to 1h)"},
+	{"run.console_read", func(c *Config, v string) error {
+		v = strings.ToLower(strings.TrimSpace(v))
+		switch v {
+		case "", ConsoleReadAuto, ConsoleReadSignIn, ConsoleReadOpen:
+			c.Run.ConsoleRead = v
+			return nil
+		}
+		return fmt.Errorf("run.console_read %q is not valid; use auto, sign-in or open", v)
+	}, "who may look at findings and patches in the console: auto (default: this computer, everyone else signs in), sign-in, or open"},
+	{"run.console_hosts", func(c *Config, v string) error { c.Run.ConsoleHosts = listVal(v); return nil }, "host names the console answers to besides localhost (its DNS name or proxy address), comma-separated"},
 	{"run.ingest", func(c *Config, v string) error { c.Run.Ingest = strings.ToLower(strings.TrimSpace(v)); return nil }, "on (default) or paused: paused drops OpenTelemetry data as it arrives, counted, without slowing the sender"},
 	{"run.otlp_address", func(c *Config, v string) error { c.Run.OTLPAddress = v; return nil }, "host name apps use to reach the OTLP ports"},
 	{"run.docker_network", func(c *Config, v string) error { c.Run.DockerNetwork = v; return nil }, "Docker network apps join to reach the engine"},
@@ -664,6 +674,10 @@ func (c *Config) valueOf(key string) string {
 		return c.Run.DockerNetwork
 	case "run.admins":
 		return strings.Join(c.Run.Admins, ",")
+	case "run.console_read":
+		return firstNonEmpty(c.Run.ConsoleRead, ConsoleReadAuto)
+	case "run.console_hosts":
+		return strings.Join(c.Run.ConsoleHosts, ",")
 	case "cloud.enabled":
 		return b(c.Cloud.Enabled, true)
 	case "cloud.machine_key":
@@ -742,7 +756,7 @@ var envSections = []envSection{
 	{"Running the engine (`run`)", []string{
 		"Where the console and the OpenTelemetry ports listen, and who may change",
 		"settings when people sign in with GitHub.",
-	}, []string{"run.listen", "run.ui", "run.otlp_grpc_port", "run.otlp_http_port", "run.otlp_address", "run.docker_network", "run.admins", "data_dir", "events_days", "run.eval_interval", "run.ingest"}},
+	}, []string{"run.listen", "run.ui", "run.otlp_grpc_port", "run.otlp_http_port", "run.otlp_address", "run.docker_network", "run.admins", "run.console_read", "run.console_hosts", "data_dir", "events_days", "run.eval_interval", "run.ingest"}},
 	{"Scanning", []string{
 		"Defaults for `scan`; flags on the command line override them.",
 	}, []string{"path", "repo", "rules", "exclude", "include_tests", "format"}},
@@ -789,7 +803,7 @@ var envSections = []envSection{
 var envExampleValue = map[string]string{
 	"llm.enabled": "true", "llm.provider": "anthropic", "llm.model": "claude-opus-5-5",
 	"llm.anthropic_api_key": "sk-ant-...", "llm.openai_api_key": "sk-...",
-	"run.listen": "0.0.0.0", "run.ui": "127.0.0.1:7600", "run.admins": "alice,bob",
+	"run.listen": "0.0.0.0", "run.ui": "127.0.0.1:7600", "run.admins": "alice,bob", "run.console_read": "auto", "run.console_hosts": "tomosu.example.com",
 	"contrib.github_repo": "tomosuai/tomosu", "llm.max_calls": "30", "llm.timeout": "60s",
 	"llm.runtime_schedule": "continuous", "llm.runtime_min_severity": "high", "llm.runtime_signals": "R08,E02", "llm.max_daily_calls": "200", "llm.max_daily_tokens": "0",
 	"run.eval_interval": "1m", "run.ingest": "on",

@@ -83,6 +83,12 @@ type Config struct {
 	// (for example a container published on 127.0.0.1). Like a visit from
 	// 127.0.0.1, it allows first-time setup without a key.
 	LocalConsole bool
+	// ReadAccess returns run.console_read: auto (the default), sign-in or
+	// open. See readaccess.go.
+	ReadAccess func() string
+	// ConsoleHosts returns run.console_hosts: host names the console
+	// answers to besides localhost, 127.0.0.1 and ::1. See hosts.go.
+	ConsoleHosts func() []string
 	// Restart, when set (by `run`), restarts the engine in place: a clean
 	// shutdown, then the same command again. Settings that need a restart
 	// offer it in the console.
@@ -154,6 +160,12 @@ func Handler(cfg Config) (http.Handler, error) {
 	if cfg.UnlockCode != "" {
 		s.unlock.add(cfg.UnlockCode)
 	}
+	// Findings of repositories the person cannot open stay hidden
+	// (readaccess.go); rawRecs is the store itself.
+	s.rawRecs = cfg.Recs
+	if cfg.Recs != nil {
+		s.cfg.Recs = visibleRecs{cfg.Recs}
+	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", s.root)
 	mux.HandleFunc("GET /runtime", s.home)
@@ -209,14 +221,17 @@ func Handler(cfg Config) (http.Handler, error) {
 	mux.HandleFunc("POST /api/rules/import", s.upload)
 	mux.HandleFunc("POST /api/rules/rollback", s.rollback)
 	s.signalsRoutes(mux)
-	return secure(s.counting(mux)), nil
+	return secure(s.readGate(s.counting(mux))), nil
 }
 
 type server struct {
-	cfg    Config
-	sess   *sessions
-	conn   *connecting
-	unlock *unlockCodes
+	cfg Config
+	// rawRecs is cfg.Recs before findings are hidden per person, for the
+	// optional interfaces the store also implements.
+	rawRecs Recs
+	sess    *sessions
+	conn    *connecting
+	unlock  *unlockCodes
 	// cli are terminal sign-ins waiting for the person (clilogin.go).
 	cli *cliLogins
 	// restart says a saved change needs a restart to take effect.

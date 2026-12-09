@@ -60,7 +60,7 @@ func (s *server) gateApply(w http.ResponseWriter, r *http.Request) {
 		redirectOr(w, r, back, http.StatusUnauthorized, msg, nil)
 		return
 	}
-	ch, _ := s.cfg.Recs.(correctedFixes)
+	ch, _ := s.rawRecs.(correctedFixes)
 	used := 0
 	if ch != nil {
 		for _, f := range gb.Fixes {
@@ -113,7 +113,7 @@ func (s *server) gateChoose(w http.ResponseWriter, r *http.Request) {
 		redirectOr(w, r, back, http.StatusUnauthorized, msg, nil)
 		return
 	}
-	ch, _ := s.cfg.Recs.(correctedFixes)
+	ch, _ := s.rawRecs.(correctedFixes)
 	use := r.FormValue("use")
 	done := false
 	switch {

@@ -69,6 +69,8 @@ llm:
 # run:
 #   eval_interval: 1m         # how often runtime signals are evaluated (10s to 1h)
 #   ingest: on                # paused: drop OpenTelemetry data as it arrives (counted; the sender is never slowed)
+#   console_read: auto        # who may look at findings: auto (this computer; others sign in), sign-in, or open
+#   console_hosts: []         # host names the console answers to besides localhost, e.g. [tomosu.example.com]
 
 # Tomosu cloud. Learning signals (and, with identity on, who uses the engine) are
 # sent from the start, with no sign-in; PRI, Pro rules and fix safety only after a

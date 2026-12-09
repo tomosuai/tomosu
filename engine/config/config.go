@@ -253,6 +253,14 @@ type Run struct {
 	// Admins are GitHub logins allowed to change settings in the console
 	// once GitHub is connected.
 	Admins []string `yaml:"admins"`
+	// ConsoleRead says who may look at findings, patches and other data in
+	// the console: auto (the default: anyone on the engine's own computer,
+	// everyone else signs in or uses a key), sign-in (always), or open
+	// (anyone who can reach the console, as before).
+	ConsoleRead string `yaml:"console_read"`
+	// ConsoleHosts are extra host names the console answers to (its address
+	// behind a proxy or DNS name), besides localhost, 127.0.0.1 and ::1.
+	ConsoleHosts []string `yaml:"console_hosts"`
 	// Where CI keeps the code indexes (indexstore.go): local (the index
 	// folder only, the default), s3, gcs or azure. With a bucket, the
 	// engine pulls new index packages from it into IndexDir.

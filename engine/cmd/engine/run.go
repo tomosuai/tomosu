@@ -876,6 +876,8 @@ func runEngineCtx(ctx context.Context, args []string, out, errw io.Writer) error
 		cfg.Token = tok
 		cfg.Keys = accesskeys.Open(dataDir)
 		cfg.LocalConsole = *localConsole
+		cfg.ReadAccess = func() string { return con.current().Run.ConsoleRead }
+		cfg.ConsoleHosts = func() []string { return con.current().Run.ConsoleHosts }
 		cfg.GitHub = con.github()
 		// GitLab and Bitbucket on Connect: the customer's own OAuth application.
 		cfg.Forges = forge.OpenStore(con.dataDir)

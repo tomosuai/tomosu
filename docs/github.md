@@ -45,7 +45,7 @@ tomosu disconnect github       # forget the app's keys on this engine (then dele
 
 | Action | Who |
 |---|---|
-| Look at anything | Anyone who can open the console |
+| Look at findings, patches, the system map and other data | On the engine's own computer: anyone. From anywhere else: people who are signed in, a browser unlocked with a key, or a request with a key (`run.console_read`, below). People signed in with GitHub, GitLab or Bitbucket see only findings of repositories they can open there, plus local code |
 | Accept / reject a finding | People with **write (push) access** to the finding's repository, on the code host they signed in with. A repository that isn't in their list, or that is on another code host, is refused, admins included |
 | Findings in local code (a folder scanned from the command line, or a bare `repo` name) | **Admins** |
 | Rule edits, contributions | Admins, or people with push access to any connected repository |
@@ -140,6 +140,7 @@ The page lists the scanned branches, one row per scan, newest first, with button
 - Sign-in uses GitHub's OAuth web flow with a one-time `state` value. The session is a random value in an `HttpOnly`, `SameSite=Lax` cookie, it lasts 7 days from its last use (30 days at most), or until you sign out. Sessions are kept in the engine's state database (`<data-dir>/state/state.db`, readable by the engine's user only), so restarting or rebuilding the engine does not sign anyone out. A GitHub session belongs to the app it was signed in with, and a browser unlocked with the start-up key stays unlocked only while that key is the same.
 - Every change from a signed-in browser also needs a CSRF value that the page adds by itself.
 - Sign-in tokens (the console's and the terminal's), the app's keys and those of apps connected before are all in the engine's state database, `<data-dir>/state/state.db`, which only the engine's user can read.
+- Reading needs sign-in from other computers. `run.console_read` decides: `auto` (the default) lets a browser on the engine's own computer (or a console published only to it, `--local-console`) read freely, and everyone else signs in, unlocks the browser, or sends a key; `sign-in` asks everyone; `open` lets anyone who can reach the console read, as older versions did. A request that comes through a proxy (it carries `X-Forwarded-For`, `Forwarded` or `X-Real-IP`) counts as another computer. Sign-in pages, `/api/auth/me`, `/api/health` and `/api/runtime/status` stay open, so health checks keep working. Scripts that read the API from another computer send a key: `Authorization: Bearer <key>` (an access key from Settings → Access keys, or the start-up key).
 - Serve the console over HTTPS when it is not on localhost. Cookies are marked `Secure` behind HTTPS, including behind a proxy that sets `X-Forwarded-Proto: https`.
 
 GitLab and Bitbucket keep using tokens for now (see [integrations](integrations.md)).
