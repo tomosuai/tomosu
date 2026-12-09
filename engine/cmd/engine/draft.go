@@ -16,7 +16,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 	"time"
 
 	"github.com/tomosuai/tomosu/engine/config"
@@ -24,6 +23,7 @@ import (
 	"github.com/tomosuai/tomosu/engine/fixes"
 	"github.com/tomosuai/tomosu/engine/indexer"
 	"github.com/tomosuai/tomosu/engine/internal/brand"
+	"github.com/tomosuai/tomosu/engine/internal/safepath"
 	"github.com/tomosuai/tomosu/engine/models"
 	"github.com/tomosuai/tomosu/engine/rules"
 )
@@ -189,7 +189,10 @@ func prepareDraft(ctx context.Context, a draftArgs) (*draftPlan, error) {
 	if file == nil || site == nil {
 		return nil, errors.New("the finding's code could not be located in the index; run the command again")
 	}
-	path := filepath.Join(a.root, filepath.FromSlash(a.fd.Location.File))
+	path, err := safepath.Join(a.root, a.fd.Location.File)
+	if err != nil {
+		return nil, err
+	}
 	src, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err

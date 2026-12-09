@@ -9,6 +9,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -172,5 +173,47 @@ func TestManifestRejectsUnsafeDataName(t *testing.T) {
 	b, _ := m.Encode()
 	if _, err := ParseManifest(b); err == nil {
 		t.Fatal("unsafe data name accepted")
+	}
+}
+
+// Review C2 and C3: the size limit is configurable, and an index whose file
+// paths could leave the repository is refused.
+func TestLimitsAndUnsafePaths(t *testing.T) {
+	defer SetMaxBytes(0)
+	if MaxBytes() != DefaultMaxBytes {
+		t.Fatalf("default limit = %d", MaxBytes())
+	}
+	SetMaxBytes(1 << 40)
+	if MaxBytes() != MaxIndexBytes {
+		t.Fatalf("limit must be capped at MaxIndexBytes, got %d", MaxBytes())
+	}
+	SetMaxBytes(0)
+	for _, p := range []string{"../etc/passwd", "/abs/path.py", `a\b.py`, "a/../../b.py", "C:/x.py"} {
+		idx := &indexer.Index{SchemaVersion: indexer.SchemaVersion, Files: []indexer.File{{Path: p}}}
+		if err := Check(idx); err == nil {
+			t.Errorf("path %q accepted", p)
+		}
+	}
+	if err := Check(&indexer.Index{Files: []indexer.File{{Path: "src/app.py"}}, Skipped: []indexer.Skip{{Path: "../x"}}}); err == nil {
+		t.Error("unsafe skipped path accepted")
+	}
+	if err := Check(&indexer.Index{Files: []indexer.File{{Path: "src/app.py"}}}); err != nil {
+		t.Errorf("safe index refused: %v", err)
+	}
+}
+
+func TestOversizedIndexRefused(t *testing.T) {
+	defer SetMaxBytes(0)
+	idx := &indexer.Index{SchemaVersion: indexer.SchemaVersion, Repo: "r", Commit: "1111111", Files: []indexer.File{{Path: "a.py", Language: "python"}}}
+	data, m, err := Pack(idx, nil, "t", time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Open(data, m, Options{}); err != nil {
+		t.Fatalf("small index: %v", err)
+	}
+	SetMaxBytes(10) // bytes
+	if _, err := Open(data, m, Options{}); err == nil || !strings.Contains(err.Error(), "run.index_max_mb") {
+		t.Fatalf("want a size refusal naming the setting, got %v", err)
 	}
 }

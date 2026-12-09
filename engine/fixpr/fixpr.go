@@ -36,6 +36,7 @@ import (
 	"github.com/tomosuai/tomosu/engine/fixes"
 	"github.com/tomosuai/tomosu/engine/ghapp"
 	"github.com/tomosuai/tomosu/engine/internal/brand"
+	"github.com/tomosuai/tomosu/engine/internal/safepath"
 	"github.com/tomosuai/tomosu/engine/premerge"
 	"github.com/tomosuai/tomosu/engine/rules"
 )
@@ -237,7 +238,10 @@ func Recompute(ctx context.Context, r Request, src []byte) (*finding.Finding, er
 		return nil, err
 	}
 	defer os.RemoveAll(dir)
-	p := filepath.Join(dir, filepath.FromSlash(f.Location.File))
+	p, err := safepath.Join(dir, f.Location.File)
+	if err != nil {
+		return nil, err
+	}
 	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
 		return nil, err
 	}

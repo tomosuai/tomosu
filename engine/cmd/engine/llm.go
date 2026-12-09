@@ -37,8 +37,6 @@ import (
 	"fmt"
 	"io"
 	"math"
-	"os"
-	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
@@ -52,6 +50,7 @@ import (
 	"github.com/tomosuai/tomosu/engine/finding"
 	"github.com/tomosuai/tomosu/engine/fixes"
 	"github.com/tomosuai/tomosu/engine/indexer"
+	"github.com/tomosuai/tomosu/engine/internal/safepath"
 	"github.com/tomosuai/tomosu/engine/models"
 	"github.com/tomosuai/tomosu/engine/report"
 	"github.com/tomosuai/tomosu/engine/rules"
@@ -1119,7 +1118,7 @@ func (s *llmStage) reviewItems(targets []target) []reviewItem {
 	for _, t := range targets {
 		src, seen := srcs[t.file.Path]
 		if !seen {
-			b, err := os.ReadFile(filepath.Join(s.root, filepath.FromSlash(t.file.Path)))
+			b, err := safepath.ReadFile(s.root, t.file.Path)
 			if err == nil && t.file.SHA256 != "" && t.file.SHA256 != indexer.Sum(b) {
 				err = fmt.Errorf("%s changed while scanning", t.file.Path)
 			}
@@ -1365,8 +1364,12 @@ func (s *llmStage) draftSuggestions(ctx context.Context, fs []finding.Finding, o
 			if err != nil {
 				return nil, codeError{code: exitScanError, msg: "the draft was rejected: " + err.Error() + " (nothing was changed)"}
 			}
+			path, err := safepath.Join(s.root, file.Path)
+			if err != nil {
+				return nil, codeError{code: exitScanError, msg: "the draft was rejected: " + err.Error() + " (nothing was changed)"}
+			}
 			return &draftResult{Patch: fixes.LineDiff(file.Path, it.src, newSrc), Safety: dc.Safety, AddsOnly: dc.AddsOnly,
-				Path: filepath.Join(s.root, filepath.FromSlash(file.Path)), Source: it.src, NewSource: newSrc}, nil
+				Path: path, Source: it.src, NewSource: newSrc}, nil
 		}})
 	}
 	s.runDrafts(ctx, fs, jobs, "drafting fixes for AI-suggested findings")

@@ -18,7 +18,6 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -30,6 +29,7 @@ import (
 	"github.com/tomosuai/tomosu/engine/indexer"
 	"github.com/tomosuai/tomosu/engine/internal/brand"
 	"github.com/tomosuai/tomosu/engine/internal/safehttp"
+	"github.com/tomosuai/tomosu/engine/internal/safepath"
 	"github.com/tomosuai/tomosu/engine/premerge"
 	"github.com/tomosuai/tomosu/engine/rules"
 )
@@ -488,7 +488,10 @@ func runFix(args []string, out, errw io.Writer) error {
 		fmt.Fprintln(out, "\n(dry run: nothing written)")
 		return nil
 	}
-	path := filepath.Join(ls.root, filepath.FromSlash(f.Location.File))
+	path, err := safepath.Join(ls.root, f.Location.File)
+	if err != nil {
+		return err
+	}
 	if err := applyEdits(path, f.Fix.Edits); err != nil {
 		return err
 	}

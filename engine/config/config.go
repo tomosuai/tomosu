@@ -271,6 +271,10 @@ type Run struct {
 	IndexEndpoint     string        `yaml:"index_endpoint"`
 	IndexAzureAccount string        `yaml:"index_azure_account"`
 	IndexPullInterval time.Duration `yaml:"index_pull_interval"`
+	// IndexMaxMB is the most a code index may be, in MB, compressed or
+	// decompressed (default 256, at most 2048). Raise it for very large
+	// repositories.
+	IndexMaxMB int `yaml:"index_max_mb"`
 	// Secrets: kept in .env, never in the config file.
 	IndexAccessKeyID string `yaml:"index_access_key_id"`
 	IndexSecretKey   string `yaml:"index_secret_key"`

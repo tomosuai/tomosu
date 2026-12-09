@@ -58,7 +58,9 @@ tomosu run --index-source s3://acme-tomosu-index/shop \
 
 The engine looks for new manifests every `--index-pull-interval` (default 1 minute), downloads only what changed, verifies each package, and writes it to its index folder (`--index-dir`). The index folder is then picked up without a restart.
 
-Verification checks the digest, and the signature when keys are configured. A package that fails is never written to the index folder. It is reported, and not fetched again until it changes. If storage is unreachable, the engine keeps working with the indexes it already has.
+Verification checks the digest, and the signature when keys are configured. A package that fails is never written to the index folder. It is reported and tried again after a wait that grows from one minute to an hour, or at once when it changes. If storage is unreachable, the engine keeps working with the indexes it already has.
+
+Every index is also checked before it is used: it may be at most `run.index_max_mb` megabytes, compressed or decompressed (default 256; raise it, up to 2048, for a very large repository), list at most a million files, and every file path in it must be relative and stay inside the repository (no `/` at the start, no `..`). Files are never read through a symbolic link that points out of the repository.
 
 The engine keeps the newest `--index-keep` packages per repository (default 20). It always keeps a repository's newest package.
 

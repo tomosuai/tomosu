@@ -330,6 +330,12 @@ var envKeys = []envKey{
 	{"run.index_region", func(c *Config, v string) error { c.Run.IndexRegion = v; return nil }, "S3 region of the bucket (empty: AWS_REGION, else us-east-1)"},
 	{"run.index_endpoint", func(c *Config, v string) error { c.Run.IndexEndpoint = v; return nil }, "storage address for S3-compatible stores (MinIO, R2, Ceph) or Azurite; empty for the cloud service itself"},
 	{"run.index_azure_account", func(c *Config, v string) error { c.Run.IndexAzureAccount = v; return nil }, "Azure storage account name"},
+	{"run.index_max_mb", func(c *Config, v string) (err error) {
+		if c.Run.IndexMaxMB, err = intVal(v); err == nil && (c.Run.IndexMaxMB < 0 || c.Run.IndexMaxMB > 2048) {
+			err = fmt.Errorf("run.index_max_mb must be between 1 and 2048")
+		}
+		return
+	}, "the most a code index may be, in MB (default 256, at most 2048); raise it for very large repositories"},
 	{"run.index_pull_interval", func(c *Config, v string) (err error) { c.Run.IndexPullInterval, err = time.ParseDuration(v); return }, "how often to look for new code indexes in the bucket, e.g. 1m (default)"},
 	{"run.index_access_key_id", func(c *Config, v string) error { c.Run.IndexAccessKeyID = v; return nil }, "S3 access key id, or Google Cloud Storage HMAC access id (secret; empty: AWS_ACCESS_KEY_ID or workload identity)"},
 	{"run.index_secret_key", func(c *Config, v string) error { c.Run.IndexSecretKey = v; return nil }, "S3 secret access key, or Google Cloud Storage HMAC secret (secret)"},
@@ -674,6 +680,11 @@ func (c *Config) valueOf(key string) string {
 		return c.Run.DockerNetwork
 	case "run.admins":
 		return strings.Join(c.Run.Admins, ",")
+	case "run.index_max_mb":
+		if c.Run.IndexMaxMB == 0 {
+			return "256"
+		}
+		return strconv.Itoa(c.Run.IndexMaxMB)
 	case "run.console_read":
 		return firstNonEmpty(c.Run.ConsoleRead, ConsoleReadAuto)
 	case "run.console_hosts":
@@ -765,7 +776,7 @@ var envSections = []envSection{
 		"index_store set to s3, gcs or azure, CI pushes them to your bucket",
 		"(`index push`) and the engine pulls new ones into the folder.",
 	}, []string{"index.out", "index.services", "run.index_dir", "run.sources", "run.index_store", "run.index_bucket", "run.index_prefix",
-		"run.index_region", "run.index_endpoint", "run.index_azure_account", "run.index_pull_interval", "run.index_access_key_id",
+		"run.index_region", "run.index_endpoint", "run.index_azure_account", "run.index_pull_interval", "run.index_max_mb", "run.index_access_key_id",
 		"run.index_secret_key", "run.index_azure_key", "run.index_azure_sas"}},
 	{"Pull request comments from CI", []string{
 		"Only for posting scan results as comments from CI. Sign-in and fix pull",
@@ -806,7 +817,7 @@ var envExampleValue = map[string]string{
 	"run.listen": "0.0.0.0", "run.ui": "127.0.0.1:7600", "run.admins": "alice,bob", "run.console_read": "auto", "run.console_hosts": "tomosu.example.com",
 	"contrib.github_repo": "tomosuai/tomosu", "llm.max_calls": "30", "llm.timeout": "60s",
 	"llm.runtime_schedule": "continuous", "llm.runtime_min_severity": "high", "llm.runtime_signals": "R08,E02", "llm.max_daily_calls": "200", "llm.max_daily_tokens": "0",
-	"run.eval_interval": "1m", "run.ingest": "on",
+	"run.eval_interval": "1m", "run.index_max_mb": "256", "run.ingest": "on",
 	"cloud.url": "https://cloud.example.com", "cloud.proxy": "http://proxy.example.com:3128", "cloud.ca_file": "/etc/ssl/corp-ca.pem",
 	"cloud.enabled": "true", "cloud.machine_key": "true", "cloud.timeout": "15s", "cloud.sync_interval": "1m", "cloud.channels.pri": "true", "cloud.pro_rules.update_interval": "24h", "cloud.pro_rules.allow_readable": "false", "cloud.license_key": "tmsk_...",
 	"cloud.channels.outcomes": "true", "fix_safety.auto_revert": "false", "ci_gate.enabled": "false", "ci_gate.mode": "tomosu", "ci_gate.prompt": "Reject any change that touches authentication", "notify.slack_webhook": "https://hooks.slack.com/services/...",

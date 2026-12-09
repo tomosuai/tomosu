@@ -44,6 +44,7 @@ import (
 	"github.com/tomosuai/tomosu/engine/forge"
 	"github.com/tomosuai/tomosu/engine/graph"
 	"github.com/tomosuai/tomosu/engine/indexer"
+	"github.com/tomosuai/tomosu/engine/indexpack"
 	"github.com/tomosuai/tomosu/engine/ingest"
 	"github.com/tomosuai/tomosu/engine/install"
 	"github.com/tomosuai/tomosu/engine/internal/brand"
@@ -319,6 +320,7 @@ func runEngineCtx(ctx context.Context, args []string, out, errw io.Writer) error
 		if err := config.Overlay(fs, cfg.File, cfg.RunSettings()); err != nil {
 			return codeError{code: exitScanError, msg: err.Error()}
 		}
+		indexpack.SetMaxBytes(int64(cfg.Run.IndexMaxMB) << 20) // 0: the default
 	}
 	dataDir := ef.dir()
 	if *indexDir == "" {
