@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestCreateCheckRevoke(t *testing.T) {
@@ -80,5 +81,52 @@ func TestAnOlderKeysFileIsImportedOnce(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(dir, FileName+".migrated")); err != nil {
 		t.Fatal("the old file must be kept as .migrated")
+	}
+}
+
+// Review C7: keys have a scope and may expire; keys made before scopes are
+// admin keys, so nothing changes for them.
+func TestScopesAndExpiry(t *testing.T) {
+	st := Open(t.TempDir())
+	if _, _, err := st.CreateWith("x", "t", "superuser", nil); err != ErrScope {
+		t.Fatalf("unknown scope: %v", err)
+	}
+	past := time.Now().Add(-time.Hour)
+	if _, _, err := st.CreateWith("x", "t", ScopeRead, &past); err == nil {
+		t.Fatal("an expiry in the past must be refused")
+	}
+	sec, k, err := st.CreateWith("ci", "t", ScopeRead, nil)
+	if err != nil || k.Scope != ScopeRead {
+		t.Fatalf("read key: %+v %v", k, err)
+	}
+	if p, ok := st.Check(sec); !ok || p.Scope != ScopeRead {
+		t.Fatalf("check: %+v %v", p, ok)
+	}
+	old, legacy, _ := st.Create("legacy", "t")
+	if _, ok := st.Check(old); !ok || legacy.Scope != ScopeAdmin {
+		t.Fatalf("Create makes admin keys: %+v", legacy)
+	}
+	soon := time.Now().Add(50 * time.Millisecond)
+	sec2, k2, _ := st.CreateWith("temp", "t", ScopeWrite, &soon)
+	time.Sleep(80 * time.Millisecond)
+	if _, ok := st.Check(sec2); ok || st.Has(k2.ID) {
+		t.Fatal("an expired key must stop working")
+	}
+	for _, c := range []struct {
+		have, need string
+		ok         bool
+	}{{ScopeRead, ScopeRead, true}, {ScopeRead, ScopeWrite, false}, {ScopeWrite, ScopeWrite, true}, {ScopeWrite, ScopeAdmin, false}, {ScopeAdmin, ScopeAdmin, true}, {"", ScopeAdmin, true}} {
+		if Allows(c.have, c.need) != c.ok {
+			t.Errorf("Allows(%q, %q) != %v", c.have, c.need, c.ok)
+		}
+	}
+	if e, err := ParseExpiry("30d", time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)); err != nil || !e.Equal(time.Date(2027, 1, 31, 0, 0, 0, 0, time.UTC)) {
+		t.Errorf("30d = %v %v", e, err)
+	}
+	if e, _ := ParseExpiry("never", time.Now()); e != nil {
+		t.Error("never must not expire")
+	}
+	if _, err := ParseExpiry("soonish", time.Now()); err == nil {
+		t.Error("nonsense expiry accepted")
 	}
 }

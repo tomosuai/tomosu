@@ -137,3 +137,28 @@ func TestDocs(t *testing.T) {
 		t.Fatal("deleted")
 	}
 }
+
+// Review C9: the database and imported legacy files are private to the
+// engine's user.
+func TestFilesArePrivate(t *testing.T) {
+	dir := t.TempDir()
+	legacy := filepath.Join(dir, "sessions.json")
+	os.WriteFile(legacy, []byte(`{"token":"secret"}`), 0o644)
+	d, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer Close()
+	if err := d.ImportDoc("sessions", legacy); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{filepath.Join(dir, "state", "state.db"), legacy + ".migrated"} {
+		st, err := os.Stat(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if st.Mode().Perm()&0o077 != 0 {
+			t.Errorf("%s is %v, want readable by its owner only", filepath.Base(p), st.Mode().Perm())
+		}
+	}
+}

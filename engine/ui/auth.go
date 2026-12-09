@@ -35,6 +35,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/tomosuai/tomosu/engine/accesskeys"
 	"github.com/tomosuai/tomosu/engine/forge"
 	"github.com/tomosuai/tomosu/engine/ghapp"
 	"github.com/tomosuai/tomosu/engine/internal/brand"
@@ -301,19 +302,60 @@ func (s *server) keyName(tok string) (string, bool) {
 
 // keyWho also returns the access key's id ("" for the start-up key).
 func (s *server) keyWho(tok string) (string, string, bool) {
+	name, id, _, ok := s.keyFull(tok)
+	return name, id, ok
+}
+
+// keyFull also returns the key's scope (review C7): the start-up key is
+// admin; an access key has the scope it was made with.
+func (s *server) keyFull(tok string) (name, id, scope string, ok bool) {
 	tok = strings.TrimSpace(tok)
 	if tok == "" {
-		return "", "", false
+		return "", "", "", false
 	}
 	if s.cfg.Token != "" && subtle.ConstantTimeCompare([]byte(tok), []byte(s.cfg.Token)) == 1 {
-		return "machine key", "", true
+		return "machine key", "", accesskeys.ScopeAdmin, true
 	}
 	if s.cfg.Keys != nil {
 		if k, ok := s.cfg.Keys.Check(tok); ok {
-			return "key: " + k.Name, k.ID, true
+			return "key: " + k.Name, k.ID, k.Scope, true
 		}
 	}
-	return "", "", false
+	return "", "", "", false
+}
+
+// machineKeyScope is machineKeyName with the key's scope.
+func (s *server) machineKeyScope(r *http.Request) (string, string, bool) {
+	tok := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+	if tok == "" {
+		tok = r.FormValue("token")
+	}
+	name, _, scope, ok := s.keyFull(tok)
+	return name, scope, ok
+}
+
+// sessionScope is what a key-unlocked browser may do: the scope of the
+// access key that unlocked it, or admin for the start-up key.
+func (s *server) sessionScope(se *session) string {
+	if !se.key {
+		return ""
+	}
+	if se.accessKey == "" || s.cfg.Keys == nil {
+		return accesskeys.ScopeAdmin
+	}
+	sc, ok := s.cfg.Keys.ScopeOf(se.accessKey)
+	if !ok {
+		return ""
+	}
+	return sc
+}
+
+// scopeNeed is the key scope a change scope needs.
+func scopeNeed(scope string) string {
+	if scope == scopeAdmin {
+		return accesskeys.ScopeAdmin
+	}
+	return accesskeys.ScopeWrite
 }
 
 // sessionActor names who unlocked a key session.
@@ -371,7 +413,7 @@ func (s *server) rememberPerson(r *http.Request, name string) bool {
 
 func (s *server) isAdmin(se *session) bool {
 	if se.key {
-		return true
+		return s.sessionScope(se) == accesskeys.ScopeAdmin
 	}
 	// The person who owns a personal app is an admin here.
 	if a := s.app(); se.host == "" && a != nil && a.PersonalOwner() && strings.EqualFold(a.Owner, se.user.Login) {
@@ -421,7 +463,7 @@ func (s *server) isAdmin(se *session) bool {
 // Machine keys and key-unlocked browsers may always act.
 func (s *server) canWrite(se *session, repo string) bool {
 	if se.key {
-		return true
+		return accesskeys.Allows(s.sessionScope(se), accesskeys.ScopeWrite)
 	}
 	if strings.TrimSpace(repo) == "" {
 		if s.isAdmin(se) {
@@ -523,7 +565,10 @@ const (
 // allow decides whether this request may make a change. repo matters for
 // scopeWrite. It returns who is acting, for the audit log, or a message.
 func (s *server) allow(r *http.Request, scope, repo string) (actor string, msg string, ok bool) {
-	if name, ok := s.machineKeyName(r); ok {
+	if name, ks, ok := s.machineKeyScope(r); ok {
+		if !accesskeys.Allows(ks, scopeNeed(scope)) {
+			return "", "this key may only " + map[string]string{accesskeys.ScopeRead: "read", accesskeys.ScopeWrite: "act on findings"}[ks] + "; this needs a key with the " + scopeNeed(scope) + " scope", false
+		}
 		return name, "", true
 	}
 	se := s.session(r)
@@ -547,6 +592,8 @@ func (s *server) allow(r *http.Request, scope, repo string) (actor string, msg s
 		return "", "your access could not be checked with " + hostTitle(se.host) + " just now, so nothing was changed; try again in a moment", false
 	}
 	switch {
+	case se.key && !accesskeys.Allows(s.sessionScope(se), scopeNeed(scope)):
+		return "", "this browser was unlocked with a key that may not do this; unlock it with a key with the " + scopeNeed(scope) + " scope", false
 	case scope == scopeAdmin && !s.isAdmin(se):
 		return "", se.user.Login + " is not an admin here (ask to be added to run.admins)", false
 	case scope == scopeWrite && !s.canWrite(se, repo):
@@ -613,7 +660,8 @@ func (s *server) me(w http.ResponseWriter, r *http.Request) {
 	if se := s.session(r); se != nil {
 		out["can_change"] = true
 		if se.key {
-			out["unlocked"], out["user"], out["admin"] = true, sessionActor(se), true
+			out["unlocked"], out["user"], out["admin"] = true, sessionActor(se), s.isAdmin(se)
+			out["can_change"] = s.canWrite(se, "")
 		} else {
 			repos := make([]string, 0, len(se.repoMap()))
 			for _, rp := range se.repoMap() {

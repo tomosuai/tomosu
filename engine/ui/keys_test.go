@@ -249,3 +249,45 @@ func TestNoInlineScriptsTheSecurityPolicyWouldBlock(t *testing.T) {
 		}
 	}
 }
+
+// Review C7: a read key reads but changes nothing; a write key acts on
+// findings but cannot manage keys or settings.
+func TestKeyScopesInTheConsole(t *testing.T) {
+	b, _, _ := booktest.Setup(t, "../..", true)
+	keys := accesskeys.Open(t.TempDir())
+	h, _ := Handler(Config{Recs: b, Runtime: stubRuntime{}, Token: testToken, Keys: keys})
+	srv := httptest.NewServer(h)
+	defer srv.Close()
+	readKey, _, _ := keys.CreateWith("viewer", "t", accesskeys.ScopeRead, nil)
+	writeKey, _, _ := keys.CreateWith("ci", "t", accesskeys.ScopeWrite, nil)
+	id := findingID(t, srv, "01.retry-backoff", "checkout")
+	do := func(method, path, key string, form url.Values) int {
+		req, _ := http.NewRequest(method, srv.URL+path, strings.NewReader(form.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.Header.Set("Authorization", "Bearer "+key)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		return resp.StatusCode
+	}
+	if c := do("GET", "/api/findings", readKey, nil); c != http.StatusOK {
+		t.Errorf("read key reading: %d", c)
+	}
+	if c := do("POST", "/api/findings/"+id+"/reject", readKey, url.Values{"reason": {"false-positive"}}); c == http.StatusOK {
+		t.Error("a read key must not reject findings")
+	}
+	if c := do("POST", "/api/keys", writeKey, url.Values{"name": {"sneaky"}}); c == http.StatusOK {
+		t.Error("a write key must not create keys")
+	}
+	if c := do("GET", "/api/keys", writeKey, nil); c == http.StatusOK {
+		t.Error("a write key must not list keys")
+	}
+	if c := do("POST", "/api/findings/"+id+"/reject", writeKey, url.Values{"reason": {"false-positive"}}); c != http.StatusOK {
+		t.Errorf("a write key rejects findings: %d", c)
+	}
+	if c := do("POST", "/api/keys", testToken, url.Values{"name": {"ok"}, "scope": {"read"}, "expires": {"30d"}}); c != http.StatusOK && c != http.StatusCreated {
+		t.Errorf("the start-up key creates scoped keys: %d", c)
+	}
+}

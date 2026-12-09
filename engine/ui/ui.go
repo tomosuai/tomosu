@@ -369,7 +369,7 @@ func (s *server) rollback(w http.ResponseWriter, r *http.Request) {
 // header, or an admin's browser session.
 func (s *server) mayUpload(r *http.Request) bool {
 	if tok := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "); tok != "" {
-		if _, ok := s.keyName(tok); ok {
+		if _, _, scope, ok := s.keyFull(tok); ok && scope == accesskeys.ScopeAdmin {
 			return true
 		}
 	}

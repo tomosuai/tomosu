@@ -869,6 +869,8 @@ func memoryResetOnEngine(args []string, out io.Writer) error {
 func keysOnEngine(action string, args []string, out io.Writer) error {
 	c := newConsoleCmd("keys " + action)
 	name := c.fs.String("name", "", "create: what the key is for")
+	scope := c.fs.String("scope", "admin", "create: read, write or admin")
+	expires := c.fs.String("expires", "never", "create: 30d, a date, or never")
 	pos, err := c.parse(args)
 	if err != nil {
 		return err
@@ -877,7 +879,7 @@ func keysOnEngine(action string, args []string, out io.Writer) error {
 	var resp map[string]any
 	switch {
 	case action == "create" && *name != "":
-		if err := cl.post("/api/keys", url.Values{"name": {*name}}, &resp); err != nil {
+		if err := cl.post("/api/keys", url.Values{"name": {*name}, "scope": {*scope}, "expires": {*expires}}, &resp); err != nil {
 			return engineErr(err)
 		}
 		if *c.asJSON {

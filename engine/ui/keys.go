@@ -135,8 +135,8 @@ func (s *server) setupStart(w http.ResponseWriter, r *http.Request) {
 // keyAdmin says whether this request may see and change access keys
 // (reading needs no CSRF token; changes go through allow).
 func (s *server) keyAdmin(r *http.Request) bool {
-	if s.machineKey(r) {
-		return true
+	if _, scope, ok := s.machineKeyScope(r); ok {
+		return scope == accesskeys.ScopeAdmin
 	}
 	se := s.session(r)
 	return se != nil && s.isAdmin(se)
@@ -192,16 +192,21 @@ func (s *server) keyCreate(w http.ResponseWriter, r *http.Request) {
 		fail(http.StatusUnauthorized, msg)
 		return
 	}
-	secret, k, err := s.cfg.Keys.Create(r.FormValue("name"), actor)
+	exp, err := accesskeys.ParseExpiry(r.FormValue("expires"), time.Now())
+	if err != nil {
+		fail(http.StatusBadRequest, err.Error())
+		return
+	}
+	secret, k, err := s.cfg.Keys.CreateWith(r.FormValue("name"), actor, r.FormValue("scope"), exp)
 	if err != nil {
 		code := http.StatusInternalServerError
-		if err == accesskeys.ErrName {
+		if err == accesskeys.ErrName || err == accesskeys.ErrScope || exp != nil {
 			code = http.StatusBadRequest
 		}
 		fail(code, err.Error())
 		return
 	}
-	s.event("access", actor, "access key created: "+k.Name)
+	s.event("access", actor, "access key created: "+k.Name+" (scope "+k.Scope+")")
 	if html {
 		s.renderKeys(w, r, http.StatusOK, map[string]any{"NewKey": secret, "NewName": k.Name})
 		return
@@ -255,10 +260,13 @@ var keysTmpl = template.Must(template.Must(pageTmpl.Clone()).Funcs(template.Func
 <div class="muted" style="margin-top:8px">Signing in again picks up repositories added to the app since you last signed in. A key is the start-up key or an access key someone made for you.</div></div>
 {{else if not .Admin}}<div class="card">Only admins can see and create access keys. <a href="/unlock?next=/settings/keys">Sign in or unlock</a> first.</div>
 {{else}}<div class="card"><form method="post" action="/settings/keys" class="grid2" style="align-items:end"><input type="hidden" name="format" value="html">
-<label>Name<input name="name" maxlength="60" required placeholder="for example CI, or installer" value="{{.Name}}"></label><button type="submit">Create key</button></form></div>
-<div class="card table" style="margin-top:16px"><table><tr><th>Name</th><th>Key</th><th>Created</th><th>By</th><th>Last used</th><th></th></tr>
-{{range .Keys}}<tr><td>{{.Name}}</td><td class="code">{{.Prefix}}…</td><td>{{day .Created}}</td><td>{{.CreatedBy}}</td><td>{{when .LastUsed}}</td>
+<label>Name<input name="name" maxlength="60" required placeholder="for example CI, or installer" value="{{.Name}}"></label>
+<label>What it may do<select name="scope"><option value="read">Read: look at findings and data</option><option value="write">Write: also accept, reject, scan and open fix pull requests</option><option value="admin" selected>Admin: everything, settings and keys too</option></select></label>
+<label>Expires<select name="expires"><option value="never">Never</option><option value="30d">In 30 days</option><option value="90d">In 90 days</option><option value="365d">In a year</option></select></label>
+<button type="submit">Create key</button></form></div>
+<div class="card table" style="margin-top:16px"><table><tr><th>Name</th><th>Key</th><th>May</th><th>Expires</th><th>Created</th><th>By</th><th>Last used</th><th></th></tr>
+{{range .Keys}}<tr><td>{{.Name}}</td><td class="code">{{.Prefix}}…</td><td>{{.Scope}}</td><td>{{if .Expires}}{{day .Expires}}{{else}}never{{end}}</td><td>{{day .Created}}</td><td>{{.CreatedBy}}</td><td>{{when .LastUsed}}</td>
 <td><div class="icons"><form method="post" action="/settings/keys/{{.ID}}/revoke"><input type="hidden" name="format" value="html"><button class="ib no" type="submit" title="Revoke {{.Name}}" aria-label="Revoke"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></form></div></td></tr>
-{{else}}<tr><td colspan="6" class="muted">No access keys yet.</td></tr>{{end}}</table></div>{{end}}
-<p class="muted">From a terminal on the engine's computer: <span class="code">{{.Binary}} keys create --name CI</span>, <span class="code">{{.Binary}} keys list</span>, <span class="code">{{.Binary}} keys revoke &lt;id&gt;</span>.</p>
+{{else}}<tr><td colspan="8" class="muted">No access keys yet.</td></tr>{{end}}</table></div>{{end}}
+<p class="muted">From a terminal on the engine's computer: <span class="code">{{.Binary}} keys create --name CI --scope write --expires 90d</span>, <span class="code">{{.Binary}} keys list</span>, <span class="code">{{.Binary}} keys revoke &lt;id&gt;</span>.</p>
 </main></body></html>{{end}}`))
