@@ -39,6 +39,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/tomosuai/tomosu/engine/internal/safehttp"
 	"github.com/tomosuai/tomosu/engine/state"
 )
 
@@ -193,7 +194,7 @@ type Client struct {
 
 // NewClient returns a client for hosts.
 func NewClient(h Hosts) *Client {
-	return &Client{Hosts: h, HTTP: &http.Client{Timeout: 30 * time.Second}}
+	return &Client{Hosts: h, HTTP: safehttp.Guard(&http.Client{Timeout: 30 * time.Second})}
 }
 
 // Error is a GitHub answer that was not a success.

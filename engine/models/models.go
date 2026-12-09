@@ -31,6 +31,7 @@ import (
 
 	"github.com/tomosuai/tomosu/engine/cloudlink"
 	"github.com/tomosuai/tomosu/engine/internal/brand"
+	"github.com/tomosuai/tomosu/engine/internal/safehttp"
 )
 
 // Provider names.
@@ -383,7 +384,9 @@ func post(ctx context.Context, client *http.Client, url string, headers map[stri
 	for k, v := range headers {
 		req.Header.Set(k, v)
 	}
-	resp, err := client.Do(req)
+	// The body carries source code and the headers a key: never follow a
+	// redirect to another host (package safehttp).
+	resp, err := safehttp.SameHost(client).Do(req)
 	if err != nil {
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 			return errors.New("the model provider did not answer in time")

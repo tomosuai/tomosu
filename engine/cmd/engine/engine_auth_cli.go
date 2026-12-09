@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/tomosuai/tomosu/engine/internal/brand"
+	"github.com/tomosuai/tomosu/engine/internal/safehttp"
 )
 
 func forgeTitle(host string) string {
@@ -55,7 +56,7 @@ func engineLogin(host string, args []string, out, errw io.Writer) error {
 		return err
 	}
 	// No key and no session: these two calls are how a terminal gets one.
-	anon := &engineClient{base: strings.TrimRight(*engine, "/"), http: &http.Client{Timeout: 15 * time.Second}}
+	anon := &engineClient{base: strings.TrimRight(*engine, "/"), http: safehttp.Guard(&http.Client{Timeout: 15 * time.Second})}
 	var start struct {
 		Device   string `json:"device_code"`
 		User     string `json:"user_code"`

@@ -19,6 +19,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/tomosuai/tomosu/engine/internal/safehttp"
 )
 
 // Azure is an Azure Blob Storage container, authorised with a SAS token or
@@ -67,7 +69,7 @@ func (a *Azure) client() *http.Client {
 	if a.Client != nil {
 		return a.Client
 	}
-	return &http.Client{Timeout: 5 * time.Minute}
+	return safehttp.Guard(&http.Client{Timeout: 5 * time.Minute})
 }
 
 func (a *Azure) base() string {

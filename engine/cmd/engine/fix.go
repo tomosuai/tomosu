@@ -29,6 +29,7 @@ import (
 	"github.com/tomosuai/tomosu/engine/graph"
 	"github.com/tomosuai/tomosu/engine/indexer"
 	"github.com/tomosuai/tomosu/engine/internal/brand"
+	"github.com/tomosuai/tomosu/engine/internal/safehttp"
 	"github.com/tomosuai/tomosu/engine/premerge"
 	"github.com/tomosuai/tomosu/engine/rules"
 )
@@ -97,7 +98,7 @@ type engineClient struct {
 // otherwise this terminal's sign-in with that engine, if any; otherwise the
 // key in the environment.
 func newEngineClient(base, token string) *engineClient {
-	c := &engineClient{base: strings.TrimRight(base, "/"), token: token, http: &http.Client{Timeout: 15 * time.Second}}
+	c := &engineClient{base: strings.TrimRight(base, "/"), token: token, http: safehttp.Guard(&http.Client{Timeout: 15 * time.Second})}
 	if c.token == "" {
 		if se, ok := engineSessionFor(c.base); ok {
 			c.session, c.csrf = se.Session, se.CSRF

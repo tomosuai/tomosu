@@ -21,6 +21,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/tomosuai/tomosu/engine/internal/safehttp"
 )
 
 // S3 is an Amazon S3 or S3-compatible bucket, signed with AWS Signature
@@ -133,7 +135,7 @@ func (w *webIdentity) Get(ctx context.Context) (Credentials, error) {
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	c := w.client
 	if c == nil {
-		c = http.DefaultClient
+		c = safehttp.Guard(nil)
 	}
 	resp, err := c.Do(req)
 	if err != nil {
@@ -166,7 +168,7 @@ func (s *S3) client() *http.Client {
 	if s.Client != nil {
 		return s.Client
 	}
-	return &http.Client{Timeout: 5 * time.Minute}
+	return safehttp.Guard(&http.Client{Timeout: 5 * time.Minute})
 }
 
 // url builds the request URL for an object key (already prefixed), or the

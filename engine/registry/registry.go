@@ -28,6 +28,7 @@ import (
 	"time"
 
 	"github.com/tomosuai/tomosu/engine/bundle"
+	"github.com/tomosuai/tomosu/engine/internal/safehttp"
 	"github.com/tomosuai/tomosu/engine/transfer"
 )
 
@@ -62,7 +63,7 @@ func (c *Client) http() *http.Client {
 	if c.HTTP != nil {
 		return c.HTTP
 	}
-	return &http.Client{Timeout: 2 * time.Minute}
+	return safehttp.Guard(&http.Client{Timeout: 2 * time.Minute})
 }
 
 func (c *Client) get(ctx context.Context, ref string, max int64) ([]byte, error) {

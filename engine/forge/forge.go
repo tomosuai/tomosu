@@ -34,6 +34,7 @@ import (
 
 	"github.com/tomosuai/tomosu/engine/fixpr"
 	"github.com/tomosuai/tomosu/engine/ghscan"
+	"github.com/tomosuai/tomosu/engine/internal/safehttp"
 	"github.com/tomosuai/tomosu/engine/state"
 )
 
@@ -243,7 +244,7 @@ type Client struct {
 
 // New returns a client for a.
 func New(a *App) *Client {
-	return &Client{App: a, HTTP: &http.Client{Timeout: 60 * time.Second}}
+	return &Client{App: a, HTTP: safehttp.Guard(&http.Client{Timeout: 60 * time.Second})}
 }
 
 // AuthorizeURL is where the person is sent to sign in.
@@ -636,7 +637,7 @@ func (c *Client) Download(ctx context.Context, tok, repo, ref, dir string, progr
 		return err
 	}
 	req.Header.Set("Authorization", "Bearer "+tok)
-	res, err := (&http.Client{Timeout: 5 * time.Minute}).Do(req)
+	res, err := safehttp.Guard(&http.Client{Timeout: 5 * time.Minute}).Do(req)
 	if err != nil {
 		return err
 	}

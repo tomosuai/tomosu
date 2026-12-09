@@ -25,6 +25,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/tomosuai/tomosu/engine/internal/safehttp"
 )
 
 // Marker identifies the engine's own comment so it is updated, not repeated.
@@ -49,7 +51,7 @@ type client struct {
 }
 
 func newClient(base string, headers map[string]string) client {
-	return client{base: strings.TrimRight(base, "/"), headers: headers, http: &http.Client{Timeout: 30 * time.Second}}
+	return client{base: strings.TrimRight(base, "/"), headers: headers, http: safehttp.Guard(&http.Client{Timeout: 30 * time.Second})}
 }
 
 // APIError is a non-2xx answer.

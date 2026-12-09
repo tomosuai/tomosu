@@ -34,6 +34,7 @@ import (
 	"github.com/tomosuai/tomosu/engine/finding"
 	"github.com/tomosuai/tomosu/engine/ghapp"
 	"github.com/tomosuai/tomosu/engine/indexer"
+	"github.com/tomosuai/tomosu/engine/internal/safehttp"
 	"github.com/tomosuai/tomosu/engine/premerge"
 	"github.com/tomosuai/tomosu/engine/rules"
 	"github.com/tomosuai/tomosu/engine/state"
@@ -149,7 +150,7 @@ func DownloadWithProgress(ctx context.Context, hosts ghapp.Hosts, token, repo, r
 		req.Header.Set("Authorization", "Bearer "+token)
 	}
 	req.Header.Set("Accept", "application/vnd.github+json")
-	res, err := (&http.Client{Timeout: 5 * time.Minute}).Do(req)
+	res, err := safehttp.Guard(&http.Client{Timeout: 5 * time.Minute}).Do(req)
 	if err != nil {
 		return err
 	}
