@@ -15,6 +15,7 @@ package ui
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -90,26 +91,26 @@ func (s *server) forgeToken(ctx context.Context, r *http.Request, se *session) (
 }
 
 // refreshForgeRepos reads the person's repositories again.
-func (s *server) refreshForgeRepos(ctx context.Context, r *http.Request, se *session, maxAge time.Duration) {
+func (s *server) refreshForgeRepos(ctx context.Context, r *http.Request, se *session, maxAge time.Duration) error {
 	se.mu.Lock()
 	fresh := maxAge > 0 && time.Since(se.reposAt) < maxAge
 	se.mu.Unlock()
 	if fresh {
-		return
+		return nil
 	}
 	a := s.forgeApp(se.host)
 	if a == nil {
-		return
+		return errors.New(se.host + " is not connected")
 	}
 	tok, err := s.forgeToken(ctx, r, se)
 	if err != nil {
-		return
+		return err
 	}
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 	repos, err := forge.New(a).Repos(ctx, tok)
 	if err != nil {
-		return
+		return err
 	}
 	m := map[string]ghapp.Repo{}
 	for _, rp := range repos {
@@ -119,6 +120,7 @@ func (s *server) refreshForgeRepos(ctx context.Context, r *http.Request, se *ses
 	se.repos, se.reposAt = m, time.Now()
 	se.mu.Unlock()
 	s.sess.save()
+	return nil
 }
 
 // ghRepo keeps a forge repository in the session's repository map, so the

@@ -52,6 +52,8 @@ tomosu disconnect github       # forget the app's keys on this engine (then dele
 | Settings, integrations, connect / disconnect | **Admins**: the logins in `run.admins`; when the list is empty, repository admins on GitHub, or anyone with push access if nobody is an admin |
 | Anything, from scripts and CI | The **machine key** (the start-up key, `TOMOSU_UI_TOKEN` or `--ui-token-file`) |
 
+Access is checked against the code host's current answer: before a change, a list older than a minute is read again, so access removed on GitHub, GitLab or Bitbucket stops working within a minute. If the code host can't be reached, the change is refused ("your access could not be checked") rather than allowed on an old list; try again in a moment.
+
 The machine key keeps working after GitHub is connected. Keep it in your CI secrets. Every change records who made it in the operations log (the dashboard's activity list): the GitHub login, or "machine key".
 
 ```yaml

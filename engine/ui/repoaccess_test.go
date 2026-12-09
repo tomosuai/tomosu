@@ -1,9 +1,15 @@
 package ui
 
 import (
+	"io"
+	"net/http"
+	"net/url"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/tomosuai/tomosu/engine/ghapp"
+	"github.com/tomosuai/tomosu/engine/ghapp/ghtest"
 )
 
 // Security review S2: push access to one repository must not let someone
@@ -62,5 +68,46 @@ func TestCanWriteForGitLabSessions(t *testing.T) {
 		if got := s.canWrite(se, repo); got != want {
 			t.Errorf("%q: got %v, want %v", repo, got, want)
 		}
+	}
+}
+
+// Security review S3: access removed on GitHub stops working for changes
+// without the person loading a page, and if GitHub cannot be asked the
+// change is refused rather than allowed on the old list.
+func TestChangesUseCurrentAccess(t *testing.T) {
+	old := permsMaxAge
+	permsMaxAge = time.Nanosecond // every change re-reads the list
+	t.Cleanup(func() { permsMaxAge = old })
+
+	rig := newAuthRig(t)
+	rig.gh.Repos = []ghtest.Repo{{FullName: "demo/shop", Push: true}}
+	id := findingID(t, rig.srv, "01.retry-backoff", "checkout")
+	rid := findingID(t, rig.srv, "24.expiry-stampede", "top_products")
+	rig.connect(t)
+	c := rig.signIn(t)
+	csrf := csrfOf(c, rig.srv.URL)
+	post := func(fid string) (int, string) {
+		resp, err := c.PostForm(rig.srv.URL+"/api/findings/"+fid+"/reject", url.Values{"reason": {"false-positive"}, "csrf": {csrf}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(resp.Body)
+		return resp.StatusCode, string(b)
+	}
+	if code, b := post(id); code != http.StatusOK {
+		t.Fatalf("with push access: %d %s", code, b)
+	}
+	// Push access removed on GitHub; the next change, straight to the API,
+	// is refused.
+	rig.gh.Repos = []ghtest.Repo{{FullName: "demo/shop"}}
+	if code, b := post(rid); code != http.StatusUnauthorized || !strings.Contains(b, "no write access") {
+		t.Fatalf("after access was removed: %d %s", code, b)
+	}
+	// GitHub cannot be reached: refused, never decided on the old list.
+	rig.gh.Repos = []ghtest.Repo{{FullName: "demo/shop", Push: true}}
+	rig.gh.Close()
+	if code, b := post(rid); code != http.StatusUnauthorized || !strings.Contains(b, "could not be checked") {
+		t.Fatalf("with GitHub down: %d %s", code, b)
 	}
 }

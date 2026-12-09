@@ -491,6 +491,19 @@ func (s *server) repoKey(se *session, repo string) (key string, local bool) {
 	return strings.ToLower(strings.Join(parts, "/")), false
 }
 
+// hostTitle names a session's code host for messages.
+func hostTitle(host string) string {
+	switch host {
+	case "":
+		return "GitHub"
+	case "gitlab":
+		return "GitLab"
+	case "bitbucket":
+		return "Bitbucket"
+	}
+	return host
+}
+
 func (s *server) hosts() ghapp.Hosts {
 	if a := s.app(); a != nil {
 		return a.Hosts()
@@ -526,6 +539,12 @@ func (s *server) allow(r *http.Request, scope, repo string) (actor string, msg s
 	}
 	if subtle.ConstantTimeCompare([]byte(sent), []byte(se.csrf)) != 1 {
 		return "", "this form is out of date; reload the page and try again", false
+	}
+	// Decide on a current repository list: access removed on the code host
+	// stops working within a minute, and if the host cannot be asked the
+	// change is refused rather than allowed on an old list.
+	if err := s.refreshRepos(r.Context(), r, se, permsMaxAge); err != nil {
+		return "", "your access could not be checked with " + hostTitle(se.host) + " just now, so nothing was changed; try again in a moment", false
 	}
 	switch {
 	case scope == scopeAdmin && !s.isAdmin(se):
