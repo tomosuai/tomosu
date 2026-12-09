@@ -291,7 +291,8 @@ type PullResult struct {
 
 // Puller copies new packages from storage into the index folder. It keeps
 // what it saw (by ETag) so a poll only downloads what changed, and remembers
-// rejected packages so a bad upload is not fetched again until it changes.
+// failed packages so a bad upload is retried with growing waits (one
+// minute, doubling up to an hour) rather than on every poll or never again.
 type Puller struct {
 	Store objstore.Store
 	Opts  PullOptions
@@ -299,12 +300,33 @@ type Puller struct {
 	mu       sync.Mutex
 	seen     map[string]string // manifest key -> ETag already handled
 	rejected map[string]string // manifest key -> reason
+	retry    map[string]retryState
 	last     PullResult
 }
 
 // NewPuller returns a Puller.
 func NewPuller(st objstore.Store, o PullOptions) *Puller {
-	return &Puller{Store: st, Opts: o, seen: map[string]string{}, rejected: map[string]string{}}
+	return &Puller{Store: st, Opts: o, seen: map[string]string{}, rejected: map[string]string{}, retry: map[string]retryState{}}
+}
+
+// retryState is a package whose last download or check failed: it is tried
+// again at next, or at once when it changes (another ETag or size).
+type retryState struct {
+	tag      string
+	attempts int
+	next     time.Time
+}
+
+// retryWait is how long to wait after the n-th failure in a row.
+func retryWait(n int) time.Duration {
+	d := time.Minute
+	for i := 1; i < n && d < time.Hour; i++ {
+		d *= 2
+	}
+	if d > time.Hour {
+		d = time.Hour
+	}
+	return d
 }
 
 // Last returns the most recent result.
@@ -342,18 +364,30 @@ func (p *Puller) Pull(ctx context.Context) PullResult {
 		tag := o.ETag + "|" + fmt.Sprint(o.Size)
 		p.mu.Lock()
 		done := p.seen[o.Key] == tag
+		rs, failed := p.retry[o.Key]
 		p.mu.Unlock()
 		if done {
 			res.Unchanged++
 			continue
 		}
+		if failed && rs.tag == tag && now().Before(rs.next) {
+			continue // failed before; its reason is reported below
+		}
 		stem, err := p.fetch(ctx, o.Key)
 		p.mu.Lock()
-		p.seen[o.Key] = tag
 		if err != nil {
+			// Only a package that was processed is marked as seen: a failure
+			// (often a network blip) is retried later (review C1).
+			n := 1
+			if failed && rs.tag == tag {
+				n = rs.attempts + 1
+			}
+			p.retry[o.Key] = retryState{tag: tag, attempts: n, next: now().Add(retryWait(n))}
 			p.rejected[o.Key] = err.Error()
 			res.Rejected[o.Key] = err.Error()
 		} else {
+			p.seen[o.Key] = tag
+			delete(p.retry, o.Key)
 			delete(p.rejected, o.Key)
 			if stem != "" {
 				res.Downloaded = append(res.Downloaded, stem)

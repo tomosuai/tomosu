@@ -239,3 +239,41 @@ func TestPausedDropsEverythingAndCountsIt(t *testing.T) {
 		t.Fatalf("after resuming = %+v", st)
 	}
 }
+
+// Review C4: when every request slot is held (slow or stuck senders), a new
+// export is answered "unavailable, retry" at once instead of waiting.
+func TestBusyReceiverAnswersRetryAtOnce(t *testing.T) {
+	r := New(Config{MaxConcurrent: 1})
+	r.inflight <- struct{}{} // a slow sender holds the only slot
+	httpSrv := httptest.NewServer(r.HTTPHandler())
+	defer httpSrv.Close()
+	start := time.Now()
+	resp := post(t, httpSrv.URL+"/v1/traces", []byte("x"), nil)
+	if resp.StatusCode != http.StatusServiceUnavailable || resp.Header.Get("Retry-After") == "" || time.Since(start) > time.Second {
+		t.Fatalf("busy HTTP: %d after %s", resp.StatusCode, time.Since(start))
+	}
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/opentelemetry.proto.collector.trace.v1.TraceService/Export", strings.NewReader(""))
+	req.Header.Set("Content-Type", "application/grpc")
+	r.GRPCHandler().ServeHTTP(rec, req)
+	if rec.Header().Get("Grpc-Status") != "14" {
+		t.Fatalf("busy gRPC status = %q", rec.Header().Get("Grpc-Status"))
+	}
+	<-r.inflight // the slow sender finishes
+	if resp := post(t, httpSrv.URL+"/v1/traces", []byte("not protobuf"), nil); resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("after the slot is free the request is read: %d", resp.StatusCode)
+	}
+	r.mu.Lock()
+	busy := r.rejected[RejectBusy]
+	r.mu.Unlock()
+	if busy != 2 {
+		t.Errorf("busy answers are counted: %d", busy)
+	}
+}
+
+func TestServerBoundsSlowBodies(t *testing.T) {
+	s := Server(http.NotFoundHandler())
+	if s.ReadTimeout <= 0 || s.IdleTimeout <= 0 || s.ReadHeaderTimeout <= 0 || s.MaxHeaderBytes <= 0 {
+		t.Fatalf("server limits: %+v", s)
+	}
+}

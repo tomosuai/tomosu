@@ -2,8 +2,9 @@
 # and the LiteLLM demo's support bot).
 FROM python:3.12-slim
 WORKDIR /app
-COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+# requirements.lock pins every package, transitive ones too, with hashes.
+COPY requirements.txt requirements.lock ./
+RUN pip install --no-cache-dir --require-hashes -r requirements.lock
 COPY shop shop
 COPY partners partners
 COPY loadgen loadgen

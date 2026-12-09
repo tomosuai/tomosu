@@ -71,7 +71,25 @@ func (s *server) mayRead(r *http.Request) bool {
 			return true
 		}
 	}
-	return s.machineKey(r) || s.session(r) != nil
+	return s.headerKey(r) || s.queryKey(r) || s.session(r) != nil
+}
+
+// headerKey checks a key in the Authorization header only. The gate never
+// reads a request body: handlers bound the body first (review C5).
+func (s *server) headerKey(r *http.Request) bool {
+	tok := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+	_, ok := s.keyName(tok)
+	return tok != "" && ok
+}
+
+// queryKey checks ?token= on a read, as machineKey does for GETs.
+func (s *server) queryKey(r *http.Request) bool {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		return false
+	}
+	tok := r.URL.Query().Get("token")
+	_, ok := s.keyName(tok)
+	return tok != "" && ok
 }
 
 type readFilterKey struct{}
@@ -104,7 +122,7 @@ func (s *server) readGate(h http.Handler) http.Handler {
 // withReadFilter attaches, for a person signed in with a code host, the
 // check that hides findings of repositories they cannot open.
 func (s *server) withReadFilter(r *http.Request) *http.Request {
-	if s.machineKey(r) {
+	if s.headerKey(r) || s.queryKey(r) {
 		return r
 	}
 	se := s.session(r)

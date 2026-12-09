@@ -158,3 +158,51 @@ func TestPullRequiresSignatures(t *testing.T) {
 		t.Fatalf("unsigned pull = %+v", r)
 	}
 }
+
+// blippy fails every Get while down is set, like a network blip.
+type blippy struct {
+	objstore.Store
+	down bool
+}
+
+func (f *blippy) Get(ctx context.Context, key string, max int64) ([]byte, error) {
+	if f.down {
+		return nil, errors.New("connection reset by peer")
+	}
+	return f.Store.Get(ctx, key, max)
+}
+
+// Review C1: a failed download is not marked as seen. It is retried after a
+// wait that grows, even though the package (ETag and size) is unchanged.
+func TestPullRetriesFailedDownloads(t *testing.T) {
+	ctx := context.Background()
+	src := t.TempDir()
+	base := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
+	packages(t, src, base, [2]string{"github.com/acme/shop", "1111111111111"})
+	bucket := &blippy{Store: objstore.NewDir(t.TempDir())}
+	pkgs, _ := Collect([]string{src}, "t")
+	Push(ctx, bucket.Store, pkgs, PushOptions{Sleep: noSleep})
+	clock := base
+	p := NewPuller(bucket, PullOptions{Dir: t.TempDir(), Keep: 2, Now: func() time.Time { return clock }})
+	bucket.down = true
+	if r := p.Pull(ctx); len(r.Downloaded) != 0 || len(r.Rejected) != 1 {
+		t.Fatalf("while down: %+v", r)
+	}
+	bucket.down = false
+	clock = clock.Add(30 * time.Second) // within the first wait: not tried yet
+	if r := p.Pull(ctx); len(r.Downloaded) != 0 || len(r.Rejected) != 1 {
+		t.Fatalf("too soon: %+v", r)
+	}
+	clock = clock.Add(time.Minute)
+	if r := p.Pull(ctx); len(r.Downloaded) != 1 || len(r.Rejected) != 0 {
+		t.Fatalf("after the wait the package must be downloaded: %+v", r)
+	}
+}
+
+func TestRetryWait(t *testing.T) {
+	for n, want := range map[int]time.Duration{1: time.Minute, 2: 2 * time.Minute, 3: 4 * time.Minute, 7: time.Hour, 20: time.Hour} {
+		if got := retryWait(n); got != want {
+			t.Errorf("retryWait(%d) = %s, want %s", n, got, want)
+		}
+	}
+}

@@ -17,11 +17,14 @@ done
 [ -n "${INPUT_VERSION:-}" ] && args+=(--version "$INPUT_VERSION")
 if [ -n "${INPUT_SIGN_KEY:-}" ]; then
   key="${RUNNER_TEMP:-/tmp}/index-sign-key.json"
+  # Remove the private key however the script ends (set -e stops at the
+  # first failure; persistent runners keep RUNNER_TEMP between jobs).
+  trap 'rm -f "$key"' EXIT
   umask 077
   printf '%s' "$INPUT_SIGN_KEY" > "$key"
   args+=(--sign-key "$key")
 fi
 "$BIN" index "${args[@]}" "$INPUT_PATH"
-[ -n "${key:-}" ] && rm -f "$key"
+if [ -n "${key:-}" ]; then rm -f "$key"; fi
 "$BIN" index push --to "$INPUT_STORE" "$dir"
 echo "manifest=$(ls "$dir"/*.manifest.json | head -n1)" >> "$GITHUB_OUTPUT"

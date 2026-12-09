@@ -177,3 +177,34 @@ func TestShortTokenRefused(t *testing.T) {
 		t.Fatal("short token accepted")
 	}
 }
+
+// Review C5: an upload with a wrong key in the header, or with no key and
+// no session, is refused without reading its body.
+func TestUploadRefusedBeforeReading(t *testing.T) {
+	h, err := Handler(Config{Installer: &install.Installer{}, Token: testToken})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, auth := range []string{"Bearer wrong-key-0000000000", ""} {
+		body := &noRead{t: t}
+		req := httptest.NewRequest(http.MethodPost, "/api/rules/import", body)
+		req.Header.Set("Content-Type", "application/octet-stream")
+		if auth != "" {
+			req.Header.Set("Content-Type", "multipart/form-data; boundary=x")
+			req.Header.Set("Authorization", auth)
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusUnauthorized || body.read {
+			t.Errorf("auth %q: %d, body read: %v", auth, rec.Code, body.read)
+		}
+	}
+}
+
+// noRead is a request body that records being read.
+type noRead struct {
+	t    *testing.T
+	read bool
+}
+
+func (n *noRead) Read(p []byte) (int, error) { n.read = true; return 0, io.EOF }

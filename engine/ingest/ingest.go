@@ -56,11 +56,16 @@ type Config struct {
 	// MemoryHighWater is the fraction of the Go memory limit at which the
 	// receiver turns protective.
 	MemoryHighWater float64
+	// MaxConcurrent caps export requests read at once. Past it a request is
+	// answered "unavailable, retry" at once (HTTP 503, gRPC UNAVAILABLE), so
+	// slow or stuck senders cannot hold every handler (review C4) and a
+	// healthy collector is never kept waiting.
+	MaxConcurrent int
 }
 
 // DefaultConfig returns safe defaults.
 func DefaultConfig() Config {
-	return Config{MaxBodyBytes: 16 << 20, QueueBatches: 2048, PriorityBatches: 512, MemoryHighWater: 0.85}
+	return Config{MaxBodyBytes: 16 << 20, QueueBatches: 2048, PriorityBatches: 512, MemoryHighWater: 0.85, MaxConcurrent: 256}
 }
 
 // Stats are counters since start.
@@ -94,6 +99,7 @@ const (
 	RejectTooLarge  = "too_large"
 	RejectAuth      = "unauthorized"
 	RejectEncoding  = "unsupported_encoding"
+	RejectBusy      = "too_many_concurrent_requests"
 )
 
 // Receiver accepts OTLP and queues batches for the reducer.
@@ -110,7 +116,21 @@ type Receiver struct {
 	dropped        map[string]uint64
 	rejected       map[string]uint64
 	buckets        map[string]*bucket
+	inflight       chan struct{} // one slot per request being read
 }
+
+// enter takes a request slot without waiting; leave gives it back.
+func (r *Receiver) enter() bool {
+	select {
+	case r.inflight <- struct{}{}:
+		return true
+	default:
+		r.reject(RejectBusy)
+		return false
+	}
+}
+
+func (r *Receiver) leave() { <-r.inflight }
 
 // New returns a Receiver.
 func New(cfg Config) *Receiver {
@@ -127,8 +147,11 @@ func New(cfg Config) *Receiver {
 	if cfg.MemoryHighWater <= 0 {
 		cfg.MemoryHighWater = d.MemoryHighWater
 	}
+	if cfg.MaxConcurrent <= 0 {
+		cfg.MaxConcurrent = d.MaxConcurrent
+	}
 	return &Receiver{cfg: cfg, normal: make(chan *telemetry.Batch, cfg.QueueBatches), prio: make(chan *telemetry.Batch, cfg.PriorityBatches),
-		dropped: map[string]uint64{}, rejected: map[string]uint64{}, buckets: map[string]*bucket{}}
+		dropped: map[string]uint64{}, rejected: map[string]uint64{}, buckets: map[string]*bucket{}, inflight: make(chan struct{}, cfg.MaxConcurrent)}
 }
 
 // Mode returns the current load mode.
