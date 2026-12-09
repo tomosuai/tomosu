@@ -28,7 +28,7 @@ func readRig(t *testing.T, mode string, local bool) http.Handler {
 
 func read(h http.Handler, path, from string, hdr map[string]string) *httptest.ResponseRecorder {
 	req := httptest.NewRequest(http.MethodGet, path, nil)
-	req.RemoteAddr = from
+	req.RemoteAddr, req.Host = from, "localhost:7600"
 	for k, v := range hdr {
 		req.Header.Set(k, v)
 	}

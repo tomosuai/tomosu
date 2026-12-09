@@ -73,7 +73,7 @@ func TestGraphActions(t *testing.T) {
 	}
 	// The API lists them, ranked, with lanes.
 	req := httptest.NewRequest(http.MethodGet, "/api/graph/actions", nil)
-	req.RemoteAddr = "127.0.0.1:1234" // the engine's own computer
+	req.RemoteAddr, req.Host = "127.0.0.1:1234", "localhost:7600" // the engine's own computer
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	var out struct {

@@ -100,12 +100,61 @@ func TestSetupNotFromAnotherComputer(t *testing.T) {
 	if loc := w.Header().Get("Location"); !strings.Contains(loc, "problem=") || len(w.Result().Cookies()) > 0 {
 		t.Fatalf("remote setup: %d %s", w.Code, loc)
 	}
-	// Unless the console is known to be reachable only from this computer.
-	h, _ = Handler(Config{Recs: b, Runtime: stubRuntime{}, Token: testToken, Keys: accesskeys.Open(t.TempDir()), LocalConsole: true})
+	// A console only declared local (--local-console) does not hand out a
+	// session without a key either (security review S5): it uses the
+	// one-time unlock link the engine prints at start.
+	h, _ = Handler(Config{Recs: b, Runtime: stubRuntime{}, Token: testToken, Keys: accesskeys.Open(t.TempDir()), LocalConsole: true, UnlockCode: "unlock-code-for-the-test"})
+	req.Host = "localhost:7600"
 	w = httptest.NewRecorder()
 	h.ServeHTTP(w, req)
+	if len(w.Result().Cookies()) > 0 {
+		t.Fatalf("--local-console setup without the link: %d %s", w.Code, w.Header().Get("Location"))
+	}
+	link := httptest.NewRequest("GET", "/unlock/unlock-code-for-the-test", nil)
+	link.RemoteAddr, link.Host = "172.17.0.1:5555", "localhost:7600"
+	w = httptest.NewRecorder()
+	h.ServeHTTP(w, link)
 	if len(w.Result().Cookies()) == 0 {
-		t.Fatalf("local console setup: %d %s", w.Code, w.Header().Get("Location"))
+		t.Fatalf("the unlock link must still work: %d %s", w.Code, w.Header().Get("Location"))
+	}
+}
+
+// Security review S5: a web page whose own host name points at 127.0.0.1
+// (DNS rebinding) gets neither first-time setup nor local reading.
+func TestRebindingIsNotThisComputer(t *testing.T) {
+	b, _, _ := booktest.Setup(t, "../..", true)
+	hosts := []string{"tomosu.lan"}
+	h, _ := Handler(Config{Recs: b, Runtime: stubRuntime{}, Token: testToken, Keys: accesskeys.Open(t.TempDir()),
+		ConsoleHosts: func() []string { return hosts }})
+	try := func(method, path, host string, hdr map[string]string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(method, path, nil)
+		req.RemoteAddr, req.Host = "127.0.0.1:5555", host
+		for k, v := range hdr {
+			req.Header.Set(k, v)
+		}
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, req)
+		return w
+	}
+	for _, host := range []string{"evil.example:7600", "attacker.test", "127.0.0.1.nip.io:7600", ""} {
+		if w := try("POST", "/setup", host, map[string]string{"Origin": "http://" + host}); len(w.Result().Cookies()) > 0 {
+			t.Errorf("setup with Host %q handed out a session", host)
+		}
+		if w := try("GET", "/api/findings", host, nil); w.Code != http.StatusUnauthorized {
+			t.Errorf("reading with Host %q: %d", host, w.Code)
+		}
+	}
+	for _, host := range []string{"localhost:7600", "127.0.0.1:7600", "[::1]:7600", "tomosu.lan:7600", "app.localhost"} {
+		if w := try("GET", "/api/findings", host, nil); w.Code != http.StatusOK {
+			t.Errorf("reading with local Host %q: %d", host, w.Code)
+		}
+	}
+	if w := try("POST", "/setup", "localhost:7600", nil); len(w.Result().Cookies()) == 0 {
+		t.Error("setup on localhost from this computer must still work")
+	}
+	// Forwarded through a proxy on this computer: not the person here.
+	if w := try("POST", "/setup", "localhost:7600", map[string]string{"X-Forwarded-For": "203.0.113.9"}); len(w.Result().Cookies()) > 0 {
+		t.Error("setup through a proxy handed out a session")
 	}
 }
 

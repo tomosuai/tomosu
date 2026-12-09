@@ -39,11 +39,20 @@ func (s *server) keyRoutes(mux *http.ServeMux) {
 
 // fromThisComputer says whether the request comes straight from the
 // engine's own computer (not through a proxy), or the console is known to
-// be reachable only from it.
+// be reachable only from it. Either way the browser must have asked for the
+// console by a local name (localHost): a web page whose own host name
+// points at 127.0.0.1 (DNS rebinding) is not the person at this computer
+// (security review S5).
 func (s *server) fromThisComputer(r *http.Request) bool {
-	if s.cfg.LocalConsole {
-		return true
+	if !s.localHost(r) {
+		return false
 	}
+	return s.cfg.LocalConsole || directLocal(r)
+}
+
+// directLocal says the request comes straight from a loopback address, not
+// through a proxy.
+func directLocal(r *http.Request) bool {
 	if r.Header.Get("X-Forwarded-For") != "" || r.Header.Get("Forwarded") != "" || r.Header.Get("X-Real-Ip") != "" {
 		return false
 	}
@@ -55,13 +64,43 @@ func (s *server) fromThisComputer(r *http.Request) bool {
 	return ip != nil && ip.IsLoopback()
 }
 
+// localHost says the browser asked for the console by a name of this
+// computer: localhost, a loopback address, or a name in run.console_hosts.
+func (s *server) localHost(r *http.Request) bool {
+	host := strings.ToLower(strings.TrimSpace(r.Host))
+	name := host
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		name = h
+	}
+	name = strings.Trim(name, "[]")
+	if name == "localhost" || strings.HasSuffix(name, ".localhost") {
+		return true
+	}
+	if ip := net.ParseIP(name); ip != nil && ip.IsLoopback() {
+		return true
+	}
+	if s.cfg.ConsoleHosts != nil {
+		for _, h := range s.cfg.ConsoleHosts() {
+			h = strings.ToLower(strings.TrimSpace(h))
+			if h != "" && (h == host || strings.Trim(h, "[]") == name) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // setupOpen says whether this browser may start first-time setup without a
-// key: nobody can sign in yet, and it is on the engine's own computer.
+// key: nobody can sign in yet, and it is the person at the engine's own
+// computer, straight from a loopback address. A console that is only
+// declared local (--local-console, a published container port) uses the
+// one-time unlock link the engine prints at start instead, so an exposed
+// port never hands out an admin session.
 func (s *server) setupOpen(r *http.Request) bool {
 	if s.app() != nil || (s.cfg.Keys != nil && s.cfg.Keys.Any()) {
 		return false
 	}
-	return s.fromThisComputer(r)
+	return s.localHost(r) && directLocal(r)
 }
 
 // sameSite rejects form posts started by another web site.
