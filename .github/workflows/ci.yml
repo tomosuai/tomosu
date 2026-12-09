@@ -38,6 +38,33 @@ jobs:
       - name: No known vulnerabilities reachable from our code (govulncheck)
         run: make vulncheck
 
+  # The images people run: OS packages, the bundled native code (SQLite,
+  # tree-sitter) and the Go binary, checked against public advisories.
+  # govulncheck above covers only Go code reachable from ours.
+  images:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - name: Build the engine and demo images
+        run: |
+          docker build -t tomosu-engine:ci .
+          docker build -t tomosu-demo:ci demo
+      - name: Scan the engine image
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: tomosu-engine:ci
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          exit-code: "1"
+      - name: Scan the demo image (report only)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: tomosu-demo:ci
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          exit-code: "0"
+
   # Follows docs/try-it on a clean machine: builds and starts the whole demo
   # with Docker Compose and checks the engine links live traffic to code and
   # raises runtime findings for the planted problems.
