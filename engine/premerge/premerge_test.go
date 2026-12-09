@@ -6,10 +6,13 @@ package premerge
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/tomosuai/tomosu/engine/finding"
 	"github.com/tomosuai/tomosu/engine/rules"
@@ -326,5 +329,26 @@ func TestHiddenProjectFoldersAreScannedToolFoldersAreNot(t *testing.T) {
 		if have[skip] {
 			t.Errorf("%s is a tool folder and must be skipped", skip)
 		}
+	}
+}
+
+// Review R4: a scan whose rule evaluation runs past its budget gives no
+// result rather than part of one.
+func TestScanBudget(t *testing.T) {
+	root := t.TempDir()
+	for i := 0; i < 50; i++ {
+		write(t, root, fmt.Sprintf("svc/m%d.py", i), "import requests\n\ndef f(u):\n    return requests.get(u)\n")
+	}
+	idx, err := IndexRepo(context.Background(), root, IndexOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ev, _ := rules.NewEvaluator(rules.DefaultLimits)
+	checks := []*rules.Check{check("01.t", "call", noTimeout, rules.StatusActive)}
+	if _, err := Evaluate(context.Background(), ev, checks, idx, Options{SourceRoot: root, Budget: time.Nanosecond}); err == nil || !strings.Contains(err.Error(), "budget") {
+		t.Fatalf("want a budget error, got %v", err)
+	}
+	if res, err := Evaluate(context.Background(), ev, checks, idx, Options{SourceRoot: root}); err != nil || len(res.Findings) != 50 {
+		t.Fatalf("default budget: %v, %d findings", err, len(res.Findings))
 	}
 }

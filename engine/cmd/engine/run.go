@@ -135,8 +135,21 @@ func (l *liveRules) Current() ([]*rules.Check, string) {
 	}
 	n := 0
 	for _, c := range *cp {
-		if !seen[c.ID] {
+		switch {
+		case !seen[c.ID]:
 			out = append(out, c)
+			if c.Scored() {
+				n++
+			}
+		case c.Overrides:
+			// Your own rule marked overrides: true replaces the shipped or
+			// Pro rule with the same id; without it the shipped one stays
+			// and yours is ignored, so nothing changes silently (review R2).
+			for i := range out {
+				if out[i].ID == c.ID {
+					out[i] = c
+				}
+			}
 			if c.Scored() {
 				n++
 			}

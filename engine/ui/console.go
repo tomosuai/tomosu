@@ -132,6 +132,10 @@ type RuleDetail struct {
 	// Examples are a local rule's test examples: for a proposed rule, the
 	// accepted code it flags and the checked fix it passes.
 	Examples []RuleExample
+	// Publisher says where the rule in use comes from and who signed it, and
+	// Defined the files it was assembled from, when known (review R2).
+	Publisher string
+	Defined   []string
 }
 
 // RuleVersion is a saved version of a custom rule.

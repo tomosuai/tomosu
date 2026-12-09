@@ -226,6 +226,10 @@ func listFiles(root string, excludes []string) ([]string, error) {
 
 // Options configure Evaluate.
 type Options struct {
+	// Budget bounds the whole scan's rule evaluation when the context has
+	// no deadline of its own (review R4); 0 means DefaultBudget. Each single
+	// evaluation is bounded too (rules.Limits.Timeout).
+	Budget time.Duration
 	// IncludeTests also reports findings in test files.
 	IncludeTests bool
 	// ExcludeThirdParty leaves vendored and generated files out. By
@@ -280,7 +284,19 @@ func Applicable(checks []*rules.Check) (report, shadow []*rules.Check) {
 }
 
 // Evaluate runs checks over an index.
+// DefaultBudget is how long one scan's rule evaluation may take in all.
+const DefaultBudget = time.Hour
+
 func Evaluate(ctx context.Context, ev *rules.Evaluator, checks []*rules.Check, idx *indexer.Index, o Options) (*Result, error) {
+	if _, has := ctx.Deadline(); !has {
+		budget := o.Budget
+		if budget <= 0 {
+			budget = DefaultBudget
+		}
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, budget)
+		defer cancel()
+	}
 	if o.Now == nil {
 		o.Now = time.Now
 	}
@@ -342,6 +358,10 @@ func Evaluate(ctx context.Context, ev *rules.Evaluator, checks []*rules.Check, i
 	wg.Wait()
 	if evalErr != nil {
 		return nil, evalErr
+	}
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		// Never report part of a scan as if it were all of it.
+		return nil, fmt.Errorf("the scan's rule evaluation took longer than its time budget, so no result is given (rules too costly for this repository?)")
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err

@@ -269,6 +269,20 @@ var dangerous = []struct {
 	{regexp.MustCompile(`\bunsafe\s*\{|\bunsafe\.|\bctypes\b`), "uses unsafe memory access"},
 }
 
+// NewDangers names the dangerous constructs that after has more of than
+// before: what a change (an AI-drafted fix, say) adds. A construct that was
+// already there (an existing requests.get a fix adds a timeout to) is not
+// counted (review R3, C8).
+func NewDangers(before, after string) []string {
+	var out []string
+	for _, d := range dangerous {
+		if len(d.re.FindAllStringIndex(after, -1)) > len(d.re.FindAllStringIndex(before, -1)) {
+			out = append(out, d.reason)
+		}
+	}
+	return out
+}
+
 // dangerousIn names the first dangerous construct in t, if any.
 func dangerousIn(t string) string {
 	for _, d := range dangerous {

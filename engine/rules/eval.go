@@ -98,7 +98,22 @@ type Limits struct {
 	Timeout time.Duration
 	// MaxConditionLen rejects oversized expressions at compile time.
 	MaxConditionLen int
+	// MaxParamsBytes rejects a check whose params are larger than this, as
+	// JSON (review R4). 0 means DefaultMaxParamsBytes.
+	MaxParamsBytes int
 }
+
+// DefaultMaxParamsBytes bounds one check's params; real ones are a few
+// hundred bytes.
+const DefaultMaxParamsBytes = 64 << 10
+
+// MaxChecks is the most checks one rule set may hold (review R4); the
+// community rules have about a thousand catalogue entries.
+const MaxChecks = 10_000
+
+// maxNesting bounds how deeply a condition may nest, so a hostile one
+// cannot make compiling it expensive.
+const maxNesting = 64
 
 // DefaultLimits are conservative; a single check should never be expensive.
 var DefaultLimits = Limits{CostLimit: 100_000, Timeout: 50 * time.Millisecond, MaxConditionLen: 4096}
@@ -177,6 +192,13 @@ func (e *Evaluator) Compile(c *Check) error {
 		}
 		if len(d.Condition) > e.limits.MaxConditionLen {
 			return fmt.Errorf("detect.condition is %d chars; limit is %d", len(d.Condition), e.limits.MaxConditionLen)
+		}
+		maxParams := e.limits.MaxParamsBytes
+		if maxParams <= 0 {
+			maxParams = DefaultMaxParamsBytes
+		}
+		if pb, err := json.Marshal(d.Params); err != nil || len(pb) > maxParams {
+			return fmt.Errorf("detect.params are larger than %d bytes", maxParams)
 		}
 		// Each check gets its own environment in which `params` is a
 		// constant, so the optimizer can fold params.x into literals and
@@ -390,6 +412,8 @@ func checkEnv(params map[string]any) (*cel.Env, error) {
 		cel.Variable("runtime", cel.MapType(cel.StringType, cel.DynType)),
 		cel.Constant("params", cel.MapType(cel.StringType, cel.DynType), types.DefaultTypeAdapter.NativeToValue(params)),
 		cel.CrossTypeNumericComparisons(true),
+		cel.ParserRecursionLimit(maxNesting),
+		cel.ParserExpressionSizeLimit(DefaultLimits.MaxConditionLen),
 	)
 }
 
