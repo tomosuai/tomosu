@@ -180,6 +180,8 @@ func TestSignInAndScopes(t *testing.T) {
 		t.Fatalf("machine key: %s", resp.Status)
 	}
 
+	// octo can push to demo/shop, the repository of these findings.
+	rig.gh.Repos = []ghtest.Repo{{FullName: "demo/shop", Push: true}}
 	c := rig.signIn(t)
 	var me map[string]any
 	r, _ := c.Get(rig.srv.URL + "/api/auth/me")

@@ -405,32 +405,90 @@ func (s *server) isAdmin(se *session) bool {
 }
 
 // canWrite says whether the signed-in person may act on a finding in repo.
-// For a repository the app is installed on, GitHub decides: they need push
-// access to it (being an admin here does not widen that). For code that is
-// not in such a repository, admins and anyone with push access somewhere
-// may act.
+//
+//   - repo "" is a change that belongs to no repository (rules,
+//     contributions): admins and anyone with push access somewhere.
+//   - A repository on the code host the person signed in with: that host
+//     decides, from the person's own repository list. They need push access
+//     to it; being an admin here does not widen that, and a repository
+//     missing from the list is refused (security review S2).
+//   - A repository on another code host (a GitLab URL for someone signed in
+//     with GitHub, say) is refused: their permissions there are unknown.
+//   - A name that is on no code host (a local folder scanned from the
+//     command line, or a bare repo name set in the configuration) is local
+//     code: admins only.
+//
+// Machine keys and key-unlocked browsers may always act.
 func (s *server) canWrite(se *session, repo string) bool {
 	if se.key {
 		return true
 	}
-	if repo != "" {
-		key := strings.ToLower(ghapp.NormalizeRepo(repo, s.hosts().Web))
-		if se.host != "" {
-			key = strings.ToLower(strings.Trim(strings.TrimSuffix(repo, ".git"), "/"))
-		}
-		if r, ok := se.repoMap()[key]; ok {
-			return r.Push
-		}
-	}
-	if s.isAdmin(se) {
-		return true
-	}
-	for _, r := range se.repoMap() {
-		if r.Push {
+	if strings.TrimSpace(repo) == "" {
+		if s.isAdmin(se) {
 			return true
 		}
+		for _, r := range se.repoMap() {
+			if r.Push {
+				return true
+			}
+		}
+		return false
+	}
+	key, local := s.repoKey(se, repo)
+	switch {
+	case key != "":
+		r, ok := se.repoMap()[key]
+		return ok && r.Push
+	case local:
+		return s.isAdmin(se)
 	}
 	return false
+}
+
+// repoKey places repo for this session. key is its entry in the session's
+// repository list when repo is on the code host the person signed in with
+// (permissions are kept per host, so the same name on GitHub and GitLab
+// never mix). local reports a name on no code host at all. Both empty means
+// a repository on some other code host.
+func (s *server) repoKey(se *session, repo string) (key string, local bool) {
+	r := strings.TrimSuffix(strings.TrimSpace(repo), ".git")
+	web := s.hosts().Web
+	if se.host != "" {
+		web = ""
+		if a := s.forgeApp(se.host); a != nil {
+			web = a.Web
+		}
+		if web == "" {
+			web = forge.DefaultWeb(se.host)
+		}
+	}
+	host := strings.TrimRight(strings.TrimPrefix(strings.TrimPrefix(web, "https://"), "http://"), "/")
+	for _, p := range []string{"https://" + host + "/", "http://" + host + "/", "git@" + host + ":", "ssh://git@" + host + "/"} {
+		if host != "" && len(r) > len(p) && strings.EqualFold(r[:len(p)], p) {
+			r = r[len(p):]
+			break
+		}
+	}
+	if strings.Contains(r, "://") || strings.Contains(r, "@") {
+		return "", false // a URL on another host
+	}
+	parts := strings.Split(strings.Trim(r, "/"), "/")
+	if len(parts) < 2 {
+		return "", true // a bare name: local code
+	}
+	if strings.Contains(parts[0], ".") && len(parts) > 2 {
+		return "", false // host/owner/name on another host
+	}
+	for _, p := range parts {
+		if p == "" {
+			return "", true
+		}
+	}
+	if se.host == "" {
+		// GitHub repositories are always owner/name.
+		return strings.ToLower(parts[0] + "/" + parts[1]), false
+	}
+	return strings.ToLower(strings.Join(parts, "/")), false
 }
 
 func (s *server) hosts() ghapp.Hosts {

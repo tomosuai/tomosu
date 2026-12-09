@@ -46,7 +46,9 @@ tomosu disconnect github       # forget the app's keys on this engine (then dele
 | Action | Who |
 |---|---|
 | Look at anything | Anyone who can open the console |
-| Accept / reject a finding, rule edits, contributions | People with **write (push) access** to the finding's repository on GitHub |
+| Accept / reject a finding | People with **write (push) access** to the finding's repository, on the code host they signed in with. A repository that isn't in their list, or that is on another code host, is refused, admins included |
+| Findings in local code (a folder scanned from the command line, or a bare `repo` name) | **Admins** |
+| Rule edits, contributions | Admins, or people with push access to any connected repository |
 | Settings, integrations, connect / disconnect | **Admins**: the logins in `run.admins`; when the list is empty, repository admins on GitHub, or anyone with push access if nobody is an admin |
 | Anything, from scripts and CI | The **machine key** (the start-up key, `TOMOSU_UI_TOKEN` or `--ui-token-file`) |
 
