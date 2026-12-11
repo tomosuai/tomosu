@@ -13,6 +13,7 @@
 package events
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -23,6 +24,8 @@ import (
 	"time"
 
 	_ "github.com/mattn/go-sqlite3"
+
+	"github.com/tomosuai/tomosu/engine/internal/sqlitespace"
 )
 
 // Kinds of event.
@@ -96,6 +99,9 @@ func Open(dataDir string, days int) (*Store, error) {
 		db.Close()
 		return nil, err
 	}
+	// Pruned events give their space back; a log made by an older engine is
+	// rewritten once (an error leaves it working as before).
+	_, _ = sqlitespace.Incremental(context.Background(), db)
 	return s, nil
 }
 
@@ -209,8 +215,10 @@ func (s *Store) Query(f Filter) ([]Event, error) {
 func (s *Store) Prune() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	_, err := s.db.Exec(`DELETE FROM events WHERE at < ?`, s.now().AddDate(0, 0, -s.days).UnixMilli())
-	return err
+	if _, err := s.db.Exec(`DELETE FROM events WHERE at < ?`, s.now().AddDate(0, 0, -s.days).UnixMilli()); err != nil {
+		return err
+	}
+	return sqlitespace.Reclaim(context.Background(), s.db)
 }
 
 // Purge deletes the events recorded before cutoff (every event when cutoff is

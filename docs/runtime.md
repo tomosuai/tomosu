@@ -31,7 +31,12 @@ Services are identified by environment (`deployment.environment.name`), cluster 
 
 ## Deleting stored data
 
-Stored data ages out on its own: runtime detail after 24 hours, aggregates after 7 days, Tomosu Agent memory after 30 days (`llm.memory_days`) and the operations log after a year (`events_days`). To delete it sooner, use `purge` or **Indexes & storage → Delete stored data** in the console (admins only).
+Stored data ages out on its own: runtime detail after 24 hours, aggregates after 7 days, Tomosu Agent memory after 30 days (`llm.memory_days`) and the operations log after a year (`events_days`). The running engine deletes what has aged out every 10 minutes.
+
+- **Versions that stopped running.** An instance not seen for the aggregates window (`--retain-aggregates`, 7 days) is forgotten, and so are the code links of every version no instance has run for that long. A version still running on any instance keeps all its links, so production stays linked to code. If a forgotten version runs again (a rollback), it is linked again as its traffic arrives. Services, endpoints and log messages are kept; they are capped per service.
+- **Disk space comes back.** Deleted rows give their space back to the disk: the database files and their write-ahead logs shrink after each cleanup. The first start of this version rewrites each existing database once to turn this on, which can take a minute on a large one and needs as much free disk as the file's size. If that fails, for example on a full disk, everything works as before and it is tried again at the next start.
+
+To delete it sooner, use `purge` or **Indexes & storage → Delete stored data** in the console (admins only).
 
 ```bash
 tomosu purge --runtime                          # show what would be deleted: nothing is deleted
