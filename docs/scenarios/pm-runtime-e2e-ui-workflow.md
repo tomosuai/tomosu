@@ -30,7 +30,8 @@ tomosu run --listen 0.0.0.0 --data-dir /var/lib/tomosu --index-source s3://acme-
 It receives telemetry on ports 4317 and 4318 and serves the console on 7600. In a container, add `--local-console`, so your own browser counts as "on the engine's computer". The demo does this: `docker compose -f demo/docker-compose.yml up -d`.
 
 🖱️ **You do, in the console:** open `http://localhost:7600`.
-- **On the engine's own computer:** first-time setup shows **Set up Tomosu**. One click unlocks the browser and takes you to Connect.
+- **On the engine's own computer, engine installed directly:** first-time setup shows **Set up Tomosu**. One click unlocks the browser and takes you to Connect.
+- **In a container (the demo):** open the one-time unlock link the engine printed (`docker compose -f demo/docker-compose.yml logs engine | grep unlock`). A published container port never gets the one-click setup, so an exposed port cannot hand out an admin session.
 - **From another computer:** click **Unlock to make changes** and type the start-up key the engine printed, or open the one-time unlock link it printed.
 
 👀 **You see:** the **Dashboard**, with **Recommended actions** for what is left to set up.

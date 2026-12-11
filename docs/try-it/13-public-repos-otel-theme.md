@@ -31,7 +31,7 @@ Then start the demo:
 docker compose -f demo/docker-compose.yml up -d --build
 ```
 
-Wait two minutes, then open <http://127.0.0.1:7600/scan>. If the top says **View only**, click **Set up Tomosu**, then **Start setup** (no key is needed on this computer), and open <http://127.0.0.1:7600/scan> again.
+Wait two minutes, then open <http://127.0.0.1:7600/scan>. If the top says **View only**, open the one-time unlock link the engine printed: run `docker compose -f demo/docker-compose.yml logs engine | grep unlock` and open the address after **unlock** (it works once, within 15 minutes). Or click **Unlock to make changes** and type the demo's key `demo-token-change-me`. Then open <http://127.0.0.1:7600/scan> again.
 
 ## 3. Scan a public repository
 
