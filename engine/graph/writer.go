@@ -203,6 +203,9 @@ type Writer struct {
 
 	mu    sync.Mutex
 	stats WriterStats
+	// forget holds versions the store pruned the links of (guarded by mu);
+	// write clears them from best, so they are linked again if they return.
+	forget []VersionKey
 }
 
 // NewWriter returns a Writer.
@@ -238,7 +241,34 @@ func NewWriter(st *Store, code CodeResolver, cfg WriterConfig) *Writer {
 		dedupe: [2]map[[24]byte]struct{}{{}, {}}}
 	w.reset()
 	w.stats.Started = time.Now().UTC()
+	st.OnIdleVersions(func(vs []VersionKey) {
+		w.mu.Lock()
+		w.forget = append(w.forget, vs...)
+		w.mu.Unlock()
+	})
 	return w
+}
+
+// forgetIdle drops what best knows about versions whose links the store
+// pruned. It runs on the writer's own goroutine, like everything that
+// touches best.
+func (w *Writer) forgetIdle() {
+	w.mu.Lock()
+	vs := w.forget
+	w.forget = nil
+	w.mu.Unlock()
+	if len(vs) == 0 {
+		return
+	}
+	gone := make(map[VersionKey]bool, len(vs))
+	for _, v := range vs {
+		gone[v] = true
+	}
+	for k := range w.best {
+		if gone[VersionKey{k.svc, k.version}] {
+			delete(w.best, k)
+		}
+	}
 }
 
 func (w *Writer) reset() {
@@ -836,6 +866,7 @@ func (w *Writer) FlushAll() error {
 }
 
 func (w *Writer) write() error {
+	w.forgetIdle()
 	tx, err := w.st.db.Begin()
 	if err != nil {
 		return err

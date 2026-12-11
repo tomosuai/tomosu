@@ -474,6 +474,22 @@ func runEngineCtx(ctx context.Context, args []string, out, errw io.Writer) error
 				if err := store.Prune(time.Now(), *detailTTL, *aggTTL); err != nil {
 					fmt.Fprintln(errw, "prune:", err)
 				}
+				// The operations log and the agent memory age out here too
+				// (events_days, llm.memory_days); reads already hid expired
+				// rows, but nothing deleted them.
+				if ev := openEvents(dataDir, cfg); ev != nil {
+					if err := ev.Prune(); err != nil {
+						fmt.Fprintln(errw, "prune events:", err)
+					}
+					ev.Close()
+				}
+				memDays := 0 // agentmem.DefaultDays
+				if cfg != nil {
+					memDays = cfg.LLM.MemoryDays
+				}
+				if err := agentmem.Open(dataDir, memDays).Prune(); err != nil {
+					fmt.Fprintln(errw, "prune agent memory:", err)
+				}
 			}
 		}
 	}()

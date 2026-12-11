@@ -463,8 +463,25 @@ func OpenStore(dataDir string) *Store {
 	return s
 }
 
-// MaxScans is how many branch scans are kept.
+// MaxScans is how many branch scans are kept, newest first. The newest
+// scan of a branch scanned within KeepLatestFor is kept even beyond that, so
+// scanning many feature branches never pushes out the only scan of main:
+// a branch's findings, and the PRI measured from them, stay.
 const MaxScans = 50
+
+// KeepLatestFor is how long the newest scan of a branch is kept regardless
+// of MaxScans.
+const KeepLatestFor = 90 * 24 * time.Hour
+
+// trimScans keeps the MaxScans newest scans and the newest scan of every
+// branch (repository, branch and code host, as Key) scanned since keepFrom.
+const trimScans = `DELETE FROM branch_scans WHERE
+	seq NOT IN (SELECT seq FROM branch_scans ORDER BY at DESC, seq DESC LIMIT ?)
+	AND seq NOT IN (SELECT seq FROM (
+		SELECT seq, at, ROW_NUMBER() OVER (
+			PARTITION BY lower(repo), branch, COALESCE(json_extract(data, '$.host'), '')
+			ORDER BY at DESC, seq DESC) AS n
+		FROM branch_scans) WHERE n = 1 AND at >= ?)`
 
 type execer interface {
 	Exec(query string, args ...any) (sql.Result, error)
@@ -528,7 +545,7 @@ func (s *Store) Put(sc Scan) error {
 	if err := insertScan(tx, sc); err != nil {
 		return err
 	}
-	if _, err := tx.Exec(`DELETE FROM branch_scans WHERE seq NOT IN (SELECT seq FROM branch_scans ORDER BY at DESC, seq DESC LIMIT ?)`, MaxScans); err != nil {
+	if _, err := tx.Exec(trimScans, MaxScans, time.Now().Add(-KeepLatestFor).UnixMilli()); err != nil {
 		return err
 	}
 	return tx.Commit()

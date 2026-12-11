@@ -16,6 +16,7 @@ package agentmem
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"database/sql"
 	"encoding/json"
 	"path/filepath"
@@ -24,6 +25,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/tomosuai/tomosu/engine/internal/sqlitespace"
 	"github.com/tomosuai/tomosu/engine/state"
 )
 
@@ -229,8 +231,10 @@ func (m *Memory) Prune() error {
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	_, err := m.db.Exec(`DELETE FROM agent_memory WHERE at <= ?`, m.now().AddDate(0, 0, -m.days).UnixMilli())
-	return err
+	if _, err := m.db.Exec(`DELETE FROM agent_memory WHERE at <= ?`, m.now().AddDate(0, 0, -m.days).UnixMilli()); err != nil {
+		return err
+	}
+	return sqlitespace.Reclaim(context.Background(), m.db.DB)
 }
 
 // TrimCode clears the code an entry holds (Code, Example, Fixed) for the

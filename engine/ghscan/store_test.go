@@ -72,3 +72,45 @@ func TestStoreKeepsTheNewestMaxScans(t *testing.T) {
 		t.Fatalf("kept %d, newest %v", len(l), l[0].At)
 	}
 }
+
+// Scanning many feature branches never pushes out the only scan of main
+// (its findings and the PRI measured from them stay), but a branch not
+// scanned for KeepLatestFor is no longer protected.
+func TestStoreKeepsEachBranchesNewestScan(t *testing.T) {
+	st := ghscan.OpenStore(t.TempDir())
+	now := time.Now().UTC()
+	if err := st.Put(scanAt("acme/shop", "main", now.Add(-2*time.Hour), "main-finding")); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Put(scanAt("acme/shop", "stale", now.Add(-ghscan.KeepLatestFor-24*time.Hour), "stale-finding")); err != nil {
+		t.Fatal(err)
+	}
+	// More scans of one feature branch than MaxScans, all newer.
+	for i := 0; i < ghscan.MaxScans+10; i++ {
+		if err := st.Put(scanAt("acme/shop", "feature", now.Add(-time.Hour+time.Duration(i)*time.Second))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	branches := map[string]int{}
+	for _, sc := range st.List() {
+		branches[sc.Branch]++
+	}
+	if branches["main"] != 1 {
+		t.Fatalf("main's only scan was evicted: %v", branches)
+	}
+	if branches["stale"] != 0 {
+		t.Fatalf("a branch not scanned for %v is still kept: %v", ghscan.KeepLatestFor, branches)
+	}
+	// The cap still holds for the rest: the MaxScans newest, plus main's
+	// protected scan on top.
+	if branches["feature"] != ghscan.MaxScans {
+		t.Fatalf("feature scans kept %d, want %d", branches["feature"], ghscan.MaxScans)
+	}
+	found := false
+	for _, f := range st.Findings() {
+		found = found || f.ID == "main-finding"
+	}
+	if !found {
+		t.Fatal("main's findings are gone")
+	}
+}

@@ -19,6 +19,7 @@
 package state
 
 import (
+	"context"
 	"database/sql"
 	"fmt"
 	"os"
@@ -26,6 +27,8 @@ import (
 	"sync"
 
 	_ "github.com/mattn/go-sqlite3"
+
+	"github.com/tomosuai/tomosu/engine/internal/sqlitespace"
 )
 
 // migrations are run in order on open; the number done is kept in meta.
@@ -97,6 +100,9 @@ func Open(dataDir string) (*DB, error) {
 		db.Close()
 		return nil, err
 	}
+	// Deleted rows give their space back (Reclaim); a database made by an
+	// older engine is rewritten once (an error leaves it working as before).
+	_, _ = sqlitespace.Incremental(context.Background(), db)
 	for _, p := range []string{path, path + "-wal", path + "-shm"} {
 		if _, err := os.Stat(p); err == nil {
 			_ = os.Chmod(p, 0o600)

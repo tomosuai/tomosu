@@ -283,3 +283,103 @@ func TestPrune(t *testing.T) {
 		t.Fatalf("aggregates pruned too early: %d", n)
 	}
 }
+
+// linksOf counts the code links of one version of shop.
+func linksOf(t *testing.T, st *Store, version string) int {
+	t.Helper()
+	var n int
+	if err := st.db.QueryRow(`SELECT count(*) FROM links WHERE version = ?`, version).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+// A version no instance has run for the aggregates window loses its
+// instances and code links; a version still running keeps every link, so
+// production stays linked to code.
+func TestPruneDropsOnlyIdleVersions(t *testing.T) {
+	st, w, _ := setup(t)
+	running := otlptest.Res{Service: "shop", Version: "abc1234", Env: "prod", Instance: "shop-2"}
+	old := otlptest.Res{Service: "shop", Version: "0ld0001", Env: "prod", Instance: "shop-1"}
+	add(t, w, telemetry.Traces, otlptest.Traces(running, server("/checkout", 80*time.Millisecond, 200, false)))
+	add(t, w, telemetry.Traces, otlptest.Traces(old, server("/checkout", 80*time.Millisecond, 200, false)))
+	if err := w.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	if linksOf(t, st, "abc1234") == 0 || linksOf(t, st, "0ld0001") == 0 {
+		t.Fatalf("setup: both versions should be linked (running %d, old %d)", linksOf(t, st, "abc1234"), linksOf(t, st, "0ld0001"))
+	}
+	// The old version was last seen 8 days ago; the running one just now.
+	eightDays := time.Now().Add(-8 * 24 * time.Hour).UnixMilli()
+	if _, err := st.db.Exec(`UPDATE instances SET last_seen = ? WHERE version = '0ld0001'`, eightDays); err != nil {
+		t.Fatal(err)
+	}
+	var told []VersionKey
+	st.OnIdleVersions(func(vs []VersionKey) { told = append(told, vs...) })
+
+	if err := st.Prune(time.Now(), 24*time.Hour, 7*24*time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	if n := linksOf(t, st, "abc1234"); n == 0 {
+		t.Fatal("the running version lost its code links")
+	}
+	if n := linksOf(t, st, "0ld0001"); n != 0 {
+		t.Fatalf("the idle version kept %d links", n)
+	}
+	var inst int
+	st.db.QueryRow(`SELECT count(*) FROM instances WHERE version = '0ld0001'`).Scan(&inst)
+	if inst != 0 {
+		t.Fatalf("idle instance kept: %d", inst)
+	}
+	if len(told) != 1 || told[0].Version != "0ld0001" {
+		t.Fatalf("store told %v, want only the idle version", told)
+	}
+	// Services, operations and log templates stay: the writer refers to them by id.
+	var svcs, ops int
+	st.db.QueryRow(`SELECT count(*) FROM services`).Scan(&svcs)
+	st.db.QueryRow(`SELECT count(*) FROM operations`).Scan(&ops)
+	if svcs == 0 || ops == 0 {
+		t.Fatalf("services %d, operations %d: must not be pruned", svcs, ops)
+	}
+}
+
+// A version whose links were pruned and that runs again (a rollback, say)
+// is linked again: the writer forgets what it knew about it.
+func TestPrunedVersionIsLinkedAgainWhenItReturns(t *testing.T) {
+	st, w, _ := setup(t)
+	old := otlptest.Res{Service: "shop", Version: "0ld0001", Env: "prod", Instance: "shop-1"}
+	add(t, w, telemetry.Traces, otlptest.Traces(old, server("/checkout", 80*time.Millisecond, 200, false)))
+	if err := w.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	before := linksOf(t, st, "0ld0001")
+	if before == 0 {
+		t.Fatal("setup: no links")
+	}
+	if _, err := st.db.Exec(`UPDATE instances SET last_seen = ?`, time.Now().Add(-8*24*time.Hour).UnixMilli()); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Prune(time.Now(), 24*time.Hour, 7*24*time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	if n := linksOf(t, st, "0ld0001"); n != 0 {
+		t.Fatalf("not pruned: %d", n)
+	}
+	w.Flush() // the writer drops its record of the pruned version
+	add(t, w, telemetry.Traces, otlptest.Traces(old, server("/checkout", 80*time.Millisecond, 200, false)))
+	if err := w.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	if n := linksOf(t, st, "0ld0001"); n != before {
+		t.Fatalf("returning version has %d links, want %d again", n, before)
+	}
+}
+
+// The store is in incremental auto-vacuum mode, so pruning shrinks the file.
+func TestStoreGivesSpaceBack(t *testing.T) {
+	st, _, _ := setup(t)
+	var mode int
+	if err := st.db.QueryRow(`PRAGMA auto_vacuum`).Scan(&mode); err != nil || mode != 2 {
+		t.Fatalf("auto_vacuum = %d, %v; want 2 (incremental)", mode, err)
+	}
+}

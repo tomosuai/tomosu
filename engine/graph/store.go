@@ -11,13 +11,17 @@
 package graph
 
 import (
+	"context"
 	"database/sql"
 	"fmt"
 	"os"
 	"path/filepath"
+	"sync"
 	"time"
 
 	_ "github.com/mattn/go-sqlite3"
+
+	"github.com/tomosuai/tomosu/engine/internal/sqlitespace"
 )
 
 // SchemaVersion of the store. Migrations run on open.
@@ -107,6 +111,15 @@ var migrations = []string{
 type Store struct {
 	db   *sql.DB
 	path string
+
+	mu     sync.Mutex
+	onIdle []func([]VersionKey) // told which versions Prune dropped links for
+}
+
+// VersionKey is one version of one service.
+type VersionKey struct {
+	Service int64
+	Version string
 }
 
 // Open opens (creating if needed) the store at path and runs migrations.
@@ -125,6 +138,10 @@ func Open(path string) (*Store, error) {
 		db.Close()
 		return nil, err
 	}
+	// Deleted rows give their space back (see Prune). A store made by an
+	// older engine is rewritten once; if that fails (a full disk, say) the
+	// store works as before and the switch is tried at the next start.
+	_, _ = sqlitespace.Incremental(context.Background(), db)
 	return s, nil
 }
 
@@ -166,10 +183,19 @@ func (s *Store) Close() error { return s.db.Close() }
 // DB exposes the database to the runtime evaluator.
 func (s *Store) DB() *sql.DB { return s.db }
 
-// Prune deletes detail older than detail and aggregates older than agg.
+// Prune deletes detail older than detail and aggregates older than agg,
+// then gives the freed space back to the disk.
+//
+// Instances not seen for agg go too, and with them the code links of every
+// version no instance has run for agg: a version still running anywhere
+// keeps all its links, so production stays linked to code (and the PRI's
+// linked endpoints and the fix follow-up's "deployed" stay right). Services,
+// operations and log templates are kept: the writer refers to them by id,
+// and they are capped per service.
 func (s *Store) Prune(now time.Time, detail, agg time.Duration) error {
 	dcut := now.Add(-detail).UnixMilli()
 	acut := now.Add(-agg).Unix() / 60 * 60
+	idle := now.Add(-agg).UnixMilli()
 	stmts := []struct {
 		q   string
 		arg int64
@@ -187,5 +213,63 @@ func (s *Store) Prune(now time.Time, detail, agg time.Duration) error {
 			return err
 		}
 	}
-	return nil
+	gone, err := s.pruneIdleVersions(idle)
+	if err != nil {
+		return err
+	}
+	if len(gone) > 0 {
+		s.mu.Lock()
+		fs := append([]func([]VersionKey){}, s.onIdle...)
+		s.mu.Unlock()
+		for _, f := range fs {
+			f(gone)
+		}
+	}
+	return sqlitespace.Reclaim(context.Background(), s.db)
+}
+
+// pruneIdleVersions deletes instances last seen before idle, then the links
+// of every version that no remaining instance runs. One transaction, so a
+// version the writer records at the same moment keeps its links.
+func (s *Store) pruneIdleVersions(idle int64) ([]VersionKey, error) {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(`DELETE FROM instances WHERE last_seen < ?`, idle); err != nil {
+		return nil, err
+	}
+	const orphan = `NOT EXISTS (SELECT 1 FROM instances i WHERE i.service_id = links.service_id AND i.version = links.version)`
+	rows, err := tx.Query(`SELECT DISTINCT service_id, version FROM links WHERE ` + orphan)
+	if err != nil {
+		return nil, err
+	}
+	var gone []VersionKey
+	for rows.Next() {
+		var k VersionKey
+		if err := rows.Scan(&k.Service, &k.Version); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		gone = append(gone, k)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if len(gone) > 0 {
+		if _, err := tx.Exec(`DELETE FROM links WHERE ` + orphan); err != nil {
+			return nil, err
+		}
+	}
+	return gone, tx.Commit()
+}
+
+// OnIdleVersions registers f to be told which versions Prune dropped the
+// links of (the writer forgets what it knew about them, so a version that
+// comes back, a rollback say, is linked again).
+func (s *Store) OnIdleVersions(f func([]VersionKey)) {
+	s.mu.Lock()
+	s.onIdle = append(s.onIdle, f)
+	s.mu.Unlock()
 }
