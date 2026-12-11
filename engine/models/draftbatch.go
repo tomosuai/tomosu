@@ -95,7 +95,7 @@ func DraftFunctionCost(f DraftFunction) int {
 func DraftBatchPrompt(in DraftBatchInput, r *Redactor) (system, user string) {
 	system = "You fix reliability problems in several numbered functions. Each function is independent: fix only the problems listed for it, and judge it on its own. " +
 		"For each function, in the order given, reply with a line exactly like `=== FUNCTION 3 ===` (using that function's number) followed by the complete corrected function in one fenced code block. " +
-		"Reply with nothing else. " + draftRules
+		"Reply with nothing else. " + draftRules + " " + untrustedNote
 	if in.Verdicts {
 		system += " Before the code block of each function, judge every listed problem on its own line, exactly like `VERDICT 1: confirmed` or `VERDICT 2: doubtful: <one-sentence reason>` " +
 			"(confirmed: the problem is real in this code; doubtful: it probably is not, for example it is handled elsewhere). Still return the function, unchanged if every problem is doubtful."

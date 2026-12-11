@@ -207,7 +207,7 @@ var essentialSettings = map[string]struct {
 	"cloud.signals_interval":   {cloudGroup, "How often learning signals are sent.", 5},
 	"cloud.license_key":        {cloudGroup, "License key for Pro rules where nobody signs in (servers, CI). Create one in " + brand.DisplayName + " cloud. A sign-in wins.", 6},
 	"cloud.channels.outcomes":  {cloudGroup, "Fix safety (paid plan): send what happened to accepted fixes and how their services behaved after the deploy, as codes and numbers only.", 7},
-	"fix_safety.auto_revert":   {cloudGroup, "When a fix makes production worse, open its revert pull request with auto-merge on. Off: every revert needs a click.", 8},
+	"fix_safety.auto_revert":   {cloudGroup, "When a fix makes production worse, open its revert pull request by itself; a person still merges it. Off: every revert needs a click.", 8},
 	"ci_gate.enabled":          {cloudGroup, "Before a fix pull request opens, one model call through " + brand.DisplayName + " cloud checks that the changes are safe and ready to merge. Nothing opens below 70%. Pro.", 9},
 	"ci_gate.mode":             {cloudGroup, "Use " + brand.DisplayName + "'s own review, or add a prompt of your own that says what to check.", 10},
 	"ci_gate.prompt":           {cloudGroup, "What you want checked, in your own words. It is added to " + brand.DisplayName + "'s security and safety checks, which always run.", 11},
@@ -1245,7 +1245,7 @@ var pagesTmpl = template.Must(template.Must(pageTmpl.Clone()).Parse(`
 {{with .Error}}<div class="banner bad">{{.}}</div>{{end}}{{template "msgs" .}}
 {{with .Rule}}<div class="chips"><span class="chip">{{.Origin}}</span><span class="chip">{{.Status}}</span><span class="chip">{{.Category}} · {{or .CategoryName "category"}}</span><span class="chip">tier {{.Tier}}</span></div>
 <h1>{{.Name}}</h1><div class="code muted">{{.ID}}</div>
-<div class="card" style="margin-top:12px"><dl><dt>Risk</dt><dd>{{.Risk}}</dd><dt>Prevents</dt><dd>{{.Prevents}}</dd><dt>Fix</dt><dd>{{.Fix}}</dd>{{if .Notes}}<dt>Status note</dt><dd>{{.Notes}}</dd>{{end}}<dt>Track record</dt><dd>shown {{.Shown}}, accepted {{.Accepted}}, rejected {{.Rejected}}</dd></dl></div>
+<div class="card" style="margin-top:12px"><dl><dt>Risk</dt><dd>{{.Risk}}</dd><dt>Prevents</dt><dd>{{.Prevents}}</dd><dt>Fix</dt><dd>{{.Fix}}</dd>{{if .Notes}}<dt>Status note</dt><dd>{{.Notes}}</dd>{{end}}<dt>Track record</dt><dd>shown {{.Shown}}, accepted {{.Accepted}}, rejected {{.Rejected}}</dd>{{with .Publisher}}<dt>Comes from</dt><dd>{{.}}</dd>{{end}}{{with .Defined}}<dt>Defined in</dt><dd>{{range $i, $f := .}}{{if $i}}, then {{end}}<span class="code">{{$f}}</span>{{end}}</dd>{{end}}</dl></div>
 {{if .Pro}}<div class="banner">This is a Pro rule: its detection logic is never shown. You can still see its findings and their fixes.</div>
 {{else if .Editable}}{{with .Examples}}<h2>Examples</h2><div class="muted" style="margin-bottom:8px">{{if eq $.Rule.Origin "proposed"}}Made from accepted findings: the code people accepted is what it flags; the checked fix is what passes.{{else}}The rule's test examples.{{end}}</div>
 <div class="grid2">{{range .}}<div class="card"><span class="chip">{{if eq .Kind "flags"}}flags{{else}}passes{{end}}</span> <span class="code muted">{{.File}}</span><pre class="diff"><span>{{.Code}}</span></pre></div>{{end}}</div>{{end}}

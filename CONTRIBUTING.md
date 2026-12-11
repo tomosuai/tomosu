@@ -44,7 +44,12 @@ Pull requests that change `engine/` will be closed with a pointer to this sectio
 4. `pairs_with` when a runtime signal exists for the same failure, so findings can be confirmed by
    production data.
 5. A fix (`remediation.template`) only if it is safe: additive, compiles with its imports, no
-   change to signatures or behaviour beyond what the rule states.
+   change to signatures or behaviour beyond what the rule states. A fix is reviewed as code: a
+   maintainer must approve every new or changed fix template, separately from the detection.
+   `rules validate` refuses imports outside a short standard-library list and dangerous
+   constructs (turning off certificate checks, running commands or code, unsafe
+   deserialisation, file or network access, reading the environment). Fix pull requests are
+   never merged automatically: a person reviews and merges each one.
 6. Facts the indexer really gives your rule's languages: `tomosu rules facts --lang <language>`
    lists them, and `rules test` fails if any branch reads one that is never there. Need a new
    fact? Open an issue describing it, and maintainers will add it to the indexer.

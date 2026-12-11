@@ -403,6 +403,23 @@ func checkYAML(ch *rules.Check) string {
 	return string(b)
 }
 
+// provenance says where a rule in use comes from, for the rule page.
+func (c *console) provenance(ch *rules.Check, origin string) string {
+	ver := ""
+	if c.live != nil {
+		_, ver = c.live.Current()
+	}
+	switch {
+	case ch.Tier == rules.TierPro:
+		return brand.DisplayName + " Pro rules, signed by " + brand.DisplayName + " (rules " + ver + ")"
+	case origin != "shipped" && ch.Overrides:
+		return "your own rules folder (" + origin + "), replacing the shipped rule with the same id (overrides: true)"
+	case origin != "shipped":
+		return "your own rules folder (" + origin + ")"
+	}
+	return brand.DisplayName + " community rules, from the signed bundle in use (rules " + ver + ")"
+}
+
 func (c *console) Rule(id string) (*ui.RuleDetail, error) {
 	ch, rf := c.find(id)
 	if ch == nil {
@@ -418,6 +435,7 @@ func (c *console) Rule(id string) (*ui.RuleDetail, error) {
 		d.Notes = ch.Notes
 	}
 	d.CategoryName = c.categoryNames()[ch.Category]
+	d.Publisher, d.Defined = c.provenance(ch, origin), ch.Sources
 	switch {
 	case d.Pro:
 		// Pro detection logic is never shown.

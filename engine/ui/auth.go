@@ -35,6 +35,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/tomosuai/tomosu/engine/accesskeys"
 	"github.com/tomosuai/tomosu/engine/forge"
 	"github.com/tomosuai/tomosu/engine/ghapp"
 	"github.com/tomosuai/tomosu/engine/internal/brand"
@@ -301,19 +302,60 @@ func (s *server) keyName(tok string) (string, bool) {
 
 // keyWho also returns the access key's id ("" for the start-up key).
 func (s *server) keyWho(tok string) (string, string, bool) {
+	name, id, _, ok := s.keyFull(tok)
+	return name, id, ok
+}
+
+// keyFull also returns the key's scope (review C7): the start-up key is
+// admin; an access key has the scope it was made with.
+func (s *server) keyFull(tok string) (name, id, scope string, ok bool) {
 	tok = strings.TrimSpace(tok)
 	if tok == "" {
-		return "", "", false
+		return "", "", "", false
 	}
 	if s.cfg.Token != "" && subtle.ConstantTimeCompare([]byte(tok), []byte(s.cfg.Token)) == 1 {
-		return "machine key", "", true
+		return "machine key", "", accesskeys.ScopeAdmin, true
 	}
 	if s.cfg.Keys != nil {
 		if k, ok := s.cfg.Keys.Check(tok); ok {
-			return "key: " + k.Name, k.ID, true
+			return "key: " + k.Name, k.ID, k.Scope, true
 		}
 	}
-	return "", "", false
+	return "", "", "", false
+}
+
+// machineKeyScope is machineKeyName with the key's scope.
+func (s *server) machineKeyScope(r *http.Request) (string, string, bool) {
+	tok := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+	if tok == "" {
+		tok = r.FormValue("token")
+	}
+	name, _, scope, ok := s.keyFull(tok)
+	return name, scope, ok
+}
+
+// sessionScope is what a key-unlocked browser may do: the scope of the
+// access key that unlocked it, or admin for the start-up key.
+func (s *server) sessionScope(se *session) string {
+	if !se.key {
+		return ""
+	}
+	if se.accessKey == "" || s.cfg.Keys == nil {
+		return accesskeys.ScopeAdmin
+	}
+	sc, ok := s.cfg.Keys.ScopeOf(se.accessKey)
+	if !ok {
+		return ""
+	}
+	return sc
+}
+
+// scopeNeed is the key scope a change scope needs.
+func scopeNeed(scope string) string {
+	if scope == scopeAdmin {
+		return accesskeys.ScopeAdmin
+	}
+	return accesskeys.ScopeWrite
 }
 
 // sessionActor names who unlocked a key session.
@@ -371,7 +413,7 @@ func (s *server) rememberPerson(r *http.Request, name string) bool {
 
 func (s *server) isAdmin(se *session) bool {
 	if se.key {
-		return true
+		return s.sessionScope(se) == accesskeys.ScopeAdmin
 	}
 	// The person who owns a personal app is an admin here.
 	if a := s.app(); se.host == "" && a != nil && a.PersonalOwner() && strings.EqualFold(a.Owner, se.user.Login) {
@@ -405,32 +447,103 @@ func (s *server) isAdmin(se *session) bool {
 }
 
 // canWrite says whether the signed-in person may act on a finding in repo.
-// For a repository the app is installed on, GitHub decides: they need push
-// access to it (being an admin here does not widen that). For code that is
-// not in such a repository, admins and anyone with push access somewhere
-// may act.
+//
+//   - repo "" is a change that belongs to no repository (rules,
+//     contributions): admins and anyone with push access somewhere.
+//   - A repository on the code host the person signed in with: that host
+//     decides, from the person's own repository list. They need push access
+//     to it; being an admin here does not widen that, and a repository
+//     missing from the list is refused (security review S2).
+//   - A repository on another code host (a GitLab URL for someone signed in
+//     with GitHub, say) is refused: their permissions there are unknown.
+//   - A name that is on no code host (a local folder scanned from the
+//     command line, or a bare repo name set in the configuration) is local
+//     code: admins only.
+//
+// Machine keys and key-unlocked browsers may always act.
 func (s *server) canWrite(se *session, repo string) bool {
 	if se.key {
-		return true
+		return accesskeys.Allows(s.sessionScope(se), accesskeys.ScopeWrite)
 	}
-	if repo != "" {
-		key := strings.ToLower(ghapp.NormalizeRepo(repo, s.hosts().Web))
-		if se.host != "" {
-			key = strings.ToLower(strings.Trim(strings.TrimSuffix(repo, ".git"), "/"))
-		}
-		if r, ok := se.repoMap()[key]; ok {
-			return r.Push
-		}
-	}
-	if s.isAdmin(se) {
-		return true
-	}
-	for _, r := range se.repoMap() {
-		if r.Push {
+	if strings.TrimSpace(repo) == "" {
+		if s.isAdmin(se) {
 			return true
 		}
+		for _, r := range se.repoMap() {
+			if r.Push {
+				return true
+			}
+		}
+		return false
+	}
+	key, local := s.repoKey(se, repo)
+	switch {
+	case key != "":
+		r, ok := se.repoMap()[key]
+		return ok && r.Push
+	case local:
+		return s.isAdmin(se)
 	}
 	return false
+}
+
+// repoKey places repo for this session. key is its entry in the session's
+// repository list when repo is on the code host the person signed in with
+// (permissions are kept per host, so the same name on GitHub and GitLab
+// never mix). local reports a name on no code host at all. Both empty means
+// a repository on some other code host.
+func (s *server) repoKey(se *session, repo string) (key string, local bool) {
+	r := strings.TrimSuffix(strings.TrimSpace(repo), ".git")
+	web := s.hosts().Web
+	if se.host != "" {
+		web = ""
+		if a := s.forgeApp(se.host); a != nil {
+			web = a.Web
+		}
+		if web == "" {
+			web = forge.DefaultWeb(se.host)
+		}
+	}
+	host := strings.TrimRight(strings.TrimPrefix(strings.TrimPrefix(web, "https://"), "http://"), "/")
+	for _, p := range []string{"https://" + host + "/", "http://" + host + "/", "git@" + host + ":", "ssh://git@" + host + "/"} {
+		if host != "" && len(r) > len(p) && strings.EqualFold(r[:len(p)], p) {
+			r = r[len(p):]
+			break
+		}
+	}
+	if strings.Contains(r, "://") || strings.Contains(r, "@") {
+		return "", false // a URL on another host
+	}
+	parts := strings.Split(strings.Trim(r, "/"), "/")
+	if len(parts) < 2 {
+		return "", true // a bare name: local code
+	}
+	if strings.Contains(parts[0], ".") && len(parts) > 2 {
+		return "", false // host/owner/name on another host
+	}
+	for _, p := range parts {
+		if p == "" {
+			return "", true
+		}
+	}
+	if se.host == "" {
+		// GitHub repositories are always owner/name.
+		return strings.ToLower(parts[0] + "/" + parts[1]), false
+	}
+	return strings.ToLower(strings.Join(parts, "/")), false
+}
+
+// hostTitle names a session's code host for messages.
+func hostTitle(host string) string {
+	switch host {
+	case "":
+		return "GitHub"
+	case "gitlab":
+		return "GitLab"
+	case "bitbucket":
+		return "Bitbucket"
+	}
+	return host
 }
 
 func (s *server) hosts() ghapp.Hosts {
@@ -452,7 +565,10 @@ const (
 // allow decides whether this request may make a change. repo matters for
 // scopeWrite. It returns who is acting, for the audit log, or a message.
 func (s *server) allow(r *http.Request, scope, repo string) (actor string, msg string, ok bool) {
-	if name, ok := s.machineKeyName(r); ok {
+	if name, ks, ok := s.machineKeyScope(r); ok {
+		if !accesskeys.Allows(ks, scopeNeed(scope)) {
+			return "", "this key may only " + map[string]string{accesskeys.ScopeRead: "read", accesskeys.ScopeWrite: "act on findings"}[ks] + "; this needs a key with the " + scopeNeed(scope) + " scope", false
+		}
 		return name, "", true
 	}
 	se := s.session(r)
@@ -469,7 +585,15 @@ func (s *server) allow(r *http.Request, scope, repo string) (actor string, msg s
 	if subtle.ConstantTimeCompare([]byte(sent), []byte(se.csrf)) != 1 {
 		return "", "this form is out of date; reload the page and try again", false
 	}
+	// Decide on a current repository list: access removed on the code host
+	// stops working within a minute, and if the host cannot be asked the
+	// change is refused rather than allowed on an old list.
+	if err := s.refreshRepos(r.Context(), r, se, permsMaxAge); err != nil {
+		return "", "your access could not be checked with " + hostTitle(se.host) + " just now, so nothing was changed; try again in a moment", false
+	}
 	switch {
+	case se.key && !accesskeys.Allows(s.sessionScope(se), scopeNeed(scope)):
+		return "", "this browser was unlocked with a key that may not do this; unlock it with a key with the " + scopeNeed(scope) + " scope", false
 	case scope == scopeAdmin && !s.isAdmin(se):
 		return "", se.user.Login + " is not an admin here (ask to be added to run.admins)", false
 	case scope == scopeWrite && !s.canWrite(se, repo):
@@ -536,7 +660,8 @@ func (s *server) me(w http.ResponseWriter, r *http.Request) {
 	if se := s.session(r); se != nil {
 		out["can_change"] = true
 		if se.key {
-			out["unlocked"], out["user"], out["admin"] = true, sessionActor(se), true
+			out["unlocked"], out["user"], out["admin"] = true, sessionActor(se), s.isAdmin(se)
+			out["can_change"] = s.canWrite(se, "")
 		} else {
 			repos := make([]string, 0, len(se.repoMap()))
 			for _, rp := range se.repoMap() {

@@ -34,6 +34,9 @@ func Validate(s *Set, ev *Evaluator) []Problem {
 	var ps []Problem
 	errf := func(id, f string, a ...any) { ps = append(ps, Problem{id, true, fmt.Sprintf(f, a...)}) }
 	warnf := func(id, f string, a ...any) { ps = append(ps, Problem{id, false, fmt.Sprintf(f, a...)}) }
+	if len(s.Checks) > MaxChecks {
+		errf("", "the rule set has %d checks, more than %d", len(s.Checks), MaxChecks)
+	}
 
 	// A runtime category's investigates list names categories that exist.
 	var catIDs []string

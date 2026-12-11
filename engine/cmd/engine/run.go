@@ -44,6 +44,7 @@ import (
 	"github.com/tomosuai/tomosu/engine/forge"
 	"github.com/tomosuai/tomosu/engine/graph"
 	"github.com/tomosuai/tomosu/engine/indexer"
+	"github.com/tomosuai/tomosu/engine/indexpack"
 	"github.com/tomosuai/tomosu/engine/ingest"
 	"github.com/tomosuai/tomosu/engine/install"
 	"github.com/tomosuai/tomosu/engine/internal/brand"
@@ -134,8 +135,21 @@ func (l *liveRules) Current() ([]*rules.Check, string) {
 	}
 	n := 0
 	for _, c := range *cp {
-		if !seen[c.ID] {
+		switch {
+		case !seen[c.ID]:
 			out = append(out, c)
+			if c.Scored() {
+				n++
+			}
+		case c.Overrides:
+			// Your own rule marked overrides: true replaces the shipped or
+			// Pro rule with the same id; without it the shipped one stays
+			// and yours is ignored, so nothing changes silently (review R2).
+			for i := range out {
+				if out[i].ID == c.ID {
+					out[i] = c
+				}
+			}
 			if c.Scored() {
 				n++
 			}
@@ -287,7 +301,7 @@ func runEngineCtx(ctx context.Context, args []string, out, errw io.Writer) error
 	indexKeep := fs.Int("index-keep", 20, "code index packages kept per repository when pulling (0 = all)")
 	tokenFile := fs.String("ingest-token-file", "", "require collectors to send this bearer token")
 	uiTokenFile := fs.String("ui-token-file", "", "fixed UI token for rule uploads (default: one-time token)")
-	localConsole := fs.Bool("local-console", os.Getenv(brand.Env("LOCAL_CONSOLE")) == "true", "the console is reachable only from this computer (for example a container published on 127.0.0.1): allows first-time setup without a key (env "+brand.Env("LOCAL_CONSOLE")+")")
+	localConsole := fs.Bool("local-console", os.Getenv(brand.Env("LOCAL_CONSOLE")) == "true", "the console is reachable only from this computer (for example a container published on 127.0.0.1): your browser reads without signing in; first-time setup uses the printed unlock link (env "+brand.Env("LOCAL_CONSOLE")+")")
 	sample := fs.Int("sample", 20, "keep 1 in N ordinary traces in detail (errors and slow traces are always kept)")
 	queue := fs.Int("queue", 2048, "ingest queue size, in batches")
 	sourceLimit := fs.Float64("source-limit", 0, "max ordinary items per second per source (0 = unlimited)")
@@ -319,6 +333,7 @@ func runEngineCtx(ctx context.Context, args []string, out, errw io.Writer) error
 		if err := config.Overlay(fs, cfg.File, cfg.RunSettings()); err != nil {
 			return codeError{code: exitScanError, msg: err.Error()}
 		}
+		indexpack.SetMaxBytes(int64(cfg.Run.IndexMaxMB) << 20) // 0: the default
 	}
 	dataDir := ef.dir()
 	if *indexDir == "" {
@@ -876,6 +891,8 @@ func runEngineCtx(ctx context.Context, args []string, out, errw io.Writer) error
 		cfg.Token = tok
 		cfg.Keys = accesskeys.Open(dataDir)
 		cfg.LocalConsole = *localConsole
+		cfg.ReadAccess = func() string { return con.current().Run.ConsoleRead }
+		cfg.ConsoleHosts = func() []string { return con.current().Run.ConsoleHosts }
 		cfg.GitHub = con.github()
 		// GitLab and Bitbucket on Connect: the customer's own OAuth application.
 		cfg.Forges = forge.OpenStore(con.dataDir)

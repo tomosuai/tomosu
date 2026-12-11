@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/tomosuai/tomosu/engine/cloudlink"
+	"github.com/tomosuai/tomosu/engine/internal/safehttp"
 )
 
 // More provider names. Every provider speaks one of three wire formats
@@ -346,7 +347,7 @@ func ListModels(ctx context.Context, cfg Config, client *http.Client) ([]string,
 	for k, v := range headers {
 		req.Header.Set(k, v)
 	}
-	resp, err := client.Do(req)
+	resp, err := safehttp.SameHost(client).Do(req) // the headers carry the key
 	if err != nil {
 		return nil, fmt.Errorf("model provider: %w", err)
 	}

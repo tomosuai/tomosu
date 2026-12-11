@@ -33,10 +33,12 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/tomosuai/tomosu/engine/bundle"
 	"github.com/tomosuai/tomosu/engine/indexer"
+	"github.com/tomosuai/tomosu/engine/internal/safepath"
 )
 
 const (
@@ -47,10 +49,42 @@ const (
 	// DataExt and ManifestExt are the package file suffixes.
 	DataExt     = ".json.gz"
 	ManifestExt = ".manifest.json"
-	// MaxIndexBytes bounds the decompressed size, so a corrupt or hostile
-	// file cannot exhaust memory.
+	// MaxIndexBytes is the most an index may ever be, decompressed. The
+	// limit in force is smaller and configurable: see MaxBytes.
 	MaxIndexBytes = 2 << 30
+	// DefaultMaxBytes is the default limit on an index's size, compressed
+	// or decompressed (run.index_max_mb: 256).
+	DefaultMaxBytes = 256 << 20
+	// MaxFiles and MaxSites cap an index's structure, whatever its size.
+	MaxFiles = 1_000_000
+	MaxSites = 10_000_000
 )
+
+// maxBytes is the limit in force (review C2): a corrupt or hostile index
+// cannot exhaust a small container's memory. Raise it for very large
+// repositories with run.index_max_mb.
+var maxBytes atomic.Int64
+
+func init() { maxBytes.Store(DefaultMaxBytes) }
+
+// SetMaxBytes sets the size limit; n <= 0 restores the default, and the
+// limit never exceeds MaxIndexBytes.
+func SetMaxBytes(n int64) {
+	switch {
+	case n <= 0:
+		n = DefaultMaxBytes
+	case n > MaxIndexBytes:
+		n = MaxIndexBytes
+	}
+	maxBytes.Store(n)
+}
+
+// MaxBytes is the size limit in force.
+func MaxBytes() int64 { return maxBytes.Load() }
+
+// loadSlots bounds how many indexes are decompressed and decoded at once,
+// so several large ones arriving together cannot add up.
+var loadSlots = make(chan struct{}, 2)
 
 // Manifest describes one packaged index.
 type Manifest struct {
@@ -290,6 +324,9 @@ func Load(p string, opts Options) (*indexer.Index, *Manifest, error) {
 // Open verifies compressed index bytes against their manifest and decodes
 // them.
 func Open(data []byte, m *Manifest, opts Options) (*indexer.Index, error) {
+	if lim := MaxBytes(); int64(len(data)) > lim || m.Data.UncompressedSize > lim {
+		return nil, tooLarge(lim)
+	}
 	sum := sha256.Sum256(data)
 	if hex.EncodeToString(sum[:]) != m.Data.SHA256 || int64(len(data)) != m.Data.Size {
 		return nil, ErrDigest
@@ -305,6 +342,8 @@ func Open(data []byte, m *Manifest, opts Options) (*indexer.Index, error) {
 			return nil, err
 		}
 	}
+	loadSlots <- struct{}{}
+	defer func() { <-loadSlots }()
 	raw, err := gunzip(data)
 	if err != nil {
 		return nil, err
@@ -328,14 +367,19 @@ func gunzip(data []byte) ([]byte, error) {
 		return nil, fmt.Errorf("not a gzip index: %w", err)
 	}
 	defer zr.Close()
-	raw, err := io.ReadAll(io.LimitReader(zr, MaxIndexBytes+1))
+	lim := MaxBytes()
+	raw, err := io.ReadAll(io.LimitReader(zr, lim+1))
 	if err != nil {
 		return nil, fmt.Errorf("corrupt index: %w", err)
 	}
-	if len(raw) > MaxIndexBytes {
-		return nil, fmt.Errorf("index is larger than %d bytes", MaxIndexBytes)
+	if int64(len(raw)) > lim {
+		return nil, tooLarge(lim)
 	}
 	return raw, nil
+}
+
+func tooLarge(lim int64) error {
+	return fmt.Errorf("index is larger than %d MB; raise run.index_max_mb if your repository really is this large", lim>>20)
 }
 
 func decode(raw []byte) (*indexer.Index, error) {
@@ -346,8 +390,40 @@ func decode(raw []byte) (*indexer.Index, error) {
 	if idx.SchemaVersion != indexer.SchemaVersion {
 		return nil, fmt.Errorf("%w: index schema %d, engine reads %d; rebuild it", ErrSchema, idx.SchemaVersion, indexer.SchemaVersion)
 	}
+	if err := Check(&idx); err != nil {
+		return nil, err
+	}
 	return &idx, nil
 }
+
+// Check refuses an index whose structure is too big or whose file paths
+// could leave the repository (review C2, C3): every path must be relative,
+// slash-separated and stay inside the repository root.
+func Check(idx *indexer.Index) error {
+	if len(idx.Files) > MaxFiles {
+		return fmt.Errorf("index lists %d files, more than %d", len(idx.Files), MaxFiles)
+	}
+	sites := 0
+	for _, f := range idx.Files {
+		if !SafePath(f.Path) {
+			return fmt.Errorf("index has an unsafe file path %q", f.Path)
+		}
+		sites += len(f.Sites)
+		if sites > MaxSites {
+			return fmt.Errorf("index has more than %d sites", MaxSites)
+		}
+	}
+	for _, sk := range idx.Skipped {
+		if !SafePath(sk.Path) {
+			return fmt.Errorf("index has an unsafe skipped path %q", sk.Path)
+		}
+	}
+	return nil
+}
+
+// SafePath says whether p is a relative, slash-separated path that stays
+// inside the directory it is joined to (see package safepath).
+func SafePath(p string) bool { return safepath.Valid(p) }
 
 func writeAtomic(p string, data []byte) error {
 	tmp, err := os.CreateTemp(filepath.Dir(p), "."+filepath.Base(p)+".tmp-*")

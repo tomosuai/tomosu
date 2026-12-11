@@ -6,6 +6,7 @@ package ui
 
 import (
 	"encoding/json"
+	"github.com/tomosuai/tomosu/engine/ghapp/ghtest"
 	"io"
 	"net/http"
 	"net/url"
@@ -69,6 +70,7 @@ func TestTerminalSignInThroughTheEngine(t *testing.T) {
 	}
 
 	// The person, already signed in to the console in a browser, opens the page.
+	rig.gh.Repos = []ghtest.Repo{{FullName: "demo/shop", Push: true}} // the findings' repository
 	bc := rig.signIn(t)
 	before := cookieValue(bc, rig.srv.URL, sessionCookie)
 	resp, err := bc.Get(verify)

@@ -13,6 +13,7 @@ package ui
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/url"
 	"sort"
@@ -26,36 +27,40 @@ import (
 // before it is read from GitHub again.
 const reposMaxAge = 20 * time.Second
 
+// permsMaxAge is how old a person's repository list may be when they make a
+// change; an older one is read again first (security review S3).
+var permsMaxAge = time.Minute
+
 // refreshRepos re-reads the repositories this person can reach through the
-// app when the list is older than maxAge (0 forces it). Errors keep the
-// previous list.
-func (s *server) refreshRepos(ctx context.Context, r *http.Request, se *session, maxAge time.Duration) {
+// app when the list is older than maxAge (0 forces it). An error keeps the
+// previous list for showing pages and is returned, so a change can be
+// refused instead of trusting the old list.
+func (s *server) refreshRepos(ctx context.Context, r *http.Request, se *session, maxAge time.Duration) error {
 	if se == nil || se.key {
-		return
+		return nil
 	}
 	if se.host != "" {
-		s.refreshForgeRepos(ctx, r, se, maxAge)
-		return
+		return s.refreshForgeRepos(ctx, r, se, maxAge)
 	}
 	se.mu.Lock()
 	fresh := maxAge > 0 && time.Since(se.reposAt) < maxAge
 	se.mu.Unlock()
 	if fresh {
-		return
+		return nil
 	}
 	a := s.app()
 	if a == nil {
-		return
+		return errors.New("GitHub is not connected")
 	}
 	tok, _, err := s.GitHubToken(ctx, r)
 	if err != nil {
-		return
+		return err
 	}
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 	repos, err := ghapp.NewClient(a.Hosts()).Repos(ctx, tok)
 	if err != nil {
-		return
+		return err
 	}
 	m := make(map[string]ghapp.Repo, len(repos))
 	for _, rp := range repos {
@@ -65,6 +70,7 @@ func (s *server) refreshRepos(ctx context.Context, r *http.Request, se *session,
 	se.repos, se.reposAt = m, time.Now()
 	se.mu.Unlock()
 	s.sess.save()
+	return nil
 }
 
 // GHStatus is what the GitHub status box shows.

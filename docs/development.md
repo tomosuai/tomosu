@@ -77,6 +77,15 @@ are out of step. A new dependency needs a licence file in its module, or
 `make third-party-licenses` fails. Dependabot proposes weekly updates for Go modules, GitHub
 Actions, the demo's Python packages and the Docker base images (`.github/dependabot.yml`).
 
+The demo images install from `demo/requirements.lock` and `demo/litellm/requirements.lock`, which
+pin every package, transitive ones too, with hashes (`pip install --require-hashes`). After
+changing `demo/requirements.txt` or the LiteLLM version, regenerate the lock with the command at
+the top of each file. Base images are pinned by digest with `scripts/pin-images.sh` (run it once
+where Docker can reach the registries; `--check` lists any that are not), and Dependabot proposes
+new digests. CI's `images` job scans the built engine and demo images for known vulnerabilities in
+OS packages and bundled native code (Trivy); `make vulncheck` covers Go code. `go-pdf/fpdf` is
+archived upstream: it has no known vulnerability, and replacing it is on the follow-up list.
+
 Third-party GitHub Actions, in the workflows and in `action/action.yml`, are pinned to a full
 commit SHA with the version in a comment. Keep it that way when you add or bump one:
 
@@ -124,6 +133,20 @@ cosign verify ghcr.io/<owner>/tomosu:v0.1.0 \
   --certificate-identity-regexp '^https://github.com/<owner>/<repo>/.github/workflows/release.yml@refs/tags/v' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
+
+### Checking a release candidate end to end
+
+Before announcing a release, push a pre-release tag (`v0.2.0-rc.1`) and check what it published
+from a clean machine, not from CI:
+
+1. Download a tarball and `checksums.txt` from the GitHub Release; `sha256sum -c checksums.txt
+   --ignore-missing` passes.
+2. `gh attestation verify <tarball> --repo <owner>/<repo>` and the same for the image (above) pass.
+3. `cosign verify` on the image digest passes with the release workflow's identity (above).
+4. The image has an SBOM: `docker buildx imagetools inspect <image>:<tag> --format '{{json .SBOM}}'`.
+5. The binary from the tarball runs (`tomosu version`) and `tomosu scan` on a sample repository
+   gives the same findings as a local build.
+6. Scan the published image (`trivy image <image>:<tag>`) and read the result.
 
 ### Before the first release
 

@@ -20,6 +20,8 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"github.com/tomosuai/tomosu/engine/internal/safehttp"
 )
 
 // Config is where alerts go. Empty fields turn that channel off.
@@ -52,7 +54,7 @@ type Notifier struct {
 
 // New returns a notifier for cfg.
 func New(cfg Config) *Notifier {
-	return &Notifier{cfg: cfg, http: &http.Client{Timeout: 10 * time.Second}, send: smtp.SendMail}
+	return &Notifier{cfg: cfg, http: safehttp.Guard(&http.Client{Timeout: 10 * time.Second}), send: smtp.SendMail}
 }
 
 // Send sends m to every channel set up. It returns the channels' errors

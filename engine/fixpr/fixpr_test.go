@@ -67,17 +67,17 @@ func setup(t *testing.T, private bool) *rig {
 		req: fixpr.Request{Finding: it.Finding, Check: check, Eval: ev, RulesVersion: "test", Hosts: gh.Hosts(), Token: tok.Access, Login: "octo", Link: "http://console/findings/" + it.ID}}
 }
 
-func TestAcceptOpensAPullRequestWithAutoMerge(t *testing.T) {
+func TestAcceptOpensAPullRequestThatWaitsForReview(t *testing.T) {
 	r := setup(t, true)
 	rec, err := fixpr.Open(context.Background(), r.req)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if rec.Number != 1 || !rec.AutoMerge || rec.Branch != fixpr.Branch(r.req.Finding.ID) || rec.OpenedBy != "octo" {
+	if rec.Number != 1 || rec.AutoMerge || !strings.Contains(rec.Note, "waits for a person") || rec.Branch != fixpr.Branch(r.req.Finding.ID) || rec.OpenedBy != "octo" {
 		t.Fatalf("record: %+v", rec)
 	}
 	ps := r.gh.Pulls("demo/shop")
-	if len(ps) != 1 || ps[0].Base != "main" || ps[0].AutoMerge == "" {
+	if len(ps) != 1 || ps[0].Base != "main" || ps[0].AutoMerge != "" { // never auto-merge (security review S6)
 		t.Fatalf("pull: %+v", ps)
 	}
 	main, _ := r.gh.File("demo/shop", "main", r.req.Finding.Location.File)
@@ -139,7 +139,7 @@ func TestNoAutoMergeLeavesItOpen(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if rec.AutoMerge || !strings.Contains(rec.Note, "stays open") {
+	if rec.AutoMerge || !strings.Contains(rec.Note, "waits for a person") || r.gh.Pulls("demo/shop")[0].AutoMerge != "" {
 		t.Fatalf("%+v", rec)
 	}
 }

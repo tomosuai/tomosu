@@ -31,6 +31,7 @@ import (
 	_ "github.com/tomosuai/tomosu/engine/indexer/python"     // registers the Python indexer
 	_ "github.com/tomosuai/tomosu/engine/indexer/rust"       // registers the Rust indexer
 	_ "github.com/tomosuai/tomosu/engine/indexer/sqlfile"    // registers the SQL indexer
+	"github.com/tomosuai/tomosu/engine/internal/safepath"
 	"github.com/tomosuai/tomosu/engine/manifest"
 	"github.com/tomosuai/tomosu/engine/rules"
 )
@@ -104,7 +105,7 @@ func IndexRepo(ctx context.Context, root string, o IndexOptions) (*indexer.Index
 					}
 					ixs[j.lang] = ix
 				}
-				src, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(j.rel)))
+				src, err := safepath.ReadFile(root, j.rel) // never through a link out of the repository
 				if err != nil {
 					skips[i] = &indexer.Skip{Path: j.rel, Reason: err.Error()}
 					continue
@@ -225,6 +226,10 @@ func listFiles(root string, excludes []string) ([]string, error) {
 
 // Options configure Evaluate.
 type Options struct {
+	// Budget bounds the whole scan's rule evaluation when the context has
+	// no deadline of its own (review R4); 0 means DefaultBudget. Each single
+	// evaluation is bounded too (rules.Limits.Timeout).
+	Budget time.Duration
 	// IncludeTests also reports findings in test files.
 	IncludeTests bool
 	// ExcludeThirdParty leaves vendored and generated files out. By
@@ -279,7 +284,19 @@ func Applicable(checks []*rules.Check) (report, shadow []*rules.Check) {
 }
 
 // Evaluate runs checks over an index.
+// DefaultBudget is how long one scan's rule evaluation may take in all.
+const DefaultBudget = time.Hour
+
 func Evaluate(ctx context.Context, ev *rules.Evaluator, checks []*rules.Check, idx *indexer.Index, o Options) (*Result, error) {
+	if _, has := ctx.Deadline(); !has {
+		budget := o.Budget
+		if budget <= 0 {
+			budget = DefaultBudget
+		}
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, budget)
+		defer cancel()
+	}
 	if o.Now == nil {
 		o.Now = time.Now
 	}
@@ -341,6 +358,10 @@ func Evaluate(ctx context.Context, ev *rules.Evaluator, checks []*rules.Check, i
 	wg.Wait()
 	if evalErr != nil {
 		return nil, evalErr
+	}
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		// Never report part of a scan as if it were all of it.
+		return nil, fmt.Errorf("the scan's rule evaluation took longer than its time budget, so no result is given (rules too costly for this repository?)")
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -416,7 +437,7 @@ func evalFile(ctx context.Context, ev *rules.Evaluator, f *indexer.File, idx *in
 					continue
 				}
 				if lines == nil && o.SourceRoot != "" {
-					if b, err := os.ReadFile(filepath.Join(o.SourceRoot, filepath.FromSlash(f.Path))); err == nil {
+					if b, err := safepath.ReadFile(o.SourceRoot, f.Path); err == nil {
 						src, lines = b, strings.Split(string(b), "\n")
 					}
 				}

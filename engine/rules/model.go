@@ -112,6 +112,14 @@ type Check struct {
 	Investigates []string `yaml:"investigates,omitempty" json:"investigates,omitempty"`
 	// Source records which file the check came from (not serialized into bundles).
 	Source string `yaml:"-" json:"-"`
+	// Sources are every file that contributed to the check, in the order
+	// they were applied: its catalogue entry, its own folder, overlays.
+	Sources []string `yaml:"-" json:"-"`
+	// Overrides lets a check in one rules folder replace a check with the
+	// same id from another (your own folder over the community rules, say).
+	// Without it, defining an id that another folder already has is an
+	// error, so a rule can never silently change another (review R2).
+	Overrides bool `yaml:"overrides,omitempty" json:"overrides,omitempty"`
 }
 
 // Implemented reports whether the check has detection logic.

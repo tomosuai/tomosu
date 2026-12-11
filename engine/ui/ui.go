@@ -23,6 +23,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/tomosuai/tomosu/engine/agentmem"
@@ -83,6 +84,12 @@ type Config struct {
 	// (for example a container published on 127.0.0.1). Like a visit from
 	// 127.0.0.1, it allows first-time setup without a key.
 	LocalConsole bool
+	// ReadAccess returns run.console_read: auto (the default), sign-in or
+	// open. See readaccess.go.
+	ReadAccess func() string
+	// ConsoleHosts returns run.console_hosts: host names the console
+	// answers to besides localhost, 127.0.0.1 and ::1. See hosts.go.
+	ConsoleHosts func() []string
 	// Restart, when set (by `run`), restarts the engine in place: a clean
 	// shutdown, then the same command again. Settings that need a restart
 	// offer it in the console.
@@ -154,6 +161,12 @@ func Handler(cfg Config) (http.Handler, error) {
 	if cfg.UnlockCode != "" {
 		s.unlock.add(cfg.UnlockCode)
 	}
+	// Findings of repositories the person cannot open stay hidden
+	// (readaccess.go); rawRecs is the store itself.
+	s.rawRecs = cfg.Recs
+	if cfg.Recs != nil {
+		s.cfg.Recs = visibleRecs{cfg.Recs}
+	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", s.root)
 	mux.HandleFunc("GET /runtime", s.home)
@@ -209,14 +222,21 @@ func Handler(cfg Config) (http.Handler, error) {
 	mux.HandleFunc("POST /api/rules/import", s.upload)
 	mux.HandleFunc("POST /api/rules/rollback", s.rollback)
 	s.signalsRoutes(mux)
-	return secure(s.counting(mux)), nil
+	return secure(s.readGate(s.counting(mux))), nil
 }
 
 type server struct {
-	cfg    Config
-	sess   *sessions
-	conn   *connecting
-	unlock *unlockCodes
+	cfg Config
+	// uploading is set while a rule bundle upload from a key in the header
+	// or an admin session is being read; uploadingByForm for one whose key,
+	// if any, is in the form (upload).
+	uploading, uploadingByForm atomic.Bool
+	// rawRecs is cfg.Recs before findings are hidden per person, for the
+	// optional interfaces the store also implements.
+	rawRecs Recs
+	sess    *sessions
+	conn    *connecting
+	unlock  *unlockCodes
 	// cli are terminal sign-ins waiting for the person (clilogin.go).
 	cli *cliLogins
 	// restart says a saved change needs a restart to take effect.
@@ -271,11 +291,34 @@ func (s *server) upload(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "rule management is not configured"})
 		return
 	}
+	// Who is sending it is checked before the (large) body is read when it
+	// can be: a key in the Authorization header or an admin's browser
+	// session. Older scripts send the key as a form field, which can only be
+	// read with the body; those uploads get their own single slot, so they
+	// can neither pile up nor keep an admin from uploading. Either way one
+	// upload is read at a time per slot and its temporary files are removed
+	// (review C5). The anti-forgery value travels in the form, so the full
+	// check runs again once it is read.
+	slot := &s.uploading
+	if !s.mayUpload(r) {
+		if r.Header.Get("Authorization") != "" || !strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/form-data") {
+			// JSON: respond would read the body to look for format=html.
+			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unlock this browser first (/unlock), or send the start-up key"})
+			return
+		}
+		slot = &s.uploadingByForm
+	}
+	if !slot.CompareAndSwap(false, true) {
+		writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": "another rule bundle is being uploaded; try again in a moment"})
+		return
+	}
+	defer slot.Store(false)
 	r.Body = http.MaxBytesReader(w, r.Body, maxUpload)
 	if err := r.ParseMultipartForm(8 << 20); err != nil {
 		s.respond(w, r, http.StatusBadRequest, nil, "upload could not be read: "+err.Error())
 		return
 	}
+	defer r.MultipartForm.RemoveAll()
 	if !s.authorized(r) {
 		s.respond(w, r, http.StatusUnauthorized, nil, "unlock this browser first (/unlock), or send the start-up key")
 		return
@@ -320,6 +363,18 @@ func (s *server) rollback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.respond(w, r, codeFor(res), &res, "")
+}
+
+// mayUpload is the check that needs no body: a key in the Authorization
+// header, or an admin's browser session.
+func (s *server) mayUpload(r *http.Request) bool {
+	if tok := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "); tok != "" {
+		if _, _, scope, ok := s.keyFull(tok); ok && scope == accesskeys.ScopeAdmin {
+			return true
+		}
+	}
+	se := s.session(r)
+	return se != nil && s.isAdmin(se)
 }
 
 func codeFor(res install.Result) int {

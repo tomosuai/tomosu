@@ -39,11 +39,20 @@ func (s *server) keyRoutes(mux *http.ServeMux) {
 
 // fromThisComputer says whether the request comes straight from the
 // engine's own computer (not through a proxy), or the console is known to
-// be reachable only from it.
+// be reachable only from it. Either way the browser must have asked for the
+// console by a local name (localHost): a web page whose own host name
+// points at 127.0.0.1 (DNS rebinding) is not the person at this computer
+// (security review S5).
 func (s *server) fromThisComputer(r *http.Request) bool {
-	if s.cfg.LocalConsole {
-		return true
+	if !s.localHost(r) {
+		return false
 	}
+	return s.cfg.LocalConsole || directLocal(r)
+}
+
+// directLocal says the request comes straight from a loopback address, not
+// through a proxy.
+func directLocal(r *http.Request) bool {
 	if r.Header.Get("X-Forwarded-For") != "" || r.Header.Get("Forwarded") != "" || r.Header.Get("X-Real-Ip") != "" {
 		return false
 	}
@@ -55,13 +64,43 @@ func (s *server) fromThisComputer(r *http.Request) bool {
 	return ip != nil && ip.IsLoopback()
 }
 
+// localHost says the browser asked for the console by a name of this
+// computer: localhost, a loopback address, or a name in run.console_hosts.
+func (s *server) localHost(r *http.Request) bool {
+	host := strings.ToLower(strings.TrimSpace(r.Host))
+	name := host
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		name = h
+	}
+	name = strings.Trim(name, "[]")
+	if name == "localhost" || strings.HasSuffix(name, ".localhost") {
+		return true
+	}
+	if ip := net.ParseIP(name); ip != nil && ip.IsLoopback() {
+		return true
+	}
+	if s.cfg.ConsoleHosts != nil {
+		for _, h := range s.cfg.ConsoleHosts() {
+			h = strings.ToLower(strings.TrimSpace(h))
+			if h != "" && (h == host || strings.Trim(h, "[]") == name) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // setupOpen says whether this browser may start first-time setup without a
-// key: nobody can sign in yet, and it is on the engine's own computer.
+// key: nobody can sign in yet, and it is the person at the engine's own
+// computer, straight from a loopback address. A console that is only
+// declared local (--local-console, a published container port) uses the
+// one-time unlock link the engine prints at start instead, so an exposed
+// port never hands out an admin session.
 func (s *server) setupOpen(r *http.Request) bool {
 	if s.app() != nil || (s.cfg.Keys != nil && s.cfg.Keys.Any()) {
 		return false
 	}
-	return s.fromThisComputer(r)
+	return s.localHost(r) && directLocal(r)
 }
 
 // sameSite rejects form posts started by another web site.
@@ -96,8 +135,8 @@ func (s *server) setupStart(w http.ResponseWriter, r *http.Request) {
 // keyAdmin says whether this request may see and change access keys
 // (reading needs no CSRF token; changes go through allow).
 func (s *server) keyAdmin(r *http.Request) bool {
-	if s.machineKey(r) {
-		return true
+	if _, scope, ok := s.machineKeyScope(r); ok {
+		return scope == accesskeys.ScopeAdmin
 	}
 	se := s.session(r)
 	return se != nil && s.isAdmin(se)
@@ -153,16 +192,21 @@ func (s *server) keyCreate(w http.ResponseWriter, r *http.Request) {
 		fail(http.StatusUnauthorized, msg)
 		return
 	}
-	secret, k, err := s.cfg.Keys.Create(r.FormValue("name"), actor)
+	exp, err := accesskeys.ParseExpiry(r.FormValue("expires"), time.Now())
+	if err != nil {
+		fail(http.StatusBadRequest, err.Error())
+		return
+	}
+	secret, k, err := s.cfg.Keys.CreateWith(r.FormValue("name"), actor, r.FormValue("scope"), exp)
 	if err != nil {
 		code := http.StatusInternalServerError
-		if err == accesskeys.ErrName {
+		if err == accesskeys.ErrName || err == accesskeys.ErrScope || exp != nil {
 			code = http.StatusBadRequest
 		}
 		fail(code, err.Error())
 		return
 	}
-	s.event("access", actor, "access key created: "+k.Name)
+	s.event("access", actor, "access key created: "+k.Name+" (scope "+k.Scope+")")
 	if html {
 		s.renderKeys(w, r, http.StatusOK, map[string]any{"NewKey": secret, "NewName": k.Name})
 		return
@@ -216,10 +260,13 @@ var keysTmpl = template.Must(template.Must(pageTmpl.Clone()).Funcs(template.Func
 <div class="muted" style="margin-top:8px">Signing in again picks up repositories added to the app since you last signed in. A key is the start-up key or an access key someone made for you.</div></div>
 {{else if not .Admin}}<div class="card">Only admins can see and create access keys. <a href="/unlock?next=/settings/keys">Sign in or unlock</a> first.</div>
 {{else}}<div class="card"><form method="post" action="/settings/keys" class="grid2" style="align-items:end"><input type="hidden" name="format" value="html">
-<label>Name<input name="name" maxlength="60" required placeholder="for example CI, or installer" value="{{.Name}}"></label><button type="submit">Create key</button></form></div>
-<div class="card table" style="margin-top:16px"><table><tr><th>Name</th><th>Key</th><th>Created</th><th>By</th><th>Last used</th><th></th></tr>
-{{range .Keys}}<tr><td>{{.Name}}</td><td class="code">{{.Prefix}}…</td><td>{{day .Created}}</td><td>{{.CreatedBy}}</td><td>{{when .LastUsed}}</td>
+<label>Name<input name="name" maxlength="60" required placeholder="for example CI, or installer" value="{{.Name}}"></label>
+<label>What it may do<select name="scope"><option value="read">Read: look at findings and data</option><option value="write">Write: also accept, reject, scan and open fix pull requests</option><option value="admin" selected>Admin: everything, settings and keys too</option></select></label>
+<label>Expires<select name="expires"><option value="never">Never</option><option value="30d">In 30 days</option><option value="90d">In 90 days</option><option value="365d">In a year</option></select></label>
+<button type="submit">Create key</button></form></div>
+<div class="card table" style="margin-top:16px"><table><tr><th>Name</th><th>Key</th><th>May</th><th>Expires</th><th>Created</th><th>By</th><th>Last used</th><th></th></tr>
+{{range .Keys}}<tr><td>{{.Name}}</td><td class="code">{{.Prefix}}…</td><td>{{.Scope}}</td><td>{{if .Expires}}{{day .Expires}}{{else}}never{{end}}</td><td>{{day .Created}}</td><td>{{.CreatedBy}}</td><td>{{when .LastUsed}}</td>
 <td><div class="icons"><form method="post" action="/settings/keys/{{.ID}}/revoke"><input type="hidden" name="format" value="html"><button class="ib no" type="submit" title="Revoke {{.Name}}" aria-label="Revoke"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></form></div></td></tr>
-{{else}}<tr><td colspan="6" class="muted">No access keys yet.</td></tr>{{end}}</table></div>{{end}}
-<p class="muted">From a terminal on the engine's computer: <span class="code">{{.Binary}} keys create --name CI</span>, <span class="code">{{.Binary}} keys list</span>, <span class="code">{{.Binary}} keys revoke &lt;id&gt;</span>.</p>
+{{else}}<tr><td colspan="8" class="muted">No access keys yet.</td></tr>{{end}}</table></div>{{end}}
+<p class="muted">From a terminal on the engine's computer: <span class="code">{{.Binary}} keys create --name CI --scope write --expires 90d</span>, <span class="code">{{.Binary}} keys list</span>, <span class="code">{{.Binary}} keys revoke &lt;id&gt;</span>.</p>
 </main></body></html>{{end}}`))

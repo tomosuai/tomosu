@@ -90,3 +90,11 @@ Whatever the provider: the rules' findings and template fixes are identical with
 slow or failing; nothing is sent until you turn model assist on; only the functions involved are
 sent, never other files, runtime evidence beyond a redacted summary, or Pro detection logic. See
 [PRIVACY.md](PRIVACY.md) and [model-assist.md](model-assist.md).
+
+Your key and the code only go to the address you configured. If the provider (or a proxy in front
+of it) answers with a redirect to a different host, the engine refuses it and reports the error,
+so nothing is sent to the new address; a redirect on the same address (a trailing slash, say) is
+still followed. If you see "refused a redirect", set `llm.base_url` to the final address. Code-host,
+registry, storage and alert requests may follow a redirect to another host (a repository archive
+download, say), but they drop tokens and keys first, never re-send a request body there, and never
+switch from https to http.

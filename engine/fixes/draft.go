@@ -17,6 +17,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/tomosuai/tomosu/engine/fixspec"
 	"github.com/tomosuai/tomosu/engine/indexer"
 	"github.com/tomosuai/tomosu/engine/rules"
 )
@@ -143,6 +144,12 @@ func CheckDraft(ctx context.Context, ev *rules.Evaluator, c *rules.Check, f *ind
 	}
 	if a, b := signatures(&before), signatures(&after); a != b {
 		return nil, fmt.Errorf("%w: the draft changes a function signature", errUnsafe)
+	}
+	// A model's change can be steered by what it read (the code, a rule's
+	// text) or simply be wrong: refuse one that adds a dangerous construct
+	// (review R3, C8). It still needs a person's review and merge.
+	if ds := fixspec.NewDangers(string(src), string(newSrc)); len(ds) > 0 {
+		return nil, fmt.Errorf("%w: the draft %s", errUnsafe, strings.Join(ds, " and "))
 	}
 	resolved := "the check no longer matches the changed code"
 	if c == nil {

@@ -2,7 +2,7 @@
 
 **What you'll see:**
 
-- Setting up the console on your own computer with one click, with no key to find or type.
+- Setting up the console on your own computer from a one-time link the engine prints, with no key to type.
 - Making a named access key in the console for a script or an install, and revoking it.
 - Doing the same from the terminal, if you prefer.
 
@@ -30,16 +30,22 @@ docker compose -f demo/docker-compose.yml up -d --build
 
 Wait two minutes, then open <http://127.0.0.1:7600/dashboard>.
 
-## 3. Set up with one click
+## 3. Unlock with the one-time link
 
-**What to look at:** a strip at the top says **View only**, with a **Set up Tomosu** link next to it (no key needed on this computer).
+**What to look at:** a strip at the top says **View only**.
 
-1. Click **Set up Tomosu**.
-2. On the next page, the first box says **Set up Tomosu: nobody can sign in yet**. Click **Start setup**.
+1. In a terminal, run:
 
-**What "working" looks like:** you land on **Connect GitHub**, and the bottom of the left menu says **Unlocked**. You didn't type any key. From here you could connect GitHub so your team signs in with it ([guide 7](07-connect-github.md)). For this guide, carry on to step 4.
+   ```
+   docker compose -f demo/docker-compose.yml logs engine | grep unlock
+   ```
 
-**Why this is safe:** setup without a key only works on the computer that runs the engine, and only until GitHub is connected or an access key exists. Someone opening the console from another computer only sees **View only**.
+   It prints a line starting `unlock     http://127.0.0.1:7600/unlock/...`.
+2. Open that address in your browser. It works once, within 15 minutes of the engine starting.
+
+**What "working" looks like:** you land on the console, and the bottom of the left menu says **Unlocked**. You didn't type any key. From here you could connect GitHub so your team signs in with it ([guide 7](07-connect-github.md)). For this guide, carry on to step 4.
+
+**Why this is safe:** the link is printed only where the engine runs, works once and expires. Someone opening the console from another computer only sees **View only**. (With the engine installed directly rather than in Docker, the console on its own computer also offers **Set up Tomosu** → **Start setup**, a single click, until GitHub is connected or an access key exists. A published Docker port never gets that, so an exposed port cannot hand out an admin session.)
 
 ## 4. Make an access key
 
@@ -78,12 +84,12 @@ Outside the demo (the engine installed directly), it's just `tomosu keys create 
 docker compose -f demo/docker-compose.yml down -v
 ```
 
-This removes everything, including the keys. The next start offers **Set up Tomosu** again.
+This removes everything, including the keys. The next start prints a new unlock link.
 
 ## If something looks wrong
 
 | You see | Do this |
 |---|---|
-| No **Set up Tomosu** link, only **Unlock to make changes** | GitHub is already connected or a key already exists (an earlier guide). Reset (step 6) and start again, or type the demo's key `demo-token-change-me`. |
-| "First-time setup without a key is only possible on the computer that runs the engine" | Open the console at `http://127.0.0.1:7600` on the same computer that runs Docker. |
+| "That unlock link has expired" | It was already used, or more than 15 minutes passed. Click **Unlock to make changes** and type the demo's key `demo-token-change-me`, or reset (step 6) for a new link. |
+| `grep unlock` prints nothing | The engine is still starting. Wait a minute and run it again. |
 | `curl` says `only admins can list access keys` before you revoked | Check you pasted the whole key, starting with `ak_`. |

@@ -187,7 +187,18 @@ func (d *DB) Import(table, path string, load func(tx *sql.Tx, b []byte) error) e
 	if err := tx.Commit(); err != nil {
 		return err
 	}
-	return os.Rename(path, path+".migrated")
+	return keepMigrated(path)
+}
+
+// keepMigrated renames an imported legacy file to path+".migrated" and makes
+// it readable by the engine's user only: these files can hold sign-in
+// tokens and app keys (review C9). It is kept, not deleted, so nothing is
+// lost if the import has to be redone; delete it once the engine works.
+func keepMigrated(path string) error {
+	if err := os.Rename(path, path+".migrated"); err != nil {
+		return err
+	}
+	return os.Chmod(path+".migrated", 0o600)
 }
 
 // GetDoc and PutDoc keep one small JSON document by name (a singleton store).
@@ -227,7 +238,7 @@ func (d *DB) ImportDoc(name, path string) error {
 	if err := d.PutDoc(name, b); err != nil {
 		return err
 	}
-	return os.Rename(path, path+".migrated")
+	return keepMigrated(path)
 }
 
 // DocNames lists the documents whose name starts with prefix.

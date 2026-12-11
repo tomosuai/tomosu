@@ -395,8 +395,12 @@ Runtime **categories** may list `investigates`: the pre-merge categories whose c
 - ids are unique, kinds, tiers and statuses are valid, and categories exist
 - every `pairs_with` id exists, and a pre-merge check pairs only with runtime signals (and vice versa)
 - every category a runtime category lists under `investigates` exists
-- active, trusted and shadow checks have detection logic, and every condition compiles within limits
+- active, trusted and shadow checks have detection logic, and every condition compiles within limits: at most 4096 characters, nested at most 64 levels deep, `params` at most 64 KB, and at most 10,000 checks in a set
 - `pro_only` checks aren't tier `community`
+- fix templates add nothing dangerous and import only from a short standard-library list (see [Fix templates](#fix-templates))
+- a file changes another check only to describe or retire it (below)
+
+A whole scan's rule evaluation stops after an hour and then gives no result, rather than part of one; each single evaluation already stops after 50 ms.
 
 `tomosu rules coverage [paths]` shows how much of the pre-merge catalogue has detection logic. For each category it gives:
 
@@ -409,6 +413,10 @@ A language variant counts toward the check it varies. `--missing` lists the chec
 ## Where checks live
 
 The catalogue (`rules/v1/*.yaml`) names every check. Detection logic for one check lives in its own folder, named after the check's id, which overlays the catalogue entry with the same id. Shallower files load first, so an implementation always wins over the catalogue.
+
+Only a check's own folder (`<id>/check.yaml`) may set its detection, fix, weight, inputs, pairings or kind, or raise its status. Any other file that names the same id (a list of retired checks, say) may change only its descriptions and notes, or lower its status; anything more fails with "may not change … of check". A file that really must replace another check's logic says `overrides: true`, which reviewers question.
+
+Your own rules (the console's custom and proposed rules) never change a shipped or Pro rule with the same id unless they say `overrides: true`: then yours replaces it, and the rule's page says so under **Comes from**. That is also how to switch a shipped rule off on one engine: a copy with `overrides: true` and `status: retired`.
 
 Folders are laid out by kind and language:
 

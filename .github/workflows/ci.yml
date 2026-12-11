@@ -38,6 +38,33 @@ jobs:
       - name: No known vulnerabilities reachable from our code (govulncheck)
         run: make vulncheck
 
+  # The images people run: OS packages, the bundled native code (SQLite,
+  # tree-sitter) and the Go binary, checked against public advisories.
+  # govulncheck above covers only Go code reachable from ours.
+  images:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - name: Build the engine and demo images
+        run: |
+          docker build -t tomosu-engine:ci .
+          docker build -t tomosu-demo:ci demo
+      - name: Scan the engine image
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: tomosu-engine:ci
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          exit-code: "1"
+      - name: Scan the demo image (report only)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: tomosu-demo:ci
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          exit-code: "0"
+
   # Follows docs/try-it on a clean machine: builds and starts the whole demo
   # with Docker Compose and checks the engine links live traffic to code and
   # raises runtime findings for the planted problems.
@@ -382,8 +409,8 @@ jobs:
           done
           id=$(cat /tmp/id)
           curl -fsS -b $JAR -X POST -d csrf=$csrf $UI/api/findings/$id/accept | tee /tmp/acc.json
-          python3 -c 'import json; p=json.load(open("/tmp/acc.json"))["pull_request"]; assert p["number"]==1 and p["auto_merge"], p'
-          curl -fsS $GH/demo/shop/pull/1 | grep -q 'auto-merge on'
+          python3 -c 'import json; p=json.load(open("/tmp/acc.json"))["pull_request"]; assert p["number"]==1 and not p["auto_merge"], p'
+          if curl -fsS $GH/demo/shop/pull/1 | grep -q 'auto-merge on'; then echo 'fix PR has auto-merge on'; exit 1; fi
           curl -fsS $GH/demo/shop/pull/1 | grep -q 'opened by octo'
           curl -fsS $UI/findings/$id | grep -q 'demo/shop#1'
       - name: Merged on GitHub, counted on the dashboard (step 5)
@@ -583,11 +610,15 @@ jobs:
         run: |
           $COMPOSE up -d --build
           for i in $(seq 1 60); do curl -fsS $UI/api/runtime/status > /dev/null && break; sleep 2; done
-      - name: Set up with one click (step 3)
+      - name: Unlock with the one-time link (step 3)
         run: |
-          curl -fsS $UI/api/auth/me | grep -q '"setup_open": *true'
-          curl -fsS $UI/unlock | grep -q 'Start setup'
-          curl -fsS -L -b $JAR -c $JAR -X POST $UI/setup -o /tmp/after.html -w '%{url_effective}\n' | grep -q '/connect/github'
+          # A published container port is not loopback, so keyless setup stays
+          # closed; the one-time link the engine prints at start unlocks instead.
+          curl -fsS $UI/api/auth/me | grep -q '"setup_open": *false'
+          if curl -fsS $UI/unlock | grep -q 'Start setup'; then echo 'keyless setup offered on a published port'; exit 1; fi
+          for i in $(seq 1 30); do link=$($COMPOSE logs engine | grep -o 'http://127.0.0.1:7600/unlock/[A-Za-z0-9_-]*' | tail -1); [ -n "$link" ] && break; sleep 2; done
+          curl -fsS -L -b $JAR -c $JAR "$link?next=/connect/github" -o /tmp/after.html -w '%{url_effective}\n' | grep -q '/connect/github'
+          curl -fsS -L "$link" | grep -q 'has expired'   # the link works once
           curl -fsS -b $JAR $UI/api/auth/me | grep -q '"can_change": *true'
       - name: Make, use and revoke an access key (step 4)
         run: |
@@ -625,7 +656,9 @@ jobs:
         run: |
           $COMPOSE up -d --build
           for i in $(seq 1 60); do curl -fsS $UI/api/runtime/status > /dev/null && break; sleep 2; done
-          curl -fsS -L -b $JAR -c $JAR -d "" $UI/setup > /dev/null
+          for i in $(seq 1 30); do link=$($COMPOSE logs engine | grep -o 'http://127.0.0.1:7600/unlock/[A-Za-z0-9_-]*' | tail -1); [ -n "$link" ] && break; sleep 2; done
+          curl -fsS -L -b $JAR -c $JAR "$link" > /dev/null
+          curl -fsS -b $JAR $UI/api/auth/me | grep -q '"can_change": *true'
           for i in $(seq 1 90); do curl -fsS $UI/api/findings | grep -q '"repo": "demo/shop"' && break; sleep 2; done
       - name: Confidence scores and Reset filters (step 3)
         run: |
@@ -707,7 +740,9 @@ jobs:
         run: |
           $COMPOSE up -d --build
           for i in $(seq 1 60); do curl -fsS $UI/api/runtime/status > /dev/null && break; sleep 2; done
-          curl -fsS -L -b $JAR -c $JAR -d "" $UI/setup > /dev/null
+          for i in $(seq 1 30); do link=$($COMPOSE logs engine | grep -o 'http://127.0.0.1:7600/unlock/[A-Za-z0-9_-]*' | tail -1); [ -n "$link" ] && break; sleep 2; done
+          curl -fsS -L -b $JAR -c $JAR "$link" > /dev/null
+          curl -fsS -b $JAR $UI/api/auth/me | grep -q '"can_change": *true'
       - name: Scan a public repository with progress (step 3)
         run: |
           curl -fsS -b $JAR "$UI/scan?public=demo/shop" | grep -q 'main (default)'

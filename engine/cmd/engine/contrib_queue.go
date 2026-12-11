@@ -15,7 +15,6 @@ import (
 	"io"
 	"net/url"
 	"os"
-	"path/filepath"
 	"sort"
 	"time"
 
@@ -23,6 +22,7 @@ import (
 	"github.com/tomosuai/tomosu/engine/config"
 	"github.com/tomosuai/tomosu/engine/graph"
 	"github.com/tomosuai/tomosu/engine/internal/brand"
+	"github.com/tomosuai/tomosu/engine/internal/safepath"
 	"github.com/tomosuai/tomosu/engine/ui"
 )
 
@@ -132,7 +132,7 @@ func contributeFinding(out, errw io.Writer, ef engineFlags, cfgFlag, id string, 
 		if r, ok := localReactions(ef)[id]; ok && reason == "" && r.Reaction == graph.ReactionRejected {
 			reason = r.Reason
 		}
-		src, _ := os.ReadFile(filepath.Join(ls.root, filepath.FromSlash(f.Location.File)))
+		src, _ := safepath.ReadFile(ls.root, f.Location.File)
 		d = findingDraft(*f, reason, codeLines(src, f.Location.StartLine), target)
 	}
 	d.SignOff, d.Credit = o.signoff, o.credit

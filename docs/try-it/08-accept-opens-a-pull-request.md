@@ -1,6 +1,6 @@
 # Try it: Accept opens a fix pull request
 
-**What you'll see:** Accept and Reject on every finding in the list. When you're signed in with GitHub, Accept opens a **pull request with the fix, as you**, and turns on auto-merge, so it merges once the repository's own checks pass. The dashboard then counts those pull requests.
+**What you'll see:** Accept and Reject on every finding in the list. When you're signed in with GitHub, Accept opens a **pull request with the fix, as you**, left open for you or a reviewer to merge. The dashboard then counts those pull requests.
 
 **Time:** about 10 minutes.
 
@@ -30,13 +30,13 @@ If you did guide 7 and didn't reset, you're already connected: just sign in. Oth
 2. Every finding now shows its severity (**Critical**, **High** or **Low**) on the left, and ends with two small buttons: **✓** (accept) and **✗** (reject, with a reason), plus **›** for the details. Pick a finding of `demo/shop` whose tag says **drop-in fix ready**, for example *Retry policy with backoff* in `checkout`.
 3. Click its **✓**.
 
-**What "working" looks like:** you stay on the list, and a green banner says **Accepted … Pull request opened: auto-merge is on**. Click **Pull request opened**. The stand-in GitHub shows the pull request:
+**What "working" looks like:** you stay on the list, and a green banner says **Accepted … Pull request opened: it waits for a person to review and merge it**. Click **Pull request opened**. The stand-in GitHub shows the pull request:
 
 - it's **opened by octo**, the person who clicked, not by a robot;
 - its description has the risk, the change, the checks the fix passed, and "Unverified until this repository's own checks pass";
-- it says **auto-merge on (merges when the checks pass)**.
+- auto-merge is **off**: Tomosu never merges a fix by itself.
 
-Nothing was written to the main branch. The change sits on its own branch, `tomosu/fix-…`, until GitHub merges it.
+Nothing was written to the main branch. The change sits on its own branch, `tomosu/fix-…`, until someone merges it.
 
 Open the finding itself (click **Why →**): it now shows **Fix pull request demo/shop#1: open**.
 
@@ -67,8 +67,7 @@ This tries the same thing on a real GitHub organisation, for example **your-org*
 
 1. Create a **private** repository in the organisation, for example `tomosu-demo-shop`. Tick *Add a README* so it has a main branch.
 2. Click **Add file → Upload files** and upload `demo/shop/app.py` from the downloaded code. Commit it to `main`.
-3. In the repository, go to **Settings → General**, scroll to *Pull Requests* and tick **Allow auto-merge**.
-4. Give `main` a check to wait for. Click **Add file → Create new file**, name it `.github/workflows/check.yml`, paste the lines below and commit:
+3. Give `main` a check to wait for. Click **Add file → Create new file**, name it `.github/workflows/check.yml`, paste the lines below and commit:
 
    ```yaml
    name: check
@@ -81,7 +80,7 @@ This tries the same thing on a real GitHub organisation, for example **your-org*
          - run: python3 -m py_compile app.py
    ```
 
-5. Go to **Settings → Branches → Add branch protection rule** (or *Rulesets*) for `main`. Tick **Require status checks to pass**, choose `compile`, and save. (The check appears in the list after it has run once; open any pull request, or come back to this step after step 4 of the next part.)
+4. Go to **Settings → Branches → Add branch protection rule** (or *Rulesets*) for `main`. Tick **Require status checks to pass**, choose `compile`, and save. (The check appears in the list after it has run once; open any pull request, or come back to this step after step 4 of the next part.)
 
 **On your computer:**
 
@@ -100,7 +99,7 @@ This tries the same thing on a real GitHub organisation, for example **your-org*
 **What "working" looks like:**
 
 - A real pull request opens in your name on `tomosu-demo-shop`.
-- GitHub runs the `compile` check, and once it passes, the pull request **merges by itself**.
+- GitHub runs the `compile` check. Once it passes, click **Merge** on GitHub: the fix is never merged automatically.
 - Within 5 minutes, or right away with **Check status on GitHub now**, the dashboard shows it as merged.
 
 **Reset:** run `docker compose -f demo/docker-compose.yml -f demo/docker-compose.real-github.yml down -v`. On GitHub, you can delete the app (organisation *Settings → GitHub Apps*) and the test repository.

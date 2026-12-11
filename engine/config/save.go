@@ -105,7 +105,7 @@ func SaveFile(path string, changes map[string]string) error {
 	return writeAtomic(path, out.Bytes(), 0o600)
 }
 
-var listKeys = map[string]bool{"exclude": true, "index.services": true, "run.sources": true, "run.admins": true, "llm.runtime_signals": true}
+var listKeys = map[string]bool{"exclude": true, "index.services": true, "run.sources": true, "run.admins": true, "run.console_hosts": true, "llm.runtime_signals": true}
 
 func valueNode(key, value string) *yaml.Node {
 	if listKeys[key] {

@@ -34,6 +34,13 @@ const MinScheduleEvery = 10 * time.Minute
 // file turns the cap off.
 const DefaultMaxDailyCalls = 200
 
+// Who may read the console (run.console_read).
+const (
+	ConsoleReadAuto   = "auto"
+	ConsoleReadSignIn = "sign-in"
+	ConsoleReadOpen   = "open"
+)
+
 // Ingest modes (run.ingest).
 const (
 	IngestOn     = "on"

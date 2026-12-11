@@ -18,7 +18,7 @@ Do **section 1 of [guide 1](01-live-linking.md#1-one-time-setup)** if you haven'
 docker compose -f demo/docker-compose.yml up -d --build
 ```
 
-Wait two minutes and open <http://127.0.0.1:7600/findings>. If the top says **View only**, click **Set up Tomosu**, then **Start setup**.
+Wait two minutes and open <http://127.0.0.1:7600/findings>. If the top says **View only**, open the one-time unlock link the engine printed: run `docker compose -f demo/docker-compose.yml logs engine | grep unlock` and open the address after **unlock** (it works once, within 15 minutes). Or click **Unlock to make changes** and type the demo's key `demo-token-change-me`.
 
 ## 2. The PRI preview
 
@@ -40,7 +40,7 @@ Wait two minutes and open <http://127.0.0.1:7600/findings>. If the top says **Vi
 
 - Connect says **Signed in as <you>** and lists your repositories.
 - **Pre-Merge** lists them too. Scan a branch: the finished scan shows **· GitLab** under its name.
-- Accept a finding with a fix: a **merge request** opens on GitLab as you, set to merge when the pipeline succeeds (on Bitbucket: a pull request, left open for review).
+- Accept a finding with a fix: a **merge request** opens on GitLab as you (on Bitbucket: a pull request), left open for review.
 
 ## 4. The agent's week and Memory
 

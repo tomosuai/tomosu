@@ -12,11 +12,15 @@ package fixspec
 import (
 	"fmt"
 	"regexp"
+	"sort"
 	"strings"
 )
 
 // Actions a step may use. Every action only adds text, so a fix can never
-// delete or rewrite existing logic (the "no logic changes" guarantee).
+// delete or rewrite existing lines (the "only adds code" guarantee). Added
+// code can still change behaviour, so Validate also refuses known-dangerous
+// constructs and imports outside a short list (security review S6), and a
+// maintainer reviews every template as code.
 const (
 	// AddKwarg adds a keyword argument to calls. On a call site it targets
 	// that call; on a loop site it targets the calls inside the loop's try
@@ -215,11 +219,78 @@ func (s *Spec) Validate() error {
 		}
 	}
 	for _, im := range append(append([]string{}, s.Imports...), s.AsyncImports...) {
-		if !regexp.MustCompile(`^(import [A-Za-z_][\w.]*( as \w+)?|from [\w.]+ import \w+( as \w+)?)$`).MatchString(im) {
+		m := importLine.FindStringSubmatch(im)
+		if m == nil {
 			return fmt.Errorf("fix import %q: want 'import x' or 'from x import y'", im)
+		}
+		mod := m[1] + m[2]
+		if top, _, _ := strings.Cut(mod, "."); !allowedImports[top] {
+			return fmt.Errorf("fix import %q: a fix may only import %s", im, strings.Join(allowedImportList(), ", "))
 		}
 	}
 	return nil
+}
+
+var importLine = regexp.MustCompile(`^(?:import ([A-Za-z_][\w.]*)(?: as \w+)?|from ([\w.]+) import \w+(?: as \w+)?)$`)
+
+// allowedImports are the only modules a fix may add: small standard-library
+// modules for time, randomness, ids and logging. A fix never needs the
+// network, the shell, files or deserialisation.
+var allowedImports = map[string]bool{
+	"asyncio": true, "contextlib": true, "datetime": true, "functools": true, "logging": true,
+	"math": true, "random": true, "secrets": true, "threading": true, "time": true, "typing": true,
+	"uuid": true, "zoneinfo": true,
+}
+
+func allowedImportList() []string {
+	out := make([]string, 0, len(allowedImports))
+	for k := range allowedImports {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// dangerous are constructs no fix may add, whatever the language: turning
+// off certificate checks, running commands or code, unsafe deserialisation,
+// world-writable permissions, reading secrets from the environment, and
+// sending data to an address.
+var dangerous = []struct {
+	re     *regexp.Regexp
+	reason string
+}{
+	{regexp.MustCompile(`(?i)verify\s*=\s*False|CERT_NONE|check_hostname\s*=\s*False|_create_unverified_context|rejectUnauthorized\s*:\s*false|NODE_TLS_REJECT_UNAUTHORIZED|InsecureSkipVerify\s*:\s*true|danger_accept_invalid`), "turns off certificate checks"},
+	{regexp.MustCompile(`shell\s*=\s*True|\bos\.system\b|\bsubprocess\b|\bpopen\b|child_process|\bexecSync\b|\bspawn\s*\(|exec\.Command|process::Command`), "runs a command"},
+	{regexp.MustCompile(`\beval\s*\(|\bexec\s*\(|new\s+Function\s*\(|__import__|\bcompile\s*\(|\bimportlib\b|\brequire\s*\(|\bimport\s*\(`), "runs or loads code"},
+	{regexp.MustCompile(`\bpickle\b|\bmarshal\b|\bshelve\b|yaml\.load\s*\(|yaml\.unsafe_load|\bdill\b`), "deserialises unsafely"},
+	{regexp.MustCompile(`0o?777\b|0o?666\b|\bchmod\b|\bChmod\b|set_permissions`), "changes file permissions"},
+	{regexp.MustCompile(`os\.environ|getenv\s*\(|os\.Getenv|process\.env|std::env::var|\benv::var\b`), "reads the environment (secrets)"},
+	{regexp.MustCompile(`(?i)https?://|\bsocket\.|\burlopen\b|\brequests\.(get|post|put|delete|patch|request)\b|\bfetch\s*\(|http\.(Get|Post|NewRequest)\b|\bopen\s*\(|os\.(Open|Create|WriteFile|Remove)\b|\bunlink\b|\brmtree\b|fs\.(write|unlink|rm)`), "touches files or the network"},
+	{regexp.MustCompile(`\bunsafe\s*\{|\bunsafe\.|\bctypes\b`), "uses unsafe memory access"},
+}
+
+// NewDangers names the dangerous constructs that after has more of than
+// before: what a change (an AI-drafted fix, say) adds. A construct that was
+// already there (an existing requests.get a fix adds a timeout to) is not
+// counted (review R3, C8).
+func NewDangers(before, after string) []string {
+	var out []string
+	for _, d := range dangerous {
+		if len(d.re.FindAllStringIndex(after, -1)) > len(d.re.FindAllStringIndex(before, -1)) {
+			out = append(out, d.reason)
+		}
+	}
+	return out
+}
+
+// dangerousIn names the first dangerous construct in t, if any.
+func dangerousIn(t string) string {
+	for _, d := range dangerous {
+		if d.re.MatchString(t) {
+			return d.reason
+		}
+	}
+	return ""
 }
 
 // checkText allows single-line text with known placeholders only.
@@ -233,6 +304,9 @@ func checkText(t string) error {
 		default:
 			return fmt.Errorf("unknown placeholder %s", ph)
 		}
+	}
+	if why := dangerousIn(t); why != "" {
+		return fmt.Errorf("fix text %q %s, which no fix may do", t, why)
 	}
 	return nil
 }

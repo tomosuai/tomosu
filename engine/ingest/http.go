@@ -13,6 +13,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/tomosuai/tomosu/engine/telemetry"
 )
@@ -64,6 +65,12 @@ func (r *Receiver) HTTPHandler() http.Handler {
 			return
 		}
 		r.requests.Add(1)
+		if !r.enter() {
+			w.Header().Set("Retry-After", "1")
+			http.Error(w, "busy, retry", http.StatusServiceUnavailable)
+			return
+		}
+		defer r.leave()
 		if !r.authorized(req) {
 			r.reject(RejectAuth)
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
@@ -117,6 +124,7 @@ const (
 	grpcOK              = 0
 	grpcInvalidArgument = 3
 	grpcUnimplemented   = 12
+	grpcUnavailable     = 14
 	grpcUnauthenticated = 16
 )
 
@@ -131,6 +139,11 @@ func (r *Receiver) GRPCHandler() http.Handler {
 			return
 		}
 		r.requests.Add(1)
+		if !r.enter() {
+			grpcStatus(w, grpcUnavailable, "busy, retry")
+			return
+		}
+		defer r.leave()
 		if !r.authorized(req) {
 			r.reject(RejectAuth)
 			grpcStatus(w, grpcUnauthenticated, "unauthorized")
@@ -205,5 +218,10 @@ func Server(h http.Handler) *http.Server {
 	p := new(http.Protocols)
 	p.SetHTTP1(true)
 	p.SetUnencryptedHTTP2(true)
-	return &http.Server{Handler: h, Protocols: p, ReadHeaderTimeout: 10 * 1e9}
+	// A whole request, body included, must arrive within ReadTimeout, so a
+	// slow sender cannot hold a connection and its handler (review C4); idle
+	// connections are closed after IdleTimeout. Export requests are small
+	// and unary, and console uploads are capped, so these are generous.
+	return &http.Server{Handler: h, Protocols: p, ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 2 * time.Minute,
+		IdleTimeout: 2 * time.Minute, MaxHeaderBytes: 64 << 10}
 }

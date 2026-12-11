@@ -100,12 +100,61 @@ func TestSetupNotFromAnotherComputer(t *testing.T) {
 	if loc := w.Header().Get("Location"); !strings.Contains(loc, "problem=") || len(w.Result().Cookies()) > 0 {
 		t.Fatalf("remote setup: %d %s", w.Code, loc)
 	}
-	// Unless the console is known to be reachable only from this computer.
-	h, _ = Handler(Config{Recs: b, Runtime: stubRuntime{}, Token: testToken, Keys: accesskeys.Open(t.TempDir()), LocalConsole: true})
+	// A console only declared local (--local-console) does not hand out a
+	// session without a key either (security review S5): it uses the
+	// one-time unlock link the engine prints at start.
+	h, _ = Handler(Config{Recs: b, Runtime: stubRuntime{}, Token: testToken, Keys: accesskeys.Open(t.TempDir()), LocalConsole: true, UnlockCode: "unlock-code-for-the-test"})
+	req.Host = "localhost:7600"
 	w = httptest.NewRecorder()
 	h.ServeHTTP(w, req)
+	if len(w.Result().Cookies()) > 0 {
+		t.Fatalf("--local-console setup without the link: %d %s", w.Code, w.Header().Get("Location"))
+	}
+	link := httptest.NewRequest("GET", "/unlock/unlock-code-for-the-test", nil)
+	link.RemoteAddr, link.Host = "172.17.0.1:5555", "localhost:7600"
+	w = httptest.NewRecorder()
+	h.ServeHTTP(w, link)
 	if len(w.Result().Cookies()) == 0 {
-		t.Fatalf("local console setup: %d %s", w.Code, w.Header().Get("Location"))
+		t.Fatalf("the unlock link must still work: %d %s", w.Code, w.Header().Get("Location"))
+	}
+}
+
+// Security review S5: a web page whose own host name points at 127.0.0.1
+// (DNS rebinding) gets neither first-time setup nor local reading.
+func TestRebindingIsNotThisComputer(t *testing.T) {
+	b, _, _ := booktest.Setup(t, "../..", true)
+	hosts := []string{"tomosu.lan"}
+	h, _ := Handler(Config{Recs: b, Runtime: stubRuntime{}, Token: testToken, Keys: accesskeys.Open(t.TempDir()),
+		ConsoleHosts: func() []string { return hosts }})
+	try := func(method, path, host string, hdr map[string]string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(method, path, nil)
+		req.RemoteAddr, req.Host = "127.0.0.1:5555", host
+		for k, v := range hdr {
+			req.Header.Set(k, v)
+		}
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, req)
+		return w
+	}
+	for _, host := range []string{"evil.example:7600", "attacker.test", "127.0.0.1.nip.io:7600", ""} {
+		if w := try("POST", "/setup", host, map[string]string{"Origin": "http://" + host}); len(w.Result().Cookies()) > 0 {
+			t.Errorf("setup with Host %q handed out a session", host)
+		}
+		if w := try("GET", "/api/findings", host, nil); w.Code != http.StatusUnauthorized {
+			t.Errorf("reading with Host %q: %d", host, w.Code)
+		}
+	}
+	for _, host := range []string{"localhost:7600", "127.0.0.1:7600", "[::1]:7600", "tomosu.lan:7600", "app.localhost"} {
+		if w := try("GET", "/api/findings", host, nil); w.Code != http.StatusOK {
+			t.Errorf("reading with local Host %q: %d", host, w.Code)
+		}
+	}
+	if w := try("POST", "/setup", "localhost:7600", nil); len(w.Result().Cookies()) == 0 {
+		t.Error("setup on localhost from this computer must still work")
+	}
+	// Forwarded through a proxy on this computer: not the person here.
+	if w := try("POST", "/setup", "localhost:7600", map[string]string{"X-Forwarded-For": "203.0.113.9"}); len(w.Result().Cookies()) > 0 {
+		t.Error("setup through a proxy handed out a session")
 	}
 }
 
@@ -198,5 +247,47 @@ func TestNoInlineScriptsTheSecurityPolicyWouldBlock(t *testing.T) {
 		if m := regexp.MustCompile(` on(click|change|submit|input|load)="`).Find(b); m != nil {
 			t.Errorf("%s has an inline handler %q; use a data- attribute and static/console.js", f, m)
 		}
+	}
+}
+
+// Review C7: a read key reads but changes nothing; a write key acts on
+// findings but cannot manage keys or settings.
+func TestKeyScopesInTheConsole(t *testing.T) {
+	b, _, _ := booktest.Setup(t, "../..", true)
+	keys := accesskeys.Open(t.TempDir())
+	h, _ := Handler(Config{Recs: b, Runtime: stubRuntime{}, Token: testToken, Keys: keys})
+	srv := httptest.NewServer(h)
+	defer srv.Close()
+	readKey, _, _ := keys.CreateWith("viewer", "t", accesskeys.ScopeRead, nil)
+	writeKey, _, _ := keys.CreateWith("ci", "t", accesskeys.ScopeWrite, nil)
+	id := findingID(t, srv, "01.retry-backoff", "checkout")
+	do := func(method, path, key string, form url.Values) int {
+		req, _ := http.NewRequest(method, srv.URL+path, strings.NewReader(form.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.Header.Set("Authorization", "Bearer "+key)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		return resp.StatusCode
+	}
+	if c := do("GET", "/api/findings", readKey, nil); c != http.StatusOK {
+		t.Errorf("read key reading: %d", c)
+	}
+	if c := do("POST", "/api/findings/"+id+"/reject", readKey, url.Values{"reason": {"false-positive"}}); c == http.StatusOK {
+		t.Error("a read key must not reject findings")
+	}
+	if c := do("POST", "/api/keys", writeKey, url.Values{"name": {"sneaky"}}); c == http.StatusOK {
+		t.Error("a write key must not create keys")
+	}
+	if c := do("GET", "/api/keys", writeKey, nil); c == http.StatusOK {
+		t.Error("a write key must not list keys")
+	}
+	if c := do("POST", "/api/findings/"+id+"/reject", writeKey, url.Values{"reason": {"false-positive"}}); c != http.StatusOK {
+		t.Errorf("a write key rejects findings: %d", c)
+	}
+	if c := do("POST", "/api/keys", testToken, url.Values{"name": {"ok"}, "scope": {"read"}, "expires": {"30d"}}); c != http.StatusOK && c != http.StatusCreated {
+		t.Errorf("the start-up key creates scoped keys: %d", c)
 	}
 }

@@ -223,9 +223,15 @@ func (s *Set) loadBytes(path string, b []byte) error {
 			if prev.Source == path {
 				return fmt.Errorf("duplicate check id %q", c.ID)
 			}
+			if err := s.mayOverlay(prev, c, path); err != nil {
+				return err
+			}
+			srcs := append(prev.Sources, path)
 			merge(prev, c)
+			prev.Sources = srcs
 			return nil
 		}
+		c.Sources = []string{path}
 		s.Checks[c.ID] = c
 		return nil
 	}
@@ -294,6 +300,53 @@ func applyDefaults(c *Check, d fileDefaults) {
 	if c.Version == 0 {
 		c.Version = 1
 	}
+}
+
+// statusRank orders statuses from least to most in use.
+var statusRank = map[Status]int{StatusRetired: 0, StatusCandidate: 1, StatusShadow: 2, StatusActive: 3, StatusTrusted: 4}
+
+// mayOverlay decides whether src, from file path, may be applied over dst,
+// a check with the same id loaded from an earlier file (review R2). Only
+// the check's own file (<id>/check.yaml) or one marked overrides: true may
+// set its detection, fix, weight, inputs, pairings or kind, or raise its
+// status. Other files (the catalogue, retired lists, another rule's folder)
+// may change descriptions and notes, or lower its status. Rules from
+// different sources (shipped, Pro, your own) are never merged this way:
+// see Overrides.
+func (s *Set) mayOverlay(dst, src *Check, path string) error {
+	if src.Overrides || filepath.Base(filepath.Dir(filepath.FromSlash(path))) == src.ID {
+		return nil
+	}
+	var changed []string
+	if src.Detect != nil {
+		changed = append(changed, "detection")
+	}
+	if src.Remediation.Fix != nil || (src.Remediation.Template != "" && src.Remediation.Template != dst.Remediation.Template) {
+		changed = append(changed, "fix")
+	}
+	if src.Weight != 0 && src.Weight != dst.Weight {
+		changed = append(changed, "weight")
+	}
+	if len(src.Inputs) > 0 {
+		changed = append(changed, "inputs")
+	}
+	if len(src.PairsWith) > 0 && strings.Join(src.PairsWith, ",") != strings.Join(dst.PairsWith, ",") {
+		changed = append(changed, "pairs_with")
+	}
+	if src.Kind != "" && src.Kind != dst.Kind {
+		changed = append(changed, "kind")
+	}
+	if src.ProOnly && !dst.ProOnly {
+		changed = append(changed, "pro_only")
+	}
+	if src.Status != "" && statusRank[src.Status] > statusRank[dst.Status] {
+		changed = append(changed, "status "+string(dst.Status)+" → "+string(src.Status))
+	}
+	if len(changed) > 0 {
+		return fmt.Errorf("%s may not change %s of check %q (defined in %s): only the check's own folder (%s/check.yaml) may, or add overrides: true",
+			path, strings.Join(changed, ", "), src.ID, dst.Source, src.ID)
+	}
+	return nil
 }
 
 // merge overlays non-zero fields of src onto dst.

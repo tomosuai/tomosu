@@ -14,9 +14,9 @@
 // that is reported instead of forced.
 //
 // The pull request never contains runtime evidence when the repository is
-// public, never pushes to the default branch, and turns on GitHub
-// auto-merge so it merges only once the repository's own required checks
-// and reviews pass. Where auto-merge is not allowed it stays open.
+// public, never pushes to the default branch, and never turns on
+// auto-merge: every fix pull request waits for a person to review and merge
+// it (security review S6).
 package fixpr
 
 import (
@@ -36,6 +36,7 @@ import (
 	"github.com/tomosuai/tomosu/engine/fixes"
 	"github.com/tomosuai/tomosu/engine/ghapp"
 	"github.com/tomosuai/tomosu/engine/internal/brand"
+	"github.com/tomosuai/tomosu/engine/internal/safepath"
 	"github.com/tomosuai/tomosu/engine/premerge"
 	"github.com/tomosuai/tomosu/engine/rules"
 )
@@ -219,36 +220,14 @@ func Open(ctx context.Context, r Request) (*Record, error) {
 	}
 	rec := newRecord(r, repo, branch, info, p)
 	rec.Base = base
-	rec.Note = enableAutoMerge(ctx, cl, r.Token, info, p)
-	rec.AutoMerge = rec.Note == ""
-	if rec.AutoMerge {
-		rec.Note = "auto-merge is on: it merges once the repository's required checks and reviews pass"
-	}
+	rec.Note = waitsForReview
 	return rec, nil
 }
 
-// enableAutoMerge turns on GitHub auto-merge, or says why it could not.
-func enableAutoMerge(ctx context.Context, cl *ghapp.Client, token string, info repoInfo, p pull) string {
-	if !info.AllowAutoMerge {
-		return "auto-merge is off in this repository's settings, so the pull request stays open for review"
-	}
-	method := "MERGE"
-	switch {
-	case info.AllowMergeCommit:
-	case info.AllowSquashMerge:
-		method = "SQUASH"
-	case info.AllowRebaseMerge:
-		method = "REBASE"
-	}
-	err := cl.GraphQL(ctx, token, `mutation($id: ID!, $m: PullRequestMergeMethod!) { enablePullRequestAutoMerge(input: {pullRequestId: $id, mergeMethod: $m}) { clientMutationId } }`,
-		map[string]any{"id": p.NodeID, "m": method}, nil)
-	if err != nil {
-		// Typically: no branch protection with required checks, so there is
-		// nothing to wait for. Never merge without checks: leave it open.
-		return "auto-merge could not be turned on (" + err.Error() + "), so the pull request stays open for review"
-	}
-	return ""
-}
+// waitsForReview is what happens after a fix pull request opens. The engine
+// never turns on auto-merge or merges anything itself (security review S6):
+// a person reviews and merges every fix, after the repository's checks.
+const waitsForReview = "it waits for a person to review and merge it"
 
 // Recompute runs the finding's check on src (the file as it is now) and
 // returns the same finding with a fix made for this content.
@@ -259,7 +238,10 @@ func Recompute(ctx context.Context, r Request, src []byte) (*finding.Finding, er
 		return nil, err
 	}
 	defer os.RemoveAll(dir)
-	p := filepath.Join(dir, filepath.FromSlash(f.Location.File))
+	p, err := safepath.Join(dir, f.Location.File)
+	if err != nil {
+		return nil, err
+	}
 	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
 		return nil, err
 	}
@@ -314,7 +296,7 @@ func Body(r Request, fresh *finding.Finding, public bool) string {
 	if len(fresh.Fix.Safety) > 0 {
 		b.WriteString("**Checked automatically:** " + strings.Join(fresh.Fix.Safety, "; ") + "\n\n")
 	}
-	b.WriteString("**Unverified** until this repository's own checks pass. It merges only after they do (auto-merge), never directly.\n\n")
+	b.WriteString("**Unverified** until this repository's own checks pass. A person reviews and merges it; it is never merged automatically.\n\n")
 	if !public && len(f.Evidence) > 0 {
 		b.WriteString("### Seen in production\n\n")
 		for i, e := range f.Evidence {

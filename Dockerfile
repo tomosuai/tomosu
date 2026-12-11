@@ -10,7 +10,7 @@
 # .git is not in the build context (.dockerignore): pass VERSION and COMMIT
 # to stamp the binary, for example
 #   docker build --build-arg VERSION="$(git describe --tags --always)" --build-arg COMMIT="$(git rev-parse --short HEAD)" .
-FROM golang:1.27.4-bookworm AS build
+FROM golang:1.27.5-bookworm AS build
 ARG RELEASE=0
 ARG VERSION=dev
 ARG COMMIT=unknown
@@ -28,7 +28,8 @@ RUN --mount=type=secret,id=rules_key \
  && make third-party-licenses
 
 FROM debian:bookworm-slim
-RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates && rm -rf /var/lib/apt/lists/* \
+# Upgrade first: the tag can lag Debian security fixes (the CI image scan fails on them).
+RUN apt-get update && apt-get upgrade -y && apt-get install -y --no-install-recommends ca-certificates && rm -rf /var/lib/apt/lists/* \
  && useradd --system --uid 10001 --home /data engine && mkdir -p /data && chown engine /data
 COPY --from=build /src/bin/tomosu /usr/local/bin/tomosu
 COPY --from=build /src/LICENSE /src/ADDITIONAL-TERMS.md /src/TRADEMARKS.md /src/NOTICE /src/dist/THIRD_PARTY_LICENSES /usr/share/doc/tomosu/

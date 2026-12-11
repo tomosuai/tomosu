@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+# Pins every base image in the Dockerfiles to its current digest
+# (FROM image:tag@sha256:...), so a build always uses the exact image that
+# was reviewed. Dependabot (docker ecosystem) then proposes new digests
+# weekly. Needs Docker with buildx and access to the registries.
+#
+#   scripts/pin-images.sh          # pin
+#   scripts/pin-images.sh --check  # fail if an image is not pinned
+set -euo pipefail
+cd "$(dirname "$0")/.."
+files=(Dockerfile demo/Dockerfile demo/litellm/Dockerfile)
+check=false
+[ "${1:-}" = "--check" ] && check=true
+status=0
+for f in "${files[@]}"; do
+  while read -r line; do
+    ref=$(echo "$line" | awk '{print $2}')
+    case "$ref" in *@sha256:*) continue ;; esac
+    if $check; then
+      echo "not pinned: $f: $ref"
+      status=1
+      continue
+    fi
+    digest=$(docker buildx imagetools inspect "$ref" --format '{{json .Manifest}}' | python3 -c 'import json,sys; print(json.load(sys.stdin)["digest"])')
+    echo "$f: $ref -> $ref@$digest"
+    python3 - "$f" "$ref" "$digest" <<'PY'
+import sys
+path, ref, digest = sys.argv[1:]
+s = open(path).read()
+s = s.replace("FROM " + ref + " ", "FROM " + ref + "@" + digest + " ", 1).replace("FROM " + ref + "\n", "FROM " + ref + "@" + digest + "\n", 1)
+open(path, "w").write(s)
+PY
+  done < <(grep -E '^FROM ' "$f")
+done
+exit $status

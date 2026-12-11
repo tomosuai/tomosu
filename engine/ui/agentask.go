@@ -50,7 +50,7 @@ func (s *server) askAgent(w http.ResponseWriter, r *http.Request) {
 		}
 		writeJSON(w, code, map[string]string{"error": msg})
 	}
-	asker, ok := s.cfg.Recs.(agentAsker)
+	asker, ok := s.rawRecs.(agentAsker)
 	if !ok || s.cfg.Recs == nil {
 		answer(http.StatusNotFound, "problem", "This engine cannot run "+finding.Agent()+" on a finding.")
 		return
@@ -93,7 +93,7 @@ func (s *server) agentSchedule(w http.ResponseWriter, r *http.Request) {
 // canAsk reports whether a finding's agent note invites asking the agent,
 // and this engine can.
 func (s *server) canAsk(it *book.Item) bool {
-	if _, ok := s.cfg.Recs.(agentAsker); !ok || it == nil || it.Investigation == nil {
+	if _, ok := s.rawRecs.(agentAsker); !ok || it == nil || it.Investigation == nil {
 		return false
 	}
 	return strings.Contains(it.Investigation.Agent, "Ask "+finding.Agent())

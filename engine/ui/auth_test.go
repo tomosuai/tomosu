@@ -180,6 +180,8 @@ func TestSignInAndScopes(t *testing.T) {
 		t.Fatalf("machine key: %s", resp.Status)
 	}
 
+	// octo can push to demo/shop, the repository of these findings.
+	rig.gh.Repos = []ghtest.Repo{{FullName: "demo/shop", Push: true}}
 	c := rig.signIn(t)
 	var me map[string]any
 	r, _ := c.Get(rig.srv.URL + "/api/auth/me")
@@ -387,7 +389,7 @@ func TestAcceptOpensAFixPullRequestAsTheUser(t *testing.T) {
 		t.Fatal("the list says a pull request was opened")
 	}
 	ps := gh.Pulls("demo/shop")
-	if len(ps) != 1 || ps[0].AutoMerge == "" || !strings.Contains(ps[0].Body, "@octo") {
+	if len(ps) != 1 || ps[0].AutoMerge != "" || !strings.Contains(ps[0].Body, "@octo") {
 		t.Fatalf("pull: %+v", ps)
 	}
 	if !strings.Contains(get(t, srv.URL+"/findings/"+id), "demo/shop#1") {
