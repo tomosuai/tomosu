@@ -25,6 +25,16 @@ Pull requests that change `engine/` will be closed with a pointer to this sectio
   on your own code. Format: [docs/rules-format.md](docs/rules-format.md).
 - **From the product.** Reject a false positive or write a custom rule in the console, then choose
   **Contribute**. You review exactly what is sent, and nothing is sent without your click.
+  Terminal: `tomosu rules contribute <id> --signoff "Name <email>" --yes`. Your credit and sign-off
+  are filled in from your last contribution (or your GitHub sign-in) and stay editable.
+- **Everything at once.** **Auto Contribute** on the Contributions page gathers every item not yet
+  sent (rejected findings, rules Tomosu Agent updated or discovered, rules from patterns,
+  contributions saved as files), cleans the examples (names, values, paths and secrets removed) and
+  tests each rule. A plan appears in the progress window: what to send, what to merge into a
+  duplicate (Tomosu Agent spots them when it is on) and what to leave out, with the reason.
+  **Apply plan** opens one pull request to `contributions/` as you, with your GitHub sign-in;
+  without one you get GitHub links short enough for GitHub. Maintainers review and merge.
+  Terminal: `tomosu rules contribute --all --engine URL`.
 - **Code.** Engine code isn't open to outside contributions yet (see
   [above](#engine-contributions-are-not-open-yet)); open an issue instead. Fixes to the GitHub
   Action, the demo and the docs are welcome now.
@@ -56,6 +66,12 @@ Pull requests that change `engine/` will be closed with a pointer to this sectio
 
 New rules start as `tier: unassigned` and `status: candidate`. Maintainers review them, run them
 in shadow mode, and set the tier when they merge.
+
+## Names come from `branding.yaml`
+
+The product name, hostnames and registries reach the binary through `-ldflags`, and
+`scripts/rename.sh <new-name>` changes the name in one step (CI checks that nothing is left
+behind). Never write the name in code: read it from `internal/brand` or configuration.
 
 ## Pull requests
 

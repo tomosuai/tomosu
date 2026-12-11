@@ -135,6 +135,15 @@ Fix pull requests always wait for a person to merge them; protect the default br
 
 The page lists the scanned branches, one row per scan, newest first, with buttons to scan again or remove a scan. Scanning a branch again adds a row; the newest scan of each branch is the one whose findings are on Findings, and older rows (marked "earlier scan") keep their counts and PDF report as history. The latest 50 branch scans are kept, and on top of them the newest scan of every branch scanned in the last 90 days, so scanning many feature branches never pushes out the only scan of `main`. From a terminal, `tomosu scan --github owner/name --branch feature/x` does the same with your `login github` sign-in and prints the report (text, JSON or SARIF) like any scan.
 
+## How the connection keeps your code yours
+
+Connecting GitHub lets your team sign in with their GitHub accounts, and lets **Accept** open a pull request with the fix. GitLab and Bitbucket work the same way with your own OAuth application: its secret stays in the engine's data folder, people act as themselves, and only findings are kept.
+
+- **It is your app, not ours.** *Connect GitHub* sends you to GitHub to create a small, private app in your own account or organisation. Its keys go straight to your engine and are kept in one file only the engine can read; we never see them. You choose which repositories it may use, and can change that or delete the app at any time.
+- **It works from your engine.** Accept fetches the one file it is fixing; **Pre-Merge** (scan a branch) downloads that branch to a temporary folder and deletes it when the scan ends. Only findings and a pull request number are kept. How code and data are handled is described in [PRIVACY.md](PRIVACY.md).
+- **People make the changes.** A pull request is opened as whoever clicked Accept, only if they have write access, never straight to your main branch, and it merges only after your own checks and reviews pass. Fix pull requests on public repositories never mention what was seen in production.
+- **Easy to undo.** *Disconnect* (or `tomosu disconnect github`) deletes the keys; deleting the app on GitHub removes its access entirely.
+
 ## Security notes
 
 - Sign-in uses GitHub's OAuth web flow with a one-time `state` value. The session is a random value in an `HttpOnly`, `SameSite=Lax` cookie, it lasts 7 days from its last use (30 days at most), or until you sign out. Sessions are kept in the engine's state database (`<data-dir>/state/state.db`, readable by the engine's user only), so restarting or rebuilding the engine does not sign anyone out. A GitHub session belongs to the app it was signed in with, and a browser unlocked with the start-up key stays unlocked only while that key is the same.

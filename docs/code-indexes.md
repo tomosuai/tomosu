@@ -16,7 +16,7 @@ The console's **Indexes & storage** page shows what is loaded and what is in it:
 tomosu index . --pack --out dist/indexes --service shop
 ```
 
-This writes `dist/indexes/<owner>-<repo>@<commit>.json.gz` (the index, gzip-compressed) and `<owner>-<repo>@<commit>.manifest.json`. The manifest holds the repository, commit, services, languages, counts and the SHA-256 of the data file. The same commit always produces the same bytes.
+This writes `dist/indexes/<owner>-<repo>@<commit>.json.gz` (the index, gzip-compressed, about 10× smaller) and `<owner>-<repo>@<commit>.manifest.json`. The manifest holds the repository, commit, services, languages, counts and the SHA-256 of the data file. The same commit always produces the same bytes.
 
 To let the engine check that an index really came from your CI, sign it with your own key:
 
