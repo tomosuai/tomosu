@@ -16,6 +16,124 @@ It listens on:
 
 By default the ports bind to `127.0.0.1` only. In a container or Kubernetes, pass `--listen 0.0.0.0 --ui 0.0.0.0:7600`, and restrict who can reach the ports with a network policy or `--ingest-token-file`.
 
+## Connect your own telemetry
+
+Your repository supplies the code index; your OpenTelemetry pipeline supplies the traffic; the
+engine matches them on `service.name` and `service.version`. Get that match right and every
+endpoint resolves to a function.
+
+```bash
+# 1. index your checkout (--repo and --commit default to git origin and HEAD)
+tomosu index . --service <your OTEL_SERVICE_NAME> --out ~/tomosu-indexes/svc.json
+
+# 2. run the engine on the folder of indexes (re-read as CI drops new ones in;
+#    to read them from a bucket instead, see code-indexes.md)
+tomosu run --index-dir ~/tomosu-indexes --data-dir ~/tomosu-data
+
+# 3. report a version the engine can match
+OTEL_SERVICE_NAME=<your-service>
+OTEL_RESOURCE_ATTRIBUTES=service.version=$(git rev-parse HEAD),deployment.environment.name=dev
+```
+
+Then add the engine as **one extra exporter** in the Collector you already run, in each pipeline,
+**alongside** your current backend — never instead of it. The bounded queue and short retries are
+deliberate: a stopped or overloaded engine must never back up your pipeline.
+[`demo/collector/config.yaml`](../demo/collector/config.yaml) is a complete working copy.
+
+```yaml
+exporters:
+  otlp/engine:
+    endpoint: engine:4317
+    tls: { insecure: true }
+    timeout: 2s
+    sending_queue: { enabled: true, num_consumers: 2, queue_size: 100 }
+    retry_on_failure: { enabled: true, initial_interval: 1s, max_elapsed_time: 5s }
+```
+
+With no Collector at all, point the SDK straight at the engine
+(`OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318`). Ports: **4317** OTLP/gRPC, **4318**
+OTLP/HTTP, **7600** local UI and its JSON API; everything binds to `127.0.0.1` by default. In a
+container or Kubernetes pass `--listen 0.0.0.0 --ui 0.0.0.0:7600` and restrict the ports with a
+network policy or `--ingest-token-file`.
+
+Check it took:
+
+```bash
+curl -s localhost:7600/api/runtime/services | python3 -m json.tool   # look for "match": "commit"
+```
+
+Every flag also has a `TOMOSU_*` environment variable and a key in `config.yaml`, so Kubernetes and
+CI secrets work without a file on disk. Sampling, retention, evaluation windows and the full flag
+list are below.
+
+## Pre-merge and runtime together: connect GitHub and OpenTelemetry
+
+Two shared names tie your repository and your telemetry together: the **service name** and the
+**commit**. CI stamps every code index with the repository, commit and services built from it;
+your running apps report `service.name` and `service.version` (the deployed commit). When they
+match, one engine runs both the pre-merge checks and the runtime signals, and joins them.
+
+```
+GitHub                                  your storage           engine (tomosu run)            your apps
+PR    → scan --diff → comment + SARIF                          ◄── OTLP copy from Collector ◄── OTel SDK
+main  → index --pack → index push ────► S3 / GCS / Azure ────► matches service + commit       service.name
+                                                               pre-merge checks + runtime     service.version=<commit>
+                                                               signals → Pre-merge + Runtime
+```
+
+**1. GitHub (code facts).** Add the bundled action ([`action/README.md`](../action/README.md)) with two jobs:
+
+- **Every pull request:** `tomosu scan --diff origin/main` checks the changed lines, posts one
+  summary comment and uploads SARIF. This needs no production telemetry. The Action builds the
+  engine with plain `go build`, which has no cloud address, so its scans send nothing to Tomosu
+  cloud; nothing needs turning off.
+- **Every merge to main:** `tomosu index . --pack --service shop`, then
+  `tomosu index push --to s3://your-bucket/shop`, publishes that commit's index.
+
+**2. OpenTelemetry (production facts).** In each app, set:
+
+```bash
+OTEL_SERVICE_NAME=shop
+OTEL_RESOURCE_ATTRIBUTES=service.version=<git commit>,deployment.environment.name=prod
+```
+
+Your deploy pipeline usually has the commit already. Then add the engine as one extra exporter in
+the Collector you already run, beside your current backend, with the safe settings shown under
+[Connect your own telemetry](#connect-your-own-telemetry).
+
+**3. Start the engine.**
+
+```bash
+tomosu run --listen 0.0.0.0 --index-source s3://your-bucket/shop --data-dir /var/lib/tomosu
+```
+
+That one process:
+
+- receives telemetry on 4317/4318;
+- pulls new indexes from the bucket every minute;
+- matches each running service and version to its index (`"match": "commit"` in
+  `/api/runtime/services`);
+- runs pre-merge checks on the deployed code and runtime signals on live traffic;
+- joins them by category and code location.
+
+A weakness in the code whose matching symptom is showing in production is labelled
+**Pre-merge + Runtime** and ranked first. Review in the local UI on port 7600 or with
+`tomosu explain`, then Accept or Reject.
+
+**Bring production into PR reviews too.** Point the scan at the running engine:
+`tomosu scan --diff origin/main --engine http://engine:7600`. A PR finding on code that is
+already misbehaving in production then shows as **Pre-merge + Runtime**.
+
+| Works today | Still to come |
+|---|---|
+| GitHub Action: scan on PRs, index on main | Helm chart (planned); use Docker or the binary for now |
+| Index push / pull through your own bucket | `tomosu doctor` for the whole setup (planned); `tomosu health` and Setup health cover most of it today |
+| `tomosu run` with telemetry and indexes together; runtime investigation | MCP server for agents (planned) |
+| Service + commit matching, origin labels, `explain`, Accept opening a fix PR on GitHub, GitLab or Bitbucket, fix safety timeline, context graph | Tomosu cloud: PRI, fix safety in production, the enterprise graph |
+
+To see it working end to end, follow [`docs/try-it/`](try-it/README.md) (guide 3 for labels
+and fixes, guide 4 for index delivery).
+
 ## What it does with the data
 
 | Step | What happens |
@@ -203,6 +321,7 @@ The **Context graph** page (`/graph`) starts from what the system does: a **syst
 - **Paid** (Tomosu cloud, shown locked): every repository, history, infrastructure (Kubernetes, AWS, Terraform), community knowledge and learning signals (what fixes held at other organisations).
 - **Also on:** each finding ("How this connects") and each service page ("Map").
 - **API:** `GET /api/graph[?view=system | view=area&area=<name> | focus=<node>&depth=<1..4>][&format=json|graphml|cypher]`. Node ids look like `svc:7`, `repo:acme/shop`, `fn:acme/shop:app.py:charge`, `find:<finding-id>`.
+- **Export:** GraphML opens in Gephi; Cypher loads into your own Neo4j.
 - **CLI:** `tomosu graph --engine URL [--view system | --view area --area NAME] [--focus id] [--depth n] [--format json|graphml|cypher] [--out file]`, or `--index-dir D` (or index files) for the code alone without an engine.
 
 ## Model assist in the running engine

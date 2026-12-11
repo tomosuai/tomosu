@@ -164,3 +164,57 @@ Bundle upload and rollback (for air-gapped installs) are not in the menu any mor
 ## Settings
 
 The Settings page shows the essentials: who may change settings (`run.admins`), your own AI model, **Code indexes** (where they come from: a local folder, Amazon S3, Google Cloud Storage or Azure Blob Storage, with only the chosen storage's fields shown and a **Test connection** button; see [code-indexes.md](code-indexes.md)), where contributions go, and how long history is kept. **All settings** shows every setting with where its value came from.
+
+## PRI: Production Reliability Index
+
+A score from 0 to 100 (**Fragile**, **Good**, **Reliable**) with its eight indices, shown as a banner
+on Findings, each service page and the Dashboard (per repository), and as a Runtime column.
+
+![The PRI banner for a repository](images/pri-banner.png)
+
+| | |
+|---|---|
+| **Needs** | A free Tomosu cloud account: sign up with Google or GitHub (`cloud_url` in `branding.yaml`, or `TOMOSU_CLOUD_URL`). Until then it is locked. |
+| **Live** | Updates a few seconds after every Accept, Reject, scan or fix PR change; an accepted fix counts at once (the banner says how many are not merged yet). |
+| **Details** | The PRI page shows the score, a score-over-time chart, what it is based on and each index as a card with its own trend line. |
+| **Dashboard** | Its second row draws PRI over time, service PRI trends, the PRI now per repository and service (lowest first) and what the score is made of. The engine keeps this history itself, from the scores the cloud returns. |
+| **Older repositories** | "PRI unavailable" offers **Rescan**, or **Score past scans** (saved scans scored with their dates, marked as calculated later). |
+| **Private** | Only opaque handles and numbers leave the engine; see them at `/api/pri/preview`. |
+
+Auto Fix plans say how many fixes the PRI will count once applied.
+
+![PRI over time and what the score is made of](images/pri-charts.png)
+
+## Fix safety
+
+Every accepted fix is followed after its pull request. What is free and what needs Tomosu cloud:
+
+| Stage | Free, in the engine | With Tomosu cloud |
+|---|---|---|
+| **Merged** | ✅ | ✅ |
+| **In the code** at a later commit (its fix marker is recorded in each code index) | ✅ | ✅ |
+| **Deployed** (a running service reports that commit) | ✅ | ✅ |
+| **Kept 14 days**, or **reverted** | ✅ | ✅ |
+| Following the pull request's **checks** | 🔒 locked | ✅ |
+| **Checking production after the deploy** (early access): a fix that made things worse reopens its finding, alerts you on Slack or by email, and offers a revert pull request | 🔒 locked | ✅ |
+
+The timeline is on the finding, in **Fixes in flight** on the Dashboard and from `tomosu fix timeline`.
+More: [github.md](github.md). Walkthrough: [`docs/try-it/17-fix-safety.md`](try-it/17-fix-safety.md).
+
+![Fixes in flight on the Dashboard (repository names blurred)](images/fix-safety.png)
+
+## Community Rules and Pro Rules
+
+- **Profile** shows your plan: a Tomosu cloud account is **Pro**; the engine's own GitHub, GitLab or
+  Bitbucket sign-in alone is Community.
+- **Pro Rules** (under Rules, next to **Community Rules**) lists a Pro account's rules by name and
+  what they protect against.
+- They arrive from Tomosu cloud as one encrypted package for this engine (no extra program to
+  install), are opened in memory only, update daily and work offline until they expire, and how they
+  detect is never shown.
+
+![The Community Rules catalogue](images/rules.png)
+
+## Long pages
+
+Long text folds to a few lines with **See more**, and long lists show their first rows with **Show more**, on every page.
