@@ -1,0 +1,1 @@
+{"runtime": {"template": "worker[<num>]: segfault at <hex> ip <hex> sp <hex> error <num> in libfoo.so[<hex>+<hex>]", "count": 3, "is_error": true, "severity": 17}}

@@ -1,0 +1,7 @@
+{
+  "runtime": {
+    "template": "messages.<num>.content.<num>: unexpected `tool_use_id` found in `tool_result` blocks: <id>. Each `tool_result` block must have a corresponding `tool_use` block in the previous message.",
+    "count": 1,
+    "is_error": true
+  }
+}

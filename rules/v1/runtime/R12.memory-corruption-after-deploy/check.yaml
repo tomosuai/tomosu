@@ -1,0 +1,30 @@
+# Detection logic for one runtime signal. Overlays the catalogue entry with the same id.
+# The release lesson of fleet-wide outages: a memory-corruption crash (the
+# messages of R16.memory-corruption-crash) that comes from a version that
+# started in the recent window, while the versions already running are not
+# crashing this way. Stop the rollout before it reaches every server.
+# new_version, new_version_count and old_version_count compare the log lines
+# of the new release with those of the versions already running; set
+# service.version on every process (and on collected container output) for
+# them to be known. Starts in shadow.
+checks:
+  - id: R12.memory-corruption-after-deploy
+    category: 'R12'
+    kind: runtime
+    version: 1
+    status: shadow
+    weight: 0.9
+    detect:
+      analyzer: cel
+      target: log
+      condition: |-
+        (runtime.is_error || runtime.severity == 0) &&
+          runtime.template.matches(params.memory_corruption) &&
+          runtime.new_version != "" && runtime.new_version_count >= params.min_count &&
+          double(runtime.new_version_count) >= params.min_share * double(runtime.count)
+      params:
+        memory_corruption: '(?i)double free or corruption|free\(\): invalid (pointer|size|next size)|munmap_chunk\(\): invalid pointer|realloc\(\): invalid (pointer|old size|next size)|malloc\(\): (memory corruption|corrupted|unaligned|invalid|mismatching|unsorted double linked list corrupted|smallbin double linked list corrupted|largebin double linked list corrupted)|corrupted (size vs\.? prev_size|double-linked list|top size)|stack smashing detected|buffer overflow detected|addresssanitizer: (attempting )?(heap-use-after-free|heap-buffer-overflow|stack-buffer-overflow|global-buffer-overflow|stack-use-after-return|stack-use-after-scope|use-after-poison|double-free|bad-free)|segfault at|segmentation (fault|violation)|sigsegv|sigbus|general protection (fault|ip)|fatal error: concurrent map (writes|read and map write|iteration and map write)|unexpected signal during runtime execution|^fatal error: fault|a fatal error has been detected by the java runtime environment|exception_access_violation|accessviolationexception|attempted to read or write protected memory|fatal python error: (segmentation fault|bus error|aborted)'
+        min_count: 1
+        min_share: 0.8
+    remediation:
+      summary: 'Memory-corruption crashes started with the new release and the versions already running are not crashing this way: stop the rollout and roll back before it reaches every server, then find the change in the release that touches native code, unsafe memory or shared state.'

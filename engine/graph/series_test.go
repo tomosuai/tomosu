@@ -277,3 +277,40 @@ func keys(m map[string]Subject) []string {
 	}
 	return out
 }
+
+// A log message knows how much of it came from a release that started in
+// the recent window: a crash only the new version writes points at the deploy.
+func TestLogSubjectsCompareReleases(t *testing.T) {
+	st, w, _ := setup(t)
+	now := time.Now()
+	errSev := logspb.SeverityNumber_SEVERITY_NUMBER_ERROR
+	info := logspb.SeverityNumber_SEVERITY_NUMBER_INFO
+	v1 := otlptest.Res{Service: "shop", Version: "v1", Env: "prod", Instance: "shop-1"}
+	v2 := otlptest.Res{Service: "shop", Version: "v2", Env: "prod", Instance: "shop-2"}
+	solo := otlptest.Res{Service: "cart", Version: "c1", Env: "prod", Instance: "cart-1"}
+	add(t, w, telemetry.Logs, otlptest.Logs(v1,
+		otlptest.LogSpec{Time: now.Add(-30 * time.Minute), Severity: info, Body: "request served"},
+		otlptest.LogSpec{Time: now.Add(-time.Minute), Severity: info, Body: "request served"},
+		otlptest.LogSpec{Time: now.Add(-time.Minute), Severity: errSev, Body: "worker died"}))
+	add(t, w, telemetry.Logs, otlptest.Logs(v2,
+		otlptest.LogSpec{Time: now.Add(-2 * time.Minute), Severity: errSev, Body: "worker died"},
+		otlptest.LogSpec{Time: now.Add(-time.Minute), Severity: errSev, Body: "worker died"},
+		otlptest.LogSpec{Time: now.Add(-time.Minute), Severity: errSev, Body: "worker died"}))
+	add(t, w, telemetry.Logs, otlptest.Logs(solo,
+		otlptest.LogSpec{Time: now.Add(-time.Minute), Severity: errSev, Body: "cart failed"}))
+	if err := w.FlushAll(); err != nil {
+		t.Fatal(err)
+	}
+	by := subjectsBy(t, st, TargetLog, now)
+	died, served, cart := by["worker died"], by["request served"], by["cart failed"]
+	if died.Facts["new_version"] != "v2" || died.Facts["new_version_count"] != int64(3) || died.Facts["old_version_count"] != int64(1) {
+		t.Errorf("worker died facts %v", died.Facts)
+	}
+	if served.Facts["new_version"] != "v2" || served.Facts["new_version_count"] != int64(0) || served.Facts["old_version_count"] != int64(1) {
+		t.Errorf("request served facts %v", served.Facts)
+	}
+	// A service with no earlier version has no new one.
+	if cart.Facts["new_version"] != "" || cart.Facts["new_version_count"] != int64(0) || cart.Facts["old_version_count"] != int64(1) {
+		t.Errorf("cart facts %v", cart.Facts)
+	}
+}

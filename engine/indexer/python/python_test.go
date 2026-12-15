@@ -763,3 +763,62 @@ def add(item, items=[], seen=set(), *, opts={}, name="x", n=None):
 		}
 	}
 }
+
+// receiver_scope says where the object a call goes through was built. A
+// conversation memory built once at module level and used inside a request
+// handler is one history for every user; one built in the handler is not.
+func TestReceiverScope(t *testing.T) {
+	f := index(t, `from fastapi import FastAPI
+from langchain.memory import ConversationBufferMemory
+
+app = FastAPI()
+memory = ConversationBufferMemory()
+
+class Bot:
+    def __init__(self):
+        self.mem = ConversationBufferMemory()
+    def reply(self, msg):
+        self.mem.save_context({"input": msg}, {"output": "ok"})
+
+@app.post("/chat")
+def chat(msg: str):
+    memory.save_context({"input": msg}, {"output": "ok"})
+    mine = ConversationBufferMemory()
+    mine.chat_memory.add_user_message(msg)
+
+def shadowed(memory):
+    memory.clear()
+`)
+	got := map[int]string{}
+	for _, s := range sites(f, indexer.SiteCall) {
+		if n, _ := s.Facts["name"].(string); n == "save_context" || n == "add_user_message" || n == "clear" {
+			got[s.Line] = s.Facts["receiver_scope"].(string)
+		}
+	}
+	want := map[int]string{11: "instance", 15: "module", 17: "function", 20: ""}
+	for l, x := range want {
+		if got[l] != x {
+			t.Errorf("line %d receiver_scope = %q, want %q (all: %v)", l, got[l], x, got)
+		}
+	}
+}
+
+// shared_state entries say whether a function writes them: a module-level
+// list a handler appends to is shared state, one only read is configuration.
+func TestSharedStateWritten(t *testing.T) {
+	f := index(t, `history = []
+SYSTEM = [{"role": "system", "content": "be brief"}]
+
+def chat(msg):
+    history.append(msg)
+    return SYSTEM + history
+`)
+	written := map[string]any{}
+	for _, e := range f.Facts["shared_state"].([]any) {
+		m := e.(map[string]any)
+		written[m["name"].(string)] = m["written"]
+	}
+	if written["history"] != true || written["SYSTEM"] != false {
+		t.Fatalf("written = %v", written)
+	}
+}

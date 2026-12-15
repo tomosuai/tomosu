@@ -483,7 +483,7 @@ func (s *Store) logSubjects(w Window) ([]Subject, error) {
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.db.Query(`SELECT t.id, t.service_id, t.severity, t.template, t.count, t.with_trace, t.exc_type, t.exc_message, m.minute, m.count
+	rows, err := s.db.Query(`SELECT t.id, t.service_id, t.severity, t.template, t.count, t.with_trace, t.exc_type, t.exc_message, m.minute, m.version, m.count
 		FROM log_templates t JOIN log_minutes m ON m.template_id = t.id WHERE m.minute >= ?`, baseFrom)
 	if err != nil {
 		return nil, err
@@ -497,26 +497,45 @@ func (s *Store) logSubjects(w Window) ([]Subject, error) {
 		total, withTrace   int64
 		recent, base       int64
 		recentMin, peakMin map[int64]int64
+		recentVer          map[string]int64
 	}
 	by := map[int64]*acc{}
+	// Every log line a service wrote, by version, in each window: a version
+	// that logs now and logged nothing in the baseline started in the recent
+	// window (a deploy).
+	svcRecent, svcBase := map[int64]map[string]int64{}, map[int64]map[string]int64{}
+	bump := func(m map[int64]map[string]int64, svc int64, v string, n int64) {
+		if m[svc] == nil {
+			m[svc] = map[string]int64{}
+		}
+		m[svc][v] += n
+	}
 	for rows.Next() {
 		var id, svc, total, wt, minute, n int64
 		var sev int
-		var tpl, excType, excMsg string
-		if err := rows.Scan(&id, &svc, &sev, &tpl, &total, &wt, &excType, &excMsg, &minute, &n); err != nil {
+		var tpl, excType, excMsg, ver string
+		if err := rows.Scan(&id, &svc, &sev, &tpl, &total, &wt, &excType, &excMsg, &minute, &ver, &n); err != nil {
 			return nil, err
 		}
 		a := by[id]
 		if a == nil {
-			a = &acc{svc: svc, sev: sev, tpl: tpl, excType: excType, excMsg: excMsg, total: total, withTrace: wt, recentMin: map[int64]int64{}}
+			a = &acc{svc: svc, sev: sev, tpl: tpl, excType: excType, excMsg: excMsg, total: total, withTrace: wt,
+				recentMin: map[int64]int64{}, recentVer: map[string]int64{}}
 			by[id] = a
 		}
 		if minute >= recentFrom {
 			a.recent += n
 			a.recentMin[minute] += n
+			a.recentVer[ver] += n
+			bump(svcRecent, svc, ver, n)
 		} else {
 			a.base += n
+			bump(svcBase, svc, ver, n)
 		}
+	}
+	newVer := map[int64]string{}
+	for svc, rec := range svcRecent {
+		newVer[svc] = newLogVersion(rec, svcBase[svc])
 	}
 	var out []Subject
 	for id, a := range by {
@@ -545,11 +564,47 @@ func (s *Store) logSubjects(w Window) ([]Subject, error) {
 			"trace_share": ratio(float64(a.withTrace), float64(a.total)), "placeholders": ph,
 			"exception_type": a.excType, "exception_message": a.excMsg,
 		}
+		// The release comparison: how much of this message came from a
+		// version that started in the recent window, and how much from the
+		// versions already running.
+		nv := newVer[a.svc]
+		f["new_version"], f["new_version_count"], f["old_version_count"] = nv, int64(0), a.recent
+		if nv != "" {
+			f["new_version_count"], f["old_version_count"] = a.recentVer[nv], a.recent-a.recentVer[nv]
+		}
 		out = append(out, Subject{Target: TargetLog, Key: fmt.Sprintf("log:%d", id), Service: svcs[a.svc], Label: a.tpl,
 			LinkSubject: fmt.Sprintf("log:%d", id), Facts: f, Versions: s.versions(a.svc, w)})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Key < out[j].Key })
 	return out, rows.Err()
+}
+
+// newLogVersion is the version of a service that started logging in the
+// recent window: it logged recently, logged nothing in the baseline, and the
+// baseline had another named version logging. With several, the one that
+// logged most (ties by name); "" when there is none. It is the same notion of
+// a new version as deployFacts uses for endpoints, counted on log lines.
+func newLogVersion(recent, base map[string]int64) string {
+	old := false
+	for v, n := range base {
+		if v != "" && n > 0 {
+			old = true
+			break
+		}
+	}
+	if !old {
+		return ""
+	}
+	nv, best := "", int64(0)
+	for v, n := range recent {
+		if v == "" || n == 0 || base[v] > 0 {
+			continue
+		}
+		if n > best || (n == best && v < nv) {
+			nv, best = v, n
+		}
+	}
+	return nv
 }
 
 func (s *Store) serviceSubjects(w Window) ([]Subject, error) {

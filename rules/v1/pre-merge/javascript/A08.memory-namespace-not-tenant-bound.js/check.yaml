@@ -1,0 +1,52 @@
+# Detection logic for one check. Overlays the catalogue entry with the same id.
+# Starts in shadow: findings are counted, not shown, until it proves precise on real code.
+# Examples in tests/ are written from scratch for this repository.
+#
+# The JavaScript and TypeScript side of A08.memory-namespace-not-tenant-bound:
+#   1. a LangChain memory or ConversationChain built at module level and used on
+#      a request path (receiver_scope "module");
+#   2. a module-level array that functions push to, passed to a model call as
+#      its messages;
+#   3. a LangGraph call on a request path whose thread or session id is a fixed
+#      literal.
+# A Next.js route file is a request path; module scope there is shared by every
+# request the server instance handles.
+checks:
+  - id: A08.memory-namespace-not-tenant-bound.js
+    category: 'A08'
+    kind: pre-merge
+    tier: community
+    name: 'Conversation memory shared by every user of the service (JavaScript)'
+    version: 1
+    status: shadow
+    weight: 0.7
+    scope: {languages: [javascript, typescript]}
+    pairs_with: [AR08.conversation-history-rejected, AR08.cross-tenant-memory-read]
+    detect:
+      analyzer: cel
+      target: call
+      applies: |-
+        site.in_route_path && !code.is_test && code.model_sdks.size() > 0 &&
+          (site.receiver_type.matches(params.stateful) || site.callee.matches(params.model_call) ||
+           site.name.matches(params.graph_methods))
+      condition: |-
+        site.in_route_path && !code.is_test && code.model_sdks.size() > 0 && (
+          (site.receiver_scope == "module" && site.receiver_type.matches(params.stateful)) ||
+          (site.callee.matches(params.model_call) &&
+            code.shared_state.exists(s, s.scope == "module" && s.kind == "list" && s.written &&
+              (params.history_kwargs.exists(k, k in site.kwarg && site.kwarg[k] == s.name) ||
+               (site.nargs > 0 && site.args[0] == s.name)))) ||
+          (code.imports.exists(m, m.matches(params.graph_modules)) && site.name.matches(params.graph_methods) &&
+            (site.args.exists(a, a.matches(params.fixed_thread)) ||
+             site.kwarg.exists(k, site.kwarg[k].matches(params.fixed_thread)))))
+      params:
+        stateful: '(^|[./])(BufferMemory|BufferWindowMemory|ConversationSummaryMemory|ConversationSummaryBufferMemory|ConversationTokenBufferMemory|EntityMemory|VectorStoreRetrieverMemory|CombinedMemory|ChatMessageHistory|InMemoryChatMessageHistory|ConversationChain)(\.|$)'
+        model_call: '(chat\.completions\.create|responses\.create|messages\.create|messages\.stream|generateContent|sendMessage|(^|\.)(generateText|streamText|generateObject|streamObject)|(^|\.)invoke|(^|\.)stream)$'
+        history_kwargs: ['messages', 'contents', 'history', 'chatHistory', 'input']
+        graph_modules: '^(@langchain/|langchain)'
+        graph_methods: '^(invoke|stream|streamEvents|getState|updateState|getStateHistory)$'
+        fixed_thread: '["'']?(thread_id|threadId|session_id|sessionId)["'']?\s*:\s*(["''][^"''{}+`]*["'']|\d+)\s*[,}]'
+    risk: 'This conversation memory is one object for the whole server, so every user''s messages go into the same history. One customer''s details can appear in another customer''s answer, and when two requests write at the same time the history can end up with a tool call and its result out of order, which the model provider then rejects and the chat stops working.'
+    remediation:
+      summary: 'Keep one memory per conversation, keyed by the signed-in user and session: create it inside the handler from a store looked up by session id (RunnableWithMessageHistory with getMessageHistory), or pass a thread_id derived from the user to LangGraph instead of a fixed value.'
+      behavior_note: 'Each user sees only their own history; nothing else changes.'
