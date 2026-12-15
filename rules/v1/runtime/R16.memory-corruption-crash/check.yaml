@@ -1,0 +1,29 @@
+# Detection logic for one runtime signal. Overlays the catalogue entry with the same id.
+# A process died because its memory was corrupted: the messages the C library,
+# the operating system and language runtimes print as they stop a process
+# whose memory is damaged (glibc heap checks, stack protector, AddressSanitizer,
+# kernel segfault lines, Go's concurrent map fatal errors, the JVM's fatal
+# error report, .NET's AccessViolationException, Python's fatal error).
+# These go to the console, not through the application's logger, so the
+# Collector must collect container output (filelog) for them to arrive; they
+# count when the line has no severity (0), as console output has none.
+# A segfault also matches R16.unhandled-crash; this signal says what kind of
+# crash it is and that retrying does not help. Starts in shadow.
+checks:
+  - id: R16.memory-corruption-crash
+    category: 'R16'
+    kind: runtime
+    version: 1
+    status: shadow
+    weight: 0.8
+    detect:
+      analyzer: cel
+      target: log
+      condition: |-
+        (runtime.is_error || runtime.severity == 0) &&
+          runtime.template.matches(params.memory_corruption) && runtime.count >= params.min_count
+      params:
+        memory_corruption: '(?i)double free or corruption|free\(\): invalid (pointer|size|next size)|munmap_chunk\(\): invalid pointer|realloc\(\): invalid (pointer|old size|next size)|malloc\(\): (memory corruption|corrupted|unaligned|invalid|mismatching|unsorted double linked list corrupted|smallbin double linked list corrupted|largebin double linked list corrupted)|corrupted (size vs\.? prev_size|double-linked list|top size)|stack smashing detected|buffer overflow detected|addresssanitizer: (attempting )?(heap-use-after-free|heap-buffer-overflow|stack-buffer-overflow|global-buffer-overflow|stack-use-after-return|stack-use-after-scope|use-after-poison|double-free|bad-free)|segfault at|segmentation (fault|violation)|sigsegv|sigbus|general protection (fault|ip)|fatal error: concurrent map (writes|read and map write|iteration and map write)|unexpected signal during runtime execution|^fatal error: fault|a fatal error has been detected by the java runtime environment|exception_access_violation|accessviolationexception|attempted to read or write protected memory|fatal python error: (segmentation fault|bus error|aborted)'
+        min_count: 1
+    remediation:
+      summary: 'A process stopped because its memory was corrupted: a bad pointer, a write past the end of a buffer, memory freed twice, or a map changed by two threads at once. Retrying or restarting does not fix it. Roll back the release if it started after a deploy, keep a core dump or the crash report for the developers, and look first at native code (C or C++ libraries, extensions, unsafe blocks) and shared state changed without a lock.'
