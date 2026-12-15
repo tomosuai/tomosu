@@ -897,3 +897,52 @@ function connect() {
 		}
 	}
 }
+
+// receiver_scope says where the object a call goes through was built: a
+// memory created once at the top of the file is shared by every request.
+func TestReceiverScope(t *testing.T) {
+	f := index(t, "m.ts", `import express from "express";
+import { BufferMemory } from "langchain/memory";
+const app = express();
+const memory = new BufferMemory();
+app.post("/chat", async (req, res) => {
+  await memory.saveContext({ input: req.body.q }, { output: "ok" });
+  const mine = new BufferMemory();
+  await mine.saveContext({ input: req.body.q }, { output: "ok" });
+});
+function shadowed(memory: BufferMemory) { return memory.clear(); }
+`)
+	got := map[int]string{}
+	for _, s := range f.Sites {
+		if s.Kind != indexer.SiteCall {
+			continue
+		}
+		if n, _ := s.Facts["name"].(string); n == "saveContext" || n == "clear" {
+			got[s.Line] = s.Facts["receiver_scope"].(string)
+		}
+	}
+	want := map[int]string{6: "module", 8: "function", 10: ""}
+	for l, x := range want {
+		if got[l] != x {
+			t.Errorf("line %d receiver_scope = %q, want %q (all: %v)", l, got[l], x, got)
+		}
+	}
+}
+
+func TestSharedStateWritten(t *testing.T) {
+	f := index(t, "h.js", `const history = [];
+const SYSTEM = [{ role: "system", content: "be brief" }];
+export function chat(msg) {
+  history.push(msg);
+  return SYSTEM.concat(history);
+}
+`)
+	written := map[string]any{}
+	for _, e := range f.Facts["shared_state"].([]any) {
+		m := e.(map[string]any)
+		written[m["name"].(string)] = m["written"]
+	}
+	if written["history"] != true || written["SYSTEM"] != false {
+		t.Fatalf("written = %v", written)
+	}
+}

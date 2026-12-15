@@ -320,6 +320,7 @@ signals:
   - {id: AR08.cross-tenant-memory-read, category: AR08, name: "Agent reads memory belonging to another tenant or user", means: "One customer's data changes another customer's answer or workflow.", inputs: [traces, logs], status: deferred, notes: "Outside the v1 agentic subset."}
   - {id: AR08.restart-loses-or-misresumes-checkpoint, category: AR08, name: "Restart loses required checkpoint or resumes the wrong workflow state", means: "Customers must restart work or receive inconsistent recovery.", inputs: [traces, logs], status: deferred, notes: "Outside the v1 agentic subset."}
   - {id: AR08.checkpoint-restore-fails-after-version-change, category: AR08, name: "Checkpoint restore fails after agent version change", means: "Paused or interrupted runs cannot resume.", inputs: [traces, logs, deploy-events], status: deferred, notes: "Outside the v1 agentic subset."}
+  - {id: AR08.conversation-history-rejected, category: AR08, name: "Model provider rejects a conversation history whose tool calls and results are out of order", means: "The conversation is broken: every later message from that user fails until the history is cleared.", inputs: [logs]}
   - {id: AR08.corrected-memory-still-used, category: AR08, name: "Incorrect memory remains in use after verified correction", means: "The agent repeatedly applies an outdated or false customer fact.", inputs: [traces, logs], status: deferred, notes: "Outside the v1 agentic subset."}
 
   # ---------------- AR09 Context Management ----------------

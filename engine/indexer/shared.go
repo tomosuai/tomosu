@@ -50,3 +50,29 @@ func MutableKind(text string) string {
 	}
 	return ""
 }
+
+// MarkSharedWrites adds `written` to each file-level shared_state entry: true
+// when a function in the file changes it (a shared_write site names it). A
+// module-level list that functions only read is configuration; one they
+// append to is state that every caller shares.
+func MarkSharedWrites(f *File) {
+	state, ok := f.Facts["shared_state"].([]any)
+	if !ok {
+		return
+	}
+	written := map[string]bool{}
+	for _, s := range f.Sites {
+		if s.Kind != SiteSharedWrite {
+			continue
+		}
+		if v, ok := s.Facts["var"].(string); ok {
+			written[v] = true
+		}
+	}
+	for _, e := range state {
+		if m, ok := e.(map[string]any); ok {
+			name, _ := m["name"].(string)
+			m["written"] = written[name]
+		}
+	}
+}

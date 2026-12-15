@@ -1,0 +1,7 @@
+{
+  "runtime": {
+    "template": "anthropic.BadRequestError: Error code: <num> - messages.<num>: `tool_use` ids were found without `tool_result` blocks immediately after: <id>. Each `tool_use` block must have a corresponding `tool_result` block in the next message.",
+    "count": 7,
+    "is_error": true
+  }
+}

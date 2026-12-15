@@ -137,6 +137,7 @@ func (ix *Indexer) Index(p string, src []byte) (indexer.File, error) {
 	indexer.MarkRoutes(&f, w.handlers)
 	indexer.AnnotateExitPaths(&f, false, false)
 	indexer.AnnotateService(&f, indexer.GoService)
+	indexer.MarkSharedWrites(&f)
 	indexer.AnnotateAgents(&f)
 	errcheck.Annotate(&f, root, src, Lang)
 	spans.Annotate(&f, root, src, Lang)

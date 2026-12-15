@@ -1,0 +1,7 @@
+{
+  "runtime": {
+    "template": "tool call completed: lookup_order in <num> ms",
+    "count": 900,
+    "is_error": false
+  }
+}

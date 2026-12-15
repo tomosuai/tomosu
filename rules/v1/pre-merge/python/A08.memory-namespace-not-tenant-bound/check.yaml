@@ -1,0 +1,57 @@
+# Detection logic for one check. Overlays the catalogue entry with the same id.
+# Starts in shadow: findings are counted, not shown, until it proves precise on real code.
+# Examples in tests/ are written from scratch for this repository.
+#
+# One conversation memory for the whole process, used from request handlers:
+# every user's messages go into the same history. Three shapes:
+#   1. a memory object, or a chain or chat engine that owns one, built at module
+#      level and used on a request path (receiver_scope "module");
+#   2. a module-level list that functions append to, passed to a model call as
+#      its history;
+#   3. a LangGraph or RunnableWithMessageHistory call on a request path whose
+#      thread or session id is a fixed literal.
+# Memory built per request, or looked up by a session or user id, is fine.
+checks:
+  - id: A08.memory-namespace-not-tenant-bound
+    category: 'A08'
+    kind: pre-merge
+    tier: community
+    name: 'Conversation memory shared by every user of the service'
+    version: 1
+    status: shadow
+    weight: 0.7
+    scope: {languages: [python], frameworks: [langchain, langgraph, llama_index, openai, anthropic, litellm]}
+    pairs_with: [AR08.conversation-history-rejected, AR08.cross-tenant-memory-read]
+    detect:
+      analyzer: cel
+      target: call
+      applies: |-
+        site.in_route_path && !code.is_test && (
+          (code.model_sdks.size() > 0 && (site.receiver_type.matches(params.stateful) || "memory" in site.receiver_kwargs ||
+            site.callee.matches(params.model_call))) ||
+          (code.imports.exists(m, m.matches(params.graph_modules)) && site.name.matches(params.graph_methods)))
+      condition: |-
+        site.in_route_path && !code.is_test && (
+          (code.model_sdks.size() > 0 && site.receiver_scope == "module" &&
+            (site.receiver_type.matches(params.stateful) || "memory" in site.receiver_kwargs)) ||
+          (code.model_sdks.size() > 0 && site.callee.matches(params.model_call) &&
+            code.shared_state.exists(s, s.scope == "module" && s.kind == "list" && s.written &&
+              (params.history_kwargs.exists(k, k in site.kwarg && site.kwarg[k] == s.name) ||
+               (site.nargs > 0 && site.args[0] == s.name)))) ||
+          (code.imports.exists(m, m.matches(params.graph_modules)) && site.name.matches(params.graph_methods) &&
+            (site.args.exists(a, a.matches(params.fixed_thread)) ||
+             site.kwarg.exists(k, site.kwarg[k].matches(params.fixed_thread)))))
+      params:
+        # Memory classes, and chains and chat engines that create one when given none.
+        stateful: '(^|\.)(ConversationBufferMemory|ConversationBufferWindowMemory|ConversationSummaryMemory|ConversationSummaryBufferMemory|ConversationTokenBufferMemory|ConversationEntityMemory|ConversationKGMemory|VectorStoreRetrieverMemory|CombinedMemory|ChatMessageHistory|InMemoryChatMessageHistory|ConversationChain|ChatMemoryBuffer|ChatSummaryMemoryBuffer|SimpleChatEngine|ContextChatEngine|CondensePlusContextChatEngine|CondenseQuestionChatEngine|as_chat_engine)(\.|$)'
+        model_call: '(chat\.completions\.create|responses\.create|messages\.create|messages\.stream|generate_content|send_message|(^|\.)a?completion|(^|\.)a?invoke|(^|\.)a?stream|(^|\.)a?predict_messages)$'
+        history_kwargs: ['messages', 'contents', 'history', 'chat_history', 'input']
+        graph_modules: '^(langgraph|langchain|langchain_core|langchain_community)(\.|$)'
+        graph_methods: '^(a?invoke|a?stream|astream_events|stream_events|a?get_state|a?update_state|a?get_state_history)$'
+        # thread_id / session_id given as a fixed string or number, not a variable,
+        # an f-string or an expression.
+        fixed_thread: '["'']?(thread_id|session_id|conversation_id)["'']?\s*:\s*(["''][^"''{}+]*["'']|\d+)\s*[,}]'
+    risk: 'This conversation memory is one object for the whole service, so every user''s messages go into the same history. One customer''s details can appear in another customer''s answer, and when two requests write at the same time the history can end up with a tool call and its result out of order, which the model provider then rejects and the chat stops working.'
+    remediation:
+      summary: 'Keep one memory per conversation, keyed by the signed-in user and session: build it inside the request from a store looked up by session id (RunnableWithMessageHistory with get_session_history, a chat store per user), or pass a thread_id derived from the user to LangGraph instead of a fixed value.'
+      behavior_note: 'Each user sees only their own history; nothing else changes.'

@@ -140,6 +140,7 @@ func (ix *Indexer) Index(p string, src []byte) (indexer.File, error) {
 	// Rust releases on drop, so every acquisition is released on all paths.
 	indexer.AnnotateExitPaths(&f, false, true)
 	indexer.AnnotateService(&f, indexer.RustService)
+	indexer.MarkSharedWrites(&f)
 	indexer.AnnotateAgents(&f)
 	errcheck.Annotate(&f, root, src, Lang)
 	spans.Annotate(&f, root, src, Lang)

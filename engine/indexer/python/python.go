@@ -110,6 +110,7 @@ func (ix *Indexer) Index(p string, src []byte) (indexer.File, error) {
 	f.Bindings = w.bindings
 	indexer.AnnotateExitPaths(&f, true, false)
 	indexer.AnnotateService(&f, indexer.PythonService)
+	indexer.MarkSharedWrites(&f)
 	indexer.AnnotateAgents(&f)
 	errcheck.Annotate(&f, root, src, "python")
 	spans.Annotate(&f, root, src, "python")
@@ -383,10 +384,13 @@ func (w *walker) ctorOf(call *node) ctorFacts {
 }
 
 // receiverCtor returns how the receiver of a call was constructed, for a
-// local variable or a self attribute assigned from exactly one call.
-func (w *walker) receiverCtor(obj *node) (ctorFacts, bool) {
+// local variable or a self attribute assigned from exactly one call, and
+// where that construction lives: "module" (one object for the whole process,
+// shared by every request), "function" (built for this call) or "instance"
+// (an attribute on self).
+func (w *walker) receiverCtor(obj *node) (ctorFacts, string, bool) {
 	if obj == nil {
-		return ctorFacts{}, false
+		return ctorFacts{}, "", false
 	}
 	switch obj.Kind() {
 	case "identifier":
@@ -397,12 +401,15 @@ func (w *walker) receiverCtor(obj *node) (ctorFacts, bool) {
 		for i := len(w.fns) - 1; i >= 0; i-- {
 			if c, ok := w.fns[i].ctor[name]; ok {
 				if w.fns[i].scope != nil && w.fns[i].scope.Has(name) && w.fns[i].scope.Count(name) > 1 {
-					return ctorFacts{}, false // rebound elsewhere in this scope
+					return ctorFacts{}, "", false // rebound elsewhere in this scope
 				}
-				return c, true
+				if i == 0 {
+					return c, "module", true
+				}
+				return c, "function", true
 			}
 			if _, bound := w.fns[i].vars[name]; bound || w.fns[i].scope.Has(name) {
-				return ctorFacts{}, false
+				return ctorFacts{}, "", false
 			}
 		}
 	case "attribute":
@@ -410,11 +417,14 @@ func (w *walker) receiverCtor(obj *node) (ctorFacts, bool) {
 		if o != nil && at != nil && o.Kind() == "identifier" && w.text(o) == "self" && len(w.classes) > 0 {
 			if _, ok := w.selfAttr(w.text(at)); ok {
 				c, ok := w.selfCtor[w.classKey()][w.text(at)]
-				return c, ok
+				if !ok {
+					return ctorFacts{}, "", false
+				}
+				return c, "instance", true
 			}
 		}
 	}
-	return ctorFacts{}, false
+	return ctorFacts{}, "", false
 }
 
 // chainRoot walks `client.chat.completions` back to `client` (or
@@ -1393,11 +1403,15 @@ func (w *walker) call(n *node) {
 	// receiver_ctor_known says the call that built the receiver was seen, so
 	// a missing setting (timeout, retries) is a fact rather than a guess; a
 	// client passed in as a parameter is configured somewhere we cannot see.
+	// receiver_scope says where that construction lives: a "module" object is
+	// one instance shared by every request the process serves.
 	f["receiver_kwargs"], f["receiver_kwarg_values"], f["receiver_ctor_known"] = []any{}, map[string]any{}, false
+	f["receiver_scope"] = ""
 	if fn := n.ChildByFieldName("function"); fn != nil && fn.Kind() == "attribute" {
 		obj := fn.ChildByFieldName("object")
-		if c, ok := w.receiverCtor(w.chainRoot(obj)); ok {
+		if c, scope, ok := w.receiverCtor(w.chainRoot(obj)); ok {
 			f["receiver_kwargs"], f["receiver_kwarg_values"], f["receiver_ctor_known"] = c.kwargs, c.values, true
+			f["receiver_scope"] = scope
 		}
 	}
 	w.add(indexer.SiteCall, n, f)

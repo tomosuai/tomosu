@@ -1,0 +1,25 @@
+# Detection logic for one runtime signal. Overlays the catalogue entry with the same id.
+# The production side of A08.memory-namespace-not-tenant-bound: when one
+# conversation history is shared, or two requests write it at once, a tool call
+# and its result end up out of order and the model provider rejects every later
+# request on that history. These are the providers' own messages (OpenAI and
+# OpenAI-compatible APIs, Anthropic directly or through Bedrock), as redacted by
+# the engine. Thresholds live in params so they can be tuned without code changes.
+# Starts in shadow.
+checks:
+  - id: AR08.conversation-history-rejected
+    category: 'AR08'
+    kind: runtime
+    version: 1
+    status: shadow
+    weight: 0.6
+    detect:
+      analyzer: cel
+      target: log
+      condition: |-
+        runtime.template.matches(params.malformed_history) && runtime.count >= params.min_count
+      params:
+        malformed_history: '(?i)messages with role .?tool.? must (be a response to|follow) a prece+ding message with .?tool_calls|assistant message with .?tool_calls.? must be followed by tool messages|tool_use.? ids were found without .?tool_result.? blocks|unexpected .?tool_use_id.? found in .?tool_result.? blocks|invalid_tool_results'
+        min_count: 1
+    remediation:
+      summary: 'The conversation history sent to the model is out of order: a tool call without its result, or a result without its call. Check whether the history is shared between users or written by two requests at once (keep one per session), and whether trimming the history cuts a tool call from its result. Clear the affected conversation so the user can continue.'

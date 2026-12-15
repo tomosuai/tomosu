@@ -220,6 +220,7 @@ func (ix *Indexer) Index(p string, src []byte) (indexer.File, error) {
 	f.Sites = w.sites
 	indexer.AnnotateExitPaths(&f, true, false)
 	indexer.FillCallContext(&f)
+	indexer.MarkSharedWrites(&f)
 	indexer.AnnotateAgents(&f)
 	errcheck.Annotate(&f, root, src, ix.lang)
 	spans.Annotate(&f, root, src, ix.lang)
@@ -1278,6 +1279,40 @@ func (w *walker) callInfo(n *node) map[string]any {
 	return map[string]any{"callee": callee, "resolved": ok, "name": name, "receiver": receiver, "receiver_type": rtype}
 }
 
+// receiverScope says where the object a call goes through was built:
+// "module" for a name bound once at the top of the file
+// (`const memory = new BufferMemory()`), "function" for one bound once in an
+// enclosing function, and "" when that is not known (a parameter, an import,
+// a name assigned more than once, `this`). The innermost scope that binds the
+// name decides, so a parameter hides a module-level name of the same spelling.
+func (w *walker) receiverScope(obj *node) string {
+	for obj != nil && (obj.Kind() == "member_expression" || obj.Kind() == "non_null_expression" || obj.Kind() == "parenthesized_expression") {
+		if obj.Kind() == "member_expression" {
+			obj = obj.ChildByFieldName("object")
+		} else {
+			obj = obj.NamedChild(0)
+		}
+	}
+	if obj == nil || obj.Kind() != "identifier" {
+		return ""
+	}
+	name := w.text(obj)
+	for i := len(w.fns) - 1; i >= 0; i-- {
+		sc := w.fns[i].scope
+		if !sc.Has(name) {
+			continue
+		}
+		if _, built := w.fns[i].vars[name]; !built || sc.Count(name) > 1 {
+			return ""
+		}
+		if i == 0 {
+			return "module"
+		}
+		return "function"
+	}
+	return ""
+}
+
 func (w *walker) call(n *node) {
 	f := w.callInfo(n)
 	a := w.args(n.ChildByFieldName("arguments"))
@@ -1305,6 +1340,12 @@ func (w *walker) call(n *node) {
 				f["client_kwargs"] = opts
 			}
 		}
+	}
+	// Where the receiver was built: a "module" object is one instance shared
+	// by every request the process serves.
+	f["receiver_scope"] = ""
+	if fnode := n.ChildByFieldName("function"); fnode != nil && fnode.Kind() == "member_expression" {
+		f["receiver_scope"] = w.receiverScope(fnode.ChildByFieldName("object"))
 	}
 	f["args"], f["arg_values"], f["kwarg_values"] = a.args, a.argValues, a.kwargValues
 	f["arg_vars"], f["kwarg_vars"] = a.argVars, a.kwargVars
