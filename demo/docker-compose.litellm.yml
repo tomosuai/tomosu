@@ -47,7 +47,7 @@ services:
   # The same Collector setup as the main demo: one copy of everything to the
   # debug exporter (standing in for your backend), one to the engine.
   collector:
-    image: otel/opentelemetry-collector-contrib:0.115.1
+    image: otel/opentelemetry-collector-contrib:0.167.0
     command: ["--config=/etc/otelcol/config.yaml"]
     volumes:
       - ./collector/config.yaml:/etc/otelcol/config.yaml:ro
