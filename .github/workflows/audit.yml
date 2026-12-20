@@ -7,6 +7,13 @@
 #     (action/action.yml), which other repositories run.
 #   - gitleaks: no secret anywhere in git history. Known fakes are listed one by
 #     one in .gitleaksignore; anything new fails, even in a test file.
+#
+# Versions. Both tools are pinned on pull requests and main, so a new release can
+# never fail an unrelated PR. The weekly run uses the latest zizmor instead, as an
+# early warning of new audits; Dependabot bumps zizmor-action itself.
+# gitleaks is a downloaded CLI that Dependabot cannot see: bump GITLEAKS_VERSION and
+# GITLEAKS_SHA256 together (sha256 of gitleaks_<v>_linux_x64.tar.gz from the
+# release's checksums.txt), and the zizmor version below, by hand.
 name: audit
 
 on:
@@ -14,7 +21,7 @@ on:
   push:
     branches: [main]
   schedule:
-    - cron: '37 4 * * 1' # weekly: new zizmor and gitleaks rules apply to unchanged code
+    - cron: '37 4 * * 1' # weekly: the latest zizmor against unchanged code (gitleaks stays pinned)
   workflow_dispatch:
 
 permissions:
@@ -41,6 +48,8 @@ jobs:
           # Private repository without GitHub Advanced Security: print findings and fail
           # on them instead of uploading SARIF (SARIF mode always exits 0).
           advanced-security: false
+          # Pinned for PRs and main (reproducible); latest on the weekly run (early warning).
+          version: ${{ github.event_name == 'schedule' && 'latest' || '1.33.1' }}
 
   gitleaks:
     runs-on: ubuntu-24.04
