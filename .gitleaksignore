@@ -1,0 +1,27 @@
+# Verified fake secrets in history (2026-12-19). Each was checked, not assumed:
+#  - aws-access-token: AKIA followed by the sequential alphabet ABCDEFGHIJKLMNOP (redaction tests)
+#  - node-golden keys: throwaway test keys, matching neither real public key in the repo
+#  - the rest: examples for the no-hardcoded-secrets rule, test fixtures and docs placeholders
+# Listed one by one on purpose: a new secret, even in a test file, still fails the scan.
+# Regenerate a finding's line with: gitleaks git --redact --report-format json --report-path r.json .
+
+5f1f9075a1efcaf95d0086cffca4a0172547cacd:bench/llm/fixtures/inventory.py:generic-api-key:44
+13288e95c59f1dad55e35ed3e452108cd4b06c02:docs/try-it/12-setup-without-a-key.md:curl-auth-header:56
+1e57dd4b206578237ea542da3533c68f1ce88173:engine/cmd/engine/autocontrib_test.go:generic-api-key:14
+7154b75688a66326e6709efbb6099bb8a41f2231:engine/cmd/engine/llm_test.go:generic-api-key:197
+7154b75688a66326e6709efbb6099bb8a41f2231:engine/cmd/engine/llm_test.go:generic-api-key:313
+ffb8dd5919ca08995bb4f8bc81fb0d9b3fc1cc0f:engine/models/cigate_test.go:aws-access-token:117
+ffb8dd5919ca08995bb4f8bc81fb0d9b3fc1cc0f:engine/models/cigate_test.go:aws-access-token:257
+c2aadf800509d4af373e7ac991762eefffd86ad8:engine/models/models_test.go:aws-access-token:133
+c2aadf800509d4af373e7ac991762eefffd86ad8:engine/models/models_test.go:aws-access-token:137
+13aedbb8d94632d73d2458f67c134a22dfa49cea:engine/prorules/testdata/node-golden/envelope.json:generic-api-key:1
+546a6282cdc1fa93baa8b1a719bcb2817526b93f:engine/prorules/testdata/node-golden/envelope.json:generic-api-key:1
+58e4a28db92c2af75e7b9a0282e43553b6273189:engine/prorules/testdata/node-golden/envelope.json:generic-api-key:1
+a75c11980945b2db1758b72febf2b67c1939c157:engine/prorules/testdata/node-golden/envelope.json:generic-api-key:1
+546a6282cdc1fa93baa8b1a719bcb2817526b93f:engine/prorules/testdata/node-golden/install-key.json:generic-api-key:1
+13aedbb8d94632d73d2458f67c134a22dfa49cea:engine/prorules/testdata/node-golden/keys-envelope.json:generic-api-key:1
+546a6282cdc1fa93baa8b1a719bcb2817526b93f:engine/prorules/testdata/node-golden/signing.json:generic-api-key:4
+5a5c8369f25ec8e49be9d17f093ffc285ad1d02f:engine/redact/redact_test.go:generic-api-key:10
+771194b540a1183950f3e8c25f9d9e62e565ed44:engine/ui/ui_test.go:generic-api-key:18
+5479ef51cb0d1f995c19df36b68daa20334c7c5a:rules/v1/pre-merge/javascript/03.no-hardcoded-secrets.js/tests/positive/config.js:generic-api-key:4
+5479ef51cb0d1f995c19df36b68daa20334c7c5a:rules/v1/pre-merge/python/03.no-hardcoded-secrets/tests/positive/config.py:generic-api-key:4

@@ -145,7 +145,8 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
       - id: run
-        uses: ./action
+        # zizmor suggests '$/action'; actionlint 1.7.12 rejects that form, so keep the standard local path.
+        uses: ./action # zizmor: ignore[self-repository]
         with:
           mode: both
           path: demo
@@ -154,12 +155,17 @@ jobs:
           store: ${{ runner.temp }}/bucket
           service: shop
       - name: The action scanned and published
+        # Outputs go through env, not ${{ }} inside the script (zizmor template-injection).
+        env:
+          SARIF_FILE: ${{ steps.run.outputs.sarif-file }}
+          INDEX_MANIFEST: ${{ steps.run.outputs.index-manifest }}
+          BUCKET: ${{ runner.temp }}/bucket
         run: |
-          test -f "${{ steps.run.outputs.sarif-file }}"
-          test -f "${{ steps.run.outputs.index-manifest }}"
-          ls "${{ runner.temp }}/bucket" | grep -q '.manifest.json$'
-          ls "${{ runner.temp }}/bucket" | grep -q '.json.gz$'
-          python3 action/comment.py "$(dirname "${{ steps.run.outputs.sarif-file }}")/results.json" Check | head -3
+          test -f "$SARIF_FILE"
+          test -f "$INDEX_MANIFEST"
+          ls "$BUCKET" | grep -q '.manifest.json$'
+          ls "$BUCKET" | grep -q '.json.gz$'
+          python3 action/comment.py "$(dirname "$SARIF_FILE")/results.json" Check | head -3
 
   # Follows docs/try-it/04-code-indexes.md: CI pushes a code index to a
   # private S3-compatible bucket and the engine pulls and loads it.
