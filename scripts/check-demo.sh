@@ -118,7 +118,11 @@ accepted=$(curl -fsS -X POST "$UI/api/findings/$id/accept" -H "Authorization: Be
 grep -q 'time.sleep(' <<<"$accepted" || { echo "FAILED: accept did not return the change"; exit 1; }
 rid=$(curl -fsS "$UI/api/findings?view=all-with-rejected" | python3 -c 'import json,sys; print([f["id"] for f in json.load(sys.stdin)["findings"] if f["check_id"]=="24.expiry-stampede"][0])')
 curl -fsS -X POST "$UI/api/findings/$rid/reject" -H "Authorization: Bearer $TOKEN" -d reason=handled-elsewhere >/dev/null
-if curl -fsS "$UI/api/findings" | grep -q "$rid"; then echo "FAILED: rejected finding still open"; exit 1; fi
-curl -fsS "$UI/api/findings?view=rejected" | grep -q "$rid" || { echo "FAILED: rejected finding not in the rejected view"; exit 1; }
+# Same as above: read each answer whole before grep, or pipefail can turn an early grep exit into a
+# false pass (line 1, the finding is still open) or a false failure (line 2).
+open_now=$(curl -fsS "$UI/api/findings")
+if grep -q "$rid" <<<"$open_now"; then echo "FAILED: rejected finding still open"; exit 1; fi
+rejected_now=$(curl -fsS "$UI/api/findings?view=rejected")
+grep -q "$rid" <<<"$rejected_now" || { echo "FAILED: rejected finding not in the rejected view"; exit 1; }
 echo "accept and reject work"
 echo "OK"
