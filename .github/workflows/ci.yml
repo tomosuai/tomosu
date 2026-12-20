@@ -528,8 +528,10 @@ jobs:
           curl -fsS $UI/dashboard | grep -q 'class="sevbar"'
           curl -fsS $UI/dashboard | grep -q 'Open and fixed, by rule'
           curl -fsS $UI/settings | grep -q 'Tomosu Agent · your own model'
-          page=$(curl -fsS $UI/settings); if grep -q 'otlp_grpc_port' <<<"$page"; then echo "unexpected otlp_grpc_port at $UI/settings"; exit 1; fi
-          curl -fsS "$UI/settings?all=1" | grep -q 'otlp_grpc_port'
+          # Settings shows only the essentials; advanced ones such as llm.max_calls need All settings (docs/try-it/06-console.md).
+          # (otlp_grpc_port became an essential on 2026-11-14, dffab38, so it can no longer stand in for an advanced setting.)
+          page=$(curl -fsS $UI/settings); if grep -q 'llm.max_calls' <<<"$page"; then echo 'advanced setting llm.max_calls shown without All settings'; exit 1; fi
+          curl -fsS "$UI/settings?all=1" | grep -q 'llm.max_calls'
           curl -fsS $UI/integrations | grep -q 'Code: Bitbucket'
       - name: Make a rule from a few answers (step 7)
         run: |
