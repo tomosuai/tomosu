@@ -1,10 +1,12 @@
-# Weekly dependency updates. Minor and patch updates arrive as one grouped
+# Weekly dependency updates, each at least 7 days old (cooldown: a hijacked
+# release is usually caught and pulled within days; security updates skip it). Minor and patch updates arrive as one grouped
 # pull request per ecosystem; major updates come one by one.
 version: 2
 updates:
   - package-ecosystem: gomod
     directory: /engine
     schedule: { interval: weekly }
+    cooldown: { default-days: 7 }
     groups:
       minor-and-patch:
         update-types: [minor, patch]
@@ -14,6 +16,7 @@ updates:
   - package-ecosystem: github-actions
     directories: [/, /action]
     schedule: { interval: weekly }
+    cooldown: { default-days: 7 }
     groups:
       minor-and-patch:
         update-types: [minor, patch]
@@ -21,6 +24,7 @@ updates:
   - package-ecosystem: pip
     directories: [/demo, /demo/litellm]
     schedule: { interval: weekly }
+    cooldown: { default-days: 7 }
     groups:
       minor-and-patch:
         update-types: [minor, patch]
@@ -30,6 +34,7 @@ updates:
   - package-ecosystem: docker
     directories: [/, /demo, /demo/litellm]
     schedule: { interval: weekly }
+    cooldown: { default-days: 7 }
     groups:
       minor-and-patch:
         update-types: [minor, patch]
@@ -38,6 +43,7 @@ updates:
   - package-ecosystem: docker-compose
     directory: /demo
     schedule: { interval: weekly }
+    cooldown: { default-days: 7 }
     groups:
       minor-and-patch:
         update-types: [minor, patch]
