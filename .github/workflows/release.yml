@@ -97,24 +97,13 @@ jobs:
       - name: Remove the key
         if: always()
         run: rm -f "$RUNNER_TEMP/rules-release.json"
-      # No model calls, as in make scan-smoke.
       - name: Smoke test
-        run: |
-          bin=$(awk '/^binary_name:/{print $2}' branding.yaml)
-          prefix=$(awk '/^env_prefix:/{print $2}' branding.yaml)
-          last=$(env "${prefix}LLM_ENABLED=false" "./bin/$bin" scan demo/shop | tail -1)
-          echo "$last"
-          grep -q "rules community/$GITHUB_REF_NAME" <<<"$last"
+        run: scripts/release-smoke.sh "$GITHUB_REF_NAME"
       - name: Third-party licences
         run: make third-party-licenses
       - name: Package
         env: { TARGET_OS: '${{ matrix.goos }}', TARGET_ARCH: '${{ matrix.goarch }}' }
-        run: |
-          bin=$(awk '/^binary_name:/{print $2}' branding.yaml)
-          dir="${bin}_${GITHUB_REF_NAME}_${TARGET_OS}_${TARGET_ARCH}"
-          mkdir "$dir" && cp "bin/$bin" LICENSE ADDITIONAL-TERMS.md TRADEMARKS.md NOTICE README.md dist/THIRD_PARTY_LICENSES "$dir/"
-          cp rules/LICENSE "$dir/LICENSE-rules"   # the embedded community rules are Apache-2.0
-          tar -czf "$dir.tar.gz" "$dir"
+        run: scripts/release-package.sh "$GITHUB_REF_NAME" "$TARGET_OS" "$TARGET_ARCH"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ matrix.goos }}-${{ matrix.goarch }}
