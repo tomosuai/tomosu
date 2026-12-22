@@ -19,7 +19,8 @@ on:
 # Nothing by default; each job asks for what it needs.
 permissions: {}
 
-# One release at a time; a second tag waits instead of racing the first to the registry.
+# One release at a time: a tag pushed during a release waits for it (GitHub keeps only the
+# newest waiting run, so of several quick tags the in-between ones are cancelled).
 concurrency:
   group: release
   cancel-in-progress: false
@@ -96,7 +97,7 @@ jobs:
       - name: Remove the key
         if: always()
         run: rm -f "$RUNNER_TEMP/rules-release.json"
-      # Offline like make scan-smoke: no model calls.
+      # No model calls, as in make scan-smoke.
       - name: Smoke test
         run: |
           bin=$(awk '/^binary_name:/{print $2}' branding.yaml)
