@@ -19,15 +19,34 @@ on:
 # Nothing by default; each job asks for what it needs.
 permissions: {}
 
+# One release at a time; a second tag waits instead of racing the first to the registry.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+# Release builds never send learning signals or identity to Tomosu cloud (as in ci.yml).
+env:
+  DO_NOT_TRACK: "1"
+
 jobs:
   # Fails in seconds, before anything is built, when a one-time setup step is missing.
+  # Jobs that read RULES_RELEASE_KEY run in the release environment, where the secret lives:
+  # an environment secret, limited to v* tags, is out of reach of branch workflows.
   preflight:
     runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment: release
     permissions:
       contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { persist-credentials: false }
+        with: { fetch-depth: 0, persist-credentials: false }
+      - name: The tagged commit is on main
+        run: |
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "::error::$GITHUB_REF_NAME points at $GITHUB_SHA, which is not on main. Release only reviewed commits: delete this tag and tag a commit on main."
+            exit 1
+          fi
       - name: Release prerequisites (docs/development.md, Before the first release)
         env: { RULES_RELEASE_KEY: '${{ secrets.RULES_RELEASE_KEY }}' }
         run: |
@@ -37,13 +56,15 @@ jobs:
             ok=0
           fi
           if [ -z "$RULES_RELEASE_KEY" ]; then
-            echo "::error::The RULES_RELEASE_KEY secret is not set. Set it to the private release key: gh secret set RULES_RELEASE_KEY < signing.json (docs/development.md, Before the first release)."
+            echo "::error::The RULES_RELEASE_KEY secret is not set. Set it in the release environment to the private release key: gh secret set RULES_RELEASE_KEY --env release < signing.json (docs/development.md, Before the first release)."
             ok=0
           fi
           [ "$ok" = 1 ]
 
   binaries:
     needs: preflight
+    timeout-minutes: 45
+    environment: release
     permissions:
       contents: read
     strategy:
@@ -75,10 +96,14 @@ jobs:
       - name: Remove the key
         if: always()
         run: rm -f "$RUNNER_TEMP/rules-release.json"
+      # Offline like make scan-smoke: no model calls.
       - name: Smoke test
         run: |
           bin=$(awk '/^binary_name:/{print $2}' branding.yaml)
-          ./bin/$bin scan demo/shop | tail -1 | grep -q "rules community/$GITHUB_REF_NAME"
+          prefix=$(awk '/^env_prefix:/{print $2}' branding.yaml)
+          last=$(env "${prefix}LLM_ENABLED=false" "./bin/$bin" scan demo/shop | tail -1)
+          echo "$last"
+          grep -q "rules community/$GITHUB_REF_NAME" <<<"$last"
       - name: Third-party licences
         run: make third-party-licenses
       - name: Package
@@ -98,6 +123,7 @@ jobs:
   github-release:
     needs: binaries
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     permissions:
       contents: write       # create the release
       id-token: write       # sign the provenance attestation (Sigstore, keyless)
@@ -125,6 +151,9 @@ jobs:
   image:
     needs: preflight
     runs-on: ubuntu-24.04
+    # Two platforms, arm64 under emulation with cgo: the slowest job.
+    timeout-minutes: 90
+    environment: release
     permissions:
       contents: read
       packages: write       # push to ghcr.io
