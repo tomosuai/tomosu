@@ -89,13 +89,13 @@ jobs:
       - name: explain works from the terminal (guide 3, step 6)
         run: |
           id=$(curl -fsS 'http://127.0.0.1:7600/api/findings?view=seen' | python3 -c 'import json,sys; print(json.load(sys.stdin)["findings"][0]["id"])')
-          out=$(docker compose -f demo/docker-compose.yml exec -T engine tomosu explain "$id" --engine http://localhost:7600)
+          out=$(docker compose -f demo/docker-compose.yml exec -T engine tomosu explain "$id" --engine http://localhost:7600) || { rc=$?; echo "$out"; echo "::error::tomosu explain exited with status $rc"; exit $rc; }
           echo "$out"
           echo "$out" | grep -q "Pre-merge + Runtime"
           echo "$out" | grep -q "3. How code and production were linked"
       - name: Scanning the demo code finds the planted problems
         run: |
-          out=$(docker compose -f demo/docker-compose.yml run --rm --entrypoint tomosu engine scan /src/shop)
+          out=$(docker compose -f demo/docker-compose.yml run --rm --entrypoint tomosu engine scan /src/shop) || { rc=$?; echo "$out"; echo "::error::tomosu scan exited with status $rc"; exit $rc; }
           echo "$out"
           echo "$out" | grep -q "17 findings"
           echo "$out" | grep -q "Fix (drop-in, unverified until your tests run)"
@@ -185,8 +185,8 @@ jobs:
           python3 -c 'import json; d=json.load(open("/tmp/s.json"))["detail"]; assert d["code_index_pull"]["store"].startswith("s3://code-indexes"), d; print(len(d["code_indexes"]["indexes"]), "indexes")'
       - name: CI uploads an index, once (steps 4 and 6)
         run: |
-          out=$($COMPOSE run --rm ci); echo "$out"; echo "$out" | grep -q "1 uploaded"
-          out=$($COMPOSE run --rm ci); echo "$out"; echo "$out" | grep -q "1 already stored"
+          out=$($COMPOSE run --rm ci) || { rc=$?; echo "$out"; echo "::error::index upload exited with status $rc"; exit $rc; }; echo "$out"; echo "$out" | grep -q "1 uploaded"
+          out=$($COMPOSE run --rm ci) || { rc=$?; echo "$out"; echo "::error::index upload exited with status $rc"; exit $rc; }; echo "$out"; echo "$out" | grep -q "1 already stored"
       - name: The engine picks it up without a restart (step 5)
         run: |
           for i in $(seq 1 30); do
@@ -216,7 +216,7 @@ jobs:
         run: $COMPOSE up -d --build
       - name: Scan the shop with model assist (step 3)
         run: |
-          out=$($COMPOSE run --rm assist scan /src/shop 2>&1); echo "$out"
+          out=$($COMPOSE run --rm assist scan /src/shop 2>&1) || { rc=$?; echo "$out"; echo "::error::assist scan exited with status $rc"; exit $rc; }; echo "$out"
           echo "$out" | grep -q "note: model assist is on"
           echo "$out" | grep -q "17 findings"
           echo "$out" | grep -q "Tomosu Agent: verified"
@@ -226,18 +226,18 @@ jobs:
           echo "$out" | grep -q "Fix (drop-in, unverified until your tests run)"
       - name: A problem no rule covers (step 4)
         run: |
-          out=$($COMPOSE run --rm assist scan /src/practice 2>&1); echo "$out"
+          out=$($COMPOSE run --rm assist scan /src/practice 2>&1) || { rc=$?; echo "$out"; echo "::error::assist scan exited with status $rc"; exit $rc; }; echo "$out"
           echo "$out" | grep -q "Unbounded in-memory reservations"
           echo "$out" | grep -q "File handle leaks on error"
           echo "$out" | grep -q "2 new patterns"
       - name: explain shows the model's steps (step 5)
         run: |
-          id=$($COMPOSE run --rm assist scan /src/shop --format json 2>/dev/null | python3 -c 'import json,sys; print(json.load(sys.stdin)["findings"][0]["id"])')
-          out=$($COMPOSE run --rm assist explain "$id" /src/shop); echo "$out"
+          id=$($COMPOSE run --rm assist scan /src/shop --format json | python3 -c 'import json,sys; print(json.load(sys.stdin)["findings"][0]["id"])')
+          out=$($COMPOSE run --rm assist explain "$id" /src/shop) || { rc=$?; echo "$out"; echo "::error::assist explain exited with status $rc"; exit $rc; }; echo "$out"
           echo "$out" | grep -q "Tomosu Agent (your own model)"
       - name: digest (step 6)
         run: |
-          out=$($COMPOSE run --rm assist digest); echo "$out"
+          out=$($COMPOSE run --rm assist digest) || { rc=$?; echo "$out"; echo "::error::assist digest exited with status $rc"; exit $rc; }; echo "$out"
           echo "$out" | grep -q "runs: 3"
       - name: The running engine shows model work (step 7)
         run: |
