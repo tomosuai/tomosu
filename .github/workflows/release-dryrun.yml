@@ -6,7 +6,7 @@
 # nothing: the Linux binaries (built, smoke-tested, packaged) and the two-platform
 # engine image (built; the amd64 image is also run). It never reads RULES_RELEASE_KEY.
 # The macOS binaries are left out to save macOS minutes while the repository is private.
-# Runs on pull requests that change the release, and by hand.
+# Runs on pull requests that change the release workflows or scripts, and by hand.
 name: release-dryrun
 
 on:
@@ -15,8 +15,9 @@ on:
       - .github/workflows/release.yml
       - .github/workflows/release-dryrun.yml
       - scripts/release-*.sh
-      - Dockerfile
-      - .dockerignore
+  # By hand (Actions → release-dryrun → Run workflow), for example before tagging a
+  # release. Dockerfile changes are left out: Dependabot bumps base images weekly, and
+  # ci.yml's images job already builds the image on every pull request.
   workflow_dispatch:
 
 permissions:
