@@ -127,3 +127,19 @@ func TestArchitectureFoldsWideTiers(t *testing.T) {
 		t.Errorf("boxes %d, counted %d, in the folded box %d", len(a.Boxes), a.Direct, n)
 	}
 }
+
+// The Report button's PDF carries the scan's map: the report of a scan with
+// one is not the older scan's "scan again" page.
+func TestReportCarriesTheArchitecture(t *testing.T) {
+	size := func(m *archmap.Map) int {
+		pdf := get(t, archRig(t, m).URL+"/scan/report?repo=acme/shop&branch=main")
+		if !strings.HasPrefix(pdf, "%PDF-") {
+			t.Fatalf("not a PDF: %.80s", pdf)
+		}
+		return strings.Count(pdf, "/Type /Page\n")
+	}
+	with, without := size(shopMap()), size(nil)
+	if with <= without {
+		t.Errorf("pages with the diagrams: %d, without: %d", with, without)
+	}
+}

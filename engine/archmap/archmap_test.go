@@ -50,6 +50,7 @@ module.exports = function (c) { const app = express(); app.get('/x', (q, s) => s
 `,
 	// Loaded by the build and by the app: it runs in production.
 	"frontend/plugins/shared.js": "export const fmt = (x) => String(x);\n",
+	"dev/gen.py":                 "import requests\ndef gen():\n    requests.get('http://localhost')\n",
 	"frontend/src/api.js": `import axios from 'axios';
 const API = process.env.URL;
 export const send = (d) => axios.post(` + "`${API}/api/homework/upload`" + `, d);
@@ -104,6 +105,7 @@ func TestBuild(t *testing.T) {
 		{"backend/server.py", 6, archmap.TierEntry, "API · backend"},
 		{"frontend/src/components/student/Dialog.js", 4, archmap.TierUI, "components/student"},
 		{"backend/tests/test_api.py", 3, archmap.TierDelivery, "Tests"},
+		{"dev/gen.py", 3, archmap.TierDelivery, "Build tools"},
 		{"frontend/plugins/dev-server.js", 1, archmap.TierDelivery, "Build tools"},
 		{"frontend/plugins/shared.js", 1, archmap.TierUI, "plugins"}, // production imports it
 	} {

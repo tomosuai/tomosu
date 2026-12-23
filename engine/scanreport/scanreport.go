@@ -3,7 +3,8 @@
 // Additional terms under AGPL section 7 apply: see ADDITIONAL-TERMS.md.
 
 // Package scanreport writes a pre-merge scan as a short PDF report: a summary
-// with charts, the problem categories found, the pattern detectors that
+// with charts, what the findings mean for the architecture (today and with
+// the fixes), the problem categories found, the pattern detectors that
 // fired, the findings, the recommended fixes grouped by how each was made
 // (Rule Passed with Code Fix, Rule updated by the agent, Rule Passed with
 // Guidance, New rule discovered by the agent),
@@ -25,6 +26,7 @@ import (
 
 	"github.com/go-pdf/fpdf"
 
+	"github.com/tomosuai/tomosu/engine/archmap"
 	"github.com/tomosuai/tomosu/engine/finding"
 )
 
@@ -55,6 +57,8 @@ type Input struct {
 	Rules      string // rules bundle version
 	Model      string // what model assist did, or "" for rules only
 	Findings   []finding.Finding
+	// Architecture is the scanned code's map, or nil when the scan has none.
+	Architecture *archmap.Map
 	// Detectors describes the rules by check id; Categories names the
 	// categories by id. Either may be missing an entry: the report falls
 	// back to what the finding itself says.
@@ -140,6 +144,7 @@ type doc struct {
 	*fpdf.Fpdf
 	tr func(string) string
 	in Input
+	n  int // numbered sections so far
 }
 
 // Write renders the report.
@@ -188,6 +193,7 @@ func Write(w io.Writer, in Input) (err error) {
 
 	a := analyse(in)
 	d.summary(a)
+	d.architecture()
 	d.categories(a)
 	d.detectors(a)
 	d.findingsList()
@@ -573,7 +579,7 @@ func (d *doc) categories(a analysis) {
 		return
 	}
 	d.section(70)
-	d.h2("1", "Problem categories", "Every finding belongs to one reliability category. The same category ids are used for production signals, so a problem found here can later be matched with what happens in production.")
+	d.h2(d.num(), "Problem categories", "Every finding belongs to one reliability category. The same category ids are used for production signals, so a problem found here can later be matched with what happens in production.")
 	cols := []col{{"Category", 74, "L"}, {"Findings", 18, "R"}, {"Critical", 18, "R"}, {"High", 16, "R"}, {"Low", 16, "R"}, {"Detectors", 36, "R"}}
 	d.tableHead(cols)
 	for _, c := range a.Cats {
@@ -649,7 +655,7 @@ func (d *doc) detectors(a analysis) {
 		return
 	}
 	d.section(80)
-	d.h2("2", "Pattern detectors that fired", "Each detector looks for one reliability weakness in the indexed code. Below: what it looks for, what kind of detector it is, what it prevents and where it matched.")
+	d.h2(d.num(), "Pattern detectors that fired", "Each detector looks for one reliability weakness in the indexed code. Below: what it looks for, what kind of detector it is, what it prevents and where it matched.")
 	for _, g := range a.Dets {
 		d.detector(g)
 	}
@@ -865,7 +871,7 @@ func (d *doc) findingsList() {
 	if len(fs) > maxListed {
 		sub = fmt.Sprintf("The %d most urgent of %d, most urgent first. The console's Findings page has them all, with each fix and its reasoning.", maxListed, len(fs))
 	}
-	d.h2("3", "Findings", sub)
+	d.h2(d.num(), "Findings", sub)
 	cols := []col{{"Severity", 18, "L"}, {"Detector", 62, "L"}, {"Where", 58, "L"}, {"Fix", 40, "L"}}
 	d.tableHead(cols)
 	for i, f := range fs {
@@ -979,7 +985,7 @@ func (d *doc) recommendedFixes() {
 		g.fs = append(g.fs, f)
 	}
 	d.AddPage()
-	d.h2("4", "Recommended fixes", "What to change, grouped by how each fix was made. Each detector is shown once, with one example of the change and the other places it applies; the console's Findings page has every fix and Accept.")
+	d.h2(d.num(), "Recommended fixes", "What to change, grouped by how each fix was made. Each detector is shown once, with one example of the change and the other places it applies; the console's Findings page has every fix and Accept.")
 	// The four routes at a glance.
 	d.routeTiles(byRoute)
 	for _, r := range fixRoutes {
@@ -1272,6 +1278,12 @@ func (d *doc) rowBreak(cols []col, h float64) {
 		d.AddPage()
 		d.tableHead(cols)
 	}
+}
+
+// num is the next section's number.
+func (d *doc) num() string {
+	d.n++
+	return fmt.Sprint(d.n)
 }
 
 func (d *doc) h2(num, title, sub string) {

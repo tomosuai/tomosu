@@ -60,7 +60,7 @@ With one scanned repository and branch chosen, **What this means for your archit
 - Above it, a few sentences say what the findings do to **scalability** and **reliability**. With model assist on, Tomosu Agent writes them during the scan, and a sentence is kept only if it cites findings of that scan and states no number they do not; otherwise they are the most urgent findings in the rules' own words.
 - Every finding counts. A plugin or helper that production code imports is part of what runs in production, whatever its folder is called. Build tools and tests are shown under **Build & release**, since they reach production through releases.
 - Dotted lines are likely connections the code does not state outright. Hosting, load balancers and replicas are not in the code, so they are not shown.
-- Select a part to list only its findings. A scan made before the architecture was recorded asks for a new scan. The map keeps names, paths and line ranges, never code.
+- Select a part to list only its findings. A scan made before the architecture was recorded asks for a new scan. The map keeps names, paths and line ranges, never code. The PDF report of the scan has the same summary and both diagrams.
 
 Beside it sits **Origin**: any, Pre-merge + Runtime, Runtime, or Pre-merge review. Origin used to be three of the view tabs, which mixed *what state is this finding in* with *where did it come from*; the tabs are the state now (All open, Accepted, Rejected, Resolved signals) and the origin is its own control. Links written before the move still work. A pre-merge finding and a runtime one can each come from a rule or from the model, so origin and the **How it was found** labels are separate questions, and the Audit report crosses them in one table.
 

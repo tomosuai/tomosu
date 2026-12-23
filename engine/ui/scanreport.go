@@ -65,7 +65,7 @@ func (s *server) reportInput(sc ghscan.Scan) scanreport.Input {
 		Product: brand.DisplayName, Agent: finding.Agent(),
 		Repo: sc.Repo, Branch: sc.Branch, Commit: sc.Commit, Visibility: sc.Visibility, At: sc.At, By: sc.By,
 		Files: sc.Files, Lines: sc.Lines, Languages: sc.Languages, Rules: sc.Rules, Model: sc.Model,
-		Findings: sc.Findings, Categories: s.categoryNames(), Generated: time.Now(),
+		Findings: sc.Findings, Architecture: sc.Architecture, Categories: s.categoryNames(), Generated: time.Now(),
 	}
 	in.Detectors = s.reportDetectors(sc.Findings)
 	return in

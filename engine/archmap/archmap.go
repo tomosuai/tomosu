@@ -116,7 +116,7 @@ var (
 	uiImport = regexp.MustCompile(`^(react|react-dom|react-native|vue|svelte|preact|solid-js|next)(/|$)|^@angular/|^@remix-run/react`)
 	toolConf = regexp.MustCompile(`(?i)^(\.?(craco|webpack[\w.-]*|vite|vitest|rollup|babel|next|nuxt|svelte|astro|postcss|tailwind|jest|eslint|prettier|metro|esbuild|tsup|playwright|cypress|karma|gatsby)([.-]config|rc)[\w.]*\.[cm]?[jt]s|gulpfile\.[cm]?[jt]s|gruntfile\.js|noxfile\.py|setup\.py|fabfile\.py)$`)
 	bundler  = regexp.MustCompile(`(?i)^\.?(craco|webpack|vite|rollup|babel|metro|esbuild|gatsby)`)
-	toolDirs = map[string]bool{"scripts": true, "tools": true, "tooling": true, "build-tools": true, "ci": true, "hack": true}
+	toolDirs = map[string]bool{"scripts": true, "tools": true, "tooling": true, "build-tools": true, "ci": true, "hack": true, "dev": true}
 	mongoOp  = regexp.MustCompile(`\.(find_one|find_one_and_\w+|insert_one|insert_many|update_one|update_many|replace_one|delete_one|delete_many|aggregate|count_documents|bulk_write)$`)
 )
 

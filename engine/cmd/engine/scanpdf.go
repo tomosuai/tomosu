@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tomosuai/tomosu/engine/archmap"
 	"github.com/tomosuai/tomosu/engine/finding"
 	"github.com/tomosuai/tomosu/engine/internal/brand"
 	"github.com/tomosuai/tomosu/engine/report"
@@ -19,11 +20,11 @@ import (
 
 // writeScanPDF writes `scan --pdf`: the same report the console's Scan page
 // offers for a scanned branch. Pro detection logic is never included.
-func writeScanPDF(path string, rep *report.Report, src *ruleSource, byID map[string]*rules.Check, files int, branch, visibility string) error {
+func writeScanPDF(path string, rep *report.Report, src *ruleSource, byID map[string]*rules.Check, arch *archmap.Map, files int, branch, visibility string) error {
 	now := time.Now()
 	in := scanreport.Input{
 		Product: brand.DisplayName, Agent: finding.Agent(), Repo: rep.Repo, Branch: branch, Commit: rep.Commit,
-		Visibility: visibility, At: now, Files: files, Rules: rep.RulesVersion, Findings: rep.Findings,
+		Visibility: visibility, At: now, Files: files, Rules: rep.RulesVersion, Findings: rep.Findings, Architecture: arch,
 		Categories: map[string]string{}, Detectors: map[string]scanreport.Rule{}, Generated: now,
 	}
 	if rep.Model != nil {
