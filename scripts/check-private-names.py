@@ -11,6 +11,10 @@ kept as the SHA-256 of its lowercase letters and digits ("acme-billing",
 file, and every path, is split into words, camelCase and - _ joins included,
 and each run of up to four word parts is compared against the fingerprints.
 
+Fingerprints keep the names out of plain text, search results and casual
+reading. They do not make a name secret: a short name can be found by hashing
+every word of that length (all five-letter words take seconds).
+
 Add a name:    printf %s acmebilling | sha256sum   (macOS: shasum -a 256)
 Allow a line:  add (path, fingerprint, reason) to ALLOWED.
 
