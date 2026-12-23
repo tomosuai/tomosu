@@ -7,6 +7,8 @@
 #     (action/action.yml), which other repositories run.
 #   - gitleaks: no secret anywhere in git history. Known fakes are listed one by
 #     one in .gitleaksignore; anything new fails, even in a test file.
+#   - private-names: no tracked file or path names a private Tomosu project or
+#     service (scripts/check-private-names.py keeps only fingerprints of the names).
 #
 # Versions. Both tools are pinned on pull requests and main, so a new release can
 # never fail an unrelated PR. The weekly run uses the latest zizmor instead, as an
@@ -67,3 +69,12 @@ jobs:
           tar -xzf gitleaks.tgz gitleaks
       - name: No secrets in git history
         run: ./gitleaks git --no-banner --redact --exit-code 1 .
+
+  private-names:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - name: No private project names in the files
+        run: scripts/check-private-names.py
