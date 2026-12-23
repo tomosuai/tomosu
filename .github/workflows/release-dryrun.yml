@@ -1,0 +1,129 @@
+# Copyright 2026 Tomosu AI Inc and the Tomosu contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+# Additional terms under AGPL section 7 apply: see ADDITIONAL-TERMS.md.
+
+# Rehearses the Linux half of release.yml with a throwaway signing key and publishes
+# nothing: the Linux binaries (built, smoke-tested, packaged) and the two-platform
+# engine image (built; the amd64 image is also run). It never reads RULES_RELEASE_KEY.
+# The macOS binaries are left out to save macOS minutes while the repository is private.
+# Runs on pull requests that change the release workflows or scripts, and by hand.
+name: release-dryrun
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/release.yml
+      - .github/workflows/release-dryrun.yml
+      - scripts/release-*.sh
+  # By hand (Actions → release-dryrun → Run workflow), for example before tagging a
+  # release. Dockerfile changes are left out: Dependabot bumps base images weekly, and
+  # ci.yml's images job already builds the image on every pull request.
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
+env:
+  DO_NOT_TRACK: "1"
+  VERSION: v0.0.0-dryrun
+
+jobs:
+  binaries:
+    strategy:
+      matrix:
+        include:
+          - { os: ubuntu-24.04, goos: linux, goarch: amd64 }
+          - { os: ubuntu-24.04-arm, goos: linux, goarch: arm64 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { fetch-depth: 0, persist-credentials: false }
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with: { go-version-file: engine/go.mod, cache: false }
+      - name: Download and verify modules (engine/go.sum)
+        run: make deps
+      # Stands in for RULES_RELEASE_KEY and the committed public key; never leaves the runner.
+      - name: Throwaway release key
+        run: |
+          make build
+          bin=$(awk '/^binary_name:/{print $2}' branding.yaml)
+          "./bin/$bin" keys generate --out "$RUNNER_TEMP/key"
+          cp "$RUNNER_TEMP/key/signing.pub.json" engine/internal/snapshot/release.pub.json
+      - name: Build with the signed community rules
+        run: make snapshot-release RELEASE_KEY="$RUNNER_TEMP/key/signing.json" VERSION="$VERSION"
+      - name: Smoke test
+        run: scripts/release-smoke.sh "$VERSION"
+      - name: Third-party licences
+        run: make third-party-licenses
+      - name: Package
+        env: { TARGET_OS: '${{ matrix.goos }}', TARGET_ARCH: '${{ matrix.goarch }}' }
+        run: |
+          tarball=$(scripts/release-package.sh "$VERSION" "$TARGET_OS" "$TARGET_ARCH")
+          files=$(tar -tzf "$tarball" | sed 's|^[^/]*/||' | grep -v '^$' | sort | tr '\n' ' ')
+          echo "$tarball: $files"
+          want="ADDITIONAL-TERMS.md LICENSE LICENSE-rules NOTICE README.md THIRD_PARTY_LICENSES TRADEMARKS.md $(awk '/^binary_name:/{print $2}' branding.yaml) "
+          [ "$files" = "$want" ] || { echo "::error::expected: $want"; exit 1; }
+
+  image:
+    runs-on: ubuntu-24.04
+    # Two platforms, arm64 under emulation with cgo: the slowest job.
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with: { go-version-file: engine/go.mod, cache: false }
+      - name: Throwaway release key
+        id: key
+        run: |
+          make deps build
+          bin=$(awk '/^binary_name:/{print $2}' branding.yaml)
+          "./bin/$bin" keys generate --out "$RUNNER_TEMP/key"
+          cp "$RUNNER_TEMP/key/signing.pub.json" engine/internal/snapshot/release.pub.json
+          echo "commit=$(git rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      # The same build as release.yml, without pushing.
+      - name: Build both platforms
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: false
+          sbom: true
+          provenance: mode=max
+          build-args: |
+            RELEASE=1
+            VERSION=${{ env.VERSION }}
+            COMMIT=${{ steps.key.outputs.commit }}
+          secret-files: |
+            rules_key=${{ runner.temp }}/key/signing.json
+      # From the build cache: load the amd64 image to run it.
+      - name: Load the amd64 image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          platforms: linux/amd64
+          load: true
+          tags: release-dryrun:local
+          build-args: |
+            RELEASE=1
+            VERSION=${{ env.VERSION }}
+            COMMIT=${{ steps.key.outputs.commit }}
+          secret-files: |
+            rules_key=${{ runner.temp }}/key/signing.json
+      - name: The image scans with the community rules and carries the legal files
+        run: |
+          prefix=$(awk '/^env_prefix:/{print $2}' branding.yaml)
+          last=$(docker run --rm -e "${prefix}LLM_ENABLED=false" -e DO_NOT_TRACK=1 \
+            -v "$PWD/demo/shop:/src:ro" release-dryrun:local scan /src | tail -1)
+          echo "$last"
+          grep -qF "rules community/$VERSION" <<<"$last" || { echo "::error::image does not report community/$VERSION"; exit 1; }
+          docs=$(docker run --rm --entrypoint ls release-dryrun:local /usr/share/doc/tomosu | sort | tr '\n' ' ')
+          echo "docs: $docs"
+          [ "$docs" = "ADDITIONAL-TERMS.md LICENSE LICENSE-rules NOTICE THIRD_PARTY_LICENSES TRADEMARKS.md " ] || { echo "::error::legal files missing"; exit 1; }

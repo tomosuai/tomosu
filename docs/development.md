@@ -163,7 +163,11 @@ here, if the first two items are missing.
    git add engine/internal/snapshot/release.pub.json && git commit -s -m "Release signing public key"
    ```
 
-2. **The `RULES_RELEASE_KEY` secret:** `gh secret set RULES_RELEASE_KEY < ~/tomosu-release-key/signing.json`.
+2. **The `release` environment and its `RULES_RELEASE_KEY` secret.** Create the environment
+   (Settings → Environments → `release`), limit its deployments to tags matching `v*`, then
+   `gh secret set RULES_RELEASE_KEY --env release < ~/tomosu-release-key/signing.json`. Keep it an
+   environment secret, not a repository secret: anyone who can push a branch can run a workflow
+   that reads repository secrets.
 3. **Packages.** The image job pushes to `ghcr.io` with the workflow token. After the first push,
    make the package public (organization **Packages**, package settings) and link it to the
    repository, or `docker pull` needs a login.
@@ -171,7 +175,8 @@ here, if the first two items are missing.
    they need per job), and allow the actions the workflows use (GitHub's own, `docker/*` and
    `sigstore/cosign-installer`) if the organization restricts them.
 5. **Rulesets.** Only maintainers may create `v*` tags, since a tag push publishes a release; and
-   pull requests to `main` must pass the `ci` and `dco` checks.
+   pull requests to `main` must pass the `ci` and `dco` checks. The workflow also refuses a tag
+   whose commit is not on `main`.
 6. **Dry run.** Push a pre-release tag (`v0.1.0-rc.1`) first; it does not move `latest`. If a
    run fails, fix it, delete the tag (and the release, if one was created), and tag again.
 
