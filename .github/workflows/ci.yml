@@ -54,6 +54,9 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
+      # Dependabot proposes new digests; this stops an unpinned FROM from coming back.
+      - name: Base images are pinned by digest
+        run: scripts/pin-images.sh --check
       - name: Build the engine and demo images
         run: |
           docker build -t tomosu-engine:ci .
