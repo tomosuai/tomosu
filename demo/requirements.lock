@@ -406,6 +406,7 @@ opentelemetry-instrumentation==0.67b1 \
     #   opentelemetry-instrumentation-openai-v2
     #   opentelemetry-instrumentation-requests
     #   opentelemetry-instrumentation-sqlite3
+    #   opentelemetry-util-genai
 opentelemetry-instrumentation-asgi==0.67b1 \
     --hash=sha256:0e3454a7c3a7e689826031965446b21c5110cd701b6f85250e8af140283732cc \
     --hash=sha256:a33815f6d10777e62c409a35c2a3d342ae3c59cabe372394bb166fa0d02f1060
@@ -465,10 +466,12 @@ opentelemetry-semantic-conventions==0.67b1 \
     #   opentelemetry-instrumentation-requests
     #   opentelemetry-sdk
     #   opentelemetry-util-genai
-opentelemetry-util-genai==1.4b0 \
-    --hash=sha256:0a7459beff76b2b23429b4091a282f2a46bb55a747bed1d462dc5719549409d2 \
-    --hash=sha256:26ae16b1c02e9a327306ea88f85486f00d007ba16dd62d9146719492d4c99266
-    # via opentelemetry-instrumentation-openai-v2
+opentelemetry-util-genai==1.1b0 \
+    --hash=sha256:079c6118dbca9a6f667913ac5f1f4a8477a94e17f30d198a0988d1d52dd6ff10 \
+    --hash=sha256:77a33be11b234e7bf2f5eaced90206dec577a971b54c383e32f71e7d96c96d10
+    # via
+    #   -r requirements.txt
+    #   opentelemetry-instrumentation-openai-v2
 opentelemetry-util-http==0.67b1 \
     --hash=sha256:65d3e9e51a91ef92a3d1f59ebf20180549c8a7d22208dac0a249f7e70b7c0535 \
     --hash=sha256:8137ff3322117c34796d252e4bf9466a4488335d06515da85f185cfa2783b9f5
@@ -782,3 +785,4 @@ wrapt==1.17.3 \
     #   opentelemetry-instrumentation
     #   opentelemetry-instrumentation-dbapi
     #   opentelemetry-instrumentation-httpx
+    #   opentelemetry-util-genai
