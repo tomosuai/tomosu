@@ -72,7 +72,7 @@ services:
       OTEL_ENDPOINT: http://collector:4318
       OTEL_SERVICE_NAME: litellm-proxy
       # LiteLLM's version and the environment, like any other service.
-      OTEL_RESOURCE_ATTRIBUTES: service.version=1.112.1,deployment.environment.name=demo
+      OTEL_RESOURCE_ATTRIBUTES: service.version=1.113.4,deployment.environment.name=demo
     depends_on: [collector, ai-provider]
 
   support-bot:
