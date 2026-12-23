@@ -248,6 +248,8 @@ type server struct {
 	gates gateStore
 	// tasks are console actions running in the background (tasks.go).
 	tasks taskStore
+	// public remembers which scanned repositories are public (publicscan.go).
+	public publicRepos
 }
 
 func secure(h http.Handler) http.Handler {

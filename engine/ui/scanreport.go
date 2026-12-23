@@ -35,7 +35,11 @@ func (s *server) scanReport(w http.ResponseWriter, r *http.Request) {
 			break
 		}
 	}
-	if sc == nil {
+	if sc != nil {
+		s.reachRepo(r, sc.Repo)
+	}
+	// A scan the person may not see reads as one that is not there.
+	if sc == nil || !s.canReadScan(r.Context(), sc) {
 		http.Error(w, "No scan of "+repo+" at "+branch+". Scan it on the Pre-Merge page first.", http.StatusNotFound)
 		return
 	}

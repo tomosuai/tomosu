@@ -45,7 +45,7 @@ tomosu disconnect github       # forget the app's keys on this engine (then dele
 
 | Action | Who |
 |---|---|
-| Look at findings, patches, the system map and other data | On the engine's own computer: anyone. From anywhere else: people who are signed in, a browser unlocked with a key, or a request with a key (`run.console_read`, below). People signed in with GitHub, GitLab or Bitbucket see only findings of repositories they can open there, plus local code |
+| Look at findings, patches, the system map and other data | On the engine's own computer: anyone. From anywhere else: people who are signed in, a browser unlocked with a key, or a request with a key (`run.console_read`, below). People signed in with GitHub, GitLab or Bitbucket see only findings and branch scans of repositories they can open there, plus local code and what branch scans found in public GitHub repositories (checked with GitHub again about once an hour, so a repository made private later is hidden) |
 | Accept / reject a finding | People with **write (push) access** to the finding's repository, on the code host they signed in with. A repository that isn't in their list, or that is on another code host, is refused, admins included |
 | Findings in local code (a folder scanned from the command line, or a bare `repo` name) | **Admins** |
 | Rule edits, contributions | Admins, or people with push access to any connected repository |

@@ -73,6 +73,9 @@ func (s *server) recsPage(w http.ResponseWriter, r *http.Request) {
 	sev := q.Get("sev")
 	repo, branch := q.Get("repo"), q.Get("branch")
 	ctx := r.Context()
+	if repo != "" {
+		s.reachRepo(r, repo)
+	}
 	inView, err := s.cfg.Recs.List(ctx, book.Filter{View: view})
 	// Counted before the origin narrows it, so each option says how many
 	// it would show.
@@ -182,6 +185,9 @@ func (s *server) recsPage(w http.ResponseWriter, r *http.Request) {
 	// the branch's findings.
 	if view == "open" {
 		data["ProTeaser"] = s.proTeaser(repo, all)
+	}
+	if len(cards) == 0 {
+		data["OutOfReach"] = s.outOfReach(ctx, repo)
 	}
 	if s.cfg.Runtime != nil {
 		data["Status"] = s.cfg.Runtime.Status()
@@ -718,7 +724,7 @@ var recsHTML = `{{define "diff"}}<pre class="diff">{{range diffrows .}}<span cla
 {{with .Error}}<div class="banner bad">{{.}}</div>{{end}}
 <div class="cardshead"><strong>{{.Matching}} matching finding{{if ne .Matching 1}}s{{end}}</strong>{{with .Pager}}{{if gt .Pages 1}} <span class="muted">· {{.Total}} rules</span>{{end}}{{end}}{{if eq .View "open"}}<span class="cardsgap"></span>{{template "autofixbtn" .}}{{template "bulkbtns" .}}{{end}}</div>
 {{if gt .Pager.Pages 1}}<div class="pagertop">{{template "pager" .Pager}}</div>{{end}}
-<div class="rcards">{{range .Cards}}{{template "rulecard" .}}{{else}}<div class="card empty">Nothing here. {{if .Repo}}Try another repository or <a href="/findings">all findings</a>.{{else}}Scan a branch on <a href="/scan">Pre-Merge</a>.{{end}}</div>{{end}}</div>
+<div class="rcards">{{range .Cards}}{{template "rulecard" .}}{{else}}<div class="card empty">Nothing here. {{with .OutOfReach}}You are signed in as {{.}}, and that sign-in does not reach <span class="code">{{$.Repo}}</span>, so any findings it has are hidden. Check your repositories on <a href="/integrations">Connect</a>, or see <a href="/findings">all findings</a>.{{else}}{{if .Repo}}Try another repository or <a href="/findings">all findings</a>.{{else}}Scan a branch on <a href="/scan">Pre-Merge</a>.{{end}}{{end}}</div>{{end}}</div>
 {{template "pager" .Pager}}
 </main></body></html>{{end}}
 {{define "actionbanner"}}{{with .Problem}}<div class="banner bad">{{.}}</div>{{end}}
