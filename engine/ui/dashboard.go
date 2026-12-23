@@ -214,7 +214,7 @@ func (s *server) indexesPage(w http.ResponseWriter, r *http.Request) {
 	// nothing about them, which reads as if the scans had not happened.
 	data := map[string]any{"V": v, "CanPurge": s.cfg.Purge != nil, "Done": r.URL.Query().Get("done"), "Problem": r.URL.Query().Get("problem")}
 	if s.cfg.Branches != nil {
-		data["Scans"], data["Running"] = scanRows(s.cfg.Branches.Scans()), s.cfg.Branches.Running()
+		data["Scans"], data["Running"] = s.visibleScanRows(r.Context()), s.visibleRunning(r.Context())
 	}
 	_ = dashTmpl.ExecuteTemplate(w, "indexes", data)
 }

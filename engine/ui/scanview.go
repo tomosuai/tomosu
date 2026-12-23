@@ -40,7 +40,10 @@ func (s *server) scanView(w http.ResponseWriter, r *http.Request) {
 			break
 		}
 	}
-	if sc == nil {
+	if sc != nil {
+		s.reachRepo(r, sc.Repo)
+	}
+	if sc == nil || !s.canReadScan(r.Context(), sc) {
 		http.Error(w, "No such scan. It may have been removed; see Pre-Merge.", http.StatusNotFound)
 		return
 	}

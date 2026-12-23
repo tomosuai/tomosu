@@ -154,6 +154,7 @@ func scanRows(sc []ghscan.Scan) []scanRow {
 			}
 		}
 		r.Findings = nil // the page lists counts; the findings are on Findings
+		r.Architecture = nil
 		out = append(out, r)
 	}
 	return out
@@ -173,16 +174,22 @@ func (s *server) scanPage(w http.ResponseWriter, r *http.Request) {
 		if s.cfg.Console != nil {
 			data["AgentOn"] = s.settingValue("llm.enabled") == "true"
 		}
-		data["Running"] = s.cfg.Branches.Running()
+		data["Running"] = s.visibleRunning(r.Context())
 		data["Model"] = s.cfg.Branches.ModelName()
-		rows := scanRows(s.cfg.Branches.Scans())
-		pg := paginate(q, "page", len(rows), 10)
-		data["Scans"], data["Pager"] = pageOf(rows, pg), pg
 	}
 	// GitHub's own box lives on Connect; refresh the repositories here so
 	// ones just added on GitHub show up.
 	if se := s.githubSession(r); se != nil {
 		s.refreshRepos(r.Context(), r, se, reposMaxAge)
+	}
+	if se := s.forgeSession(r); se != nil && s.cfg.Branches != nil {
+		s.refreshForgeRepos(r.Context(), r, se, reposMaxAge)
+	}
+	// After the refresh, since it decides which scans this person sees.
+	if s.cfg.Branches != nil {
+		rows := s.visibleScanRows(r.Context())
+		pg := paginate(q, "page", len(rows), 10)
+		data["Scans"], data["Pager"] = pageOf(rows, pg), pg
 	}
 	if pub := strings.TrimSpace(q.Get("public")); pub != "" && s.cfg.Branches != nil {
 		data["Public"] = pub
@@ -199,7 +206,6 @@ func (s *server) scanPage(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if se := s.forgeSession(r); se != nil && s.cfg.Branches != nil {
-		s.refreshForgeRepos(r.Context(), r, se, reposMaxAge)
 		data["User"], data["HostTitle"], data["Host"] = se.user.Login, forge.Title(se.host), se.host
 		var repos []string
 		for _, rp := range se.repoMap() {
@@ -496,7 +502,7 @@ func (s *server) apiScans(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"scans": []any{}, "running": []any{}})
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"scans": scanRows(s.cfg.Branches.Scans()), "running": s.cfg.Branches.Running()})
+	writeJSON(w, http.StatusOK, map[string]any{"scans": s.visibleScanRows(r.Context()), "running": s.visibleRunning(r.Context())})
 }
 
 var scanTmpl = template.Must(template.Must(pageTmpl.Clone()).Funcs(template.FuncMap{

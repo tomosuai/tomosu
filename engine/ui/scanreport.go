@@ -35,7 +35,11 @@ func (s *server) scanReport(w http.ResponseWriter, r *http.Request) {
 			break
 		}
 	}
-	if sc == nil {
+	if sc != nil {
+		s.reachRepo(r, sc.Repo)
+	}
+	// A scan the person may not see reads as one that is not there.
+	if sc == nil || !s.canReadScan(r.Context(), sc) {
 		http.Error(w, "No scan of "+repo+" at "+branch+". Scan it on the Pre-Merge page first.", http.StatusNotFound)
 		return
 	}
@@ -61,7 +65,7 @@ func (s *server) reportInput(sc ghscan.Scan) scanreport.Input {
 		Product: brand.DisplayName, Agent: finding.Agent(),
 		Repo: sc.Repo, Branch: sc.Branch, Commit: sc.Commit, Visibility: sc.Visibility, At: sc.At, By: sc.By,
 		Files: sc.Files, Lines: sc.Lines, Languages: sc.Languages, Rules: sc.Rules, Model: sc.Model,
-		Findings: sc.Findings, Categories: s.categoryNames(), Generated: time.Now(),
+		Findings: sc.Findings, Architecture: sc.Architecture, Categories: s.categoryNames(), Generated: time.Now(),
 	}
 	in.Detectors = s.reportDetectors(sc.Findings)
 	return in

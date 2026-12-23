@@ -54,6 +54,14 @@ Findings and the Audit report share one **Repository** picker. It lists every re
 - Findings that belong to **no repository** — runtime signals with no code index — cannot be shown under one repository's name. While a repository is picked, the picker says how many are hidden.
 - A repository with nothing in the view you are on stays in the list, at zero, while it is the one picked, so the control always says what is applied.
 
+With one scanned repository and branch chosen, **What this means for your architecture** comes first: a diagram of the repository worked out from its code (user interface, API and its route groups, the code behind them, databases and other services, build tools and tests) with the open findings on the parts they are in.
+
+- **Today** marks each part's weak points; **With fixes** shows what fixing them adds: ✓ has a drafted code change, ◇ is guidance that needs your design decision. It is a proposal, not a test result.
+- Above it, a few sentences say what the findings do to **scalability** and **reliability**. With model assist on, Tomosu Agent writes them during the scan, and a sentence is kept only if it cites findings of that scan and states no number they do not; otherwise they are the most urgent findings in the rules' own words.
+- Every finding counts. A plugin or helper that production code imports is part of what runs in production, whatever its folder is called. Build tools and tests are shown under **Build & release**, since they reach production through releases.
+- Dotted lines are likely connections the code does not state outright. Hosting, load balancers and replicas are not in the code, so they are not shown.
+- Select a part to list only its findings. A scan made before the architecture was recorded asks for a new scan. The map keeps names, paths and line ranges, never code. The PDF report of the scan has the same summary and both diagrams.
+
 Beside it sits **Origin**: any, Pre-merge + Runtime, Runtime, or Pre-merge review. Origin used to be three of the view tabs, which mixed *what state is this finding in* with *where did it come from*; the tabs are the state now (All open, Accepted, Rejected, Resolved signals) and the origin is its own control. Links written before the move still work. A pre-merge finding and a runtime one can each come from a rule or from the model, so origin and the **How it was found** labels are separate questions, and the Audit report crosses them in one table.
 
 On the Audit report the picker moves the figures with the tables: every tile, table and download is that repository's own, never a total for everything under one repository's name. Pre-merge and runtime stay the **view tabs** on Findings (All open, Pre-merge + Runtime, Runtime, Pre-merge review), which the picker combines with rather than repeating.

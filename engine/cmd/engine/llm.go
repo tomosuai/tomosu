@@ -45,6 +45,7 @@ import (
 
 	"github.com/tomosuai/tomosu/engine/agentbudget"
 	"github.com/tomosuai/tomosu/engine/agentmem"
+	"github.com/tomosuai/tomosu/engine/archmap"
 	"github.com/tomosuai/tomosu/engine/config"
 	"github.com/tomosuai/tomosu/engine/correlate"
 	"github.com/tomosuai/tomosu/engine/finding"
@@ -136,6 +137,10 @@ type llmStage struct {
 	// Settings applies to the running engine at once.
 	daily  *agentbudget.Budget
 	limits func() agentbudget.Limits
+	// arch, set for a branch scan, is the architecture the findings are
+	// explained on; claims is what the model said and could back up.
+	arch   *archmap.Map
+	claims []archmap.Claim
 	// dailyOut is set when the daily budget stopped a request.
 	dailyOut bool
 	// prodEvidence, by finding id, is the redacted production summary sent
@@ -187,7 +192,7 @@ func (s *llmStage) apply(ctx context.Context, matched int, findings []finding.Fi
 	done := make(chan []finding.Finding, 1)
 	go func() { done <- w.run(runCtx, matched, work) }()
 	keep := func(out []finding.Finding) []finding.Finding {
-		s.sum, s.shadow, s.examples = w.sum, w.shadow, w.examples
+		s.sum, s.shadow, s.examples, s.claims = w.sum, w.shadow, w.examples, w.claims
 		s.remember(out)
 		return out
 	}
@@ -334,6 +339,9 @@ func (s *llmStage) run(ctx context.Context, matched int, fs []finding.Finding) [
 			kept = append(kept, f)
 		}
 		fs = kept
+	}
+	if s.arch != nil && len(fs) > 0 && !s.stopped() {
+		s.explain(ctx, fs)
 	}
 	return fs
 }

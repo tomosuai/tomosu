@@ -73,6 +73,9 @@ func (s *server) recsPage(w http.ResponseWriter, r *http.Request) {
 	sev := q.Get("sev")
 	repo, branch := q.Get("repo"), q.Get("branch")
 	ctx := r.Context()
+	if repo != "" {
+		s.reachRepo(r, repo)
+	}
 	inView, err := s.cfg.Recs.List(ctx, book.Filter{View: view})
 	// Counted before the origin narrows it, so each option says how many
 	// it would show.
@@ -114,6 +117,11 @@ func (s *server) recsPage(w http.ResponseWriter, r *http.Request) {
 	counts, _ := s.cfg.Recs.Count(ctx)
 	how := q.Get("how")
 	lang, cat := q.Get("lang"), q.Get("cat")
+	var arch *architecture
+	if view == "open" {
+		arch = buildArchitecture(s.archScan(ctx, repo, branch), all, s.categoryNames(), q)
+	}
+	part := q.Get("part")
 	bySev, byRoute := map[string]int{}, map[string]int{}
 	var items []book.Item
 	for _, it := range all {
@@ -125,7 +133,7 @@ func (s *server) recsPage(w http.ResponseWriter, r *http.Request) {
 		if how != "" && finding.RouteOf(it.Finding).Key != how {
 			continue
 		}
-		if !keepGlance(it, lang, cat) {
+		if !keepGlance(it, lang, cat) || !arch.keep(it, part) {
 			continue
 		}
 		items = append(items, it)
@@ -151,7 +159,7 @@ func (s *server) recsPage(w http.ResponseWriter, r *http.Request) {
 		picker.Keep.Del(k) // the controls, not their cargo
 	}
 	// Reset filters: back to this tab with nothing narrowing it.
-	if repo != "" || branch != "" || origin != "" || sev != "" || how != "" || lang != "" || cat != "" {
+	if repo != "" || branch != "" || origin != "" || sev != "" || how != "" || lang != "" || cat != "" || part != "" {
 		picker.Reset = "/findings?view=" + url.QueryEscape(view)
 	}
 	pg := paginate(q, "page", len(cards), findingsPerPage)
@@ -173,7 +181,7 @@ func (s *server) recsPage(w http.ResponseWriter, r *http.Request) {
 		"Origin": origin, "Origins": origins, "ByOrigin": byOrigin, "Repo": repo, "Branch": branch, "Scanned": q.Get("n"), "SkippedN": q.Get("skipped"), "All": len(all), "GitHubOn": s.app() != nil, "Reasons": graph.RejectReasons,
 		"Checks": s.cfg.Recs.Checks(), "Error": errString(err), "Done": q.Get("done"), "DoneID": q.Get("id"),
 		"Problem": q.Get("problem"), "PR": safeURL(q.Get("pr")), "PRNote": q.Get("prnote"), "Gate": s.gates.get(q.Get("gate")),
-		"NA": q.Get("na"), "NR": q.Get("nr"), "Glance": glanceRow}
+		"NA": q.Get("na"), "NR": q.Get("nr"), "Glance": glanceRow, "Architecture": arch}
 	// Both bulk buttons are live by default; the one that undoes what was
 	// just done is grayed out after Accept all or Reject all.
 	data["NoReject"] = q.Get("done") == "bulk-accepted"
@@ -182,6 +190,9 @@ func (s *server) recsPage(w http.ResponseWriter, r *http.Request) {
 	// the branch's findings.
 	if view == "open" {
 		data["ProTeaser"] = s.proTeaser(repo, all)
+	}
+	if len(cards) == 0 {
+		data["OutOfReach"] = s.outOfReach(ctx, repo)
 	}
 	if s.cfg.Runtime != nil {
 		data["Status"] = s.cfg.Runtime.Status()
@@ -711,6 +722,7 @@ var recsHTML = `{{define "diff"}}<pre class="diff">{{range diffrows .}}<span cla
 {{template "gateblocked" .Gate}}
 {{if eq .Done "scanned"}}<div class="banner good"><strong>Scanned {{.Repo}} at {{.Branch}}:</strong> {{.Scanned}} finding(s). The code was deleted after the scan.</div>{{end}}
 {{template "repopicker" .RepoPicker}}
+{{with .Architecture}}{{template "architecture" .}}{{end}}
 {{with .Glance}}{{template "glance" .}}{{end}}
 {{with .Pending}}{{range .}}{{if and $.GitHubOn .N}}<div class="prstrip">{{template "pricon"}} <span>{{.N}} accepted fix{{if ne .N 1}}es{{end}}{{if not $.Repo}} in <span class="code">{{.Repo}}</span>{{end}} not in a pull request yet.</span>
 <form method="post" action="/api/findings/pr" class="inline"><input type="hidden" name="format" value="html"><input type="hidden" name="repo" value="{{.Repo}}"><button type="submit" class="linkbtn" data-busy="Opening…">Open one pull request</button></form></div>{{end}}{{end}}{{end}}
@@ -718,7 +730,7 @@ var recsHTML = `{{define "diff"}}<pre class="diff">{{range diffrows .}}<span cla
 {{with .Error}}<div class="banner bad">{{.}}</div>{{end}}
 <div class="cardshead"><strong>{{.Matching}} matching finding{{if ne .Matching 1}}s{{end}}</strong>{{with .Pager}}{{if gt .Pages 1}} <span class="muted">· {{.Total}} rules</span>{{end}}{{end}}{{if eq .View "open"}}<span class="cardsgap"></span>{{template "autofixbtn" .}}{{template "bulkbtns" .}}{{end}}</div>
 {{if gt .Pager.Pages 1}}<div class="pagertop">{{template "pager" .Pager}}</div>{{end}}
-<div class="rcards">{{range .Cards}}{{template "rulecard" .}}{{else}}<div class="card empty">Nothing here. {{if .Repo}}Try another repository or <a href="/findings">all findings</a>.{{else}}Scan a branch on <a href="/scan">Pre-Merge</a>.{{end}}</div>{{end}}</div>
+<div class="rcards">{{range .Cards}}{{template "rulecard" .}}{{else}}<div class="card empty">Nothing here. {{with .OutOfReach}}You are signed in as {{.}}, and that sign-in does not reach <span class="code">{{$.Repo}}</span>, so any findings it has are hidden. Check your repositories on <a href="/integrations">Connect</a>, or see <a href="/findings">all findings</a>.{{else}}{{if .Repo}}Try another repository or <a href="/findings">all findings</a>.{{else}}Scan a branch on <a href="/scan">Pre-Merge</a>.{{end}}{{end}}</div>{{end}}</div>
 {{template "pager" .Pager}}
 </main></body></html>{{end}}
 {{define "actionbanner"}}{{with .Problem}}<div class="banner bad">{{.}}</div>{{end}}

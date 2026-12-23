@@ -17,6 +17,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/tomosuai/tomosu/engine/archmap"
 	"github.com/tomosuai/tomosu/engine/book"
 	"github.com/tomosuai/tomosu/engine/events"
 	"github.com/tomosuai/tomosu/engine/finding"
@@ -354,7 +355,7 @@ type branchScanner struct {
 	// assist runs model assist over a branch scan's findings. Nil when no
 	// model is configured, which is why the console offers the choice only
 	// when AssistAvailable says so.
-	assist    func(ctx context.Context, idx *indexer.Index, root string, fs []finding.Finding) ([]finding.Finding, string)
+	assist    func(ctx context.Context, idx *indexer.Index, root string, arch *archmap.Map, fs []finding.Finding) ([]finding.Finding, string)
 	modelName string
 	// running is the scans going on now, keyed repo@branch. A scan runs in
 	// the background so that leaving the page does not kill it: tied to the

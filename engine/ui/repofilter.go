@@ -55,7 +55,7 @@ func newRepoPicker(path, repo, label string, byRepo map[string]int, q url.Values
 		// The repository is the control itself, and a page number from the
 		// previous repository means nothing in the next one.
 		switch k {
-		case "repo", "page", "fpage", "spage", "gpage", "apage", "done", "problem", "id", "pr", "prnote", "n", "gate":
+		case "repo", "part", "page", "fpage", "spage", "gpage", "apage", "done", "problem", "id", "pr", "prnote", "n", "gate":
 			continue
 		}
 		p.Keep[k] = append([]string{}, vals...)

@@ -22,7 +22,9 @@ package ui
 //
 // Someone signed in with GitHub, GitLab or Bitbucket sees only the findings
 // of repositories they can open there (and local code); findings of other
-// repositories are hidden as if they did not exist.
+// repositories are hidden as if they did not exist. What a branch scan found
+// in a public repository is the exception: anyone can read that code, so
+// anyone who may read the console sees it (publicscan.go).
 
 import (
 	"context"
@@ -94,6 +96,20 @@ func (s *server) queryKey(r *http.Request) bool {
 
 type readFilterKey struct{}
 
+// reader is the signed-in person a request's findings and scans are
+// filtered for.
+type reader struct {
+	s  *server
+	se *session
+}
+
+// readerOf returns the person to filter for, or nil when this request sees
+// everything (the engine's own computer, a key).
+func readerOf(ctx context.Context) *reader {
+	rd, _ := ctx.Value(readFilterKey{}).(*reader)
+	return rd
+}
+
 // readGate refuses reads this request may not make, and marks the request
 // with the repositories its signed-in person may see.
 func (s *server) readGate(h http.Handler) http.Handler {
@@ -129,7 +145,7 @@ func (s *server) withReadFilter(r *http.Request) *http.Request {
 	if se == nil || se.key {
 		return r
 	}
-	return r.WithContext(context.WithValue(r.Context(), readFilterKey{}, func(repo string) bool { return s.canRead(se, repo) }))
+	return r.WithContext(context.WithValue(r.Context(), readFilterKey{}, &reader{s: s, se: se}))
 }
 
 // canRead says whether a signed-in person may see findings of repo: any
@@ -147,11 +163,15 @@ func (s *server) canRead(se *session, repo string) bool {
 	return local
 }
 
-func readable(ctx context.Context, repo string) bool {
-	if f, ok := ctx.Value(readFilterKey{}).(func(string) bool); ok {
-		return f(repo)
+// readable says whether the request's person may see a finding.
+func readable(ctx context.Context, it *book.Item) bool {
+	rd := readerOf(ctx)
+	if rd == nil || rd.s.canRead(rd.se, it.Location.Repo) {
+		return true
 	}
-	return true
+	// Only a branch scan's findings carry a branch. Findings from a code
+	// index can hold production evidence, which is never public.
+	return it.Location.Branch != "" && rd.s.publicScanned(ctx, it.Location.Repo)
 }
 
 // errHidden is a finding the person may not see; it reads as "not found".
@@ -163,13 +183,24 @@ type visibleRecs struct{ Recs }
 
 func (v visibleRecs) List(ctx context.Context, f book.Filter) ([]book.Item, error) {
 	items, err := v.Recs.List(ctx, f)
-	if ctx.Value(readFilterKey{}) == nil {
+	if readerOf(ctx) == nil {
 		return items, err
 	}
 	out := items[:0:0]
-	for _, it := range items {
-		if readable(ctx, it.Location.Repo) {
-			out = append(out, it)
+	type place struct {
+		repo   string
+		branch bool
+	}
+	seen := map[place]bool{} // one answer for all of a repository's findings
+	for i := range items {
+		k := place{items[i].Location.Repo, items[i].Location.Branch != ""}
+		ok, known := seen[k]
+		if !known {
+			ok = readable(ctx, &items[i])
+			seen[k] = ok
+		}
+		if ok {
+			out = append(out, items[i])
 		}
 	}
 	return out, err
@@ -177,14 +208,14 @@ func (v visibleRecs) List(ctx context.Context, f book.Filter) ([]book.Item, erro
 
 func (v visibleRecs) Get(ctx context.Context, id string) (*book.Item, error) {
 	it, err := v.Recs.Get(ctx, id)
-	if it != nil && !readable(ctx, it.Location.Repo) {
+	if it != nil && !readable(ctx, it) {
 		return nil, nil
 	}
 	return it, err
 }
 
 func (v visibleRecs) React(ctx context.Context, id, reaction, reason, note, source string) (*book.Item, error) {
-	if it, err := v.Recs.Get(ctx, id); err == nil && it != nil && !readable(ctx, it.Location.Repo) {
+	if it, err := v.Recs.Get(ctx, id); err == nil && it != nil && !readable(ctx, it) {
 		return nil, errHidden
 	}
 	return v.Recs.React(ctx, id, reaction, reason, note, source)

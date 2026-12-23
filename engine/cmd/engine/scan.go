@@ -22,6 +22,7 @@ import (
 
 	"github.com/tomosuai/tomosu/engine/agentbudget"
 	"github.com/tomosuai/tomosu/engine/agentmem"
+	"github.com/tomosuai/tomosu/engine/archmap"
 	"github.com/tomosuai/tomosu/engine/bundle"
 	"github.com/tomosuai/tomosu/engine/config"
 	"github.com/tomosuai/tomosu/engine/correlate"
@@ -434,7 +435,7 @@ func runScan(args []string, out, errw io.Writer) error {
 		if *ghRepo != "" {
 			vis = map[bool]string{true: "public", false: "private"}[*ghPublic]
 		}
-		if err := writeScanPDF(*pdfFile, rep, src, byID, res.Stats.Files, branch, vis); err != nil {
+		if err := writeScanPDF(*pdfFile, rep, src, byID, archmap.Build(idx), res.Stats.Files, branch, vis); err != nil {
 			return fail(err)
 		}
 		fmt.Fprintf(errw, "PDF report written to %s\n", *pdfFile)

@@ -35,6 +35,7 @@ import (
 
 	"github.com/tomosuai/tomosu/engine/agentbudget"
 	"github.com/tomosuai/tomosu/engine/agentmem"
+	"github.com/tomosuai/tomosu/engine/archmap"
 	"github.com/tomosuai/tomosu/engine/book"
 	"github.com/tomosuai/tomosu/engine/cloudclient"
 	"github.com/tomosuai/tomosu/engine/codestore"
@@ -989,7 +990,7 @@ func runEngineCtx(ctx context.Context, args []string, out, errw io.Writer) error
 			// Model assist over a branch scan, asked for per scan on the
 			// scan page: the same three cases as `scan` and `run`, under
 			// the same per-run budget.
-			bs.assist = func(actx context.Context, idx *indexer.Index, root string, fs []finding.Finding) ([]finding.Finding, string) {
+			bs.assist = func(actx context.Context, idx *indexer.Index, root string, arch *archmap.Map, fs []finding.Finding) ([]finding.Finding, string) {
 				src := live.p.Load()
 				if src == nil {
 					return fs, "the rules were not loaded, so the model was not asked"
@@ -998,8 +999,11 @@ func runEngineCtx(ctx context.Context, args []string, out, errw io.Writer) error
 				for _, c := range src.checks {
 					checks[c.ID] = c
 				}
-				st := &llmStage{cfg: econf, src: src, ev: ev, checks: checks, idx: idx, root: root, errw: errw, mode: "scan", mem: mem, daily: daily, limits: liveLimits}
+				st := &llmStage{cfg: econf, src: src, ev: ev, checks: checks, idx: idx, root: root, errw: errw, mode: "scan", mem: mem, daily: daily, limits: liveLimits, arch: arch}
 				out := st.apply(actx, len(fs), fs)
+				if arch != nil {
+					arch.Claims = st.claims
+				}
 				line := "model assist was asked for but did not run"
 				if sum := st.Summary(); sum != nil {
 					line = sum.Line()

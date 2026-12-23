@@ -32,6 +32,8 @@ type Repo struct {
 	FullName    string
 	Private     bool
 	Push, Admin bool
+	// NoApp: the repository exists, but the app is not installed on it.
+	NoApp bool
 }
 
 // Fake is a fake GitHub.
@@ -241,6 +243,9 @@ func (f *Fake) serve(w http.ResponseWriter, r *http.Request) {
 	case p == "/api/v3/user/installations/7/repositories":
 		var rs []any
 		for _, r := range f.Repos {
+			if r.NoApp {
+				continue
+			}
 			rs = append(rs, map[string]any{"full_name": r.FullName, "private": r.Private, "permissions": map[string]bool{"push": r.Push, "admin": r.Admin}})
 		}
 		writeJSON(w, map[string]any{"repositories": rs})

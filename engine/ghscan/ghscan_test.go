@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/tomosuai/tomosu/engine/archmap"
 	"github.com/tomosuai/tomosu/engine/finding"
 	"github.com/tomosuai/tomosu/engine/fixpr"
 	"github.com/tomosuai/tomosu/engine/ghapp"
@@ -132,12 +133,13 @@ func TestAssistHookSeesTheCodeBeforeItIsDeleted(t *testing.T) {
 
 	var sawRoot string
 	var sawFindings, sawFiles int
-	req.Assist = func(_ context.Context, idx *indexer.Index, root string, fs []finding.Finding) ([]finding.Finding, string) {
+	req.Assist = func(_ context.Context, idx *indexer.Index, root string, arch *archmap.Map, fs []finding.Finding) ([]finding.Finding, string) {
 		sawRoot, sawFindings, sawFiles = root, len(fs), len(idx.Files)
 		// The code is still on disk while the hook runs: the model needs it.
 		if _, err := os.Stat(filepath.Join(root, "app.py")); err != nil {
 			t.Errorf("the source must still be there for the model: %v", err)
 		}
+		arch.Claims = []archmap.Claim{{Aspect: "reliability", Text: "x", Findings: []string{"model-1"}}}
 		return append(fs, finding.Finding{ID: "model-1", CheckID: "ai.suggested"}), "model (test): 1 drafted"
 	}
 	withModel, err := ghscan.Run(ctx, req)
@@ -158,6 +160,10 @@ func TestAssistHookSeesTheCodeBeforeItIsDeleted(t *testing.T) {
 	}
 	// What the hook adds is labelled with the branch like any other finding.
 	last := withModel.Findings[len(withModel.Findings)-1]
+	// A claim names the finding by the id the scan gives it.
+	if a := withModel.Architecture; a == nil || len(a.Claims) != 1 || a.Claims[0].Findings[0] != last.ID {
+		t.Errorf("the scan's architecture and its claims: %+v", a)
+	}
 	if last.Location.Branch != "main" {
 		t.Errorf("a model finding must carry the branch, got %q", last.Location.Branch)
 	}
