@@ -2,7 +2,7 @@
 
 `tomosu scan` reads your code and reports reliability risks before they reach production.
 Python, JavaScript and TypeScript are indexed (`.py`, `.js`, `.jsx`, `.mjs`, `.cjs`, `.ts`,
-`.tsx`, `.mts`, `.cts`); files in other languages are skipped. Examples: an outbound call that can hang forever, a payment retried without an idempotency key, a query run once per row, an error swallowed in silence. It needs no account and no network, and source code never leaves the machine.
+`.tsx`, `.mts`, `.cts`); files in other languages are skipped. Examples: an outbound call that can hang forever, a payment retried without an idempotency key, a query run once per row, an error swallowed in silence. It needs no account and no network, and source code never leaves the machine. When it ends, it tries once, for at most two seconds, to send the learning signals (usage counts, no code; see [PRIVACY.md](PRIVACY.md)); `DO_NOT_TRACK=1` or `TOMOSU_SIGNALS_ON_EXIT=0` turns that off, and a failed send never changes the result.
 
 ```bash
 tomosu scan .                          # the current directory
