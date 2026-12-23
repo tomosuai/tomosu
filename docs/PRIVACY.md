@@ -46,6 +46,7 @@ no cloud address and never sends anything to Tomosu cloud. `make build`, the Doc
 | Tomosu cloud: **Tomosu free account** (a model provider) | Only if you choose `llm.provider: tomosu` while signed in | The same as for your own model provider; Tomosu cloud keeps nothing | Choose another provider |
 | **Your code host** (GitHub, GitLab, Bitbucket) | Only when a person presses Accept, Apply plan or Contribute | The fix or contribution that person reviewed | Don't press it |
 | **GitHub**, with your own GitHub App | Every 5 minutes while fix pull requests are open | Requests for the state of those pull requests | Disconnect the app |
+| **GitHub**, without a sign-in | When a signed-in person looks at scans or findings of a scanned public repository that is not in their own list, about once an hour per repository (every 5 minutes while GitHub cannot answer) | The repository's name, to ask whether it is still public | Remove the repository's scans on Pre-Merge |
 | **Your Slack and mail server** | When a fix made production worse (fix safety) | The rule, the verdict in words and a link to the console | Leave `notify.*` empty |
 | **Your object store** (S3, GCS, Azure) | Every `run.index_pull_interval`, when code indexes are kept in a bucket | Requests to list and read the index files | Use a local folder |
 
