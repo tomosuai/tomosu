@@ -20,6 +20,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/tomosuai/tomosu/engine/archmap"
 	"github.com/tomosuai/tomosu/engine/codestore"
 	"io"
 	"math"
@@ -257,6 +258,10 @@ type Scan struct {
 	Indexed   []codestore.FileInfo `json:"indexed,omitempty"`
 	Languages []string             `json:"languages,omitempty"`
 	Lines     int                  `json:"lines,omitempty"`
+	// Architecture is how the code fits together, worked out while the scan
+	// had it: names, paths and line ranges, never code. Nil for scans made
+	// before it was recorded.
+	Architecture *archmap.Map `json:"architecture,omitempty"`
 	// Applied are the ids of the checks that had something to check in this
 	// scan's code (see premerge.Applicability), kept because the code is
 	// deleted when the scan ends. AppliedKnown is false for scans made before
@@ -285,8 +290,9 @@ type Request struct {
 	// deleted, with the index and the folder it was built from. It is how
 	// model assist reaches a branch scan without this package knowing about
 	// models. Nil (the default) scans with the rules alone.
-	// It returns the findings to keep and one line describing what it did.
-	Assist func(ctx context.Context, idx *indexer.Index, root string, fs []finding.Finding) ([]finding.Finding, string)
+	// It returns the findings to keep and one line describing what it did,
+	// and may add claims about them to arch (nil when there is no map).
+	Assist func(ctx context.Context, idx *indexer.Index, root string, arch *archmap.Map, fs []finding.Finding) ([]finding.Finding, string)
 	// Visibility is recorded on the scan ("public" or "private").
 	Visibility string
 	// Progress, when set, is told what the scan is doing and how far it is
@@ -391,9 +397,10 @@ func Run(ctx context.Context, r Request) (*Scan, error) {
 		return nil, err
 	}
 	fs, modelLine := res.Findings, ""
+	arch := archmap.Build(idx)
 	if r.Assist != nil {
 		step("Asking the model", 60)
-		fs, modelLine = r.Assist(ctx, idx, dir, fs)
+		fs, modelLine = r.Assist(ctx, idx, dir, arch, fs)
 	}
 	step("Saving the findings", 97)
 	out := &Scan{Repo: r.Repo, Branch: r.Branch, Commit: sha, At: time.Now().UTC(), By: r.By, Files: len(idx.Files), Rules: r.RulesVersion, Model: modelLine, Visibility: r.Visibility, Host: r.Host}
@@ -409,13 +416,23 @@ func Run(ctx context.Context, r Request) (*Scan, error) {
 		}
 	}
 	sort.Strings(out.Applied)
+	// The same path and branch on another host is another finding.
+	at := r.Branch
+	if r.Host != "" {
+		at = r.Host + ":" + r.Branch
+	}
+	if arch != nil {
+		for i := range arch.Claims {
+			for j, id := range arch.Claims[i].Findings {
+				arch.Claims[i].Findings[j] = ID(id, at)
+			}
+		}
+	}
+	out.Architecture = arch
 	for _, f := range fs {
+		f.ID = ID(f.ID, at)
 		if r.Host != "" {
-			// The same path and branch on another host is another finding.
-			f.ID = ID(f.ID, r.Host+":"+r.Branch)
 			f.Location.Host = r.Host
-		} else {
-			f.ID = ID(f.ID, r.Branch)
 		}
 		f.Location.Branch = r.Branch
 		out.Findings = append(out.Findings, f)

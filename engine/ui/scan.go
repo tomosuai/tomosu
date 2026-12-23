@@ -154,6 +154,7 @@ func scanRows(sc []ghscan.Scan) []scanRow {
 			}
 		}
 		r.Findings = nil // the page lists counts; the findings are on Findings
+		r.Architecture = nil
 		out = append(out, r)
 	}
 	return out
