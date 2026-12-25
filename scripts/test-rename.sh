@@ -9,7 +9,8 @@ set -euo pipefail
 export DO_NOT_TRACK=1
 root="$(git rev-parse --show-toplevel)"
 tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
-git -C "$root" ls-files -z | (cd "$root" && xargs -0 tar cf -) | (cd "$tmp" && tar xf -)
+# tar reads the list itself: xargs would split a long one into several archives.
+git -C "$root" ls-files -z | (cd "$root" && tar --null -T - -cf -) | (cd "$tmp" && tar xf -)
 cd "$tmp"
 git init -q && git add -A && git -c user.name=ci -c user.email=ci@example.invalid commit -qm scratch
 scripts/rename.sh acmerel
