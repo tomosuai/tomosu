@@ -60,6 +60,7 @@ with Tomosu cloud by default; you can turn that off in the console's Settings or
 - [Quick Start](#quick-start)
 - [Product Tour](#product-tour)
 - [Commands](#commands)
+- [Use Tomosu in your AI assistant (MCP)](#use-tomosu-in-your-ai-assistant-mcp)
 - [Work with Claude](#work-with-claude)
 - [Architecture](#architecture)
 - [Privacy](#privacy)
@@ -229,14 +230,56 @@ pull or merge request and uploads the host's native report (SARIF, GitLab Code Q
 Code Insights); public repositories never receive runtime evidence. Every feature with its command:
 [`docs/parity.md`](docs/parity.md); CI: [`docs/integrations.md`](docs/integrations.md).
 
+## Use Tomosu in your AI assistant (MCP)
+
+`tomosu mcp` lets Claude Code, Claude Desktop, Cursor, VS Code or any other MCP client use Tomosu for
+you: scan code, read findings and production signals, and apply fixes. The engine runs inside it, on
+your computer, so there is nothing else to start and no account is needed.
+
+**1. Install Tomosu.** [Build it from source](#-build-from-source-and-scan-your-code) (macOS or
+Linux; on Windows, use WSL).
+
+**2. Add it to your assistant.** Run this in your project's folder, then restart the assistant:
+
+```bash
+tomosu mcp install claude-code      # or claude-desktop, cursor, vscode
+```
+
+For any other MCP client, set the command to `tomosu` with the argument `mcp`.
+
+**3. Ask.** For example:
+
+- *"Scan this folder with Tomosu. What should I fix first?"*
+- *"Review my change against origin/main before I merge."*
+- *"Show me the evidence for that finding, then apply the fix."*
+- *"Set up OpenTelemetry for this service."* or *"Read my production data from Datadog."*
+
+**You stay in control.** Tomosu asks before it changes your code, data or settings. To offer only the
+tools that look, add `--scope read` after `mcp` in the assistant's settings. What a tool answers,
+including code snippets, goes to the assistant you use and its provider ([Privacy](docs/PRIVACY.md)).
+
+**For a team,** point each person's assistant at a shared engine, with an access key made on that
+engine (`tomosu keys create --name <who> --scope read`):
+
+```bash
+tomosu mcp install claude-code --engine https://engine.example.com --token <access key>
+```
+
+This offers only the tools that look. For scans and fixes too, make the key with `--scope write` and
+add `--write` to the command. It writes the key into the assistant's settings file (`.mcp.json` for Claude Code): keep it out of
+version control.
+
+**With the first release** you can skip the build: `claude mcp add tomosu -- npx -y @tomosu/mcp`,
+Homebrew, or a one-click Claude Desktop extension. All tools, Datadog setup, MCP over HTTP and
+troubleshooting: [`docs/mcp.md`](docs/mcp.md).
+
 ## Work with Claude
 
 Claude (Claude Code in your terminal, or the Claude app with access to your machine) can set up,
 run and extend Tomosu through the same CLI and console API you use.
 
-**The quickest way is MCP:** `claude mcp add tomosu -- npx -y @tomosu/mcp` gives Claude every
-feature of the console and the CLI as tools, with the engine running inside, and it asks you before
-changing anything ([`docs/mcp.md`](docs/mcp.md)).
+**The quickest way is [MCP](#use-tomosu-in-your-ai-assistant-mcp):** it gives Claude every feature of
+the console and the CLI as tools, and asks you before changing anything.
 
 - **Give it an access key** so its actions carry its own name in the audit log:
   `tomosu keys create --name claude` (sent as `Authorization: Bearer <key>`).
@@ -280,7 +323,7 @@ main  → index --pack → index push ────► S3 / GCS / Azure ───
 
 Set it up: [`docs/runtime.md`](docs/runtime.md) (telemetry, flags, Collector settings),
 [`docs/code-indexes.md`](docs/code-indexes.md) (storage and CI), [`docs/github.md`](docs/github.md)
-(the GitHub connection). Planned: a Helm chart, `tomosu doctor` and an MCP server for agents.
+(the GitHub connection). Planned: a Helm chart and `tomosu doctor`.
 
 ## Privacy
 

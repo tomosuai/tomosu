@@ -4,6 +4,8 @@
 
 ## Install
 
+Until the first release is published, [build from source](../README.md#-build-from-source-and-scan-your-code) and use the last row; the other rows need a release.
+
 | How | Command |
 |---|---|
 | npm (any MCP client) | `claude mcp add tomosu -- npx -y @tomosu/mcp` |
