@@ -219,6 +219,8 @@ tomosu cloud status | off | on   what is sent to Tomosu cloud and why; stop or a
 tomosu memory show|stats|reset   what Tomosu Agent remembers locally
 tomosu audit [--since 30d]       audit report (text, JSON or CSV)
 tomosu rules ...                 validate, test, new, try, propose, contribute, bundle, pull, import, watch, status, rollback
+tomosu mcp                       every feature as MCP tools for Claude, Cursor or VS Code (the engine runs inside it)
+tomosu mcp install claude-code   add it to an assistant (claude-desktop, cursor, vscode too)
 ```
 
 Every button in the console also has a command (a test fails if one ever lacks it), acting as you
@@ -231,6 +233,10 @@ Code Insights); public repositories never receive runtime evidence. Every featur
 
 Claude (Claude Code in your terminal, or the Claude app with access to your machine) can set up,
 run and extend Tomosu through the same CLI and console API you use.
+
+**The quickest way is MCP:** `claude mcp add tomosu -- npx -y @tomosu/mcp` gives Claude every
+feature of the console and the CLI as tools, with the engine running inside, and it asks you before
+changing anything ([`docs/mcp.md`](docs/mcp.md)).
 
 - **Give it an access key** so its actions carry its own name in the audit log:
   `tomosu keys create --name claude` (sent as `Authorization: Bearer <key>`).
@@ -361,6 +367,7 @@ code, and a person reviews and merges every fix pull request.
 | [`docs/air-gapped.md`](docs/air-gapped.md) | Rule updates, including air-gapped installs |
 | [`docs/scenarios/`](docs/scenarios/e2e-pm-runtime.md) | One application end to end, from its first scan to a production incident and a merged fix |
 | [`docs/development.md`](docs/development.md) | Layout, signing keys, channels, conventions |
+| [`docs/mcp.md`](docs/mcp.md) | Tomosu in your AI assistant: install the MCP server, connect code, OpenTelemetry or Datadog, the 39 tools, safety, HTTP for teams |
 | [`docs/claude.md`](docs/claude.md) | Prompts for Claude: instrument OpenTelemetry, fix findings, explore the context graph, write rules, set up |
 | [`docs/troubleshooting.md`](docs/troubleshooting.md) | Error messages and what to do about them |
 | [`CLAUDE.md`](CLAUDE.md) | Ground rules and commands for coding agents working in this repository |
