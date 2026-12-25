@@ -13,6 +13,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"math/big"
@@ -75,11 +76,17 @@ func (c *Client) post(ctx context.Context, path string, body any, out any) error
 		return fmt.Errorf("Datadog refused the keys (%s): the application key needs the apm_read and logs_read_data scopes", resp.Status)
 	case resp.StatusCode == http.StatusTooManyRequests:
 		return fmt.Errorf("Datadog's rate limit was reached (%s); reading resumes at the next poll", resp.Status)
+	case resp.StatusCode == http.StatusBadRequest:
+		return fmt.Errorf("%w (%s): %s", ErrBadRequest, resp.Status, strings.TrimSpace(string(data[:min(len(data), 300)])))
 	case resp.StatusCode/100 != 2:
 		return fmt.Errorf("Datadog answered %s: %s", resp.Status, strings.TrimSpace(string(data[:min(len(data), 300)])))
 	}
 	return json.Unmarshal(data, out)
 }
+
+// ErrBadRequest is Datadog refusing the request itself, such as a cursor
+// that is no longer valid.
+var ErrBadRequest = errors.New("Datadog did not accept the request")
 
 // Query narrows what is read.
 type Query struct {
@@ -122,19 +129,21 @@ type page struct {
 	} `json:"meta"`
 }
 
-// Spans reads spans between from and to, up to max.
-func (c *Client) Spans(ctx context.Context, q Query, from, to time.Time, max int) ([]Item, error) {
-	return c.search(ctx, "/api/v2/spans/events/search", true, q, from, to, max)
+// Spans reads spans between from and to, oldest first, up to max. cursor
+// continues an earlier read of the same period ("" starts it). next is where
+// to continue, "" once everything was read. With an error, the items read
+// before it are returned and next is the page that failed.
+func (c *Client) Spans(ctx context.Context, q Query, from, to time.Time, cursor string, max int) (items []Item, next string, err error) {
+	return c.search(ctx, "/api/v2/spans/events/search", true, q, from, to, cursor, max)
 }
 
-// Logs reads logs between from and to, up to max.
-func (c *Client) Logs(ctx context.Context, q Query, from, to time.Time, max int) ([]Item, error) {
-	return c.search(ctx, "/api/v2/logs/events/search", false, q, from, to, max)
+// Logs reads logs as Spans reads spans.
+func (c *Client) Logs(ctx context.Context, q Query, from, to time.Time, cursor string, max int) (items []Item, next string, err error) {
+	return c.search(ctx, "/api/v2/logs/events/search", false, q, from, to, cursor, max)
 }
 
-func (c *Client) search(ctx context.Context, path string, wrapped bool, q Query, from, to time.Time, max int) ([]Item, error) {
+func (c *Client) search(ctx context.Context, path string, wrapped bool, q Query, from, to time.Time, cursor string, max int) ([]Item, string, error) {
 	var all []Item
-	cursor := ""
 	for len(all) < max {
 		limit := min(1000, max-len(all))
 		pg := map[string]any{"limit": limit}
@@ -152,15 +161,25 @@ func (c *Client) search(ctx context.Context, path string, wrapped bool, q Query,
 		}
 		var p page
 		if err := c.post(ctx, path, body, &p); err != nil {
-			return all, err
+			return all, cursor, err
 		}
 		all = append(all, p.Data...)
 		if p.Meta.Page.After == "" || len(p.Data) == 0 {
-			break
+			return all, "", nil
 		}
 		cursor = p.Meta.Page.After
 	}
-	return all, nil
+	return all, cursor, nil
+}
+
+// Time is when a span started or a log was written, zero when unknown.
+func (it Item) Time() time.Time {
+	for _, k := range []string{"start_timestamp", "timestamp"} {
+		if n, err := strconv.ParseInt(nanos(getS(it.Attributes, k)), 10, 64); err == nil {
+			return time.Unix(0, n)
+		}
+	}
+	return time.Time{}
 }
 
 // --- conversion to OTLP/JSON ---

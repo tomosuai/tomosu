@@ -68,7 +68,7 @@ func runMCP(args []string, out, errw io.Writer) error {
 	}
 	logw := errw
 
-	env := &mcpEnv{scope: *scope}
+	env := &mcpEnv{scope: *scope, http: *httpAddr != ""}
 	switch {
 	case *engine != "":
 		env.base, env.token = strings.TrimRight(*engine, "/"), firstNonEmpty(*token, os.Getenv(brand.Env("UI_TOKEN")))
@@ -105,6 +105,7 @@ func runMCP(args []string, out, errw io.Writer) error {
 type mcpEnv struct {
 	base, token string
 	remote      bool
+	http        bool // serving other computers: only what mcpOverHTTP lists
 	scope       string
 	embedded    *embeddedEngine
 	datadog     *datadogReader
@@ -280,7 +281,7 @@ func waitHealthy(ctx context.Context, base, token string, done <-chan struct{}, 
 // person or script may do.
 func serveMCPHTTP(ctx context.Context, addr string, srv *mcp.Server, env *mcpEnv, logw io.Writer) error {
 	mux := http.NewServeMux()
-	mux.Handle("/mcp", mcpHTTPHandler(srv))
+	mux.Handle("/mcp", mcpHTTPHandler(srv, env))
 	hs := &http.Server{Addr: addr, Handler: mux, ReadHeaderTimeout: 10 * time.Second}
 	go func() {
 		<-ctx.Done()
@@ -295,9 +296,9 @@ func serveMCPHTTP(ctx context.Context, addr string, srv *mcp.Server, env *mcpEnv
 	return nil
 }
 
-// mcpHTTPHandler answers one JSON-RPC message per POST. Requests without
-// a bearer key are refused before any tool runs.
-func mcpHTTPHandler(srv *mcp.Server) http.Handler {
+// mcpHTTPHandler answers one JSON-RPC message per POST. The engine checks
+// each request's bearer key before anything else happens.
+func mcpHTTPHandler(srv *mcp.Server, env *mcpEnv) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
 			w.Header().Set("Allow", "POST")
@@ -310,12 +311,23 @@ func mcpHTTPHandler(srv *mcp.Server) http.Handler {
 			http.Error(w, "an access key is needed: Authorization: Bearer <key>", http.StatusUnauthorized)
 			return
 		}
+		key = strings.TrimSpace(key)
+		scope, err := env.checkKey(key)
+		if errors.Is(err, errBadKey) {
+			w.Header().Set("WWW-Authenticate", `Bearer realm="`+brand.DisplayName+`", error="invalid_token"`)
+			http.Error(w, err.Error(), http.StatusUnauthorized)
+			return
+		}
+		if err != nil {
+			http.Error(w, "the access key could not be checked: "+err.Error(), http.StatusBadGateway)
+			return
+		}
 		body, err := io.ReadAll(io.LimitReader(r.Body, 4<<20))
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-		answer := srv.HandleOne(withKey(r.Context(), strings.TrimSpace(key)), body)
+		answer := srv.HandleOne(withKey(r.Context(), key, scope), body)
 		if answer == nil {
 			w.WriteHeader(http.StatusAccepted)
 			return
@@ -327,13 +339,21 @@ func mcpHTTPHandler(srv *mcp.Server) http.Handler {
 
 type keyCtx struct{}
 
-func withKey(ctx context.Context, key string) context.Context {
-	return context.WithValue(ctx, keyCtx{}, key)
+// checkedKey is a request's key and what the engine said it may do.
+type checkedKey struct{ key, scope string }
+
+func withKey(ctx context.Context, key, scope string) context.Context {
+	return context.WithValue(ctx, keyCtx{}, checkedKey{key, scope})
 }
 
 func keyFrom(ctx context.Context) string {
-	k, _ := ctx.Value(keyCtx{}).(string)
-	return k
+	k, _ := ctx.Value(keyCtx{}).(checkedKey)
+	return k.key
+}
+
+func keyScopeFrom(ctx context.Context) string {
+	k, _ := ctx.Value(keyCtx{}).(checkedKey)
+	return k.scope
 }
 
 // --- tomosu mcp install ---

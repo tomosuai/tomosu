@@ -369,7 +369,7 @@ func mcpTools() []toolSpec {
 			params:   []tparam{req("id", "string", "the finding id"), p("path", "string", "a local folder the finding came from (a local scan), when the engine does not know it")},
 			run: func(ctx context.Context, e *mcpEnv, c *mcp.Call, a targs) (*mcp.Result, error) {
 				r, err := e.cmd(ctx, opts{json: true, engine: true}, "explain", a.s("id"))
-				if err != nil && strings.Contains(err.Error(), "404") {
+				if err != nil && !e.http && strings.Contains(err.Error(), "404") {
 					// Found by a scan of a folder the engine has no index of:
 					// explain it from the folder, as the terminal does.
 					return e.cmd(ctx, opts{json: true}, "explain", a.s("id"), firstNonEmpty(a.s("path"), "."))
@@ -466,7 +466,7 @@ func mcpTools() []toolSpec {
 				if a.b("refresh") {
 					args = append(args, "--refresh")
 				}
-				return e.cmd(ctx, opts{json: true}, args...)
+				return e.cmd(ctx, opts{json: true, engine: true}, args...)
 			},
 		},
 		{
@@ -832,6 +832,32 @@ func mcpTools() []toolSpec {
 	}
 }
 
+// freeText are arguments that hold text or code, which may start with "-".
+// They only ever go to a file or after a flag of their own, where the
+// command reads them as that flag's value.
+var freeText = []string{"bad_code", "good_code", "value", "condition", "risk", "fix"}
+
+// noFlags refuses values the command line would read as flags. The commands
+// take flags anywhere, so a path of "--yes" would otherwise confirm a change
+// nobody was asked about.
+func noFlags(t toolSpec, a targs) error {
+	for _, p := range t.params {
+		if contains(freeText, p.name) {
+			continue
+		}
+		vals := []string{a.s(p.name)}
+		if p.typ == "array" {
+			vals = append(vals, a.list(p.name)...)
+		}
+		for _, v := range vals {
+			if strings.HasPrefix(v, "-") {
+				return fmt.Errorf("argument %q may not start with \"-\" (for a file or folder with such a name, write ./%s)", p.name, v)
+			}
+		}
+	}
+	return nil
+}
+
 // --- running commands ---
 
 type opts struct {
@@ -1009,7 +1035,10 @@ func jsonResult(v any) *mcp.Result {
 
 func runScanTool(ctx context.Context, e *mcpEnv, c *mcp.Call, a targs) (*mcp.Result, error) {
 	repo, host := a.s("repo"), firstNonEmpty(a.s("host"), "github")
-	if repo != "" && (a.b("on_engine") || host != "github") {
+	if e.http && (repo == "" || !a.b("public")) {
+		return nil, fmt.Errorf("over HTTP the engine scans public GitHub repositories: pass repo (owner/name) and public: true. A private branch is read as a person: scan it from the console, or from CI")
+	}
+	if repo != "" && (e.http || a.b("on_engine") || host != "github") {
 		args := []string{"scans", "start", "--" + host, repo}
 		if a.s("branch") != "" {
 			args = append(args, "--branch", a.s("branch"))
@@ -1166,6 +1195,9 @@ func runFixTool(ctx context.Context, e *mcpEnv, c *mcp.Call, a targs) (*mcp.Resu
 		if err := need("id", id); err != nil {
 			return nil, err
 		}
+		if e.http {
+			return fixOverHTTP(ctx, e, a)
+		}
 		if a.s("path") != "" {
 			return e.cmd(ctx, opts{}, "fix", "accept", id, a.s("path"))
 		}
@@ -1180,6 +1212,9 @@ func runFixTool(ctx context.Context, e *mcpEnv, c *mcp.Call, a targs) (*mcp.Resu
 		}
 		if err := need("reason", a.s("reason")); err != nil {
 			return nil, err
+		}
+		if e.http {
+			return fixOverHTTP(ctx, e, a)
 		}
 		return e.cmd(ctx, opts{}, "fix", "reject", id, "--reason", a.s("reason"), "--engine", e.base)
 	case "accept_all", "reject_all":
@@ -1441,6 +1476,12 @@ func newMCPServer(e *mcpEnv) *mcp.Server {
 		if scopeRank(t.scope) > scopeRank(e.scope) {
 			continue // a key that cannot use it never sees it
 		}
+		if e.http {
+			var ok bool
+			if t, ok = overHTTP(t); !ok {
+				continue // works on this computer, which is not the caller's
+			}
+		}
 		t := t
 		props := map[string]any{}
 		var required []string
@@ -1469,6 +1510,12 @@ func newMCPServer(e *mcpEnv) *mcp.Server {
 			ReadOnly: t.readOnly, Destructive: t.destructive != nil,
 			Handler: func(ctx context.Context, c *mcp.Call) (*mcp.Result, error) {
 				a := targs(c.Args)
+				if e.http && scopeRank(keyScopeFrom(ctx)) < scopeRank(t.scope) {
+					return nil, fmt.Errorf("%s needs a key with the %s scope", t.name, t.scope)
+				}
+				if err := noFlags(t, a); err != nil {
+					return nil, err
+				}
 				if t.destructive != nil {
 					if q := br(t.destructive(a)); q != "" {
 						if err := confirmCall(ctx, c, a, q); err != nil {

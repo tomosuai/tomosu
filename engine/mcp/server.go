@@ -20,6 +20,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 )
 
 // Versions this server speaks, newest first. A client asking for one of
@@ -159,10 +160,14 @@ type Session struct {
 	// caps are the client's capabilities from initialize.
 	capMu sync.RWMutex
 	caps  map[string]json.RawMessage
+
+	// gone is closed when the client stops sending: nothing it was asked
+	// will be answered any more.
+	gone chan struct{}
 }
 
 func (s *Server) newSession(w io.Writer) *Session {
-	return &Session{srv: s, w: w}
+	return &Session{srv: s, w: w, gone: make(chan struct{})}
 }
 
 func (ss *Session) send(m message) error {
@@ -208,6 +213,8 @@ func (ss *Session) request(ctx context.Context, method string, params any) (json
 	select {
 	case <-ctx.Done():
 		return nil, ctx.Err()
+	case <-ss.gone:
+		return nil, errClientGone
 	case m := <-ch:
 		if m.Error != nil {
 			return nil, m.Error
@@ -260,9 +267,19 @@ func (c *Call) Progress(done, total float64, note string) {
 	_ = c.session.send(message{Method: "notifications/progress", Params: b})
 }
 
+var errClientGone = errors.New("the client disconnected before answering")
+
+// How long Serve waits for calls still running: after the client stops
+// sending (their answers may still be read), and after ctx is done.
+var (
+	drainWait = 2 * time.Minute
+	stopWait  = 5 * time.Second
+)
+
 // Serve reads newline-delimited JSON-RPC messages from r and answers on w
 // until r ends or ctx is done. Requests are handled concurrently, so a tool
-// can wait on the client (elicitation) while other messages flow.
+// can wait on the client (elicitation) while other messages flow. It returns
+// soon after either, even while r is blocked or a call does not stop.
 func (s *Server) Serve(ctx context.Context, r io.Reader, w io.Writer) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -270,9 +287,47 @@ func (s *Server) Serve(ctx context.Context, r io.Reader, w io.Writer) error {
 	sc := bufio.NewScanner(r)
 	sc.Buffer(make([]byte, 64*1024), 16<<20)
 	var wg sync.WaitGroup
-	defer wg.Wait()
-	for sc.Scan() {
-		line := strings.TrimSpace(sc.Text())
+	wait := func(limit time.Duration, stop <-chan struct{}) {
+		done := make(chan struct{})
+		go func() { wg.Wait(); close(done) }()
+		select {
+		case <-done:
+		case <-stop:
+		case <-time.After(limit):
+		}
+	}
+	// Reading r can block for ever, so it has its own goroutine.
+	lines := make(chan string)
+	var readErr error
+	go func() {
+		defer close(lines)
+		for sc.Scan() {
+			select {
+			case lines <- sc.Text():
+			case <-ctx.Done():
+				return
+			}
+		}
+		readErr = sc.Err()
+	}()
+	for {
+		var line string
+		select {
+		case <-ctx.Done():
+			wait(stopWait, nil)
+			return nil
+		case l, ok := <-lines:
+			if !ok {
+				if ctx.Err() != nil {
+					wait(stopWait, nil)
+					return nil
+				}
+				close(ss.gone)
+				wait(drainWait, ctx.Done())
+				return readErr
+			}
+			line = strings.TrimSpace(l)
+		}
 		if line == "" {
 			continue
 		}
@@ -283,7 +338,10 @@ func (s *Server) Serve(ctx context.Context, r io.Reader, w io.Writer) error {
 		}
 		if m.Method == "" { // an answer to one of our requests
 			if ch, ok := ss.pending.Load(idKey(m.ID)); ok {
-				ch.(chan message) <- m
+				select {
+				case ch.(chan message) <- m:
+				default: // answered twice
+				}
 			}
 			continue
 		}
@@ -294,7 +352,6 @@ func (s *Server) Serve(ctx context.Context, r io.Reader, w io.Writer) error {
 		wg.Add(1)
 		go func(m message) { defer wg.Done(); ss.answer(ctx, m) }(m)
 	}
-	return sc.Err()
 }
 
 // HandleOne answers a single message (HTTP transport). It returns nil for

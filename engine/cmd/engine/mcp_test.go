@@ -548,12 +548,12 @@ func TestEveryToolBuildsAValidCommand(t *testing.T) {
 func TestMCPOverHTTPUsesEachRequestsKey(t *testing.T) {
 	e := startConsole(t, "")
 	t.Setenv(envName("ENGINE"), "")
-	env := &mcpEnv{base: e.ui, scope: "admin", remote: true}
+	env := &mcpEnv{base: e.ui, scope: "admin", remote: true, http: true}
 	env.apply()
 	t.Setenv(envName("UI_TOKEN"), "")
 	keyOnly.Store(true) // as runMCP does for --http
 	t.Cleanup(func() { keyOnly.Store(false) })
-	h := httptest.NewServer(mcpHTTPHandler(newMCPServer(env)))
+	h := httptest.NewServer(mcpHTTPHandler(newMCPServer(env), env))
 	defer h.Close()
 	post := func(key, body string) (int, string) {
 		req, _ := http.NewRequest(http.MethodPost, h.URL, strings.NewReader(body))
@@ -575,8 +575,25 @@ func TestMCPOverHTTPUsesEachRequestsKey(t *testing.T) {
 	if code, body := post(consoleToken, call); code != 200 || strings.Contains(body, `"isError":true`) {
 		t.Errorf("right key: %d %s", code, body)
 	}
-	if _, body := post("wrong-key", call); !strings.Contains(body, `"isError":true`) {
-		t.Errorf("a wrong key was accepted by the engine: %s", body)
+	// This engine is on the same computer, so it answers reads without a key:
+	// a made-up key must still be refused before any tool runs.
+	services := `{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"services","arguments":{}}}`
+	for _, body := range []string{call, services, `{"jsonrpc":"2.0","id":5,"method":"tools/list"}`} {
+		if code, got := post("wrong-key", body); code != http.StatusUnauthorized {
+			t.Errorf("a made-up key got %d %s, want 401", code, got)
+		}
+	}
+	// A read key reads, and is refused a tool that needs more.
+	_, made := post(consoleToken, `{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"keys","arguments":{"action":"create","name":"reader","scope":"read","confirmed":true}}}`)
+	readKey := regexp.MustCompile(`ak_[A-Za-z0-9_-]+`).FindString(made)
+	if readKey == "" {
+		t.Fatalf("no key created: %s", made)
+	}
+	if code, body := post(readKey, services); code != 200 || strings.Contains(body, `"isError":true`) {
+		t.Errorf("a read key could not read: %d %s", code, body)
+	}
+	if _, body := post(readKey, call); !strings.Contains(body, "needs a key with the admin scope") {
+		t.Errorf("a read key listed the keys: %s", body)
 	}
 	// Over HTTP the client cannot be asked, so a change waits for confirmed.
 	_, body := post(consoleToken, `{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"keys","arguments":{"action":"create","name":"x"}}}`)

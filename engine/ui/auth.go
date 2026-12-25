@@ -650,6 +650,11 @@ func (s *server) authRoutes(mux *http.ServeMux) {
 func (s *server) me(w http.ResponseWriter, r *http.Request) {
 	out := map[string]any{"github_connected": s.app() != nil, "signed_in": false, "unlocked": false, "can_change": false, "setup_open": s.setupOpen(r),
 		"restart_needed": s.restart.needed.Load(), "can_restart": false}
+	// What the key in the Authorization header may do, "" when there is none
+	// or it is not valid. Reads can be open on the engine's own computer, so
+	// a read that works does not say a key is good; this does.
+	_, _, keyScope, _ := s.keyFull(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "))
+	out["key_scope"] = keyScope
 	if se := s.session(r); se != nil && s.cfg.Restart != nil && s.isAdmin(se) {
 		out["can_restart"] = true
 	}

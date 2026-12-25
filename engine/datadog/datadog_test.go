@@ -168,16 +168,16 @@ func TestClientPagesAndSendsKeys(t *testing.T) {
 	defer srv.Close()
 	c := &Client{APIKey: "api", AppKey: "app", BaseURL: srv.URL}
 	now := time.Now()
-	spans, err := c.Spans(context.Background(), Query{Services: []string{"checkout"}}, now.Add(-time.Hour), now, 5000)
+	spans, _, err := c.Spans(context.Background(), Query{Services: []string{"checkout"}}, now.Add(-time.Hour), now, "", 5000)
 	if err != nil || len(spans) != 2 {
 		t.Fatalf("spans = %d, %v; want 2 over two pages", len(spans), err)
 	}
-	logs, err := c.Logs(context.Background(), Query{}, now.Add(-time.Hour), now, 100)
+	logs, _, err := c.Logs(context.Background(), Query{}, now.Add(-time.Hour), now, "", 100)
 	if err != nil || len(logs) != 1 {
 		t.Fatalf("logs = %d, %v", len(logs), err)
 	}
 	bad := &Client{APIKey: "wrong", AppKey: "app", BaseURL: srv.URL}
-	if _, err := bad.Spans(context.Background(), Query{}, now, now, 10); err == nil || !strings.Contains(err.Error(), "refused the keys") {
+	if _, _, err := bad.Spans(context.Background(), Query{}, now, now, "", 10); err == nil || !strings.Contains(err.Error(), "refused the keys") {
 		t.Errorf("wrong keys said %v", err)
 	}
 }

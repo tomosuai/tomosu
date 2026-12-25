@@ -247,3 +247,62 @@ func TestHandleOne(t *testing.T) {
 		t.Errorf("a notification got %s", out)
 	}
 }
+
+// The server must end when the client goes away or the process is told to
+// stop, or an engine is left running with nobody using it.
+func TestServeEnds(t *testing.T) {
+	serve := func(ctx context.Context, s *Server, r io.Reader) <-chan struct{} {
+		done := make(chan struct{})
+		go func() { _ = s.Serve(ctx, r, io.Discard); close(done) }()
+		return done
+	}
+	ends := func(what string, done <-chan struct{}) {
+		t.Helper()
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+			t.Fatalf("%s: the server is still running", what)
+		}
+	}
+	asking := `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"capabilities":{"elicitation":{}}}}` + "\n" +
+		`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"apply","arguments":{}}}` + "\n"
+	ends("client gone while asked to confirm", serve(context.Background(), testServer(), strings.NewReader(asking)))
+
+	ctx, cancel := context.WithCancel(context.Background())
+	pr, pw := io.Pipe()
+	defer pw.Close()
+	done := serve(ctx, testServer(), pr)
+	cancel()
+	ends("told to stop with input open", done)
+
+	old := stopWait
+	stopWait = 50 * time.Millisecond
+	defer func() { stopWait = old }()
+	s, started, release := testServer(), make(chan struct{}), make(chan struct{})
+	defer close(release)
+	s.AddTool(&Tool{Name: "stuck", Handler: func(context.Context, *Call) (*Result, error) { close(started); <-release; return nil, nil }})
+	ctx, cancel = context.WithCancel(context.Background())
+	pr2, pw2 := io.Pipe()
+	defer pw2.Close()
+	done = serve(ctx, s, pr2)
+	_, _ = io.WriteString(pw2, `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"stuck"}}`+"\n")
+	<-started
+	cancel()
+	ends("told to stop during a call that does not", done)
+}
+
+// Input that simply ends (a script piping requests in) still gets answers.
+func TestServeAnswersWhatWasAskedBeforeTheInputEnded(t *testing.T) {
+	s := testServer()
+	s.AddTool(&Tool{Name: "slow", Handler: func(context.Context, *Call) (*Result, error) {
+		time.Sleep(100 * time.Millisecond)
+		return &Result{Text: "finished"}, nil
+	}})
+	var out strings.Builder
+	if err := s.Serve(context.Background(), strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"slow"}}`+"\n"), &out); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "finished") {
+		t.Errorf("answer = %q", out.String())
+	}
+}

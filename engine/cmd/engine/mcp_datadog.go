@@ -6,6 +6,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -29,19 +30,28 @@ type datadogReader struct {
 	perPoll  int
 
 	mu          sync.Mutex
-	from        time.Time
-	spans, logs int
+	spans, logs ddStream
 	polls       int
-	lastErr     string
 	lastPoll    time.Time
 	cancel      context.CancelFunc
 	done        chan struct{}
 }
 
+// ddStream is how far the spans, or the logs, have been read. Each has its
+// own position, so a problem with one neither repeats nor skips the other.
+type ddStream struct {
+	from, to time.Time // the period being read
+	cursor   string    // where to continue in it; "" starts the next period
+	upTo     time.Time // the newest item handed to the engine
+	count    int
+	err      string
+}
+
 func (d *datadogReader) start(lookback time.Duration) {
 	ctx, cancel := context.WithCancel(context.Background())
 	d.mu.Lock()
-	d.from = time.Now().Add(-lookback)
+	d.spans.from = time.Now().Add(-lookback)
+	d.logs.from = d.spans.from
 	d.cancel, d.done = cancel, make(chan struct{})
 	d.mu.Unlock()
 	go func() {
@@ -67,58 +77,89 @@ func (d *datadogReader) stop() {
 	}
 }
 
-// poll reads what arrived since the last poll.
+// ddRead reads one page set, as Client.Spans and Client.Logs do.
+type ddRead func(ctx context.Context, q datadog.Query, from, to time.Time, cursor string, max int) ([]datadog.Item, string, error)
+
+// poll reads what arrived since the last poll. When a period holds more than
+// one poll may read, the next poll continues where this one stopped, so
+// nothing is skipped.
 func (d *datadogReader) poll(ctx context.Context) {
-	d.mu.Lock()
-	from := d.from
-	d.mu.Unlock()
-	to := time.Now().Add(-30 * time.Second) // Datadog indexes with a small delay
-	if !to.After(from) {
-		return
-	}
+	now := time.Now().Add(-30 * time.Second) // Datadog indexes with a small delay
 	pctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
-	var errs []string
-	nSpans, nLogs := 0, 0
-	if spans, err := d.client.Spans(pctx, d.query, from, to, d.perPoll); err != nil {
-		errs = append(errs, "spans: "+err.Error())
-	} else if body, kept := datadog.SpansToOTLP(spans); kept > 0 {
-		if err := datadog.Send(pctx, nil, d.otlp, "/v1/traces", body); err != nil {
-			errs = append(errs, err.Error())
-		} else {
-			nSpans = kept
-		}
-	}
-	if logs, err := d.client.Logs(pctx, d.query, from, to, d.perPoll); err != nil {
-		errs = append(errs, "logs: "+err.Error())
-	} else if body, kept := datadog.LogsToOTLP(logs); kept > 0 {
-		if err := datadog.Send(pctx, nil, d.otlp, "/v1/logs", body); err != nil {
-			errs = append(errs, err.Error())
-		} else {
-			nLogs = kept
-		}
-	}
+	d.mu.Lock()
+	spans, logs := d.spans, d.logs
+	d.mu.Unlock()
+	d.read(pctx, &spans, now, d.client.Spans, datadog.SpansToOTLP, "/v1/traces")
+	d.read(pctx, &logs, now, d.client.Logs, datadog.LogsToOTLP, "/v1/logs")
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	d.spans, d.logs = spans, logs
 	d.polls++
-	d.spans += nSpans
-	d.logs += nLogs
 	d.lastPoll = time.Now()
-	d.lastErr = strings.Join(errs, "; ")
-	if len(errs) == 0 {
-		d.from = to
+}
+
+// read moves one stream forward. The position only moves past what the
+// engine has taken.
+func (d *datadogReader) read(ctx context.Context, st *ddStream, now time.Time, read ddRead, convert func([]datadog.Item) ([]byte, int), path string) {
+	if st.cursor == "" {
+		if !now.After(st.from) {
+			return
+		}
+		st.to = now
+	}
+	st.err = ""
+	items, next, err := read(ctx, d.query, st.from, st.to, st.cursor, d.perPoll)
+	if len(items) > 0 {
+		body, kept := convert(items)
+		if kept > 0 {
+			if serr := datadog.Send(ctx, nil, d.otlp, path, body); serr != nil {
+				st.err = serr.Error()
+				return // read the same items again next time
+			}
+		}
+		st.count += kept
+		for _, it := range items {
+			if at := it.Time(); at.After(st.upTo) {
+				st.upTo = at
+			}
+		}
+	}
+	switch {
+	case err != nil:
+		st.err = err.Error()
+		if next != "" && errors.Is(err, datadog.ErrBadRequest) {
+			// The cursor is no longer good: start again from the newest item read.
+			next = ""
+			if st.upTo.After(st.from) {
+				st.from = st.upTo
+			}
+		}
+		st.cursor = next
+	case next != "":
+		st.cursor = next
+	default:
+		st.from, st.cursor = st.to, ""
 	}
 }
 
 func (d *datadogReader) status() string {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	s := fmt.Sprintf("reading %s (%s) every %s; %d spans and %d logs handed to the engine in %d polls", d.client.Site, d.query, d.interval, d.spans, d.logs, d.polls)
+	s := fmt.Sprintf("reading %s (%s) every %s; %d spans and %d logs handed to the engine in %d polls", d.client.Site, d.query, d.interval, d.spans.count, d.logs.count, d.polls)
 	if !d.lastPoll.IsZero() {
 		s += fmt.Sprintf(", last at %s", d.lastPoll.Format(time.Kitchen))
 	}
-	if d.lastErr != "" {
-		s += ". Last problem: " + d.lastErr
+	for _, st := range []struct {
+		name string
+		ddStream
+	}{{"spans", d.spans}, {"logs", d.logs}} {
+		if st.cursor != "" {
+			s += fmt.Sprintf(". Behind on %s: read up to %s, the rest follows in the next polls (at most %d a poll; name services or env to read less)", st.name, st.upTo.Format("Jan 2 15:04:05"), d.perPoll)
+		}
+		if st.err != "" {
+			s += fmt.Sprintf(". Last problem with %s: %s", st.name, st.err)
+		}
 	}
 	return s
 }
@@ -166,7 +207,7 @@ func runConnectDatadog(ctx context.Context, e *mcpEnv, c *mcp.Call, a targs) (*m
 	}
 	// Check the keys before keeping them: one small read.
 	now := time.Now()
-	if _, err := r.client.Spans(ctx, r.query, now.Add(-5*time.Minute), now, 1); err != nil {
+	if _, _, err := r.client.Spans(ctx, r.query, now.Add(-5*time.Minute), now, "", 1); err != nil {
 		return nil, err
 	}
 	if e.datadog != nil {
