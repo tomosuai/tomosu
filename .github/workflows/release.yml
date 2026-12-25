@@ -8,6 +8,7 @@
 #     checksums.txt, on the GitHub Release, all with build provenance;
 #   - the engine image on the container registry named in branding.yaml, with an SBOM,
 #     build provenance and a keyless cosign signature.
+# Then the MCP install packages (npm, Homebrew, Claude Desktop extension, MCP Registry entry).
 # Both embed the community rules signed with the release key (secret RULES_RELEASE_KEY,
 # checked against engine/internal/snapshot/release.pub.json). See docs/development.md, Releases.
 name: release
@@ -137,6 +138,52 @@ jobs:
           cd out
           pre=""; case "$GITHUB_REF_NAME" in *-*) pre="--prerelease";; esac
           gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes $pre *.tar.gz checksums.txt
+
+  # The MCP install packages, from the release just made (docs/mcp.md, Install):
+  # the Claude Desktop extension, the Homebrew formula and the MCP Registry entry go on
+  # the release; npm and the Homebrew tap are published only once their secrets are set
+  # (NPM_TOKEN, HOMEBREW_TAP_TOKEN), so a release never fails for a name not yet registered.
+  mcp-packages:
+    needs: github-release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write       # add the packages to the release
+      id-token: write       # npm provenance (Sigstore, keyless)
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - name: Build the packages
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          gh release download "$GITHUB_REF_NAME" -p checksums.txt -D "$RUNNER_TEMP"
+          scripts/mcp-packages.sh "$GITHUB_REF_NAME" "$RUNNER_TEMP/checksums.txt" dist/mcp
+      - name: Add them to the release
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: gh release upload "$GITHUB_REF_NAME" dist/mcp/*.mcpb dist/mcp/*.rb dist/mcp/server.json --clobber
+      - name: Publish to npm (when NPM_TOKEN is set)
+        env: { NODE_AUTH_TOKEN: '${{ secrets.NPM_TOKEN }}' }
+        run: |
+          if [ -z "$NODE_AUTH_TOKEN" ]; then echo "NPM_TOKEN is not set: npm package not published"; exit 0; fi
+          case "$GITHUB_REF_NAME" in *-*) tag=next;; *) tag=latest;; esac
+          cd dist/mcp/npm
+          echo "//registry.npmjs.org/:_authToken=$NODE_AUTH_TOKEN" > .npmrc
+          npm publish --access public --provenance --tag "$tag"
+          rm -f .npmrc
+      - name: Update the Homebrew tap (when HOMEBREW_TAP_TOKEN is set)
+        env: { TAP_TOKEN: '${{ secrets.HOMEBREW_TAP_TOKEN }}' }
+        run: |
+          if [ -z "$TAP_TOKEN" ]; then echo "HOMEBREW_TAP_TOKEN is not set: tap not updated"; exit 0; fi
+          case "$GITHUB_REF_NAME" in *-*) echo "pre-release: tap not updated"; exit 0;; esac
+          org=$(awk '/^org:/{print $2}' branding.yaml)
+          bin=$(awk '/^binary_name:/{print $2}' branding.yaml)
+          git clone --depth 1 "https://x-access-token:$TAP_TOKEN@github.com/$org/homebrew-tap.git" "$RUNNER_TEMP/tap"
+          mkdir -p "$RUNNER_TEMP/tap/Formula"
+          cp "dist/mcp/$bin.rb" "$RUNNER_TEMP/tap/Formula/$bin.rb"
+          cd "$RUNNER_TEMP/tap"
+          git add "Formula/$bin.rb"
+          git -c user.name="$org release" -c user.email="noreply@github.com" commit -m "$bin $GITHUB_REF_NAME" || exit 0
+          git push
 
   image:
     needs: preflight

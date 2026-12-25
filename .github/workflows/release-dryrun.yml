@@ -15,6 +15,8 @@ on:
       - .github/workflows/release.yml
       - .github/workflows/release-dryrun.yml
       - scripts/release-*.sh
+      - scripts/mcp-packages.sh
+      - packaging/mcp/**
   # By hand (Actions → release-dryrun → Run workflow), for example before tagging a
   # release. Dockerfile changes are left out: Dependabot bumps base images weekly, and
   # ci.yml's images job already builds the image on every pull request.
@@ -32,6 +34,27 @@ env:
   VERSION: v0.0.0-dryrun
 
 jobs:
+  # The MCP install packages, built from made-up checksums: every template fills in,
+  # the launcher parses and passes its arguments through.
+  mcp-packages:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - name: Build and check
+        run: |
+          bin=$(awk '/^binary_name:/{print $2}' branding.yaml)
+          prefix=$(awk '/^env_prefix:/{print $2}' branding.yaml)
+          for p in darwin_arm64 darwin_amd64 linux_arm64 linux_amd64; do
+            echo "$(printf '%064d' 1)  ${bin}_${VERSION}_${p}.tar.gz"
+          done > "$RUNNER_TEMP/checksums.txt"
+          scripts/mcp-packages.sh "$VERSION" "$RUNNER_TEMP/checksums.txt" dist/mcp
+          node --check dist/mcp/npm/bin/run.js
+          printf '#!/bin/sh\necho "$*"\n' > "$RUNNER_TEMP/fake" && chmod +x "$RUNNER_TEMP/fake"
+          test "$(env "${prefix}BIN=$RUNNER_TEMP/fake" node dist/mcp/npm/bin/run.js --scope read)" = "mcp --scope read"
+          unzip -l dist/mcp/*.mcpb | grep -q manifest.json
+
   binaries:
     strategy:
       matrix:
