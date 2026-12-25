@@ -45,6 +45,10 @@ ALLOWED = {
 }
 allowed = {(path, fp) for path, fp, _why in ALLOWED}
 
+# The release tooling has to spell the names out to remove them. This folder is itself
+# removed from every public commit, so nothing in it is published.
+EXEMPT_DIR = "internal/oss/"
+
 MAX_PARTS = 4
 WORD = re.compile(r"[A-Za-z0-9_-]+")
 CAMEL = re.compile(r"(?<=[a-z0-9])(?=[A-Z])")
@@ -77,6 +81,7 @@ def tracked_files():
 
 def main(paths):
     found = 0
+    paths = [p for p in paths if not p.startswith(EXEMPT_DIR)]
     for path in paths:
         for word, fp in hits(path):
             if (path, fp) not in allowed:
