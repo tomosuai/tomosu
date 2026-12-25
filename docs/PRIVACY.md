@@ -49,6 +49,8 @@ no cloud address and never sends anything to Tomosu cloud. `make build`, the Doc
 | **GitHub**, without a sign-in | When a signed-in person looks at scans or findings of a scanned public repository that is not in their own list, about once an hour per repository (every 5 minutes while GitHub cannot answer) | The repository's name, to ask whether it is still public | Remove the repository's scans on Pre-Merge |
 | **Your Slack and mail server** | When a fix made production worse (fix safety) | The rule, the verdict in words and a link to the console | Leave `notify.*` empty |
 | **Your object store** (S3, GCS, Azure) | Every `run.index_pull_interval`, when code indexes are kept in a bucket | Requests to list and read the index files | Use a local folder |
+| **Your AI assistant** (MCP) | Only while you use `tomosu mcp` and the assistant calls a tool | What the tool answers: findings with their evidence (runtime evidence redacted) and code snippets, services, settings without secrets; what the assistant does with it is up to the assistant and its provider ([mcp.md](mcp.md)) | Don't run `tomosu mcp`, or offer fewer tools with `--scope read` |
+| **Datadog** (MCP `connect_datadog`) | Every minute, only after you connect it in `tomosu mcp` | Your Datadog keys and search requests (service and env names); spans and logs come back to this computer, not to Tomosu cloud | Don't connect it, or disconnect |
 
 Nothing else leaves the engine. It needs no account, and with the cloud off it works fully
 offline with its built-in community rules.

@@ -3,6 +3,12 @@
 Claude (Claude Code in your terminal, or the Claude app with access to your machine) can set up,
 run and extend Tomosu for you, through the same CLI and console API you use.
 
+The quickest way is the MCP server: `claude mcp add tomosu -- npx -y @tomosu/mcp` (once the first
+release is published), or
+`tomosu mcp install claude-code` if you have the binary. Every console and CLI feature becomes a tool
+Claude can call, with the engine running inside the server; changes wait for your yes
+([mcp.md](mcp.md)). The prompts below work either way.
+
 - **Give it an access key** so its actions carry its own name in the audit log:
   `tomosu keys create --name claude` (sent as `Authorization: Bearer <key>`).
 - **The rules still hold:** a person's **Accept** or **Apply plan** is what changes code, and nothing

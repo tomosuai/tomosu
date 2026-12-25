@@ -1,0 +1,14 @@
+{
+  "name": "@__PRODUCT__/mcp",
+  "version": "__NPM_VERSION__",
+  "description": "__DISPLAY__ for AI assistants: reliability findings from your code and OpenTelemetry, with drop-in fixes, as MCP tools. Runs the engine on your computer.",
+  "license": "Apache-2.0",
+  "homepage": "https://github.com/__REPO__",
+  "repository": { "type": "git", "url": "git+https://github.com/__REPO__.git" },
+  "bin": { "__BINARY__-mcp": "bin/run.js" },
+  "files": ["bin/run.js", "README.md"],
+  "engines": { "node": ">=18" },
+  "os": ["darwin", "linux"],
+  "keywords": ["mcp", "model-context-protocol", "opentelemetry", "reliability", "claude", "cursor"],
+  "mcpName": "io.github.__ORG__/__BINARY__"
+}

@@ -19,6 +19,7 @@ import (
 	"net/url"
 	"os"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/tomosuai/tomosu/engine/explain"
@@ -94,11 +95,21 @@ type engineClient struct {
 	http          *http.Client
 }
 
+// keyOnly makes commands use the key in the environment and never this
+// computer's terminal sign-in: set by the MCP server when it acts with a
+// key it was given (each HTTP request's own, or --token), so one person's
+// sign-in is never borrowed for another's request.
+var keyOnly atomic.Bool
+
 // newEngineClient talks to a running engine. A key given here (--token) wins;
 // otherwise this terminal's sign-in with that engine, if any; otherwise the
 // key in the environment.
 func newEngineClient(base, token string) *engineClient {
 	c := &engineClient{base: strings.TrimRight(base, "/"), token: token, http: safehttp.Guard(&http.Client{Timeout: 15 * time.Second})}
+	if c.token == "" && keyOnly.Load() {
+		c.token = os.Getenv(brand.Env("UI_TOKEN"))
+		return c
+	}
 	if c.token == "" {
 		if se, ok := engineSessionFor(c.base); ok {
 			c.session, c.csrf = se.Session, se.CSRF

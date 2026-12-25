@@ -1,0 +1,17 @@
+{
+  "manifest_version": "0.2",
+  "name": "__PRODUCT__",
+  "display_name": "__DISPLAY__",
+  "version": "__NPM_VERSION__",
+  "description": "Reliability findings from your code and OpenTelemetry, linked, with drop-in fixes you confirm.",
+  "author": { "name": "The __DISPLAY__ team", "url": "https://github.com/__REPO__" },
+  "repository": { "type": "git", "url": "https://github.com/__REPO__" },
+  "documentation": "https://github.com/__REPO__/blob/main/docs/mcp.md",
+  "license": "Apache-2.0",
+  "server": {
+    "type": "node",
+    "entry_point": "bin/run.js",
+    "mcp_config": { "command": "node", "args": ["${__dirname}/bin/run.js"] }
+  },
+  "compatibility": { "platforms": ["darwin", "linux"], "runtimes": { "node": ">=18.0.0" } }
+}
