@@ -5,23 +5,23 @@
 # Listed one by one on purpose: a new secret, even in a test file, still fails the scan.
 # Regenerate a finding's line with: gitleaks git --redact --report-format json --report-path r.json .
 
-5f1f9075a1efcaf95d0086cffca4a0172547cacd:bench/llm/fixtures/inventory.py:generic-api-key:44
-13288e95c59f1dad55e35ed3e452108cd4b06c02:docs/try-it/12-setup-without-a-key.md:curl-auth-header:56
-1e57dd4b206578237ea542da3533c68f1ce88173:engine/cmd/engine/autocontrib_test.go:generic-api-key:14
-7154b75688a66326e6709efbb6099bb8a41f2231:engine/cmd/engine/llm_test.go:generic-api-key:197
-7154b75688a66326e6709efbb6099bb8a41f2231:engine/cmd/engine/llm_test.go:generic-api-key:313
-ffb8dd5919ca08995bb4f8bc81fb0d9b3fc1cc0f:engine/models/cigate_test.go:aws-access-token:117
-ffb8dd5919ca08995bb4f8bc81fb0d9b3fc1cc0f:engine/models/cigate_test.go:aws-access-token:257
-c2aadf800509d4af373e7ac991762eefffd86ad8:engine/models/models_test.go:aws-access-token:133
-c2aadf800509d4af373e7ac991762eefffd86ad8:engine/models/models_test.go:aws-access-token:137
-13aedbb8d94632d73d2458f67c134a22dfa49cea:engine/prorules/testdata/node-golden/envelope.json:generic-api-key:1
-546a6282cdc1fa93baa8b1a719bcb2817526b93f:engine/prorules/testdata/node-golden/envelope.json:generic-api-key:1
-58e4a28db92c2af75e7b9a0282e43553b6273189:engine/prorules/testdata/node-golden/envelope.json:generic-api-key:1
-a75c11980945b2db1758b72febf2b67c1939c157:engine/prorules/testdata/node-golden/envelope.json:generic-api-key:1
-546a6282cdc1fa93baa8b1a719bcb2817526b93f:engine/prorules/testdata/node-golden/install-key.json:generic-api-key:1
-13aedbb8d94632d73d2458f67c134a22dfa49cea:engine/prorules/testdata/node-golden/keys-envelope.json:generic-api-key:1
-546a6282cdc1fa93baa8b1a719bcb2817526b93f:engine/prorules/testdata/node-golden/signing.json:generic-api-key:4
-5a5c8369f25ec8e49be9d17f093ffc285ad1d02f:engine/redact/redact_test.go:generic-api-key:10
-771194b540a1183950f3e8c25f9d9e62e565ed44:engine/ui/ui_test.go:generic-api-key:18
-5479ef51cb0d1f995c19df36b68daa20334c7c5a:rules/v1/pre-merge/javascript/03.no-hardcoded-secrets.js/tests/positive/config.js:generic-api-key:4
-5479ef51cb0d1f995c19df36b68daa20334c7c5a:rules/v1/pre-merge/python/03.no-hardcoded-secrets/tests/positive/config.py:generic-api-key:4
+8d2d5b91143a18c222b4195561c85011ea9ada2a:bench/llm/fixtures/inventory.py:generic-api-key:44
+4245455f35cc9976eb7cc79ab8f55074e67a9e2d:docs/try-it/12-setup-without-a-key.md:curl-auth-header:56
+b65a0cb015945b32ecbe4306bda82e84a2cacb43:engine/cmd/engine/autocontrib_test.go:generic-api-key:14
+99c2e55ba9628e3ef1182e53d8fe3c2c2c7e5cdc:engine/cmd/engine/llm_test.go:generic-api-key:197
+99c2e55ba9628e3ef1182e53d8fe3c2c2c7e5cdc:engine/cmd/engine/llm_test.go:generic-api-key:313
+27043d0f8c2af92e3d952de018b2e9060f33ea1b:engine/models/cigate_test.go:aws-access-token:117
+27043d0f8c2af92e3d952de018b2e9060f33ea1b:engine/models/cigate_test.go:aws-access-token:257
+7051ea4e03a87150f7b8c011548e6d8ec457f53f:engine/models/models_test.go:aws-access-token:133
+7051ea4e03a87150f7b8c011548e6d8ec457f53f:engine/models/models_test.go:aws-access-token:137
+448509ed6a8c0ff07a76b9e09a12b6a80757f0f2:engine/prorules/testdata/node-golden/envelope.json:generic-api-key:1
+2ee0aa2cc646629c0801fbeeefa788bd47a2e8d5:engine/prorules/testdata/node-golden/envelope.json:generic-api-key:1
+781c3474ace72a629ae2d8489841d39108aca340:engine/prorules/testdata/node-golden/envelope.json:generic-api-key:1
+90278c86a63bfd018cb37e40a2feec6d9913f71f:engine/prorules/testdata/node-golden/envelope.json:generic-api-key:1
+2ee0aa2cc646629c0801fbeeefa788bd47a2e8d5:engine/prorules/testdata/node-golden/install-key.json:generic-api-key:1
+448509ed6a8c0ff07a76b9e09a12b6a80757f0f2:engine/prorules/testdata/node-golden/keys-envelope.json:generic-api-key:1
+2ee0aa2cc646629c0801fbeeefa788bd47a2e8d5:engine/prorules/testdata/node-golden/signing.json:generic-api-key:4
+e4d2b06d599990650637daa313483bd79505cc5a:engine/redact/redact_test.go:generic-api-key:10
+73ef929ab6a9d00e1aa5be60674f36f199af27c7:engine/ui/ui_test.go:generic-api-key:18
+38cc4db1452dbbb691212a9f54dce70d242099b1:rules/v1/pre-merge/javascript/03.no-hardcoded-secrets.js/tests/positive/config.js:generic-api-key:4
+38cc4db1452dbbb691212a9f54dce70d242099b1:rules/v1/pre-merge/python/03.no-hardcoded-secrets/tests/positive/config.py:generic-api-key:4
