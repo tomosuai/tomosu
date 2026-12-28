@@ -269,7 +269,7 @@ This offers only the tools that look. For scans and fixes too, make the key with
 add `--write` to the command. It writes the key into the assistant's settings file (`.mcp.json` for Claude Code): keep it out of
 version control.
 
-**With the first release** you can skip the build: `claude mcp add tomosu -- npx -y @tomosu/mcp`,
+Or skip the build: `claude mcp add tomosu -- npx -y @tomosu/mcp`,
 Homebrew, or a one-click Claude Desktop extension. All tools, Datadog setup, MCP over HTTP and
 troubleshooting: [`docs/mcp.md`](docs/mcp.md).
 
