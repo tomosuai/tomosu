@@ -141,15 +141,19 @@ jobs:
 
   # The MCP install packages, from the release just made (docs/mcp.md, Install):
   # the Claude Desktop extension, the Homebrew formula and the MCP Registry entry go on
-  # the release; npm and the Homebrew tap are published only once their secrets are set
-  # (NPM_TOKEN, HOMEBREW_TAP_TOKEN), so a release never fails for a name not yet registered.
+  # the release. npm is published with trusted publishing (OIDC, no token) once the repository
+  # variable NPM_TRUSTED_PUBLISHING is true, and the Homebrew tap once HOMEBREW_TAP_TOKEN is set,
+  # so a release never fails for a name not yet registered (docs/mcp.md, Releases).
+  # In the release environment: HOMEBREW_TAP_TOKEN is an environment secret, and npm's
+  # trusted publisher names this environment.
   mcp-packages:
     needs: github-release
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    environment: release
     permissions:
       contents: write       # add the packages to the release
-      id-token: write       # npm provenance (Sigstore, keyless)
+      id-token: write       # npm trusted publishing and provenance (OIDC, keyless)
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
@@ -161,15 +165,19 @@ jobs:
       - name: Add them to the release
         env: { GH_TOKEN: '${{ github.token }}' }
         run: gh release upload "$GITHUB_REF_NAME" dist/mcp/*.mcpb dist/mcp/*.rb dist/mcp/server.json --clobber
-      - name: Publish to npm (when NPM_TOKEN is set)
-        env: { NODE_AUTH_TOKEN: '${{ secrets.NPM_TOKEN }}' }
+      # Trusted publishing needs npm 11.5.1 or later and Node 22.14 or later.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: vars.NPM_TRUSTED_PUBLISHING == 'true'
+        with: { node-version: '24', package-manager-cache: false }
+      - name: Publish to npm (when NPM_TRUSTED_PUBLISHING is true)
+        env: { NPM_TRUSTED: '${{ vars.NPM_TRUSTED_PUBLISHING }}' }
         run: |
-          if [ -z "$NODE_AUTH_TOKEN" ]; then echo "NPM_TOKEN is not set: npm package not published"; exit 0; fi
+          if [ "$NPM_TRUSTED" != true ]; then echo "NPM_TRUSTED_PUBLISHING is not true: npm package not published"; exit 0; fi
+          v=$(npm --version)
+          if [ "$(printf '%s\n' 11.5.1 "$v" | sort -V | head -1)" != 11.5.1 ]; then echo "::error::npm $v is older than 11.5.1, which trusted publishing needs"; exit 1; fi
           case "$GITHUB_REF_NAME" in *-*) tag=next;; *) tag=latest;; esac
           cd dist/mcp/npm
-          echo "//registry.npmjs.org/:_authToken=$NODE_AUTH_TOKEN" > .npmrc
-          npm publish --access public --provenance --tag "$tag"
-          rm -f .npmrc
+          npm publish --access public --tag "$tag"
       - name: Update the Homebrew tap (when HOMEBREW_TAP_TOKEN is set)
         env: { TAP_TOKEN: '${{ secrets.HOMEBREW_TAP_TOKEN }}' }
         run: |
