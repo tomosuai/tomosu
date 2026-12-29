@@ -196,6 +196,8 @@ build secret `rules_key` and never stores it in the image.
 ### Rolling back a release
 
 Never reuse a version number: fix forward with a new tag (`v0.1.1`, or `-rc.N+1` for a candidate).
+For the first release there is no previous version to go back to: skip the "previous" parts below and
+mark, deprecate or revert only.
 
 **A bad release** (broken binary, wrong files, a security problem):
 
