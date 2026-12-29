@@ -1,3 +1,7 @@
+// Copyright 2026 Tomosu AI Inc and the Tomosu contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under AGPL section 7 apply: see ADDITIONAL-TERMS.md.
+
 // Package safehttp makes outbound HTTP clients safe to point at addresses the
 // engine does not control (a model endpoint, a code host, a webhook). It
 // decides what a client may do when the server answers with a redirect, so a

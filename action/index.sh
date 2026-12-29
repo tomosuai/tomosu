@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# Copyright 2026 Tomosu AI Inc and the Tomosu contributors
+# SPDX-License-Identifier: Apache-2.0
+
 # Builds a packaged code index for this commit and pushes it to the
 # customer's storage. Credentials come from the job's environment.
 set -euo pipefail

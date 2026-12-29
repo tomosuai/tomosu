@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# Copyright 2026 Tomosu AI Inc and the Tomosu contributors
+# SPDX-License-Identifier: Apache-2.0
+
 # Posts one summary comment on the pull request and updates it on later
 # pushes (found by a hidden marker), instead of adding a new comment each time.
 set -euo pipefail
