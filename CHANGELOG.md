@@ -1,13 +1,10 @@
 # Changelog
 
-All notable changes to Tomosu are listed here. Versions follow [Semantic Versioning](https://semver.org/);
-before 1.0, a minor version may change behaviour (see [docs/SECURITY.md](docs/SECURITY.md) for which
-versions get fixes). Release notes with install and verification steps are on each
-[GitHub Release](https://github.com/tomosuai/tomosu/releases).
+All notable changes to Tomosu are listed here. Release notes with install and verification steps
+are on each [GitHub Release](https://github.com/tomosuai/tomosu/releases); which versions get security
+fixes is in [docs/SECURITY.md](docs/SECURITY.md).
 
-## [Unreleased]
-
-### 0.1.0: first public release
+## 0.1.0 (unreleased): first public release
 
 - **Pre-merge scanning** of Python, JavaScript, TypeScript, Go and Rust against the deterministic
   rules matrix, with drop-in fixes where a safe one exists (`tomosu scan`, `tomosu fix`).
