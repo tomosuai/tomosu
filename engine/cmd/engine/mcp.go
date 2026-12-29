@@ -14,6 +14,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -304,6 +305,14 @@ func mcpHTTPHandler(srv *mcp.Server, env *mcpEnv) http.Handler {
 			w.Header().Set("Allow", "POST")
 			http.Error(w, "POST JSON-RPC messages here", http.StatusMethodNotAllowed)
 			return
+		}
+		// A web page on another site must not drive this server, even one
+		// whose name was pointed at this address (DNS rebinding).
+		if o := r.Header.Get("Origin"); o != "" {
+			if u, err := url.Parse(o); err != nil || !strings.EqualFold(u.Host, r.Host) {
+				http.Error(w, "requests from a web page on another site are refused", http.StatusForbidden)
+				return
+			}
 		}
 		key, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
 		if !ok || strings.TrimSpace(key) == "" {

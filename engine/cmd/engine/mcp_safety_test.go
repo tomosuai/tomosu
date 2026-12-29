@@ -368,3 +368,31 @@ func TestDatadogReaderRecoversFromAnExpiredCursor(t *testing.T) {
 		}
 	}
 }
+
+// A web page on another site cannot drive the HTTP server, even with a key:
+// the Origin is checked before anything else.
+func TestHTTPRefusesOtherSites(t *testing.T) {
+	h := mcpHTTPHandler(nil, nil)
+	for _, origin := range []string{"https://evil.example", "null", "http://127.0.0.1:1"} {
+		r := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:7777/mcp", strings.NewReader(`{}`))
+		r.Header.Set("Origin", origin)
+		r.Header.Set("Authorization", "Bearer k")
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if w.Code != http.StatusForbidden {
+			t.Errorf("Origin %s: %d, want 403", origin, w.Code)
+		}
+	}
+	// Without an Origin, or from the same site, the key is checked as before.
+	for _, origin := range []string{"", "http://127.0.0.1:7777"} {
+		r := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:7777/mcp", strings.NewReader(`{}`))
+		if origin != "" {
+			r.Header.Set("Origin", origin)
+		}
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if w.Code != http.StatusUnauthorized {
+			t.Errorf("Origin %q without a key: %d, want 401", origin, w.Code)
+		}
+	}
+}
