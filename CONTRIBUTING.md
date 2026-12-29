@@ -123,7 +123,7 @@ public launch predate the check.
 By contributing, you agree that your contribution is licensed under the license of the folder it
 changes:
 
-- `rules/`, `action/`, `demo/`, `docs/`, `packaging/`, `scripts/` and `setup.sh`: the
+- `rules/`, `contributions/`, `action/`, `demo/`, `docs/`, `packaging/`, `scripts/` and `setup.sh`: the
   [Apache License 2.0](rules/LICENSE). Contributed rules stay under that license permanently (see [GOVERNANCE.md](docs/GOVERNANCE.md)).
 - `engine/` and everything else: the [GNU Affero General Public License, version 3 only](LICENSE),
   with the additional terms in [ADDITIONAL-TERMS.md](ADDITIONAL-TERMS.md).

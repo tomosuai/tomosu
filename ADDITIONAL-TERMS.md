@@ -3,7 +3,7 @@
 These additional terms apply to the Tomosu engine: every part of this repository licensed under the
 GNU Affero General Public License, version 3 only (AGPL-3.0-only), as listed in `NOTICE`. They do
 not apply to the parts licensed under the Apache License, Version 2.0 (the community rules in
-`rules/`, the GitHub Action in `action/`, the demo in `demo/`, the documentation in `docs/`, the
+`rules/` and `contributions/`, the GitHub Action in `action/`, the demo in `demo/`, the documentation in `docs/`, the
 install packages in `packaging/`, the helper scripts in `scripts/` and `setup.sh`).
 
 They are made by Tomosu AI Inc, as copyright holder, under section 7 of the License, and each term

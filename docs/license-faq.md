@@ -14,7 +14,7 @@ This page explains the licenses in plain words. It is not legal advice; the lice
 | Part | License |
 |---|---|
 | The engine (`engine/`) | GNU Affero General Public License, version 3 only (AGPL-3.0-only), with the additional terms in `ADDITIONAL-TERMS.md` |
-| The community rules (`rules/`) | Apache-2.0, permanently |
+| The community rules (`rules/`), and rules sent from the product (`contributions/`) | Apache-2.0, permanently |
 | The GitHub Action (`action/`), the demo (`demo/`), the documentation (`docs/`), the MCP install packages (`packaging/`), `setup.sh` and `scripts/` | Apache-2.0 |
 
 ## Can we use Tomosu at work, for free?
