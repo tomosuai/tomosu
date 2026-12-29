@@ -3,7 +3,8 @@
 ## Licenses, permanently
 
 - The community rules in `rules/` are licensed under the **Apache License 2.0**, as are the GitHub
-  Action (`action/`), the demo (`demo/`), the documentation (`docs/`), `setup.sh` and `scripts/`.
+  Action (`action/`), the demo (`demo/`), the documentation (`docs/`), the MCP install packages
+  (`packaging/`), `setup.sh` and `scripts/`.
   In plain words: [license FAQ](license-faq.md).
 - The engine (`engine/`) and the rest of the repository are licensed under the **GNU Affero General
   Public License, version 3 only**, with the [additional terms](../ADDITIONAL-TERMS.md) under its

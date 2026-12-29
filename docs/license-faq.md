@@ -15,7 +15,7 @@ This page explains the licenses in plain words. It is not legal advice; the lice
 |---|---|
 | The engine (`engine/`) | GNU Affero General Public License, version 3 only (AGPL-3.0-only), with the additional terms in `ADDITIONAL-TERMS.md` |
 | The community rules (`rules/`) | Apache-2.0, permanently |
-| The GitHub Action (`action/`), the demo (`demo/`), the documentation (`docs/`), `setup.sh` and `scripts/` | Apache-2.0 |
+| The GitHub Action (`action/`), the demo (`demo/`), the documentation (`docs/`), the MCP install packages (`packaging/`), `setup.sh` and `scripts/` | Apache-2.0 |
 
 ## Can we use Tomosu at work, for free?
 
@@ -74,7 +74,8 @@ notices, and provide the engine's source or a way to get it, as the AGPL describ
 ## Which files can we copy into our own repositories?
 
 Everything you are likely to copy is Apache-2.0: the GitHub Action, the Collector and Docker
-Compose examples in `demo/`, the examples in `docs/`, `setup.sh` and `scripts/`. Apache-2.0 lets you
+Compose examples in `demo/`, the examples in `docs/`, the MCP install packages in `packaging/`,
+`setup.sh` and `scripts/`. Apache-2.0 lets you
 use, change and include them in your own code, private or public, keeping the license notice.
 
 ## Can we reuse the community rules?

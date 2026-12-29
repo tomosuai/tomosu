@@ -12,6 +12,8 @@ Licensing by folder:
   action/     the GitHub Action
   demo/       the demo stack, including its Collector and Docker Compose files
   docs/       the documentation and its examples
+  packaging/  the install packages for the MCP server (npm launcher, Homebrew
+              formula, Claude Desktop extension, MCP Registry entry)
   scripts/    helper scripts
   setup.sh    the setup script
       Apache License, Version 2.0 (see LICENSE in each of those folders, and

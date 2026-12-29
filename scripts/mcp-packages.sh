@@ -38,13 +38,15 @@ rm -rf "$out" && mkdir -p "$out/npm/bin"
 fill packaging/mcp/npm/bin/run.js > "$out/npm/bin/run.js" && chmod 755 "$out/npm/bin/run.js"
 fill packaging/mcp/npm/package.json > "$out/npm/package.json"
 fill packaging/mcp/npm/README.md > "$out/npm/README.md"
+cp packaging/LICENSE "$out/npm/LICENSE"
 fill packaging/mcp/server.json > "$out/server.json"
 fill packaging/mcp/homebrew.rb > "$out/$binary.rb"
 # The Claude Desktop extension: the same launcher, with its manifest.
 mkdir -p "$out/mcpb/bin"
 cp "$out/npm/bin/run.js" "$out/mcpb/bin/run.js"
 fill packaging/mcp/mcpb/manifest.json > "$out/mcpb/manifest.json"
-(cd "$out/mcpb" && zip -qr "../$product.mcpb" manifest.json bin)
+cp packaging/LICENSE "$out/mcpb/LICENSE"
+(cd "$out/mcpb" && zip -qr "../$product.mcpb" manifest.json LICENSE bin)
 rm -rf "$out/mcpb"
 if grep -rn '__[A-Z_]*__' "$out" --include=*.js --include=*.json --include=*.rb --include=*.md; then
   echo "placeholders left unfilled" >&2
