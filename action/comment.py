@@ -1,3 +1,6 @@
+# Copyright 2026 Tomosu AI Inc and the Tomosu contributors
+# SPDX-License-Identifier: Apache-2.0
+
 """Renders the scan JSON as a pull request comment: a summary line, then one
 collapsible entry per finding with its risk and drop-in fix. The comment
 carries pre-merge results only; runtime evidence is never included."""

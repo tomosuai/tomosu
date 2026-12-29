@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# Copyright 2026 Tomosu AI Inc and the Tomosu contributors
+# SPDX-License-Identifier: Apache-2.0
+
 # Pre-merge scan: SARIF for code scanning, JSON for the PR comment. Findings
 # are limited to the lines a pull request changes. No runtime evidence is
 # used here, so nothing from production can reach a public repository.

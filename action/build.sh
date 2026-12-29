@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# Copyright 2026 Tomosu AI Inc and the Tomosu contributors
+# SPDX-License-Identifier: Apache-2.0
+
 # Builds the engine binary from this repository and names it per branding.yaml.
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
