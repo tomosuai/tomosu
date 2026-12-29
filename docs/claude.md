@@ -88,6 +88,4 @@ metrics and logs into a shape the engine consumes fully.
 | "Add the Tomosu GitHub Action: scan pull requests with comments and SARIF, index main." | writes the workflow from [`action/README.md`](../action/README.md) |
 | "Set up Tomosu Agent with my Anthropic key, without committing the key." | `tomosu config init --env`, edits `.env`, `tomosu config check` |
 | "Prepare air-gapped rule updates with a nightly job." | `tomosu rules pull --out <outbox>` on a timer, `rules.pro.source` inbox on the engine ([`docs/air-gapped.md`](air-gapped.md)) |
-| "Contribute to the engine: add a check for X and make `make ci` pass." | reads [`docs/development.md`](development.md), writes the check with positive and negative tests, `make ci` |
-
-An MCP server, so agents can call Tomosu directly, is planned.
+| "Add an engine check for X and make `make ci` pass." | reads [`docs/development.md`](development.md), writes the check with positive and negative tests, `make ci` |
