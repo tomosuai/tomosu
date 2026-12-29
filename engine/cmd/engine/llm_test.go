@@ -28,6 +28,15 @@ type provider struct {
 	*httptest.Server
 	mu     sync.Mutex
 	bodies []string
+	// inFlight and peak count requests being answered at once.
+	inFlight, peak int
+}
+
+// maxInFlight is the most requests the provider was answering at the same time.
+func (p *provider) maxInFlight() int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.peak
 }
 
 func (p *provider) hits() int {
@@ -55,6 +64,11 @@ func fakeProviderHook(t *testing.T, status int, content string, hook func()) *pr
 	t.Helper()
 	p := &provider{}
 	p.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		p.mu.Lock()
+		p.inFlight++
+		p.peak = max(p.peak, p.inFlight)
+		p.mu.Unlock()
+		defer func() { p.mu.Lock(); p.inFlight--; p.mu.Unlock() }()
 		if hook != nil {
 			hook()
 		}
@@ -1230,14 +1244,14 @@ func TestARunOutOfTimeKeepsItsRequestCount(t *testing.T) {
 	}
 }
 
-// Requests of one kind go out together: four batches that each take 300ms
-// finish in about one batch's time, not four.
+// Requests of one kind go out together: while one batch's 300ms request is
+// being answered, the others are already in flight. Counting requests in
+// flight, not timing the scan, keeps the test independent of runner speed.
 func TestBatchesAreSentInParallel(t *testing.T) {
 	rulesDir, _ := scanFixture(t)
 	p := fakeProviderHook(t, 200, "[]", func() { time.Sleep(300 * time.Millisecond) })
 	cfg := configFor(t, bigFunctions(t, 4), rulesDir, "", llmBatch(p.URL,
 		"  max_functions: 10\n  max_batch_tokens: 1100\n  concurrency: 4\n"))
-	start := time.Now()
 	out, err := cli(t, "scan", "--config", cfg)
 	if err != nil {
 		t.Fatalf("%v\n%s", err, out)
@@ -1245,8 +1259,8 @@ func TestBatchesAreSentInParallel(t *testing.T) {
 	if p.hits() < 3 {
 		t.Fatalf("expected several requests, got %d", p.hits())
 	}
-	if d := time.Since(start); d > time.Duration(p.hits()-1)*300*time.Millisecond {
-		t.Fatalf("%d requests of 300ms took %v: they were sent one by one", p.hits(), d)
+	if n := p.maxInFlight(); n < 2 {
+		t.Fatalf("%d requests were sent one by one (at most %d in flight at once)", p.hits(), n)
 	}
 }
 
