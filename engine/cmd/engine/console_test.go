@@ -53,9 +53,10 @@ func startConsole(t *testing.T, extraCfg string) *consoleEnv {
 	hp, gp, up := freePort(t), freePort(t), freePort(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
+	logs := &syncBuf{}
 	go func() {
 		done <- runEngineCtx(ctx, []string{"--config", cfg, "--data-dir", data, "--rules", rulesDir, "--source", "acme/svc=" + src,
-			"--otlp-http-port", hp, "--otlp-grpc-port", gp, "--ui", "127.0.0.1:" + up, "--trust", "/nonexistent"}, &syncBuf{}, io.Discard)
+			"--otlp-http-port", hp, "--otlp-grpc-port", gp, "--ui", "127.0.0.1:" + up, "--trust", "/nonexistent"}, logs, io.Discard)
 	}()
 	e := &consoleEnv{ui: "http://127.0.0.1:" + up, data: data, cfg: cfg, rules: rulesDir, src: src}
 	var once sync.Once
@@ -63,9 +64,21 @@ func startConsole(t *testing.T, extraCfg string) *consoleEnv {
 	e.wait = func() error { once.Do(func() { res = <-done }); return res }
 	e.stop = func() { cancel(); e.wait() }
 	t.Cleanup(e.stop)
+	probe := &http.Client{Timeout: 2 * time.Second}
 	waitFor(t, func() bool {
-		r, err := http.Get(e.ui + "/api/runtime/status")
-		return err == nil && r.StatusCode == 200
+		// An engine that stopped (a port taken meanwhile, say) never comes up: say why now.
+		select {
+		case err := <-done:
+			once.Do(func() { res = err })
+			t.Fatalf("engine stopped before the console came up: %v\n%s", err, logs)
+		default:
+		}
+		r, err := probe.Get(e.ui + "/api/runtime/status")
+		if err != nil {
+			return false
+		}
+		r.Body.Close()
+		return r.StatusCode == 200
 	})
 	return e
 }
