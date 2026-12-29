@@ -5,8 +5,9 @@ place to start.
 
 ## Engine contributions are not open yet
 
-We are not accepting code contributions to the engine (`engine/`) from outside the Tomosu team
-yet. They will open once our contributor agreement is in place, and this page will say so.
+We are not accepting code contributions to the engine (`engine/`), or to the other paths under
+the AGPL (see [License](#license)), from outside the Tomosu team yet. They will open once our
+contributor agreement is in place, and this page will say so.
 
 Until then:
 
@@ -14,7 +15,9 @@ Until then:
   there.
 - **Rules, the GitHub Action, the demo and the docs** are open for contributions now (see below).
 
-Pull requests that change `engine/` will be closed with a pointer to this section.
+Pull requests that change those paths will be closed with a pointer to this section.
+
+For questions and other help, see [SUPPORT.md](docs/SUPPORT.md).
 
 ## Ways to contribute
 
