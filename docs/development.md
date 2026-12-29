@@ -193,6 +193,39 @@ Locally, `make snapshot-release RELEASE_KEY=<signing.json> VERSION=<tag>` builds
 build stops if the key does not match `release.pub.json`. The image build reads the key as the
 build secret `rules_key` and never stores it in the image.
 
+### Rolling back a release
+
+Never reuse a version number: fix forward with a new tag (`v0.1.1`, or `-rc.N+1` for a candidate).
+
+**A bad release** (broken binary, wrong files, a security problem):
+
+1. **Stop new installs from the GitHub Release.** Mark it as a pre-release so `install.sh` and
+   "latest" stop picking it (`gh release edit <tag> --prerelease`), or delete it if it must not be
+   downloaded at all (`gh release delete <tag>`; keep the git tag so the history stays readable).
+2. **Image.** Point `latest` back at the previous good version:
+   `docker buildx imagetools create -t ghcr.io/<owner>/tomosu:latest ghcr.io/<owner>/tomosu:<previous>`.
+   Leave the bad version's own tag in place, so anyone who pinned it can still see what they ran.
+3. **npm.** `npm deprecate @tomosu/mcp@<version> "<reason>; use <previous>"`, then
+   `npm dist-tag add @tomosu/mcp@<previous> latest`. Unpublishing is limited by npm's unpublish
+   policy; deprecating is the normal path.
+4. **Homebrew.** In `<owner>/homebrew-tap`, revert the commit that updated `Formula/tomosu.rb`
+   (`git revert <sha> && git push`), so `brew upgrade` goes back to the previous version.
+5. **Tell users** in the release notes of the bad version and in the fix release.
+
+**A leaked secret:**
+
+- **`RULES_RELEASE_KEY` (the rules signing key).** Delete the environment secret at once
+  (`gh secret delete RULES_RELEASE_KEY --env release`), so no new release can be signed with it, and
+  restrict `v*` tag creation until it is replaced. Engines trust the public half embedded in their
+  binary, so a leaked key stays trusted by every installed engine until a new release with a new
+  key (see [Signing keys](#signing-keys)) replaces it. Plan that release immediately.
+- **`HOMEBREW_TAP_TOKEN`.** Revoke the token on GitHub, create a new one limited to
+  `<owner>/homebrew-tap`, and set it again (`gh secret set HOMEBREW_TAP_TOKEN --env release`).
+  Check the tap's recent commits for anything you did not release.
+- **npm.** Publishing uses trusted publishing (OIDC), so there is no npm token to leak. If a
+  maintainer's npm account is compromised, revoke its sessions on npmjs.com and check
+  `npm view @tomosu/mcp time` for versions you did not publish.
+
 ## Bundles and channels
 
 | Channel | Carries |
