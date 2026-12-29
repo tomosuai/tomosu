@@ -13,9 +13,12 @@ Until then:
 
 - **Found a bug, or want a new language or integration?** Open an issue and we'll take it from
   there.
-- **Rules, the GitHub Action, the demo and the docs** are open for contributions now (see below).
+- **Everything under the Apache License** (see [License](#license)) is open for contributions now:
+  rules, including those the product sends to `contributions/`, the GitHub Action, the demo, the
+  docs, the install packages and the scripts (see below).
 
-Pull requests that change those paths will be closed with a pointer to this section.
+Pull requests from outside the team that change `engine/` or another AGPL path will be closed with
+a pointer to this section.
 
 For questions and other help, see [SUPPORT.md](docs/SUPPORT.md).
 
