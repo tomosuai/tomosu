@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# Copyright 2026 Tomosu AI Inc and the Tomosu contributors
+# SPDX-License-Identifier: Apache-2.0
+
 # Pins every base image in the Dockerfiles to its current digest
 # (FROM image:tag@sha256:...), so a build always uses the exact image that
 # was reviewed. Dependabot (docker ecosystem) then proposes new digests

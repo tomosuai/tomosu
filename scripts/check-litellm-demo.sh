@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# Copyright 2026 Tomosu AI Inc and the Tomosu contributors
+# SPDX-License-Identifier: Apache-2.0
+
 # Waits until the running LiteLLM demo (demo/docker-compose.litellm.yml) shows
 # what docs/try-it/20-litellm.md promises, then prints a summary. Exits
 # non-zero if that doesn't happen within the time limit. Used by CI.
