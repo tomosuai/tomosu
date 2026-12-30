@@ -425,8 +425,8 @@ code, and a person reviews and merges every fix pull request.
 | Part | License |
 |---|---|
 | **The engine** (`engine/`) and everything not listed below | [AGPL-3.0-only](LICENSE), with [additional terms](ADDITIONAL-TERMS.md) under section 7 |
-| **The community rules** (`rules/`) | [Apache-2.0](rules/LICENSE), permanently |
-| **The GitHub Action** (`action/`), **the demo** (`demo/`), **the documentation** (`docs/`), `setup.sh` and `scripts/` | Apache-2.0 |
+| **The community rules** (`rules/`, and `contributions/` for rules sent from the product) | [Apache-2.0](rules/LICENSE), permanently |
+| **The GitHub Action** (`action/`), **the demo** (`demo/`), **the documentation** (`docs/`), **the MCP install packages** (`packaging/`), `setup.sh` and `scripts/` | Apache-2.0 |
 
 - **Using Tomosu is free.** Running the engine in your own environment, unchanged or changed, for
   your own teams, needs nothing from you. If you change the engine and let others use it over

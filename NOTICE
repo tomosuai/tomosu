@@ -9,16 +9,20 @@ Licensing by folder:
       (see ADDITIONAL-TERMS.md)
 
   rules/      the community rules matrix
+  contributions/
+              rules sent from the product
   action/     the GitHub Action
   demo/       the demo stack, including its Collector and Docker Compose files
   docs/       the documentation and its examples
+  packaging/  the install packages for the MCP server (npm launcher, Homebrew
+              formula, Claude Desktop extension, MCP Registry entry)
   scripts/    helper scripts
   setup.sh    the setup script
       Apache License, Version 2.0 (see LICENSE in each of those folders, and
-      rules/LICENSE for setup.sh; release archives and the image carry it as
+      rules/LICENSE for setup.sh and contributions/; release archives and the image carry it as
       LICENSE-rules)
 
-The community rules in rules/ stay under the Apache License, Version 2.0,
+The community rules in rules/ and contributions/ stay under the Apache License, Version 2.0,
 permanently (see docs/GOVERNANCE.md).
 
 What the licenses mean for you, in plain words: docs/license-faq.md.
