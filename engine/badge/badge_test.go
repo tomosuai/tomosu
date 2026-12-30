@@ -63,7 +63,8 @@ func TestBuildSendsOnlyTheRepositoryAndNamelessFacts(t *testing.T) {
 	m.Facts.Prod = &pri.Prod{P95Ms: 120}
 	m.Facts.Logs = &pri.Logs{Info: 1}
 	at := time.Date(2026, 12, 30, 10, 0, 0, 0, time.UTC)
-	p, err := Build(m, "Acme/payments-secret", strings.Repeat("a", 40), "main", "v1.2.3", "2026.12", at)
+	co := Checkout{Repo: "Acme/payments-secret", Commit: strings.Repeat("a", 40), Branch: "main"}
+	p, err := Build(m, co, "v1.2.3", "2026.12", at)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -94,14 +95,15 @@ func TestBuildSendsOnlyTheRepositoryAndNamelessFacts(t *testing.T) {
 		}
 	}
 	// A fresh salt each time: the handle matches nothing sent before.
-	p2, _ := Build(m, "Acme/payments-secret", strings.Repeat("a", 40), "main", "", "", at)
+	p2, _ := Build(m, co, "", "", at)
 	if p.Target.Handle == p2.Target.Handle || p.Target.Handle == pri.Handle([]byte("x"), pri.KindRepo, m.Name) {
 		t.Error("the handle is reused")
 	}
 	if p.ScannedAt != "2026-12-30T10:00:00Z" {
 		t.Errorf("scanned_at %q", p.ScannedAt)
 	}
-	if s := Summary(p); !strings.Contains(s, "Not sent: code, findings, file names, who you are") || !strings.Contains(s, "1 open findings") {
+	if s := Summary(p); !strings.Contains(s, "Not sent: code, findings, file names, who you are") || !strings.Contains(s, "1 open findings") ||
+		!strings.Contains(s, `"handle": "`+p.Target.Handle+`"`) {
 		t.Errorf("summary:\n%s", s)
 	}
 }
@@ -109,7 +111,7 @@ func TestBuildSendsOnlyTheRepositoryAndNamelessFacts(t *testing.T) {
 func TestBuildRefusesNothingToScore(t *testing.T) {
 	m := measurement()
 	m.Facts.Dev = nil
-	if _, err := Build(m, "o/r", strings.Repeat("a", 40), "main", "", "", time.Now()); err == nil {
+	if _, err := Build(m, Checkout{Repo: "o/r", Commit: strings.Repeat("a", 40), Branch: "main"}, "", "", time.Now()); err == nil {
 		t.Fatal("built a badge with no code facts")
 	}
 }

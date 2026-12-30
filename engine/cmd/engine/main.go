@@ -133,7 +133,7 @@ Model assist (your own model, off by default; see docs/model-assist.md):
 Pre-merge analysis (see docs/scan.md):
   %[1]s scan [flags] [path]              find reliability risks in code (text, json, sarif); with no path, scans the path in config.yaml
   %[1]s scan --diff origin/main          only lines changed in this branch
-  %[1]s scan [path] --publish-badge [--yes]   publish the repository's PRI as a public README badge (GitHub sign-in; in GitHub Actions, refresh it) (see docs/badge.md)
+  %[1]s scan [path] --publish-badge [--badge-yes]   publish the repository's PRI as a public README badge (GitHub sign-in; in GitHub Actions, refresh it) (see docs/badge.md)
   %[1]s badge remove [path] [--repo owner/name]   take the PRI badge and its report down
   %[1]s index [--out file] [path]        build a code index (for CI and the running engine)
   %[1]s index push --to <store> <dir>     upload index packages to your bucket (CI)

@@ -85,5 +85,14 @@ func (c *Client) BadgeUnpublish(ctx context.Context, token, repo string) error {
 }
 
 // BadgeClient is a client for the badge calls, with this link's address,
-// proxy and certificate settings. It fails while the cloud is off.
-func (l *Link) BadgeClient() (*Client, error) { return l.client() }
+// proxy and certificate settings. It fails while the cloud is off. Unlike
+// every other call it sends no install id: a badge names a repository, so
+// nothing may tie it to a computer.
+func (l *Link) BadgeClient() (*Client, error) {
+	c, err := l.client()
+	if err != nil {
+		return nil, err
+	}
+	c.installID = ""
+	return c, nil
+}

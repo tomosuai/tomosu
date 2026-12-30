@@ -50,20 +50,47 @@ var (
 	badgeHTTP = &http.Client{Timeout: 20 * time.Second}
 )
 
-// badgeFlagsConflict names a scan flag that makes the scan something other
-// than a full scan of the checkout as it is, "" when none does.
-func badgeFlagsConflict(diff, index, ghRepo string, shadow bool) string {
+// badgeScope is what decides whether a scan covers the whole checkout as
+// it is, with the rules everyone uses.
+type badgeScope struct {
+	diff, index, ghRepo   string
+	shadow, thirdPartyOut bool
+	excludes              []string
+}
+
+// conflict names what makes the scan something other than a full scan of
+// the checkout, "" when nothing does. Settings from config.yaml count too
+// (they are applied to the flags first).
+func (b badgeScope) conflict() string {
 	switch {
-	case diff != "":
+	case b.diff != "":
 		return "--diff"
-	case index != "":
+	case b.index != "":
 		return "--index"
-	case ghRepo != "":
+	case b.ghRepo != "":
 		return "--github"
-	case shadow:
+	case b.shadow:
 		return "--report-shadow"
+	case b.thirdPartyOut:
+		return "--exclude-third-party"
+	case len(b.excludes) > 0:
+		return "--exclude (or exclude: in config.yaml)"
 	}
 	return ""
+}
+
+// badgeLocalRulesOK lets tests publish with rules from a folder; a real
+// badge needs the signed rules everyone has.
+var badgeLocalRulesOK = false
+
+// badgeRulesProblem says why these rules cannot back a public score, "" when
+// they can: only a signed bundle (installed or embedded) is the same for
+// everyone.
+func badgeRulesProblem(src *ruleSource) string {
+	if badgeLocalRulesOK || src.from == "installed bundle" || src.from == "embedded snapshot" {
+		return ""
+	}
+	return "a badge is scored with the signed rules everyone uses; leave out --rules and " + brand.Env("RULES_DIR")
 }
 
 // measureForBadge collects the repository's PRI facts from the scan.
@@ -145,7 +172,8 @@ func refreshBadgeFromActions(ctx context.Context, cfg *config.Config, dataDir st
 	if err != nil {
 		return err
 	}
-	p, err := badge.Build(measureForBadge(ctx, bs, co.Repo), co.Repo, co.Commit, run.Branch, brand.Version, bs.src.version, time.Now())
+	co.Branch = run.Branch
+	p, err := badge.Build(measureForBadge(ctx, bs, co.Repo), co, brand.Version, bs.src.version, time.Now())
 	if err != nil {
 		return err
 	}
@@ -173,14 +201,15 @@ func publishBadgeFromTerminal(ctx context.Context, cfg *config.Config, dataDir s
 	m := measureForBadge(ctx, bs, co.Repo)
 	// The branch is the repository's default branch, which the sign-in
 	// confirms; the summary shows the checked-out one meanwhile.
-	preview, err := badge.Build(m, co.Repo, co.Commit, firstNonEmpty(co.Branch, "(default branch)"), brand.Version, bs.src.version, time.Now())
+	co.Branch = firstNonEmpty(co.Branch, "(default branch)")
+	preview, err := badge.Build(m, co, brand.Version, bs.src.version, time.Now())
 	if err != nil {
 		return err
 	}
 	if !bs.yes && !badgeConsented(dataDir, co.Repo) {
 		in, ok := confirmReader()
 		if !ok {
-			return errors.New("publishing is asked for once per repository: run this in a terminal, or pass --yes after reading docs/badge.md")
+			return errors.New("publishing is asked for once per repository: run this in a terminal, or pass --badge-yes after reading docs/badge.md")
 		}
 		fmt.Fprintf(errw, "\nPublish %s's PRI as a public badge? This sends, after a GitHub sign-in that checks you maintain it:\n%s", co.Repo, badge.Summary(preview))
 		fmt.Fprintf(errw, "The score and a summary by category become public at the badge and report addresses. Publish? [y/N] ")
@@ -271,18 +300,9 @@ func runBadge(args []string, out, errw io.Writer) error {
 	if len(pos) == 1 {
 		root = pos[0]
 	}
-	name := *repo
-	if name == "" {
-		remote, err := badge.Git(root, "remote", "get-url", "origin")
-		if err != nil {
-			return usageError{"give the repository with --repo owner/name (no origin remote here)"}
-		}
-		var ok bool
-		if name, ok = badge.GitHubRepo(remote); !ok {
-			return usageError{"the origin remote is not on github.com; give the repository with --repo owner/name"}
-		}
-	} else if !badge.ValidRepo(name) {
-		return usageError{fmt.Sprintf("%q is not a GitHub owner/name", name)}
+	name, err := badge.ResolveRepo(root, *repo)
+	if err != nil {
+		return usageError{err.Error()}
 	}
 	cfg, err := loadConfig(*cf, false, errw)
 	if err != nil {
@@ -307,7 +327,7 @@ func runBadge(args []string, out, errw io.Writer) error {
 
 func badgeUsage() string {
 	return fmt.Sprintf(`usage:
-  %[1]s scan [path] --publish-badge [--yes]   publish (or, in GitHub Actions, refresh) the repository's PRI badge
+  %[1]s scan [path] --publish-badge [--badge-yes]   publish (or, in GitHub Actions, refresh) the repository's PRI badge
   %[1]s badge remove [path] [--repo owner/name]   take the badge and its report down (GitHub sign-in)
 See docs/badge.md.`, brand.BinaryName)
 }

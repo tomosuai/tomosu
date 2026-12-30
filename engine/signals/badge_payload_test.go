@@ -29,7 +29,7 @@ func TestBadgePayloadHoldsNothingForbidden(t *testing.T) {
 		Location: finding.Location{Repo: "acme/payments-secret", File: "app/payments.py", StartLine: 7, Symbol: "def charge"}}
 	m := pri.Collect(pri.Input{Kind: pri.KindRepo, Name: "acme/payments-secret", Scanned: true, Findings: []finding.Finding{f},
 		Checks: checks, CategoryName: func(string) string { return "Billing secrets" }, Files: 9})
-	p, err := badge.Build(m, "Acme/payments-secret", strings.Repeat("c", 40), "main", "v1", "local:001", time.Now())
+	p, err := badge.Build(m, badge.Checkout{Repo: "Acme/payments-secret", Commit: strings.Repeat("c", 40), Branch: "main"}, "v1", "local:001", time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}

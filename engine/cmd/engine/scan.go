@@ -213,7 +213,7 @@ func runScan(args []string, out, errw io.Writer) error {
 	reportShadow := fs.Bool("report-shadow", false, "also report rules in shadow (rules try uses it to show what a new rule finds)")
 	pdfFile := fs.String("pdf", "", "also write a PDF report (summary, charts, categories, detectors, findings, recommended fixes) to this file")
 	publishBadgeFlag := fs.Bool("publish-badge", false, "publish this repository's PRI as a public badge (GitHub sign-in; in GitHub Actions, refresh a published one); see docs/badge.md")
-	badgeYes := fs.Bool("yes", false, "with --publish-badge: publish without asking (you have read what is sent, docs/badge.md)")
+	badgeYes := fs.Bool("badge-yes", false, "with --publish-badge: publish without asking (you have read what is sent, docs/badge.md)")
 	var excludes listFlag
 	fs.Var(&excludes, "exclude", "directory names to skip (repeatable or comma-separated)")
 	pos, err := parseAnywhere(fs, args)
@@ -223,10 +223,8 @@ func runScan(args []string, out, errw io.Writer) error {
 	if len(pos) > 1 || (*ghRepo != "" && len(pos) > 0) {
 		return usageError{"usage: scan [flags] [path] | scan --github owner/name [--branch name]"}
 	}
-	if *publishBadgeFlag {
-		if f := badgeFlagsConflict(*diff, *indexFile, *ghRepo, *reportShadow); f != "" {
-			return usageError{"--publish-badge needs a full scan of a checkout as it is; it cannot be used with " + f}
-		}
+	if *ghRepo != "" && *publishBadgeFlag {
+		return usageError{"--publish-badge needs a full scan of a checkout as it is; it cannot be used with --github"}
 	}
 	if *ghRepo != "" {
 		// Download the branch into a temporary folder on this machine, scan
@@ -269,6 +267,12 @@ func runScan(args []string, out, errw io.Writer) error {
 			return fail(err)
 		}
 	}
+	if *publishBadgeFlag {
+		scope := badgeScope{diff: *diff, index: *indexFile, ghRepo: *ghRepo, shadow: *reportShadow, thirdPartyOut: *excludeThirdParty, excludes: excludes}
+		if f := scope.conflict(); f != "" {
+			return usageError{"--publish-badge needs a full scan of a checkout as it is; it cannot be used with " + f}
+		}
+	}
 	switch *format {
 	case "text", "json", "sarif", "gitlab":
 	default:
@@ -287,6 +291,11 @@ func runScan(args []string, out, errw io.Writer) error {
 	src, err := loadRules(*rulesFlag, ef, errw)
 	if err != nil {
 		return fail(err)
+	}
+	if *publishBadgeFlag {
+		if why := badgeRulesProblem(src); why != "" {
+			return usageError{why}
+		}
 	}
 	addScanProRules(cfg, ef, src, errw)
 	if *reportShadow {

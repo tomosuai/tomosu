@@ -167,8 +167,8 @@ If the provider fails, times out or answers badly, the scan warns once, stops as
 | `--index <file>` | — | Evaluate a prebuilt code index from `tomosu index` instead of reading source. |
 | `--workers <n>` | CPU count | Parallel indexing workers. |
 | `--engine <url>` | — | A running engine (for example `http://localhost:7600`). Code findings it has seen in production are labeled **Pre-merge + Runtime**, with the evidence. |
-| `--publish-badge` | off | After the scan, publish the repository's PRI as a public README badge (a GitHub sign-in checks you maintain it), or in GitHub Actions refresh one already published. Needs a full scan of a clean checkout of a public GitHub repository's default branch. See [badge.md](badge.md). |
-| `--yes` | off | With `--publish-badge`: publish without asking first (you have read what is sent, [badge.md](badge.md)). |
+| `--publish-badge` | off | After the scan, publish the repository's PRI as a public README badge (a GitHub sign-in checks you maintain it), or in GitHub Actions refresh one already published. Needs a full scan of a clean checkout of a public GitHub repository's default branch, with the signed rules (no `--rules`, `--exclude`, `--exclude-third-party`, `--diff` or `--index`). See [badge.md](badge.md). |
+| `--badge-yes` | off | With `--publish-badge`: publish without asking first (you have read what is sent, [badge.md](badge.md)). |
 | `--repo <name>` | git origin | Repository name to record. Use the name the engine knows the code by, so ids and links match. |
 | `--data-dir`, `--trust`, `--license-id` | — | Where installed bundles live, which keys to trust and which license to use (see [air-gapped.md](air-gapped.md)). |
 

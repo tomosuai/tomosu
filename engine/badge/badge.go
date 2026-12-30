@@ -36,17 +36,20 @@ import (
 	"github.com/tomosuai/tomosu/engine/pri"
 )
 
-// Actions.
+// Action is what a badge sign-in is for.
+type Action string
+
+// The badge actions.
 const (
-	Publish   = "publish"
-	Unpublish = "unpublish"
+	Publish   Action = "publish"
+	Unpublish Action = "unpublish"
 )
 
 // Build turns a repository's measurement into what a publish sends. The
 // facts are keyed by a handle made with a fresh random salt, so it matches
 // nothing the PRI channel ever sent. Only the code side is sent: a badge
 // covers code.
-func Build(m pri.Measurement, repo, commit, branch, engineVersion, rulesVersion string, at time.Time) (cloudclient.BadgePayload, error) {
+func Build(m pri.Measurement, co Checkout, engineVersion, rulesVersion string, at time.Time) (cloudclient.BadgePayload, error) {
 	m.Facts.Prod, m.Facts.Logs = nil, nil
 	if m.Facts.Dev == nil {
 		return cloudclient.BadgePayload{}, errors.New("the scan has nothing to score")
@@ -59,12 +62,12 @@ func Build(m pri.Measurement, repo, commit, branch, engineVersion, rulesVersion 
 	if len(ts) != 1 {
 		return cloudclient.BadgePayload{}, errors.New("the scan has nothing to score")
 	}
-	return cloudclient.BadgePayload{Repository: repo, Commit: commit, Branch: branch, EngineVersion: engineVersion,
+	return cloudclient.BadgePayload{Repository: co.Repo, Commit: co.Commit, Branch: co.Branch, EngineVersion: engineVersion,
 		RulesVersion: rulesVersion, ScannedAt: at.UTC().Format(time.RFC3339), Target: ts[0]}, nil
 }
 
-// Summary lists, in words, exactly what a publish sends: shown before the
-// person agrees.
+// Summary lists, in words, what a publish sends, followed by the exact
+// request body: shown before the person agrees.
 func Summary(p cloudclient.BadgePayload) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "  repository   %s\n  commit       %s\n  branch       %s\n", p.Repository, p.Commit, p.Branch)
@@ -80,7 +83,12 @@ func Summary(p cloudclient.BadgePayload) string {
 		fmt.Fprintf(&b, "  PRI facts    %d rule outcomes in %d categories, %d open findings (counted, not named), %d files checked\n",
 			rules, len(d.Categories), len(d.RecFiles), d.FilesTotal)
 	}
-	b.WriteString("  Not sent: code, findings, file names, who you are.\n")
+	b.WriteString("  Not sent: code, findings, file names, who you are, which computer.\n")
+	if raw, err := json.MarshalIndent(p, "  ", "  "); err == nil {
+		b.WriteString("Exactly this request body:\n  ")
+		b.Write(raw)
+		b.WriteString("\n")
+	}
 	return b.String()
 }
 
@@ -182,20 +190,31 @@ func Inspect(root, repo string) (Checkout, error) {
 	if err != nil || !commitRE.MatchString(commit) {
 		return Checkout{}, errors.New("the checkout has no commit yet")
 	}
-	if repo == "" {
-		remote, err := Git(root, "remote", "get-url", "origin")
-		if err != nil {
-			return Checkout{}, errors.New("the checkout has no origin remote: give the repository with --repo owner/name")
-		}
-		var ok bool
-		if repo, ok = GitHubRepo(remote); !ok {
-			return Checkout{}, errors.New("the origin remote is not on github.com: badges are for public GitHub repositories")
-		}
-	} else if !ValidRepo(repo) {
-		return Checkout{}, fmt.Errorf("%q is not a GitHub owner/name", repo)
+	if repo, err = ResolveRepo(root, repo); err != nil {
+		return Checkout{}, err
 	}
 	branch, _ := Git(root, "symbolic-ref", "--quiet", "--short", "HEAD")
 	return Checkout{Repo: repo, Commit: commit, Branch: branch}, nil
+}
+
+// ResolveRepo returns the GitHub owner/name: repo when given (checked), else
+// the origin remote of the checkout at root.
+func ResolveRepo(root, repo string) (string, error) {
+	if repo != "" {
+		if !ValidRepo(repo) {
+			return "", fmt.Errorf("%q is not a GitHub owner/name", repo)
+		}
+		return repo, nil
+	}
+	remote, err := Git(root, "remote", "get-url", "origin")
+	if err != nil {
+		return "", errors.New("the checkout has no origin remote: give the repository with --repo owner/name")
+	}
+	name, ok := GitHubRepo(remote)
+	if !ok {
+		return "", errors.New("the origin remote is not on github.com: badges are for public GitHub repositories")
+	}
+	return name, nil
 }
 
 func samePath(a, b string) bool {
@@ -281,7 +300,7 @@ type Exchanger interface {
 // SignIn opens the browser on a GitHub sign-in for action on repo and waits
 // for it to come back to a listener on this computer (127.0.0.1 only). The
 // PKCE verifier never leaves this process.
-func SignIn(ctx context.Context, c Exchanger, action, repo, commit string, open func(string), out io.Writer) (cloudclient.BadgePass, error) {
+func SignIn(ctx context.Context, c Exchanger, action Action, repo, commit string, open func(string), out io.Writer) (cloudclient.BadgePass, error) {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		return cloudclient.BadgePass{}, err
@@ -319,7 +338,7 @@ func SignIn(ctx context.Context, c Exchanger, action, repo, commit string, open 
 	go func() { _ = srv.Serve(ln) }()
 	defer srv.Close()
 
-	start := c.BadgeStartURL(action, repo, commit, state, challenge, ret)
+	start := c.BadgeStartURL(string(action), repo, commit, state, challenge, ret)
 	fmt.Fprintf(out, "Sign in with GitHub to prove you maintain %s. Opening:\n  %s\n", repo, start)
 	if open != nil {
 		open(start)

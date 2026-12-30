@@ -36,13 +36,16 @@ trend, the scan date and the engine version. It never shows findings.
 - **Maintainers only.** The GitHub sign-in checks that you have **admin** or **maintain** rights on the
   repository. Tomosu cloud uses your GitHub token for that one check, revokes it, and stores nothing about
   you: not your GitHub name, not your email.
-- **A full scan of a commit on the default branch.** `--publish-badge` refuses `--diff`, `--index`,
-  `--github` and `--report-shadow`, a folder inside the repository, and a checkout with uncommitted or
-  untracked changes. The commit must be on the repository's default branch on GitHub (push it first).
+- **A full scan of a commit on the default branch, with the signed rules.** `--publish-badge` refuses
+  `--diff`, `--index`, `--github`, `--report-shadow`, `--exclude` (including `exclude:` in `config.yaml`),
+  `--exclude-third-party` and rules from a folder (`--rules`, `TOMOSU_RULES_DIR`): the score must cover
+  the whole repository, scored with the rules everyone has. It also refuses a folder inside the
+  repository and a checkout with uncommitted or untracked changes. The commit must be on the repository's
+  default branch on GitHub (push it first).
 - **Every finding counts.** Findings you rejected on this computer are still counted: a rejection hides a
   finding here, it does not fix it.
-- The first publish of a repository shows exactly what will be sent and asks before sending; pass `--yes`
-  to skip the question once you have read this page.
+- The first publish of a repository shows what will be sent, with the exact request body, and asks
+  before sending; pass `--badge-yes` to skip the question once you have read this page.
 
 ## Keep it fresh from GitHub Actions
 
@@ -88,7 +91,7 @@ Only after you agree, and only to Tomosu cloud:
 |---|---|
 | The repository's owner/name, the commit, the branch | Code, file names, function names |
 | The engine and rules versions, the scan time | Findings, their titles or locations |
-| The same nameless PRI facts as the PRI channel: rules passed and failed by category (rule ids replaced by numbers), how many open findings and files, under a handle made with a fresh random salt | Anything about you or your computer |
+| The same nameless PRI facts as the PRI channel: rules passed and failed by category (rule ids replaced by numbers), how many open findings and files, under a handle made with a fresh random salt | Anything about you or your computer: badge requests carry no install id, unlike other calls to Tomosu cloud |
 
 The score is linked to the repository's name and shown publicly; that is the point of a badge. See
 [PRIVACY.md](PRIVACY.md).

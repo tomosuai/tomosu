@@ -242,3 +242,36 @@ func TestTransportFailureIsNotKept(t *testing.T) {
 		t.Error("a working transport is built again on every call")
 	}
 }
+
+// A badge names a repository, so its calls carry no install id: nothing may
+// tie a public badge to a computer.
+func TestBadgeCallsCarryNoInstallID(t *testing.T) {
+	freshRecorder(t)
+	var mu sync.Mutex
+	seen := map[string]string{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		seen[r.URL.Path] = r.Header.Get(cloudlink.HeaderInstallID)
+		mu.Unlock()
+		_, _ = w.Write([]byte(`{}`))
+	}))
+	defer srv.Close()
+	l, _ := newLink(t, srv, Options{})
+	if l.InstallKey() == "" {
+		t.Fatal("the test needs an install id to leave out")
+	}
+	c, err := l.BadgeClient()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	_, _ = c.BadgeExchange(ctx, "code", "verifier")
+	_, _ = c.BadgePublish(ctx, "pass", BadgePayload{})
+	_ = c.BadgeUnpublish(ctx, "pass", "o/r")
+	for _, p := range []string{"/api/v1/badge/pass", "/api/v1/badge/publish", "/api/v1/badge/unpublish"} {
+		v, ok := seen[p]
+		if !ok || v != "" {
+			t.Errorf("%s: called %v, install id %q", p, ok, v)
+		}
+	}
+}

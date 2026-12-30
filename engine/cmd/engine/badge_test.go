@@ -28,6 +28,9 @@ func badgeCheckout(t *testing.T) (rulesDir, src, commit string) {
 		t.Skip("no git")
 	}
 	rulesDir, src = scanFixture(t)
+	// These tests score with rules from a folder; a real badge refuses them.
+	badgeLocalRulesOK = true
+	t.Cleanup(func() { badgeLocalRulesOK = false })
 	// A rule that counts for PRI says what it is about (detect.applies).
 	scored := strings.Replace(markerCheck, "      condition: |-", "      applies: site.callee.matches(params.LOGICMARKER_PARAM)\n      condition: |-", 1)
 	if err := os.WriteFile(filepath.Join(rulesDir, "checks", "01.marker", "check.yaml"), []byte(scored), 0o644); err != nil {
@@ -101,6 +104,28 @@ func newFakeBadgeCloud(t *testing.T, commit string) *fakeBadgeCloud {
 	return f
 }
 
+// fakeBadgeBrowser plays the person's browser: it records the sign-in address and
+// goes straight back to the CLI's listener with a code, as GitHub and the
+// cloud would after a successful sign-in.
+func fakeBadgeBrowser(t *testing.T) *[]string {
+	var started []string
+	old := browserOpener
+	browserOpener = func(start string) {
+		started = append(started, start)
+		u, _ := url.Parse(start)
+		q := u.Query()
+		go func() {
+			resp, err := http.Get(q.Get("return") + "?" + url.Values{"code": {"one-time"}, "state": {q.Get("state")}}.Encode())
+			if err == nil {
+				_, _ = io.Copy(io.Discard, resp.Body)
+				resp.Body.Close()
+			}
+		}()
+	}
+	t.Cleanup(func() { browserOpener = old })
+	return &started
+}
+
 func withEnv(t *testing.T, env map[string]string) {
 	old := getenv
 	getenv = func(k string) string { return env[k] }
@@ -164,26 +189,13 @@ func TestScanPublishBadgeFromTerminalAsksOnceAndPrintsTheLine(t *testing.T) {
 	rulesDir, src, commit := badgeCheckout(t)
 	f := newFakeBadgeCloud(t, commit)
 	withEnv(t, map[string]string{})
-	var started []string
-	oldOpen := browserOpener
-	browserOpener = func(start string) {
-		started = append(started, start)
-		u, _ := url.Parse(start)
-		q := u.Query()
-		go func() {
-			resp, err := http.Get(q.Get("return") + "?" + url.Values{"code": {"one-time"}, "state": {q.Get("state")}}.Encode())
-			if err == nil {
-				_, _ = io.Copy(io.Discard, resp.Body)
-				resp.Body.Close()
-			}
-		}()
-	}
-	defer func() { browserOpener = oldOpen }()
+	startedP := fakeBadgeBrowser(t)
 
 	// "no" sends nothing
 	confirmInput = strings.NewReader("n\n")
 	out, err := cli(t, "scan", src, "--rules", rulesDir, "--publish-badge")
-	if err == nil || len(f.publish) != 0 || len(started) != 0 || !strings.Contains(out, "Not sent: code, findings, file names, who you are") {
+	if err == nil || len(f.publish) != 0 || len(*startedP) != 0 || !strings.Contains(out, "Not sent: code, findings, file names, who you are") ||
+		!strings.Contains(out, "Exactly this request body:") {
 		t.Fatalf("declined: %v, %d publishes\n%s", err, len(f.publish), out)
 	}
 
@@ -196,7 +208,7 @@ func TestScanPublishBadgeFromTerminalAsksOnceAndPrintsTheLine(t *testing.T) {
 	if !strings.Contains(out, "[![PRI](https://site.test/badge/Octo/Widget.svg)](https://site.test/report/Octo/Widget)") {
 		t.Errorf("no Markdown line:\n%s", out)
 	}
-	if len(started) != 1 || !strings.Contains(started[0], "/api/v1/badge/auth/start?") || !strings.Contains(started[0], "commit="+commit) {
+	if started := *startedP; len(started) != 1 || !strings.Contains(started[0], "/api/v1/badge/auth/start?") || !strings.Contains(started[0], "commit="+commit) {
 		t.Errorf("sign-in: %v", started)
 	}
 	if len(f.publish) != 1 || f.publish[0].auth != "Bearer laptop-pass" || f.publish[0].body["branch"] != "main" {
@@ -214,17 +226,26 @@ func TestPublishBadgeNeedsAFullScanOfACleanCheckout(t *testing.T) {
 	rulesDir, src, _ := badgeCheckout(t)
 	newFakeBadgeCloud(t, "")
 	withEnv(t, map[string]string{})
-	for _, extra := range [][]string{{"--diff", "HEAD"}, {"--report-shadow"}} {
+	for _, extra := range [][]string{{"--diff", "HEAD"}, {"--report-shadow"}, {"--exclude", "svc"}, {"--exclude-third-party"}, {"--github", "octo/widget"}} {
 		args := append([]string{"scan", src, "--rules", rulesDir, "--publish-badge"}, extra...)
+		if extra[0] == "--github" {
+			args = []string{"scan", "--rules", rulesDir, "--publish-badge", "--github", "octo/widget"}
+		}
 		if _, err := cli(t, args...); err == nil || !strings.Contains(err.Error(), "--publish-badge needs a full scan") {
 			t.Errorf("%v: %v", extra, err)
 		}
 	}
+	// Rules from a folder are not the rules everyone has.
+	badgeLocalRulesOK = false
+	if _, err := cli(t, "scan", src, "--rules", rulesDir, "--publish-badge"); err == nil || !strings.Contains(err.Error(), "signed rules") {
+		t.Errorf("local rules: %v", err)
+	}
+	badgeLocalRulesOK = true
 	// An uncommitted change: the scan runs, the badge is refused.
 	if err := exec.Command("sh", "-c", "echo x >> "+src+"/svc/client.py").Run(); err != nil {
 		t.Fatal(err)
 	}
-	out, err := cli(t, "scan", src, "--rules", rulesDir, "--publish-badge", "--yes")
+	out, err := cli(t, "scan", src, "--rules", rulesDir, "--publish-badge", "--badge-yes")
 	if err == nil || !strings.Contains(out+err.Error(), "uncommitted") {
 		t.Fatalf("dirty checkout: %v\n%s", err, out)
 	}
@@ -248,25 +269,14 @@ func TestBadgeRemove(t *testing.T) {
 	}))
 	defer srv.Close()
 	t.Setenv(brand.Env("CLOUD_URL"), srv.URL)
-	oldOpen := browserOpener
-	var start string
-	browserOpener = func(s string) {
-		start = s
-		u, _ := url.Parse(s)
-		q := u.Query()
-		go func() {
-			if resp, err := http.Get(q.Get("return") + "?" + url.Values{"code": {"c"}, "state": {q.Get("state")}}.Encode()); err == nil {
-				resp.Body.Close()
-			}
-		}()
-	}
-	defer func() { browserOpener = oldOpen }()
+	startedP := fakeBadgeBrowser(t)
 	out, err := cli(t, "badge", "remove", src)
 	if err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
-	if len(unpublished) != 1 || unpublished[0] != "Bearer un-pass Octo/Widget" || !strings.Contains(start, "action=unpublish") || strings.Contains(start, "commit=") {
-		t.Fatalf("unpublish: %v, start %s", unpublished, start)
+	if started := *startedP; len(unpublished) != 1 || unpublished[0] != "Bearer un-pass Octo/Widget" || len(started) != 1 ||
+		!strings.Contains(started[0], "action=unpublish") || strings.Contains(started[0], "commit=") {
+		t.Fatalf("unpublish: %v, start %v", unpublished, started)
 	}
 	if !strings.Contains(out, "is removed") {
 		t.Errorf("output:\n%s", out)
