@@ -93,10 +93,32 @@ func badgeRulesProblem(src *ruleSource) string {
 	return "a badge is scored with the signed rules everyone uses; leave out --rules and " + brand.Env("RULES_DIR")
 }
 
+// badgeRules keeps the rules everyone has: a Pro rule a licence adds is left
+// out, with its findings, so one repository scores the same for anyone.
+func badgeRules(checks []*rules.Check, fs []finding.Finding) ([]*rules.Check, []finding.Finding) {
+	pro := map[string]bool{}
+	var keep []*rules.Check
+	for _, ch := range checks {
+		if ch.Tier == rules.TierPro {
+			pro[ch.ID] = true
+			continue
+		}
+		keep = append(keep, ch)
+	}
+	var kept []finding.Finding
+	for _, f := range fs {
+		if !pro[f.CheckID] {
+			kept = append(kept, f)
+		}
+	}
+	return keep, kept
+}
+
 // measureForBadge collects the repository's PRI facts from the scan.
 func measureForBadge(ctx context.Context, bs badgeScan, repo string) pri.Measurement {
+	checks, findings := badgeRules(bs.src.checks, bs.findings)
 	var preMerge, signals []*rules.Check
-	for _, ch := range bs.src.checks {
+	for _, ch := range checks {
 		switch {
 		case ch.Kind == rules.KindPreMerge && ch.Scored():
 			preMerge = append(preMerge, ch)
@@ -114,7 +136,7 @@ func measureForBadge(ctx context.Context, bs badgeScan, repo string) pri.Measure
 		}
 		return ""
 	}
-	return pri.Collect(pri.Input{Kind: pri.KindRepo, Name: repo, Scanned: true, Findings: bs.findings, Checks: preMerge, Signals: signals,
+	return pri.Collect(pri.Input{Kind: pri.KindRepo, Name: repo, Scanned: true, Findings: findings, Checks: preMerge, Signals: signals,
 		Applicable: applies, CategoryName: catName, Files: bs.files})
 }
 

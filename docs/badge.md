@@ -43,7 +43,7 @@ trend, the scan date and the engine version. It never shows findings.
   repository and a checkout with uncommitted or untracked changes. The commit must be on the repository's
   default branch on GitHub (push it first).
 - **Every finding counts.** Findings you rejected on this computer are still counted: a rejection hides a
-  finding here, it does not fix it.
+  finding here, it does not fix it. Pro rules are left out, so a repository scores the same for anyone.
 - The first publish of a repository shows what will be sent, with the exact request body, and asks
   before sending; pass `--badge-yes` to skip the question once you have read this page.
 

@@ -17,7 +17,9 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/tomosuai/tomosu/engine/finding"
 	"github.com/tomosuai/tomosu/engine/internal/brand"
+	"github.com/tomosuai/tomosu/engine/rules"
 )
 
 // badgeCheckout is the scan fixture as a clean git checkout of a GitHub
@@ -283,5 +285,14 @@ func TestBadgeRemove(t *testing.T) {
 	}
 	if _, err := cli(t, "badge", "remove", "--repo", "not a repo"); err == nil {
 		t.Error("a bad --repo was accepted")
+	}
+}
+
+func TestBadgeLeavesProRulesOut(t *testing.T) {
+	checks := []*rules.Check{{ID: "01.community"}, {ID: "01.pro", Tier: rules.TierPro}}
+	fs := []finding.Finding{{CheckID: "01.community"}, {CheckID: "01.pro"}}
+	keep, kept := badgeRules(checks, fs)
+	if len(keep) != 1 || keep[0].ID != "01.community" || len(kept) != 1 || kept[0].CheckID != "01.community" {
+		t.Fatalf("checks %v, findings %v", keep, kept)
 	}
 }
