@@ -7,6 +7,11 @@ updates:
     directory: /engine
     schedule: { interval: weekly }
     cooldown: { default-days: 7 }
+    ignore:
+      # 0.25 changes the Go syntax tree and breaks the Go indexer; remove once
+      # engine/indexer/golang is updated for it.
+      - dependency-name: github.com/tree-sitter/tree-sitter-go
+        versions: [">= 0.25.0"]
     groups:
       minor-and-patch:
         update-types: [minor, patch]
