@@ -8,7 +8,7 @@ opentelemetry-instrumentation-fastapi==0.67b2
 opentelemetry-instrumentation-requests==0.67b2
 opentelemetry-instrumentation-httpx==0.67b2
 opentelemetry-instrumentation-sqlite3==0.67b2
-opentelemetry-instrumentation-logging==0.67b1
+opentelemetry-instrumentation-logging==0.67b2
 opentelemetry-instrumentation-openai-v2==2.4b0
 # openai-v2 2.4b0 asks only for util-genai>=0.4b0, but 1.2b0 renamed the module it imports
 # (opentelemetry.util.genai.instruments), so the OpenAI spans stop. Lift this cap with the next openai-v2.
