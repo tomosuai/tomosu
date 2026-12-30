@@ -266,13 +266,18 @@ func (e *Evaluator) Compile(c *Check) error {
 // optimize inlines params and folds constants. A step that fails leaves the
 // expression as it was: it still evaluates, only more slowly.
 func optimize(env *cel.Env, a *cel.Ast, params map[string]any) *cel.Ast {
-	if opt, iss := cel.NewStaticOptimizer(paramInliner{params}).Optimize(env, a); iss == nil || iss.Err() == nil {
-		a = opt
-	}
-	if folder, err := cel.NewConstantFoldingOptimizer(); err == nil {
-		if opt, iss := cel.NewStaticOptimizer(folder).Optimize(env, a); iss == nil || iss.Err() == nil {
+	run := func(o cel.ASTOptimizer) {
+		so, err := cel.NewStaticOptimizer(o)
+		if err != nil {
+			return
+		}
+		if opt, iss := so.Optimize(env, a); iss == nil || iss.Err() == nil {
 			a = opt
 		}
+	}
+	run(paramInliner{params})
+	if folder, err := cel.NewConstantFoldingOptimizer(); err == nil {
+		run(folder)
 	}
 	return a
 }
