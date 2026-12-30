@@ -119,6 +119,23 @@ any of these places:
 - `config.yaml`, a `.env` file or a `TOMOSU_*` environment variable, such as
   `TOMOSU_CLOUD_CHANNELS_SIGNALS=false`.
 
+## The GitHub App service (`app serve`)
+
+`tomosu app serve` is a separate service, run by whoever operates a shared GitHub App
+([github-app-service.md](github-app-service.md)); an engine does not need it and does not talk to
+it. It never receives code. What reaches it:
+
+- **From GitHub**, the app's webhooks. It keeps, for each installation, the installation id, the
+  account's login, id and type, whether it is suspended and whether it covers all or selected
+  repositories, and the id and full name of each repository it covers. It keeps webhook delivery ids
+  for three days, to ignore replays. Other events are acknowledged and not kept.
+- **From a workflow run** in a repository the app is installed on, the run's GitHub Actions OIDC
+  token, when the workflow asks for an installation token. GitHub puts details of the run in it
+  (repository, owner, branch or tag, workflow, event, the person who started it). The service uses
+  the repository's id and name, the owner's id, the event and the ref to decide, keeps none of
+  them, and logs the repository name, the step, the event and the installation id. The token it
+  returns is GitHub's, for that one repository, and is neither kept nor logged.
+
 ## Evidence and pull requests
 
 Evidence attached to findings is redacted by default (log templates, not raw log lines), and
