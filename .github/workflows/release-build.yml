@@ -1,0 +1,171 @@
+# Copyright 2026 Tomosu AI Inc and the Tomosu contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+# Additional terms under AGPL section 7 apply: see ADDITIONAL-TERMS.md.
+
+# Everything a release builds, and the checks on it, shared by release.yml (which then
+# publishes) and release-dryrun.yml (which publishes nothing): a passing dry run has run
+# exactly these steps. It reads no secrets and publishes nothing:
+#   - binaries for Linux and macOS (amd64 and arm64), each smoke-tested on its platform and
+#     packaged with its legal files, which are checked;
+#   - checksums.txt and the MCP install packages, from those tarballs;
+#   - the engine image for both platforms; the amd64 image is run and its labels checked.
+# Every binary and the image embed the one rules bundle the caller signed (artifact `rules`).
+# Output: artifact `release-files` (tarballs, checksums.txt, the MCP packages).
+name: release-build
+
+on:
+  workflow_call:
+    inputs:
+      version:
+        description: Release version, for example v0.1.0
+        type: string
+        required: true
+      test-key:
+        description: The `rules` artifact carries its own release.pub.json (a throwaway key); trust it instead of the committed one
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+env:
+  DO_NOT_TRACK: "1"
+  VERSION: ${{ inputs.version }}
+
+jobs:
+  binaries:
+    strategy:
+      matrix:
+        include:
+          # Native builds: the engine needs cgo (tree-sitter and SQLite are C), and each
+          # binary is smoke-tested on the platform it is for.
+          - { os: ubuntu-24.04, goos: linux, goarch: amd64 }
+          - { os: ubuntu-24.04-arm, goos: linux, goarch: arm64 }
+          - { os: macos-15, goos: darwin, goarch: arm64 }
+          - { os: macos-15-intel, goos: darwin, goarch: amd64 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { fetch-depth: 0, persist-credentials: false }
+      # No module or build cache: release builds start clean.
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with: { go-version-file: engine/go.mod, cache: false }
+      - name: GNU Make 4.3+ (macOS ships 3.81)
+        if: runner.os == 'macOS'
+        run: brew install make && echo "$(brew --prefix)/opt/make/libexec/gnubin" >> "$GITHUB_PATH"
+      - name: Download and verify modules (engine/go.sum)
+        run: make deps
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: rules, path: '${{ runner.temp }}/rules' }
+      - name: Trust the dry run's throwaway key
+        if: inputs.test-key
+        run: cp "$RUNNER_TEMP/rules/release.pub.json" engine/internal/snapshot/release.pub.json
+      - name: Build with the signed community rules
+        run: make snapshot-signed RELEASE_BUNDLE="$RUNNER_TEMP/rules/rules-community-$VERSION.json" VERSION="$VERSION"
+      - name: Smoke test
+        run: scripts/release-smoke.sh "$VERSION"
+      - name: Third-party licences
+        run: make third-party-licenses
+      - name: Package, and check what the tarball holds
+        env: { TARGET_OS: '${{ matrix.goos }}', TARGET_ARCH: '${{ matrix.goarch }}' }
+        run: |
+          tarball=$(scripts/release-package.sh "$VERSION" "$TARGET_OS" "$TARGET_ARCH")
+          files=$(tar -tzf "$tarball" | sed 's|^[^/]*/||' | grep -v '^$' | sort | tr '\n' ' ')
+          echo "$tarball: $files"
+          want="ADDITIONAL-TERMS.md LICENSE LICENSE-rules NOTICE README.md THIRD_PARTY_LICENSES TRADEMARKS.md $(awk '/^binary_name:/{print $2}' branding.yaml) "
+          [ "$files" = "$want" ] || { echo "::error::$tarball holds: $files; expected: $want"; exit 1; }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: binary-${{ matrix.goos }}-${{ matrix.goarch }}
+          path: '*.tar.gz'
+          if-no-files-found: error
+
+  # Checksums and the MCP install packages (npm launcher, Homebrew formula, Claude Desktop
+  # extension, MCP Registry entry), from the tarballs just built.
+  packages:
+    needs: binaries
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { pattern: 'binary-*', path: out, merge-multiple: true }
+      - name: Checksums
+        run: |
+          [ "$(find out -name '*.tar.gz' | wc -l)" -eq 4 ] || { echo "::error::expected 4 tarballs"; ls out; exit 1; }
+          (cd out && sha256sum -- *.tar.gz > checksums.txt && cat checksums.txt)
+      - name: MCP install packages
+        run: scripts/mcp-packages.sh "$VERSION" out/checksums.txt out/mcp
+      - name: Check the packages
+        run: |
+          bin=$(awk '/^binary_name:/{print $2}' branding.yaml)
+          prefix=$(awk '/^env_prefix:/{print $2}' branding.yaml)
+          org=$(awk '/^org:/{print $2}' branding.yaml)
+          # The npm launcher parses and passes its arguments through.
+          node --check out/mcp/npm/bin/run.js
+          printf '#!/bin/sh\necho "$*"\n' > "$RUNNER_TEMP/fake" && chmod +x "$RUNNER_TEMP/fake"
+          test "$(env "${prefix}BIN=$RUNNER_TEMP/fake" node out/mcp/npm/bin/run.js --scope read)" = "mcp --scope read"
+          unzip -l out/mcp/*.mcpb | grep -q manifest.json
+          # The Homebrew formula pins the four tarballs by the release's checksums (the npm
+          # launcher reads checksums.txt when it runs).
+          sums=$(grep -oE 'sha256 "[0-9a-f]{64}"' "out/mcp/$bin.rb" | grep -oE '[0-9a-f]{64}')
+          [ "$(wc -w <<<"$sums")" -eq 4 ] || { echo "::error::$bin.rb should pin 4 checksums"; exit 1; }
+          for sum in $sums; do grep -q "^$sum " out/checksums.txt || { echo "::error::$bin.rb has a checksum not in checksums.txt: $sum"; exit 1; }; done
+          # The MCP Registry entry names this version, and npm's mcpName matches it.
+          name=$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["name"])' out/mcp/server.json)
+          [ "$name" = "io.github.$org/$bin" ] || { echo "::error::server.json name is $name"; exit 1; }
+          [ "$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["mcpName"])' out/mcp/npm/package.json)" = "$name" ]
+          grep -q "\"${VERSION#v}\"" out/mcp/server.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-files
+          path: out/
+          if-no-files-found: error
+
+  # Both platforms, arm64 under emulation with cgo: the slowest job. The layers are cached for
+  # this run only, so release.yml pushes exactly what was checked here.
+  image:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: rules, path: '${{ runner.temp }}/rules' }
+      - name: Trust the dry run's throwaway key
+        if: inputs.test-key
+        run: cp "$RUNNER_TEMP/rules/release.pub.json" engine/internal/snapshot/release.pub.json
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Build both platforms
+        uses: ./.github/actions/build-image
+        with:
+          version: ${{ inputs.version }}
+          rules-dir: ${{ runner.temp }}/rules
+          platforms: linux/amd64,linux/arm64
+          tags: release-check:local
+      - name: Load the amd64 image (from the cache)
+        uses: ./.github/actions/build-image
+        with:
+          version: ${{ inputs.version }}
+          rules-dir: ${{ runner.temp }}/rules
+          platforms: linux/amd64
+          load: "true"
+          tags: release-check:local
+      - name: The image scans with the community rules and carries the legal files and labels
+        run: |
+          bin=$(awk '/^binary_name:/{print $2}' branding.yaml)
+          org=$(awk '/^org:/{print $2}' branding.yaml)
+          prefix=$(awk '/^env_prefix:/{print $2}' branding.yaml)
+          last=$(docker run --rm -e "${prefix}LLM_ENABLED=false" -e DO_NOT_TRACK=1 \
+            -v "$PWD/demo/shop:/src:ro" release-check:local scan /src | tail -1)
+          echo "$last"
+          grep -qF "rules community/$VERSION" <<<"$last" || { echo "::error::image does not report community/$VERSION"; exit 1; }
+          docs=$(docker run --rm --entrypoint ls release-check:local "/usr/share/doc/$bin" | sort | tr '\n' ' ')
+          echo "docs: $docs"
+          [ "$docs" = "ADDITIONAL-TERMS.md LICENSE LICENSE-rules NOTICE THIRD_PARTY_LICENSES TRADEMARKS.md " ] || { echo "::error::legal files missing"; exit 1; }
+          label=$(docker inspect -f '{{ index .Config.Labels "io.modelcontextprotocol.server.name" }}' release-check:local)
+          echo "MCP Registry label: $label"
+          [ "$label" = "io.github.$org/$bin" ] || { echo "::error::MCP Registry label is '$label', want io.github.$org/$bin"; exit 1; }
