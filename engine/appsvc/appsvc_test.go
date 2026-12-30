@@ -51,6 +51,9 @@ type fakeGitHub struct {
 	jwksFetch  int
 	tokenCalls []tokenCall
 	failTokens bool
+	// installs answers GET /repos/{owner}/{repo}/installation: what GitHub
+	// knows when the service's own store does not.
+	installs map[string]map[string]any
 }
 
 type tokenCall struct {
@@ -64,7 +67,8 @@ type tokenCall struct {
 
 func newFakeGitHub(t *testing.T) *fakeGitHub {
 	t.Helper()
-	f := &fakeGitHub{keys: map[string]*rsa.PrivateKey{"k1": newKey(t)}}
+	f := &fakeGitHub{keys: map[string]*rsa.PrivateKey{"k1": newKey(t)}, installs: map[string]map[string]any{}}
+	installPath := regexp.MustCompile(`^/repos/([^/]+/[^/]+)/installation$`)
 	tokenPath := regexp.MustCompile(`^/app/installations/(\d+)/access_tokens$`)
 	f.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
@@ -81,6 +85,13 @@ func newFakeGitHub(t *testing.T) *fakeGitHub {
 					"e": base64.RawURLEncoding.EncodeToString(big.NewInt(int64(k.E)).Bytes())})
 			}
 			json.NewEncoder(w).Encode(map[string]any{"keys": keys})
+		case r.Method == http.MethodGet && installPath.MatchString(r.URL.Path):
+			in, ok := f.installs[installPath.FindStringSubmatch(r.URL.Path)[1]]
+			if !ok {
+				http.NotFound(w, r)
+				return
+			}
+			json.NewEncoder(w).Encode(in)
 		case r.Method == http.MethodPost && tokenPath.MatchString(r.URL.Path):
 			var c tokenCall
 			c.Path, c.Auth = r.URL.Path, r.Header.Get("Authorization")
@@ -477,7 +488,11 @@ func TestTokenForItsOwnRepositoryOnly(t *testing.T) {
 func TestTokenFixStep(t *testing.T) {
 	e := newEnv(t)
 	e.install()
-	if code, body := e.token(e.oidc("k1", nil), `{"step":"fix"}`); code != http.StatusOK {
+	fromDispatch := func(h, c map[string]any) { c["event_name"] = "workflow_dispatch" }
+	if code, body := e.token(e.oidc("k1", nil), `{"step":"fix"}`); code != http.StatusForbidden {
+		t.Fatalf("a fix token from a push run: %d %s", code, body)
+	}
+	if code, body := e.token(e.oidc("k1", fromDispatch), `{"step":"fix"}`); code != http.StatusOK {
 		t.Fatalf("fix: %d %s", code, body)
 	}
 	c := e.gh.calls()[0]
@@ -750,5 +765,38 @@ func TestServeShutsDown(t *testing.T) {
 		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("Serve did not stop")
+	}
+}
+
+// A missed webhook (or a new repository under an "all repositories"
+// installation) does not lock a repository out: the service asks GitHub
+// which installation covers it, and still scopes the token to that one
+// repository.
+func TestTokenWhenTheStoreMissedAWebhook(t *testing.T) {
+	e := newEnv(t) // nothing installed through webhooks
+	e.gh.mu.Lock()
+	e.gh.installs["acme/shop"] = map[string]any{"id": 9, "account": map[string]any{"id": ownerID, "login": "acme", "type": "Organization"}}
+	e.gh.installs["acme/paused"] = map[string]any{"id": 10, "account": map[string]any{"id": ownerID, "login": "acme"}, "suspended_at": "2026-12-01T00:00:00Z"}
+	e.gh.installs["other/shop"] = map[string]any{"id": 11, "account": map[string]any{"id": 999, "login": "other"}}
+	e.gh.mu.Unlock()
+
+	if code, body := e.token(e.oidc("k1", nil), `{"step":"scan"}`); code != http.StatusOK {
+		t.Fatalf("token: %d %s", code, body)
+	}
+	c := e.gh.calls()
+	if len(c) != 1 || c[0].Path != "/app/installations/9/access_tokens" || !reflect.DeepEqual(c[0].Body.RepositoryIDs, []int64{repoA}) {
+		t.Fatalf("token request: %+v", c)
+	}
+	for name, mod := range map[string]func(h, c map[string]any){
+		"suspended on GitHub":  func(h, c map[string]any) { c["repository"] = "acme/paused"; c["repository_id"] = "103" },
+		"another account":      func(h, c map[string]any) { c["repository"] = "other/shop"; c["repository_id"] = "104" },
+		"not installed at all": func(h, c map[string]any) { c["repository"] = "acme/none"; c["repository_id"] = "105" },
+	} {
+		if code, body := e.token(e.oidc("k1", mod), `{"step":"scan"}`); code != http.StatusForbidden {
+			t.Errorf("%s: %d %s", name, code, body)
+		}
+	}
+	if n := len(e.gh.calls()); n != 1 {
+		t.Fatalf("refused requests reached the token endpoint: %d", n)
 	}
 }

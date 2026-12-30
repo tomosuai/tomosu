@@ -611,6 +611,38 @@ func (c *Client) ScopedInstallationToken(ctx context.Context, a *App, id int64, 
 	return &tok, nil
 }
 
+// RepoInstallation is the app's installation that covers a repository, as
+// GitHub reports it.
+type RepoInstallation struct {
+	ID      int64 `json:"id"`
+	Account struct {
+		ID    int64  `json:"id"`
+		Login string `json:"login"`
+		Type  string `json:"type"`
+	} `json:"account"`
+	SuspendedAt *time.Time `json:"suspended_at"`
+}
+
+// RepositoryInstallation asks GitHub which of the app's installations covers
+// repo (owner/name). It returns nil, nil when none does.
+func (c *Client) RepositoryInstallation(ctx context.Context, a *App, repo string) (*RepoInstallation, error) {
+	jwt, err := a.JWT(time.Now())
+	if err != nil {
+		return nil, err
+	}
+	var in RepoInstallation
+	if err := c.send(ctx, "GET", c.Hosts.API+"/repos/"+repo+"/installation", "Bearer "+jwt, nil, nil, &in); err != nil {
+		if IsStatus(err, http.StatusNotFound) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	if in.ID <= 0 {
+		return nil, errors.New("GitHub returned no installation id")
+	}
+	return &in, nil
+}
+
 // --- storage ---
 
 // Store keeps the app and the CLI's sign-in in the engine's state database,

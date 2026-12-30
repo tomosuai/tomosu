@@ -24,6 +24,14 @@ var StepPermissions = map[string]map[string]string{
 	"fix":  {"contents": "write", "pull_requests": "write", "metadata": "read"},
 }
 
+// stepEvents limit a step to the workflow events it is meant for: a fix
+// pushes code, so only the fix workflow the service itself starts
+// (workflow_dispatch) may ask for one. A step not listed here may run from
+// any event that is not refused.
+var stepEvents = map[string]map[string]bool{
+	"fix": {"workflow_dispatch": true},
+}
+
 // refusedEvents are workflow events whose runs must never get a token:
 // pull_request_target and workflow_run run with the base repository's rights
 // on behalf of pull requests from forks.
@@ -37,6 +45,19 @@ type TokenReply struct {
 	ExpiresAt   time.Time         `json:"expires_at"`
 	Repository  string            `json:"repository"`
 	Permissions map[string]string `json:"permissions"`
+}
+
+// installationFromGitHub is the installation GitHub says covers repo, nil
+// when there is none.
+func (s *Server) installationFromGitHub(r *http.Request, repo string) (*Installation, error) {
+	if repo == "" {
+		return nil, nil
+	}
+	gi, err := s.gh.RepositoryInstallation(r.Context(), s.app, repo)
+	if err != nil || gi == nil {
+		return nil, err
+	}
+	return &Installation{ID: gi.ID, AccountID: gi.Account.ID, Login: gi.Account.Login, AccountType: gi.Account.Type, Suspended: gi.SuspendedAt != nil}, nil
 }
 
 func (s *Server) handleToken(w http.ResponseWriter, r *http.Request) {
@@ -103,11 +124,27 @@ func (s *Server) handleToken(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusForbidden, "workflows run by "+claims.EventName+" get no token")
 		return
 	}
+	if allowed, limited := stepEvents[req.Step]; limited && !allowed[claims.EventName] {
+		s.logf("token: refused %s: step %s from event %s", who, req.Step, claims.EventName)
+		writeError(w, http.StatusForbidden, "the "+req.Step+" step runs only from the workflow the app starts")
+		return
+	}
 	in, err := s.store.ForRepository(r.Context(), claims.RepositoryID)
 	if err != nil {
 		s.logf("token: store: %v", err)
 		writeError(w, http.StatusInternalServerError, "could not read the installations")
 		return
+	}
+	if in == nil {
+		// A webhook can be missed (the service was down) or never sent (a new
+		// repository under an "all repositories" installation): ask GitHub. The
+		// token GitHub mints is still limited to this repository's id, and
+		// GitHub refuses it if the installation does not cover the repository.
+		if in, err = s.installationFromGitHub(r, claims.Repository); err != nil {
+			s.logf("token: asking GitHub about %s: %v", who, err)
+			writeError(w, http.StatusBadGateway, "could not ask GitHub about the installation")
+			return
+		}
 	}
 	switch {
 	case in == nil:

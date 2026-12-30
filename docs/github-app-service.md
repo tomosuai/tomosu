@@ -94,7 +94,13 @@ Content-Type: application/json
 | Step | Permissions |
 |---|---|
 | `scan` | contents: read, checks: write, pull requests: write, metadata: read |
-| `fix` | contents: write, pull requests: write, metadata: read |
+| `fix` | contents: write, pull requests: write, metadata: read; only for a run started by `workflow_dispatch` (the fix workflow the app starts) |
+
+Which installation covers the repository comes from the webhooks the service has received. When it has
+no record (a webhook was missed while it was down, or a new repository joined an "all repositories"
+installation, which GitHub sends no event for), it asks GitHub once with the app's own key. Either way
+the token is minted for the one repository id, and GitHub refuses it if the installation does not cover
+that repository.
 
 The token is GitHub's own installation token, limited by GitHub to the one repository and those
 permissions, and it expires when GitHub says (one hour at most); the service does not extend it,
@@ -103,10 +109,10 @@ keep it or log it.
 | Answer | When |
 |---|---|
 | `401` | No OIDC token, or one that fails a check below |
-| `403` | The token names no repository; the run was started by `pull_request_target` or `workflow_run`; the app is not installed on the repository; the installation is suspended; or the repository's owner is not the installation's account |
+| `403` | The token names no repository; the run was started by `pull_request_target` or `workflow_run`; a `fix` step from any event but `workflow_dispatch`; the app is not installed on the repository; the installation is suspended; or the repository's owner is not the installation's account |
 | `400` | A body that is not JSON, or an unknown `step` |
 | `429` | More than 30 requests a minute (bursts of 10) from one address |
-| `502` | GitHub did not issue the token (for example, the installation lacks a permission) |
+| `502` | GitHub did not issue the token (for example, the installation lacks a permission), or could not be asked which installation covers the repository |
 | `503` | The OIDC issuer's keys could not be fetched |
 
 A workflow gets a token like this (it needs `permissions: id-token: write`):
