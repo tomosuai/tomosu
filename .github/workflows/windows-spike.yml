@@ -1,0 +1,49 @@
+# Spike: how far is the engine from running natively on Windows? Every step runs even if an
+# earlier one fails, so one run shows the whole picture. Not a required check.
+name: windows-spike
+on:
+  pull_request:
+    paths: [.github/workflows/windows-spike.yml]
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 45
+    defaults:
+      run: { shell: bash }
+    env:
+      CGO_ENABLED: "1"
+      DO_NOT_TRACK: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: engine/go.mod
+          cache-dependency-path: engine/go.sum
+      - name: Toolchain
+        run: go version; gcc --version | head -1; make --version | head -1 || true
+      - name: go build ./...
+        id: build
+        continue-on-error: true
+        run: cd engine && go build ./...
+      - name: go vet ./...
+        continue-on-error: true
+        run: cd engine && go vet ./...
+      - name: make snapshot (the binary people run)
+        id: snapshot
+        continue-on-error: true
+        run: make deps snapshot
+      - name: The binary scans the demo
+        continue-on-error: true
+        run: |
+          ls bin/
+          ./bin/tomosu.exe version || ./bin/tomosu version
+          ./bin/tomosu.exe scan demo/shop | tail -5 || ./bin/tomosu scan demo/shop | tail -5
+      - name: go test ./... (failing packages listed in the summary)
+        continue-on-error: true
+        run: |
+          cd engine
+          go test ./... 2>&1 | tee "$RUNNER_TEMP/test.txt" | grep -E "^(ok|FAIL|---)" || true
+          { echo "### go test on Windows"; echo "ok packages: $(grep -c '^ok' "$RUNNER_TEMP/test.txt")"; echo '```'; grep -E "^(FAIL|--- FAIL)" "$RUNNER_TEMP/test.txt" | head -100; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
