@@ -397,6 +397,7 @@ code, and a person reviews and merges every fix pull request.
 |---|---|
 | [`docs/try-it/`](docs/try-it/README.md) | Try it yourself, no programming needed |
 | [`docs/scan.md`](docs/scan.md) | Scanning code, the config file and environment variables, drop-in fixes, `explain`, `fix accept\|reject\|draft` |
+| [`docs/badge.md`](docs/badge.md) | The PRI badge: publish your repository's score in its README, keep it fresh from GitHub Actions, take it down |
 | [`docs/console.md`](docs/console.md) | The web console: dashboard, settings, rules editor, contributions, setup health |
 | [`docs/github.md`](docs/github.md) | Connect GitHub: your own GitHub App, sign-in, who may do what, fix pull requests |
 | [`docs/parity.md`](docs/parity.md) | Every feature and console action with its terminal command |

@@ -104,6 +104,8 @@ var mcpLeftOut = map[string]string{
 	"memory show":                         "covered by memory stats; show prints raw model memory, kept to the terminal",
 	"config init --env":                   "writes a file of every environment variable, for people setting up a server",
 	"rules contribute --all --engine URL": "covered by contribute action plan",
+	"badge":                               "publishing a repository's score in public needs its maintainer's own GitHub sign-in in a browser, never an assistant",
+	"badge remove":                        "taking a public badge down needs its maintainer's own GitHub sign-in in a browser, never an assistant",
 }
 
 // mcpTools is every tool.

@@ -212,6 +212,8 @@ func runScan(args []string, out, errw io.Writer) error {
 	ghPublic := fs.Bool("public", false, "with --github: a public repository, read without the GitHub App or sign-in")
 	reportShadow := fs.Bool("report-shadow", false, "also report rules in shadow (rules try uses it to show what a new rule finds)")
 	pdfFile := fs.String("pdf", "", "also write a PDF report (summary, charts, categories, detectors, findings, recommended fixes) to this file")
+	publishBadgeFlag := fs.Bool("publish-badge", false, "publish this repository's PRI as a public badge (GitHub sign-in; in GitHub Actions, refresh a published one); see docs/badge.md")
+	badgeYes := fs.Bool("yes", false, "with --publish-badge: publish without asking (you have read what is sent, docs/badge.md)")
 	var excludes listFlag
 	fs.Var(&excludes, "exclude", "directory names to skip (repeatable or comma-separated)")
 	pos, err := parseAnywhere(fs, args)
@@ -220,6 +222,11 @@ func runScan(args []string, out, errw io.Writer) error {
 	}
 	if len(pos) > 1 || (*ghRepo != "" && len(pos) > 0) {
 		return usageError{"usage: scan [flags] [path] | scan --github owner/name [--branch name]"}
+	}
+	if *publishBadgeFlag {
+		if f := badgeFlagsConflict(*diff, *indexFile, *ghRepo, *reportShadow); f != "" {
+			return usageError{"--publish-badge needs a full scan of a checkout as it is; it cannot be used with " + f}
+		}
 	}
 	if *ghRepo != "" {
 		// Download the branch into a temporary folder on this machine, scan
@@ -347,6 +354,9 @@ func runScan(args []string, out, errw io.Writer) error {
 		byID[c.ID] = c
 	}
 	matched := len(res.Findings)
+	// The badge counts every rule finding: a local rejection hides one here,
+	// it does not fix it.
+	ruleFindings := append([]finding.Finding(nil), res.Findings...)
 	// Findings rejected from this machine stay hidden until the code changes.
 	rejected := 0
 	reacts := localReactions(ef)
@@ -439,6 +449,12 @@ func runScan(args []string, out, errw io.Writer) error {
 			return fail(err)
 		}
 		fmt.Fprintf(errw, "PDF report written to %s\n", *pdfFile)
+	}
+	if *publishBadgeFlag {
+		if err := publishBadge(ctx, cfg, ef.dir(), badgeScan{root: root, findings: ruleFindings, src: src, ev: ev, idx: idx,
+			files: res.Stats.Files, yes: *badgeYes}, errw); err != nil {
+			return err
+		}
 	}
 	if *exitCode && len(rep.Findings) > 0 {
 		return codeError{code: exitFindings}
