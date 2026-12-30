@@ -103,7 +103,7 @@ keep it or log it.
 | Answer | When |
 |---|---|
 | `401` | No OIDC token, or one that fails a check below |
-| `403` | The token names no repository; the run was started by `pull_request_target`; the app is not installed on the repository; the installation is suspended; or the repository's owner is not the installation's account |
+| `403` | The token names no repository; the run was started by `pull_request_target` or `workflow_run`; the app is not installed on the repository; the installation is suspended; or the repository's owner is not the installation's account |
 | `400` | A body that is not JSON, or an unknown `step` |
 | `429` | More than 30 requests a minute (bursts of 10) from one address |
 | `502` | GitHub did not issue the token (for example, the installation lacks a permission) |
@@ -147,7 +147,7 @@ steps:
   be the installation's account id, so a repository that moved to another account gets nothing
   until the app is installed there.
 - **Forks get nothing.** GitHub gives no OIDC token to workflows run for pull requests from forks,
-  and runs started by `pull_request_target` (the base repository's rights on a fork's behalf) are
+  and runs started by `pull_request_target` or `workflow_run` (the base repository's rights on a fork's behalf) are
   refused. Fork pull requests get the plain Action's results only.
 - **Suspended installations get nothing.**
 - **Webhooks are signed.** Unsigned or wrongly signed webhooks are refused before they are read, and

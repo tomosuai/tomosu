@@ -525,6 +525,7 @@ func TestTokenRefused(t *testing.T) {
 		{"owner missing", func(h, c map[string]any) { delete(c, "repository_owner_id") }},
 		{"another account's repository", func(h, c map[string]any) { c["repository_id"] = "201" }},
 		{"pull_request_target", func(h, c map[string]any) { c["event_name"] = "pull_request_target" }},
+		{"workflow_run", func(h, c map[string]any) { c["event_name"] = "workflow_run" }},
 		{"no repository_id", func(h, c map[string]any) { delete(c, "repository_id") }},
 	} {
 		if code, body := e.token(e.oidc("k1", tc.mod), `{"step":"scan"}`); code != http.StatusForbidden {

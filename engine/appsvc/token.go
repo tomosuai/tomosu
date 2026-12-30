@@ -25,9 +25,9 @@ var StepPermissions = map[string]map[string]string{
 }
 
 // refusedEvents are workflow events whose runs must never get a token:
-// pull_request_target runs with the base repository's rights on behalf of
-// pull requests from forks.
-var refusedEvents = map[string]bool{"pull_request_target": true}
+// pull_request_target and workflow_run run with the base repository's rights
+// on behalf of pull requests from forks.
+var refusedEvents = map[string]bool{"pull_request_target": true, "workflow_run": true}
 
 const maxTokenBody = 4 << 10
 
