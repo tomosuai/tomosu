@@ -27,7 +27,8 @@ prints a short note on stderr (never stdout, so `--format json` and `sarif` stay
 shared and how to turn it off; it is shown once per data folder.
 
 **It depends on the build.** A binary built with `go build`, `go install` or the GitHub Action has
-no cloud address and never sends anything to Tomosu cloud. `make build`, the Docker images,
+no cloud address and never sends anything to Tomosu cloud. Release downloads (GitHub Releases,
+`install.sh`, Homebrew, npm and the Claude Desktop extension), `make build`, the Docker images,
 `setup.sh` and the demo use the Tomosu cloud address, so the defaults below apply.
 
 ## What leaves the engine
