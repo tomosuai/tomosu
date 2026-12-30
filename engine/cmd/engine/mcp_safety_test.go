@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/tomosuai/tomosu/engine/datadog"
+	"github.com/tomosuai/tomosu/engine/mcp"
 )
 
 // httpMCP is an MCP server over HTTP in front of a stand-in engine. It
@@ -365,6 +366,41 @@ func TestDatadogReaderRecoversFromAnExpiredCursor(t *testing.T) {
 	for i := 0; i < f.n; i++ { // the newest one read is read again; the engine drops repeated spans
 		if got := f.got[fmt.Sprintf("span-%d", i)]; got < 1 || got > 2 {
 			t.Errorf("span %d reached the engine %d times", i, got)
+		}
+	}
+}
+
+// A web page on another site cannot drive the HTTP server, even with a key
+// the engine accepts: the Origin is checked before anything else.
+func TestHTTPRefusesOtherSites(t *testing.T) {
+	engine := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/auth/me" && r.Header.Get("Authorization") == "Bearer k" {
+			io.WriteString(w, `{"key_scope":"read"}`)
+			return
+		}
+		http.Error(w, "unexpected", http.StatusTeapot)
+	}))
+	defer engine.Close()
+	h := mcpHTTPHandler(mcp.New("t", "1", ""), &mcpEnv{base: engine.URL, http: true})
+	call := func(origin string) int {
+		r := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:7777/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"ping"}`))
+		r.Header.Set("Authorization", "Bearer k")
+		if origin != "" {
+			r.Header.Set("Origin", origin)
+		}
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		return w.Code
+	}
+	for _, origin := range []string{"https://evil.example", "null", "http://127.0.0.1:1", "http://127.0.0.1:7777.evil.example"} {
+		if code := call(origin); code != http.StatusForbidden {
+			t.Errorf("Origin %s: %d, want 403", origin, code)
+		}
+	}
+	// Assistants and scripts send no Origin; a page on the same host may.
+	for _, origin := range []string{"", "http://127.0.0.1:7777"} {
+		if code := call(origin); code != http.StatusOK {
+			t.Errorf("Origin %q: %d, want 200", origin, code)
 		}
 	}
 }
