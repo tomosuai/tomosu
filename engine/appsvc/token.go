@@ -1,0 +1,143 @@
+// Copyright 2026 Tomosu AI Inc and the Tomosu contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under AGPL section 7 apply: see ADDITIONAL-TERMS.md.
+
+package appsvc
+
+import (
+	"encoding/json"
+	"errors"
+	"io"
+	"maps"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/tomosuai/tomosu/engine/ghapp"
+)
+
+// StepPermissions are the permissions each workflow step gets, and nothing
+// more: a scan reads code and reports (check run, pull request comment); a
+// fix pushes a branch and opens a pull request.
+var StepPermissions = map[string]map[string]string{
+	"scan": {"contents": "read", "checks": "write", "pull_requests": "write", "metadata": "read"},
+	"fix":  {"contents": "write", "pull_requests": "write", "metadata": "read"},
+}
+
+// refusedEvents are workflow events whose runs must never get a token:
+// pull_request_target runs with the base repository's rights on behalf of
+// pull requests from forks.
+var refusedEvents = map[string]bool{"pull_request_target": true}
+
+const maxTokenBody = 4 << 10
+
+// TokenReply is the answer to POST /token.
+type TokenReply struct {
+	Token       string            `json:"token"`
+	ExpiresAt   time.Time         `json:"expires_at"`
+	Repository  string            `json:"repository"`
+	Permissions map[string]string `json:"permissions"`
+}
+
+func (s *Server) handleToken(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		w.Header().Set("Allow", http.MethodPost)
+		writeError(w, http.StatusMethodNotAllowed, "POST only")
+		return
+	}
+	if !s.limit.allow(clientIP(r, s.cfg.TrustProxy)) {
+		w.Header().Set("Retry-After", "10")
+		writeError(w, http.StatusTooManyRequests, "too many token requests; try again shortly")
+		return
+	}
+	scheme, raw, _ := strings.Cut(r.Header.Get("Authorization"), " ")
+	raw = strings.TrimSpace(raw)
+	if !strings.EqualFold(scheme, "Bearer") || raw == "" {
+		writeError(w, http.StatusUnauthorized, "send the workflow's OIDC token as Authorization: Bearer <token>")
+		return
+	}
+	claims, err := s.verifier.Verify(r.Context(), raw)
+	if err != nil {
+		var ae *AuthError
+		if errors.As(err, &ae) {
+			s.logf("token: refused: %s", ae.msg)
+			writeError(w, http.StatusUnauthorized, ae.msg)
+			return
+		}
+		s.logf("token: %v", err)
+		writeError(w, http.StatusServiceUnavailable, "the OIDC issuer's keys are unavailable; try again shortly")
+		return
+	}
+
+	var req struct {
+		Step string `json:"step"`
+	}
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxTokenBody))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "request body too large")
+		return
+	}
+	if len(strings.TrimSpace(string(body))) > 0 {
+		if err := json.Unmarshal(body, &req); err != nil {
+			writeError(w, http.StatusBadRequest, `the body must be JSON: {"step": "scan"|"fix"}`)
+			return
+		}
+	}
+	if req.Step == "" {
+		req.Step = "scan"
+	}
+	perms, ok := StepPermissions[req.Step]
+	if !ok {
+		writeError(w, http.StatusBadRequest, `unknown step; use "scan" or "fix"`)
+		return
+	}
+
+	who := claims.Repository
+	if claims.RepositoryID <= 0 {
+		s.logf("token: refused %s: no repository_id", who)
+		writeError(w, http.StatusForbidden, "the token names no repository")
+		return
+	}
+	if refusedEvents[claims.EventName] {
+		s.logf("token: refused %s: event %s", who, claims.EventName)
+		writeError(w, http.StatusForbidden, "workflows run by "+claims.EventName+" get no token")
+		return
+	}
+	in, err := s.store.ForRepository(r.Context(), claims.RepositoryID)
+	if err != nil {
+		s.logf("token: store: %v", err)
+		writeError(w, http.StatusInternalServerError, "could not read the installations")
+		return
+	}
+	switch {
+	case in == nil:
+		s.logf("token: refused %s: not installed", who)
+		writeError(w, http.StatusForbidden, "the app is not installed on this repository")
+		return
+	case in.Suspended:
+		s.logf("token: refused %s: installation %d suspended", who, in.ID)
+		writeError(w, http.StatusForbidden, "the app's installation is suspended")
+		return
+	case claims.RepositoryOwnerID <= 0 || in.AccountID != claims.RepositoryOwnerID:
+		s.logf("token: refused %s: owner %d is not installation %d's account", who, claims.RepositoryOwnerID, in.ID)
+		writeError(w, http.StatusForbidden, "the repository's owner is not the installation's account")
+		return
+	}
+
+	tok, err := s.gh.ScopedInstallationToken(r.Context(), s.app, in.ID, ghapp.TokenScope{
+		RepositoryIDs: []int64{claims.RepositoryID}, Permissions: maps.Clone(perms)})
+	if err != nil {
+		// GitHub's own message only (never a token); it says which permission
+		// the installation lacks, for example.
+		s.logf("token: GitHub refused %s (installation %d, %s): %v", who, in.ID, req.Step, err)
+		writeError(w, http.StatusBadGateway, "GitHub did not issue a token")
+		return
+	}
+	s.logf("token: issued for %s (installation %d, %s, event %s)", who, in.ID, req.Step, claims.EventName)
+	granted := tok.Permissions
+	if len(granted) == 0 {
+		granted = perms
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusOK, TokenReply{Token: tok.Token, ExpiresAt: tok.ExpiresAt, Repository: claims.Repository, Permissions: granted})
+}
