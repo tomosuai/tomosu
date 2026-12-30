@@ -109,6 +109,7 @@ jobs:
           "./bin/$bin" keys generate --out "$RUNNER_TEMP/key"
           cp "$RUNNER_TEMP/key/signing.pub.json" engine/internal/snapshot/release.pub.json
           echo "commit=$(git rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
+          echo "mcp_name=io.github.$(awk '/^org:/{print $2}' branding.yaml)/$bin" >> "$GITHUB_OUTPUT"
       - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       # The same build as release.yml, without pushing.
@@ -134,6 +135,8 @@ jobs:
           platforms: linux/amd64
           load: true
           tags: release-dryrun:local
+          labels: |
+            io.modelcontextprotocol.server.name=${{ steps.key.outputs.mcp_name }}
           build-args: |
             RELEASE=1
             VERSION=${{ env.VERSION }}
@@ -150,3 +153,11 @@ jobs:
           docs=$(docker run --rm --entrypoint ls release-dryrun:local /usr/share/doc/tomosu | sort | tr '\n' ' ')
           echo "docs: $docs"
           [ "$docs" = "ADDITIONAL-TERMS.md LICENSE LICENSE-rules NOTICE THIRD_PARTY_LICENSES TRADEMARKS.md " ] || { echo "::error::legal files missing"; exit 1; }
+      - name: The image's MCP Registry label matches server.json
+        run: |
+          # scripts/mcp-packages.sh fills server.json's name from the same two branding.yaml keys.
+          grep -qF '"name": "io.github.__ORG__/__BINARY__"' packaging/mcp/server.json || { echo "::error::server.json name template changed; update this check"; exit 1; }
+          want=$(awk '/^org:/{o=$2} /^binary_name:/{b=$2} END{print "io.github." o "/" b}' branding.yaml)
+          label=$(docker inspect -f '{{ index .Config.Labels "io.modelcontextprotocol.server.name" }}' release-dryrun:local)
+          echo "label=$label want=$want"
+          [ "$label" = "$want" ] || { echo "::error::image label is '$label', want '$want'"; exit 1; }

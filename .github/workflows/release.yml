@@ -217,6 +217,8 @@ jobs:
           case "$GITHUB_REF_NAME" in *-*) ;; *) tags="$tags,$image:latest";; esac
           echo "image=$image" >> "$GITHUB_OUTPUT"
           echo "tags=$tags" >> "$GITHUB_OUTPUT"
+          # The MCP Registry accepts the image only if this label matches server.json's name.
+          echo "mcp_name=io.github.$(awk '/^org:/{print $2}' branding.yaml)/$bin" >> "$GITHUB_OUTPUT"
           echo "commit=$(git rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
       - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
@@ -246,6 +248,7 @@ jobs:
             org.opencontainers.image.version=${{ github.ref_name }}
             org.opencontainers.image.revision=${{ github.sha }}
             org.opencontainers.image.licenses=AGPL-3.0-only AND Apache-2.0
+            io.modelcontextprotocol.server.name=${{ steps.name.outputs.mcp_name }}
       # Verify with: gh attestation verify oci://<image>:<tag> --repo <owner>/<repo>
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
