@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -16,6 +17,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -32,6 +34,56 @@ func freePort(t *testing.T) string {
 	}
 	defer ln.Close()
 	return strconv.Itoa(ln.Addr().(*net.TCPAddr).Port)
+}
+
+// testEngine is an engine run started by startEngine.
+type testEngine struct {
+	hp, gp, up string // OTLP/HTTP, OTLP/gRPC and UI ports
+	ui         string // the console's base URL
+	done       chan error
+	cancel     context.CancelFunc
+	out, errw  *syncBuf
+}
+
+// startEngine runs the engine with args(hp, gp, up) and waits until its
+// console answers. freePort gives a port back before the engine binds it, so
+// another process can take it in between; then the engine stops with
+// "address already in use" and this tries again on new ports. Any other
+// stop fails the test at once, with the engine's output.
+func startEngine(t *testing.T, args func(hp, gp, up string) []string) *testEngine {
+	t.Helper()
+	probe := &http.Client{Timeout: 2 * time.Second}
+	for attempt := 1; ; attempt++ {
+		ctx, cancel := context.WithCancel(context.Background())
+		t.Cleanup(cancel)
+		e := &testEngine{hp: freePort(t), gp: freePort(t), up: freePort(t), done: make(chan error, 1), cancel: cancel, out: &syncBuf{}, errw: &syncBuf{}}
+		e.ui = "http://127.0.0.1:" + e.up
+		go func() { e.done <- runEngineCtx(ctx, args(e.hp, e.gp, e.up), e.out, e.errw) }()
+		var stopped error
+		exited := false
+		waitFor(t, func() bool {
+			select {
+			case stopped = <-e.done:
+				exited = true
+				return true
+			default:
+			}
+			r, err := probe.Get(e.ui + "/api/runtime/status")
+			if err != nil {
+				return false
+			}
+			r.Body.Close()
+			return r.StatusCode == 200
+		})
+		if !exited {
+			return e
+		}
+		if attempt < 3 && errors.Is(stopped, syscall.EADDRINUSE) {
+			t.Logf("attempt %d: %v; trying new ports", attempt, stopped)
+			continue
+		}
+		t.Fatalf("engine stopped before the console came up: %v\n%s%s", stopped, e.out, e.errw)
+	}
 }
 
 type syncBuf struct {
@@ -51,15 +103,10 @@ func TestRunReceivesAndLinks(t *testing.T) {
 	if _, err := cli(t, "index", src, "--service", "shop", "--version", "v7", "--out", filepath.Join(data, "indexes", "shop.json")); err != nil {
 		t.Fatal(err)
 	}
-	hp, gp, up := freePort(t), freePort(t), freePort(t)
-	ctx, cancel := context.WithCancel(context.Background())
-	out := &syncBuf{}
-	done := make(chan error, 1)
-	go func() {
-		done <- runEngineCtx(ctx, []string{"--data-dir", data, "--otlp-http-port", hp, "--otlp-grpc-port", gp, "--ui", "127.0.0.1:" + up, "--trust", "/nonexistent"}, out, io.Discard)
-	}()
-	ui := "http://127.0.0.1:" + up
-	waitFor(t, func() bool { r, err := http.Get(ui + "/api/runtime/status"); return err == nil && r.StatusCode == 200 })
+	eng := startEngine(t, func(hp, gp, up string) []string {
+		return []string{"--data-dir", data, "--otlp-http-port", hp, "--otlp-grpc-port", gp, "--ui", "127.0.0.1:" + up, "--trust", "/nonexistent"}
+	})
+	hp, ui, cancel, done := eng.hp, eng.ui, eng.cancel, eng.done
 
 	body := otlptest.Traces(otlptest.Res{Service: "shop", Version: "v7", Env: "test"}, otlptest.SpanSpec{Name: "POST /pay", Kind: tracepb.Span_SPAN_KIND_SERVER,
 		Dur: 20 * time.Millisecond, Attrs: []*commonpb.KeyValue{otlptest.KV("http.request.method", "POST"), otlptest.KV("http.route", "/pay")}})

@@ -6,9 +6,7 @@ package main
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
-	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -53,17 +51,12 @@ func TestRuntimePipelineMoreSignals(t *testing.T) {
 	}
 	t.Setenv(brand.Env("LLM_ENABLED"), "false")
 
-	hp, gp, up := freePort(t), freePort(t), freePort(t)
-	ctx, cancel := context.WithCancel(context.Background())
+	eng := startEngine(t, func(hp, gp, up string) []string {
+		return []string{"--data-dir", data, "--rules", "../../../rules", "--otlp-http-port", hp, "--otlp-grpc-port", gp,
+			"--ui", "127.0.0.1:" + up, "--trust", "/nonexistent", "--eval-interval", "1s", "--source", "acme/shop=" + src}
+	})
+	hp, ui, cancel, done, errw := eng.hp, eng.ui, eng.cancel, eng.done, eng.errw
 	defer cancel()
-	errw := &syncBuf{}
-	done := make(chan error, 1)
-	go func() {
-		done <- runEngineCtx(ctx, []string{"--data-dir", data, "--rules", "../../../rules", "--otlp-http-port", hp, "--otlp-grpc-port", gp,
-			"--ui", "127.0.0.1:" + up, "--trust", "/nonexistent", "--eval-interval", "1s", "--source", "acme/shop=" + src}, io.Discard, errw)
-	}()
-	ui := "http://127.0.0.1:" + up
-	waitFor(t, func() bool { r, err := http.Get(ui + "/api/runtime/status"); return err == nil && r.StatusCode == 200 })
 
 	res := otlptest.Res{Service: "shop", Version: "v1", Env: "test", Instance: "shop-1"}
 	post := func(path string, body []byte) {
