@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Report a security vulnerability
+    url: https://github.com/tomosuai/tomosu/security/advisories/new
+    about: Report it privately here, never in a public issue. See docs/SECURITY.md.
+  - name: Ask a question
+    url: https://github.com/tomosuai/tomosu/discussions
+    about: Questions, ideas and show-and-tell go to Discussions.
