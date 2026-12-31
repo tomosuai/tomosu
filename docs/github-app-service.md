@@ -91,7 +91,7 @@ anything in it is read; a missing or wrong signature is `401`.
 |---|---|
 | `ping` | `200` |
 | `installation` (`created`, `deleted`, `suspend`, `unsuspend`, `new_permissions_accepted`) | Adds, updates or removes the installation (its id, the account's login, id and type, whether it is suspended) and, when the payload lists them, its repositories |
-| `installation_repositories` (`added`, `removed`) | Adds or removes repositories (id and full name) |
+| `installation_repositories` (`added`, `removed`) | Adds or removes repositories (id and full name). When the event's `repository_selection` differs from the stored one (from all repositories to selected ones GitHub lists none removed), or the installation is new to the service and covers selected repositories, it also queues a fresh list from GitHub (`GET /installation/repositories`), which replaces the stored one |
 | `installation` `created`, `installation_repositories` `added` | Also queues [setup pull requests](#setup-pull-requests) for the repositories listed |
 | `check_run` `requested_action` | `202`; the **Fix all** button: see [Commands in pull requests](#commands-in-pull-requests) |
 | `issue_comment` `created` | `202`; a `/tomosu` command on a pull request: see [Commands in pull requests](#commands-in-pull-requests) |
@@ -102,7 +102,7 @@ Each delivery id (`X-GitHub-Delivery`) is remembered for three days, the time Gi
 redelivery; a delivery seen before is answered `200` and changes nothing, and queues no work.
 
 GitHub expects an answer within 10 seconds, so nothing that calls GitHub back (setup pull requests,
-access checks, starting workflows) runs while the webhook waits. It goes on a small queue (4 workers,
+access checks, starting workflows, listing an installation's repositories) runs while the webhook waits. It goes on a small queue (4 workers,
 256 waiting); when the queue is full, the work is dropped and logged, and the webhook is still
 answered. On Ctrl-C or SIGTERM the service lets queued work finish for up to 30 seconds after the
 last request, then cancels what is left.
@@ -319,8 +319,10 @@ dropped. Events are not kept on disk, so a restart loses those not yet sent.
 - **Code never reaches the service.** Scans and fixes run in the repository owner's runner; the
   service only sees webhooks and OIDC tokens.
 - **One repository, one step, one hour.** Every token is minted with `repository_ids` set to the
-  run's own repository and only its step's permissions. A token is never minted for a whole
-  installation: an empty scope is refused before GitHub is asked.
+  run's own repository and only its step's permissions. No token given to a workflow, or used to
+  write, is minted for a whole installation: an empty scope is refused before GitHub is asked. The
+  one installation-wide token is the service's own, with metadata read only, minted to list an
+  installation's repositories when its repository selection changes, and used for that alone.
 - **The OIDC token is checked in full** with the standard library: the algorithm must be RS256
   (`none` and HMAC are refused), the key comes from the issuer's published key set (found through
   its `/.well-known/openid-configuration`, cached, fetched again at most once a minute when a token

@@ -611,6 +611,48 @@ func (c *Client) ScopedInstallationToken(ctx context.Context, a *App, id int64, 
 	return &tok, nil
 }
 
+// InstallationRepositories lists every repository installation id can
+// reach (GET /installation/repositories), at most maxPages pages of 100;
+// more than that is an error, never a partial list. It mints, for this call
+// alone, a token of the installation that can only read metadata: listing
+// needs a token for the whole installation, since one limited to some
+// repositories would list only those. The token is neither returned nor
+// kept.
+func (c *Client) InstallationRepositories(ctx context.Context, a *App, id int64, maxPages int) ([]RepoRef, error) {
+	if id <= 0 {
+		return nil, errors.New("no installation id")
+	}
+	jwt, err := a.JWT(time.Now())
+	if err != nil {
+		return nil, err
+	}
+	var tok ScopedToken
+	if err := c.send(ctx, "POST", fmt.Sprintf("%s/app/installations/%d/access_tokens", c.Hosts.API, id), "Bearer "+jwt, nil,
+		map[string]any{"permissions": map[string]string{"metadata": "read"}}, &tok); err != nil {
+		return nil, err
+	}
+	if tok.Token == "" {
+		return nil, errors.New("GitHub did not return a token")
+	}
+	var out []RepoRef
+	for page := 1; ; page++ {
+		if page > maxPages {
+			return nil, fmt.Errorf("the installation has more than %d repositories", maxPages*100)
+		}
+		var r struct {
+			TotalCount   int       `json:"total_count"`
+			Repositories []RepoRef `json:"repositories"`
+		}
+		if err := c.API(ctx, http.MethodGet, fmt.Sprintf("/installation/repositories?per_page=100&page=%d", page), tok.Token, nil, &r); err != nil {
+			return nil, err
+		}
+		out = append(out, r.Repositories...)
+		if len(r.Repositories) < 100 || len(out) >= r.TotalCount {
+			return out, nil
+		}
+	}
+}
+
 // RepoInstallation is the app's installation that covers a repository, as
 // GitHub reports it.
 type RepoInstallation struct {

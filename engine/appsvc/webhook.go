@@ -5,6 +5,7 @@
 package appsvc
 
 import (
+	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"database/sql"
@@ -115,6 +116,9 @@ func (s *Server) handleWebhook(w http.ResponseWriter, r *http.Request) {
 		in     Installation
 		evs    []sinkEvent
 		status = http.StatusOK
+		// refetch: the installation's repository selection changed, so
+		// the event's list of repositories is not the whole story.
+		refetch bool
 	)
 	switch {
 	case event == "ping":
@@ -124,6 +128,9 @@ func (s *Server) handleWebhook(w http.ResponseWriter, r *http.Request) {
 		ch, in, setup, evs, err = installationChange(body, s.now())
 	case event == "installation_repositories":
 		ch, in, setup, evs, err = installationRepositoriesChange(body, s.now())
+		if err == nil && ch != nil {
+			ch = selectionChanged(ch, in, &refetch)
+		}
 	case queuedEvents[event]:
 		status = http.StatusAccepted
 	default:
@@ -153,6 +160,9 @@ func (s *Server) handleWebhook(w http.ResponseWriter, r *http.Request) {
 	switch event {
 	case "installation", "installation_repositories":
 		s.queueSetup(event, in, setup)
+		if refetch {
+			s.queueRefetch(in)
+		}
 	case "check_run":
 		s.queueCheckRun(body)
 	case "issue_comment":
@@ -272,4 +282,68 @@ func installationRepositoriesChange(body []byte, now time.Time) (ch change, in I
 		}
 		return removeRepositories(tx, in.ID, repos(ev.Removed))
 	}, in, setup, evs, nil
+}
+
+// selectionChanged wraps ch, an installation_repositories change, to note
+// whether the installation's repository selection differs from the stored
+// one, read in the same transaction before ch runs. GitHub lists no
+// repositories removed when an installation goes from all repositories to
+// selected ones (and may list only some when it goes the other way), so
+// the stored list is then fetched again from GitHub. With no stored
+// installation, a "selected" one is fetched too: the event lists only what
+// changed.
+func selectionChanged(ch change, in Installation, refetch *bool) change {
+	if in.Selection == "" {
+		return ch
+	}
+	return func(tx *sql.Tx) error {
+		var prev string
+		err := tx.QueryRow(`SELECT repository_selection FROM installations WHERE id=?`, in.ID).Scan(&prev)
+		switch {
+		case errors.Is(err, sql.ErrNoRows):
+			*refetch = in.Selection == "selected"
+		case err != nil:
+			return err
+		default:
+			*refetch = prev != in.Selection
+		}
+		return ch(tx)
+	}
+}
+
+// maxInstallationRepoPages bounds a refetch: 100 pages of 100 repositories.
+// An installation with more is left as the webhooks describe it.
+const maxInstallationRepoPages = 100
+
+// queueRefetch replaces the stored repositories of installation in with
+// the list GitHub gives now, off the request.
+func (s *Server) queueRefetch(in Installation) {
+	id := in.ID
+	s.queue.add("installation repositories", func(ctx context.Context) {
+		rs, err := s.gh.InstallationRepositories(ctx, s.app, id, maxInstallationRepoPages)
+		if err != nil {
+			s.logf("installation %d: listing its repositories after the selection changed: %v", id, err)
+			return
+		}
+		list := make([]Repository, 0, len(rs))
+		for _, r := range rs {
+			list = append(list, Repository{ID: r.ID, FullName: r.FullName})
+		}
+		_, err = s.store.apply(ctx, "", s.now(), func(tx *sql.Tx) error {
+			// The installation may have been deleted meanwhile: then there
+			// is nothing to replace.
+			var one int
+			if err := tx.QueryRow(`SELECT 1 FROM installations WHERE id=?`, id).Scan(&one); errors.Is(err, sql.ErrNoRows) {
+				return nil
+			} else if err != nil {
+				return err
+			}
+			return replaceRepositories(tx, id, list)
+		})
+		if err != nil {
+			s.logf("installation %d: storing its repositories: %v", id, err)
+			return
+		}
+		s.logf("installation %d: repository selection %s; %d repositories, from GitHub", id, in.Selection, len(list))
+	})
 }

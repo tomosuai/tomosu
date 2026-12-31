@@ -27,6 +27,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -60,6 +61,10 @@ type fakeGitHub struct {
 	// gate, when set, holds every request to the repository API and the
 	// token endpoint until it is closed.
 	gate chan struct{}
+	// instRepos answers GET /installation/repositories (nil: 404), in
+	// pages; listPages counts the pages asked for.
+	instRepos []map[string]any
+	listPages int
 }
 
 type tokenCall struct {
@@ -122,6 +127,20 @@ func newFakeGitHub(t *testing.T) *fakeGitHub {
 			w.WriteHeader(http.StatusCreated)
 			json.NewEncoder(w).Encode(map[string]any{"token": "ghs_test_token", "expires_at": "2030-01-01T00:00:00Z",
 				"permissions": c.Body.Permissions, "repositories": repos})
+		case r.Method == http.MethodGet && r.URL.Path == "/installation/repositories":
+			f.listPages++
+			if f.instRepos == nil || r.Header.Get("Authorization") != "Bearer ghs_test_token" {
+				http.NotFound(w, r)
+				return
+			}
+			per, _ := strconv.Atoi(r.URL.Query().Get("per_page"))
+			page, _ := strconv.Atoi(r.URL.Query().Get("page"))
+			if per <= 0 || page <= 0 {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			from, to := min((page-1)*per, len(f.instRepos)), min(page*per, len(f.instRepos))
+			json.NewEncoder(w).Encode(map[string]any{"total_count": len(f.instRepos), "repositories": f.instRepos[from:to]})
 		case strings.HasPrefix(r.URL.Path, "/repos/"):
 			f.repos.serve(w, r)
 		default:
