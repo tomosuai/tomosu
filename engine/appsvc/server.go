@@ -68,9 +68,6 @@ type Config struct {
 	// DocsURL is linked from the setup pull request and from replies to
 	// commands. Empty: the replies name the docs without a link.
 	DocsURL string
-	// Workers and QueueSize size the queue of work that calls GitHub back
-	// (default 4 workers, 256 waiting).
-	Workers, QueueSize int
 
 	Log *log.Logger
 	// HTTP is the client for GitHub and the issuer (tests).
@@ -181,7 +178,7 @@ func New(cfg Config) (*Server, error) {
 		limit:          newLimiter(cfg.TokenRate, cfg.TokenBurst, cfg.Now),
 		toldNoWorkflow: newPullSet(maxRepliedPulls),
 	}
-	s.queue = newWorkQueue(cfg.Workers, cfg.QueueSize, s.logf)
+	s.queue = newWorkQueue(defaultWorkers, defaultQueueSize, s.logf)
 	return s, nil
 }
 
