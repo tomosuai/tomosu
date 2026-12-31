@@ -25,3 +25,5 @@ e4d2b06d599990650637daa313483bd79505cc5a:engine/redact/redact_test.go:generic-ap
 73ef929ab6a9d00e1aa5be60674f36f199af27c7:engine/ui/ui_test.go:generic-api-key:18
 38cc4db1452dbbb691212a9f54dce70d242099b1:rules/v1/pre-merge/javascript/03.no-hardcoded-secrets.js/tests/positive/config.js:generic-api-key:4
 38cc4db1452dbbb691212a9f54dce70d242099b1:rules/v1/pre-merge/python/03.no-hardcoded-secrets/tests/positive/config.py:generic-api-key:4
+# 2026-12-31: the made-up bearer token of the app service event sink test ("sink-bearer-7f3a9c"), checked by hand
+f7e131821b422e8cd48abf63f24542a104ed5b06:engine/appsvc/events_test.go:generic-api-key:27
