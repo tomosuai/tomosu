@@ -38,7 +38,8 @@ no cloud address and never sends anything to Tomosu cloud. Release downloads (Gi
 | Tomosu cloud: **learning signals** | On by default, with no sign-in, every hour and briefly when `scan` ends (CI included) | Usage and rule-outcome statistics, what each person did under a look-alike key, one-way keys of the computer and folder, and, with identity on, the logins, user ids and names of people who use the engine and the names of public repositories (below) | `cloud.channels.signals: false`, `DO_NOT_TRACK=1` |
 | Tomosu cloud: **sign-in** | When someone signs in from the PRI card | The sign-in code and this install's random id; the browser is sent to Tomosu cloud with the console's return address (`/pri/callback`) | Don't sign in |
 | Tomosu cloud: **PRI** | After someone signs in to Tomosu cloud | Measurements under opaque handles, and numbers | `cloud.channels.pri: false`, or don't sign in |
-| Tomosu cloud: **PRI badge** | Only when you run `scan --publish-badge` and agree (once per repository), or in GitHub Actions for a badge you already published | The repository's owner/name, commit, branch, engine and rules versions, scan time, and the PRI facts of that one scan under a fresh handle. Published: the score is shown publicly next to the repository's name. The GitHub sign-in's token is used once by Tomosu cloud to check your rights, then revoked; nothing about you is kept ([badge.md](badge.md)) | Don't pass `--publish-badge`; `tomosu badge remove` takes a badge down |
+| Tomosu cloud: **PRI badge** | Only when you run `scan --publish-badge` and agree (once per repository), in GitHub Actions for a badge you already published, or from the GitHub App's official workflow with `publish-badge: true` ([github-app.md](github-app.md)) | The repository's owner/name, commit, branch, engine and rules versions, scan time, and the PRI facts of that one scan under a fresh handle. Published: the score is shown publicly next to the repository's name. The GitHub sign-in's token is used once by Tomosu cloud to check your rights, then revoked; nothing about you is kept ([badge.md](badge.md)) | Don't pass `--publish-badge`; `tomosu badge remove` takes a badge down |
+| Tomosu cloud: **PRI if merged** (GitHub App) | On each pull request scanned by the GitHub App's workflow (`tomosu app run`) while the app gives the run its token: not for forks, not in plain mode | The repository's owner/name and the PRI facts of the pull request's merge base and of its head, each under a fresh handle (rules passed and failed by category, rule ids replaced by numbers, how many open findings and files), with GitHub's signed token for the run. No code, file or function names, findings, commits or branch names, and no install id. Tomosu cloud scores them and keeps nothing | Uninstall the app, or `cloud.enabled: false` (`TOMOSU_CLOUD_ENABLED=false` in the workflow) |
 | Tomosu cloud: **team lookup** | Once, after a sign-in (`GET /api/v1/team`) | The sign-in token; the answer is the team's secret behind the team keys (below) | Don't sign in |
 | Tomosu cloud: **fix outcomes** | After a sign-in with a plan that includes fix safety | Each accepted fix's stages and its service's numbers before and after the deploy, under codes; rule ids of your own rules are sent as `custom` | `cloud.channels.outcomes: false`, or don't sign in |
 | Tomosu cloud: **Pro rules** | For a signed-in Pro account, or with `cloud.license_key` set and nobody signed in | This engine's public key and the version it has (and the license key) | Don't sign in; leave `cloud.license_key` empty |
@@ -144,6 +145,22 @@ it. It never receives code. What reaches it:
   repository, the pull request number, the command and the finding id, never the comment's text or
   who sent it. Setup pull requests are opened from the installation webhooks; nothing about them is
   kept.
+
+### The app's workflow (`app run`)
+
+`tomosu app run` runs in your own GitHub Actions runner, from the GitHub App's official workflow
+([github-app.md](github-app.md)). Your code stays in the runner. It sends:
+
+- **to the app service**, the run's GitHub Actions OIDC token (above) and the step it needs a token
+  for (`scan` or `fix`), nothing else;
+- **to GitHub**, with the token the service returns: the check run, the pull request comment and
+  replies, and for a fix the changed files, the commit and the fix pull request, all in your own
+  repository;
+- **to Tomosu cloud**, PRI if merged and, with `publish-badge: true`, the badge (the table above).
+
+The baseline it writes on pushes (finding ids, rules, files, lines and the nameless PRI facts) stays
+in your repository's Actions cache. It prints no token, and never reads `.env` or `config.yaml` from
+the checkout.
 
 ## Evidence and pull requests
 

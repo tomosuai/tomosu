@@ -27,8 +27,8 @@ import (
 var appWebhookSecretEnv = brand.Env("APP_SERVE_WEBHOOK_SECRET")
 
 func runApp(args []string, out, errw io.Writer) error {
-	if len(args) == 0 || args[0] != "serve" {
-		u := fmt.Sprintf("usage: %s app serve [flags]   (see docs/github-app-service.md)", brand.BinaryName)
+	if len(args) == 0 || (args[0] != "serve" && args[0] != "run") {
+		u := fmt.Sprintf("usage: %[1]s app serve [flags]   (see docs/github-app-service.md)\n       %[1]s app run [flags] [path]   (in GitHub Actions; see docs/github-app.md)", brand.BinaryName)
 		if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
 			return usageError{fmt.Sprintf("unknown app command %q\n%s", args[0], u)}
 		}
@@ -36,6 +36,9 @@ func runApp(args []string, out, errw io.Writer) error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	if args[0] == "run" {
+		return appRun(ctx, args[1:], out, errw)
+	}
 	return appServe(ctx, args[1:], out, errw)
 }
 

@@ -13,6 +13,7 @@ CONFIG_DIR   := $(call brand,config_dir)
 RULES_URL    := $(call brand,rules_registry_url)
 DOCS_URL     := $(call brand,docs_url)
 CLOUD_URL    := $(call brand,cloud_url)
+APP_URL      := $(call brand,app_url)
 # CI must not call a model provider: it has to be deterministic, free and
 # runnable offline. A developer's own .env in engine/ would otherwise turn
 # model assist on for every scan below, because the engine reads .env from
@@ -35,7 +36,7 @@ LDFLAGS := -s -w \
   -X '$(PKG).ProductName=$(PRODUCT)' -X '$(PKG).DisplayName=$(DISPLAY)' \
   -X '$(PKG).BinaryName=$(BINARY)' -X '$(PKG).EnvPrefix=$(ENV_PREFIX)' \
   -X '$(PKG).ConfigDir=$(CONFIG_DIR)' -X '$(PKG).RulesRegistryURL=$(RULES_URL)' \
-  -X '$(PKG).DocsURL=$(DOCS_URL)' -X '$(PKG).CloudURL=$(CLOUD_URL)' -X '$(PKG).Version=$(VERSION)' -X '$(PKG).Commit=$(COMMIT)' \
+  -X '$(PKG).DocsURL=$(DOCS_URL)' -X '$(PKG).CloudURL=$(CLOUD_URL)' -X '$(PKG).AppURL=$(APP_URL)' -X '$(PKG).Version=$(VERSION)' -X '$(PKG).Commit=$(COMMIT)' \
   -X '$(PKG).ContainerRegistry=$(call brand,container_registry)' -X '$(PKG).Org=$(call brand,org)' -X '$(PKG).Repo=$(call brand,repo)'
 
 .PHONY: all build test vet fmt-check deps tidy-check third-party-licenses dev-keys rules-validate rules-test rules-eval evals demo-e2e rules-pro-stage rules-pro-test check-no-pro-in-snapshot bundle-dev snapshot scan-smoke rename-test ci clean eval eval-live

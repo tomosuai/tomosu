@@ -905,6 +905,12 @@ var directSections = []struct {
 		{name: "APP_SERVE_BADGE_BASE_URL", about: "where PRI badges are served, for the badge line in setup pull requests (empty: no line)", example: "https://badges.example.com"},
 		{name: "APP_SERVE_DOCS_URL", about: "documentation linked from setup pull requests and command replies", example: "https://docs.example.com/github-app"},
 	}},
+	{"GitHub App workflow", []string{
+		"Read by `app run` in the app's GitHub Actions workflow (docs/github-app.md). It never reads .env:",
+		"set these in the workflow's environment.",
+	}, []directVar{
+		{name: "APP_URL", about: "the GitHub App service app run asks for its token (default: the build's; a placeholder means plain mode)", example: "https://app-service.example.com"},
+	}},
 }
 
 // DirectEnvVariables are the variable names directSections documents.

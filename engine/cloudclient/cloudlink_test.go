@@ -268,7 +268,8 @@ func TestBadgeCallsCarryNoInstallID(t *testing.T) {
 	_, _ = c.BadgeExchange(ctx, "code", "verifier")
 	_, _ = c.BadgePublish(ctx, "pass", BadgePayload{})
 	_ = c.BadgeUnpublish(ctx, "pass", "o/r")
-	for _, p := range []string{"/api/v1/badge/pass", "/api/v1/badge/publish", "/api/v1/badge/unpublish"} {
+	_, _ = c.BadgePreview(ctx, "oidc", BadgePreviewPayload{Repository: "o/r"})
+	for _, p := range []string{"/api/v1/badge/pass", "/api/v1/badge/publish", "/api/v1/badge/unpublish", "/api/v1/badge/preview"} {
 		v, ok := seen[p]
 		if !ok || v != "" {
 			t.Errorf("%s: called %v, install id %q", p, ok, v)
