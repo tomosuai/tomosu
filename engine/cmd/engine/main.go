@@ -175,6 +175,7 @@ Rule delivery (online and air-gapped; see docs/air-gapped.md):
 
 GitHub App service (self-hosted; see docs/github-app-service.md):
   %[1]s app serve [flags]                receive the app's webhooks and give workflows a short-lived token for their own repository (OIDC)
+  %[1]s app run [flags] [path]           in the app's GitHub Actions workflow: scan, check run, pull request comment, fix pull requests (see docs/github-app.md)
 
 Everything the console does, on a running engine (--engine URL, or %[3]s; see docs/parity.md).
 Sign this terminal in first to act as you (pull and merge requests as you, your branches):
@@ -271,9 +272,13 @@ func run(args []string, out, errw io.Writer) error {
 
 func runCommand(args []string, out, errw io.Writer) error {
 	// A .env file (./.env, or the file named by <PREFIX>ENV_FILE) fills in
-	// variables the environment does not already set.
-	if _, err := config.LoadDotEnv(""); err != nil {
-		return codeError{code: exitScanError, msg: err.Error()}
+	// variables the environment does not already set. Not for app run: its
+	// working folder is a pull request's code, which must not pick the
+	// addresses it sends to.
+	if !(args[0] == "app" && len(args) > 1 && args[1] == "run") {
+		if _, err := config.LoadDotEnv(""); err != nil {
+			return codeError{code: exitScanError, msg: err.Error()}
+		}
 	}
 	if countedCommands[args[0]] && !helpAsked(args[1:]) {
 		countUse(commandDataDir(args[1:]), "cmd."+args[0])

@@ -901,6 +901,12 @@ var directSections = []struct {
 		{name: "APP_SERVE_OIDC_AUDIENCE", about: "audience workflows request their OIDC token for (required)", example: "https://app-service.example.com"},
 		{name: "APP_SERVE_TRUST_PROXY", about: "true behind a reverse proxy: rate-limit by the last X-Forwarded-For address", example: "true"},
 	}},
+	{"GitHub App workflow", []string{
+		"Read by `app run` in the app's GitHub Actions workflow (docs/github-app.md). It never reads .env:",
+		"set these in the workflow's environment.",
+	}, []directVar{
+		{name: "APP_URL", about: "the GitHub App service app run asks for its token (default: the build's; a placeholder means plain mode)", example: "https://app-service.example.com"},
+	}},
 }
 
 // DirectEnvVariables are the variable names directSections documents.
