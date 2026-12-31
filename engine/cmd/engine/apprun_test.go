@@ -503,6 +503,13 @@ func TestAppRunPushWritesTheBaselineThatPullRequestsUse(t *testing.T) {
 	if len(f.comments) != 0 {
 		t.Error("a push commented")
 	}
+	// Rules from a folder never back a public score, as with scan --publish-badge.
+	badgeLocalRulesOK = false
+	out, err = cli(t, "app", "run", src, "--rules", rulesDir, "--data-dir", t.TempDir(), "--baseline", baseline, "--publish-badge")
+	badgeLocalRulesOK = true
+	if err != nil || f.publish != 1 || !strings.Contains(out, "signed rules") {
+		t.Errorf("a badge from local rules: %v, %d publishes\n%s", err, f.publish, out)
+	}
 
 	// A pull request whose merge base is that commit reads the baseline.
 	g("checkout", "-q", "feature")

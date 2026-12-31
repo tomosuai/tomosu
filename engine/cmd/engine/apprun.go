@@ -283,6 +283,8 @@ func (r *appRunner) push() error {
 			fmt.Fprintln(r.out, "dry run: would refresh the PRI badge (docs/badge.md)")
 		case !onDefault:
 			r.note("the PRI badge is refreshed only from the default branch (%s)", def)
+		case badgeRulesProblem(r.src) != "":
+			r.note("the PRI badge was not refreshed: %s", badgeRulesProblem(r.src))
 		default:
 			// The CI path of scan --publish-badge; it only ever warns. Before the
 			// baseline is written: the badge wants a clean checkout.
