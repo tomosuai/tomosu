@@ -63,11 +63,10 @@ repository, add the file above yourself.
 `tomosuai/tomosu/.github/workflows/app.yml` is the **official workflow**. It:
 
 1. checks out your repository (whole history: a pull request is compared with its merge base);
-2. downloads the `tomosu` release for the runner from this repository's GitHub Releases: the release
-   of the tag the workflow was called at when that is a release tag, otherwise the latest release.
-   Called at a branch instead (`@main`, or a branch being tested), it builds a development binary
-   from that branch's source and scans with that branch's rules; a development build never
-   publishes or refreshes a badge;
+2. downloads the `tomosu` release for the runner from this repository's GitHub Releases, the one
+   the ref after `@` names (see [Pinning the workflow](#pinning-the-workflow)). Called at a branch
+   or a commit instead, it builds a development binary from that source and scans with its rules;
+   a development build never publishes or refreshes a badge;
 3. checks it before running it: its SHA-256 against the release's `checksums.txt`, and its build
    provenance with `gh attestation verify <file> --repo tomosuai/tomosu`, signed by this repository's
    release workflow;
@@ -75,8 +74,20 @@ repository, add the file above yourself.
 5. runs `tomosu app run` ([below](#tomosu-app-run-reference));
 6. on pushes to the default branch, saves the new baseline to the cache.
 
-Pin it to a release tag (for example `@v0.4.0`) or a commit if you want every change to the workflow
-to come through a pull request of yours.
+### Pinning the workflow
+
+What follows `@` in `uses:` decides which `tomosu` runs:
+
+| Pin | What runs |
+|---|---|
+| A major tag, `@v0` (the setup pull request's) | The newest `v0.x.y` release that is neither a draft nor a prerelease, by version. New releases of that major version reach you without a change on your side. With no such release yet, the job fails with `No v0 release yet; pin a release tag, or a branch for a development build` |
+| A release tag, `@v0.4.0` | That release, and no other. If it does not exist, the job fails; it never falls back to another release |
+| A branch, `@main` | A development build from that branch's source, with its rules. Not verified (no release checksum or provenance), and never publishes or refreshes a badge |
+| A commit, `@<full 40-character SHA>` | A development build from that commit's source, like a branch. The commit pins the workflow file itself, but the binary is built in your runner from source, not a verified release |
+
+Pin a release tag if you want every change to the workflow and the binary to come through a pull
+request of yours. A run with no OIDC token (by default, one for a pull request from a fork) cannot
+tell which ref it was called at, and runs the latest release.
 
 ## What a pull request gets
 

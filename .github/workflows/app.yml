@@ -13,12 +13,12 @@
 #         cloud: true           # false: send nothing to Tomosu cloud (docs/PRIVACY.md)
 #
 # Everything runs in the calling repository's runner: the release binary is downloaded from
-# this repository's releases and verified (sha256 and build provenance) before it runs (when the
-# workflow is called at a branch instead of a release tag, a development binary is built from that
-# branch's source; it never publishes a badge), and code
-# never leaves the runner. `app run` asks the app service for a token with the run's OIDC token;
-# without one (forks, an app that is not installed) it reports in the job summary and as
-# annotations only.
+# this repository's releases and verified (sha256 and build provenance) before it runs: the release
+# of the tag the workflow is called at, or for a major tag (@v0) the newest v0.x.y release. Called at
+# a branch or a commit instead, a development binary is built from that source; it never publishes a
+# badge. Code never leaves the runner. `app run` asks the app service for a token with the run's
+# OIDC token; without one (by default, a pull request from a fork; an app that is not installed) it
+# reports in the job summary and as annotations only.
 #
 # The binary's name and this repository's owner/name below are the ones in branding.yaml
 # (scripts/rename.sh rewrites them with everything else); the repository is read from the run's
@@ -47,7 +47,7 @@ jobs:
     timeout-minutes: 30
     permissions:
       contents: read   # read the code, in this runner only
-      id-token: write  # GitHub vouches for this run to the app service and to the badge (never given to forks)
+      id-token: write  # GitHub vouches for this run to the app service and to the badge (not given to forks' pull requests by default)
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -60,7 +60,8 @@ jobs:
           set -euo pipefail
           repo="$DEFAULT_REPO"; ref=""
           # Which repository and ref this workflow was called at: GitHub signs it into the run's
-          # OIDC token (job_workflow_ref). Not available to forks: they get the latest release.
+          # OIDC token (job_workflow_ref). A run with no OIDC token (by default, a pull request
+          # from a fork) does not know the ref, and gets the latest release.
           if [ -n "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" ] && [ -n "${ACTIONS_ID_TOKEN_REQUEST_TOKEN:-}" ]; then
             jwt=$(curl -sSf -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "$ACTIONS_ID_TOKEN_REQUEST_URL" | jq -r .value)
             wf=$(JWT="$jwt" python3 -c 'import base64, json, os; p = os.environ["JWT"].split(".")[1]; print(json.loads(base64.urlsafe_b64decode(p + "=" * (-len(p) % 4))).get("job_workflow_ref", ""))')
@@ -69,11 +70,30 @@ jobs:
               ref="${wf#*@}"
             fi
           fi
-          # A release tag (or no ref) runs a verified release; a branch is a development build,
-          # built here from that branch's source (never verified, never publishes a badge).
-          mode=release
-          case "$ref" in refs/heads/*) mode=source ;; esac
-          { echo "repo=$repo"; echo "ref=$ref"; echo "mode=$mode"; } >> "$GITHUB_OUTPUT"
+          # What the caller pinned decides the build:
+          #   refs/tags/vN       a moving major tag: the newest vN.x.y release (exact below)
+          #   refs/tags/<tag>    that release, which must exist
+          #   no ref             the latest release
+          #   refs/heads/<name>  a development build from that branch's source
+          #   <40-hex commit>    a development build from that commit's source
+          # A release is verified before it runs; a development build is never verified and never
+          # publishes a badge.
+          mode=release; kind=""; want=""
+          case "$ref" in
+            "") kind=latest ;;
+            refs/tags/*)
+              want="${ref#refs/tags/}"
+              if [[ "$want" =~ ^v[0-9]+$ ]]; then kind=major; else kind=exact; fi ;;
+            refs/heads/*) mode=source; kind=branch; want="${ref#refs/heads/}" ;;
+            *)
+              if [[ "$ref" =~ ^[0-9a-f]{40}$ ]]; then
+                mode=source; kind=commit; want="$ref"
+              else
+                echo "::error::Unexpected ref for this workflow: $ref. Pin a release tag, a branch or a full commit SHA"
+                exit 1
+              fi ;;
+          esac
+          { echo "repo=$repo"; echo "ref=$ref"; echo "mode=$mode"; echo "kind=$kind"; echo "want=$want"; } >> "$GITHUB_OUTPUT"
         env:
           DEFAULT_REPO: tomosuai/tomosu
 
@@ -84,16 +104,43 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           BIN: tomosu
           REPO: ${{ steps.which.outputs.repo }}
-          REF: ${{ steps.which.outputs.ref }}
+          KIND: ${{ steps.which.outputs.kind }}
+          WANT: ${{ steps.which.outputs.want }}
         run: |
           set -euo pipefail
           repo="$REPO"
-          # The release of the tag the workflow was called at, else the latest release.
-          tag=""
-          case "$REF" in refs/tags/v*) tag="${REF#refs/tags/}" ;; esac
-          if [ -z "$tag" ] || ! gh release view "$tag" -R "$repo" >/dev/null 2>&1; then
-            tag=$(gh release view -R "$repo" --json tagName -q .tagName)
-          fi
+          case "$KIND" in
+            exact)
+              # The release of the tag the workflow was called at, and no other.
+              tag="$WANT"
+              if ! gh release view "$tag" -R "$repo" --json tagName >/dev/null; then
+                echo "::error::No release $tag in $repo. Pin a release tag that exists, a major tag such as v0, or a branch for a development build"
+                exit 1
+              fi ;;
+            major)
+              # A moving major tag (v0): the newest release vN.x.y that is neither a draft nor a
+              # prerelease, by version (the latest published wins a tie).
+              tag=$(gh release list -R "$repo" --exclude-drafts --exclude-pre-releases --limit 1000 \
+                      --json tagName,isDraft,isPrerelease,publishedAt |
+                    MAJOR="${WANT#v}" jq -r '
+                      [ .[] | select((.isDraft | not) and (.isPrerelease | not))
+                            | select(.tagName | startswith("v" + env.MAJOR + "."))
+                            | . + {v: (.tagName | capture("^v(?<a>[0-9]+)\\.(?<b>[0-9]+)(\\.(?<c>[0-9]+))?") // null)} ]
+                      | map(select(.v != null))
+                      | sort_by([(.v.a | tonumber), (.v.b | tonumber), ((.v.c // "0") | tonumber), .publishedAt])
+                      | last | .tagName // empty')
+              if [ -z "$tag" ]; then
+                echo "::error::No $WANT release yet; pin a release tag, or a branch for a development build"
+                exit 1
+              fi ;;
+            latest)
+              # No ref to go by: the latest release (neither a draft nor a prerelease).
+              if ! tag=$(gh release view -R "$repo" --json tagName -q .tagName) || [ -z "$tag" ]; then
+                echo "::error::$repo has no release yet, and this run cannot tell which ref the workflow was called at"
+                exit 1
+              fi ;;
+            *) echo "::error::Unknown release selection: $KIND"; exit 1 ;;
+          esac
           case "$RUNNER_OS-$RUNNER_ARCH" in
             Linux-X64) platform=linux_amd64 ;;
             Linux-ARM64) platform=linux_arm64 ;;
@@ -114,17 +161,30 @@ jobs:
           echo "Verified $repo $tag ($platform)"
           echo "bin=$dir/$name/$BIN" >> "$GITHUB_OUTPUT"
 
-      # Development builds: the source of the branch the workflow was called at, cloned outside
-      # the checkout (the scan must see only the repository's own files).
+      # Development builds: the source of the branch or commit the workflow was called at, cloned
+      # outside the checkout (the scan must see only the repository's own files).
       - name: Fetch the source of a development build
         if: steps.which.outputs.mode == 'source'
         env:
           REPO: ${{ steps.which.outputs.repo }}
-          REF: ${{ steps.which.outputs.ref }}
+          KIND: ${{ steps.which.outputs.kind }}
+          WANT: ${{ steps.which.outputs.want }}
         run: |
           set -euo pipefail
-          git clone --quiet --depth 1 --branch "${REF#refs/heads/}" "https://github.com/$REPO.git" "$RUNNER_TEMP/tomosu-src"
-          git -C "$RUNNER_TEMP/tomosu-src" log -1 --format='Building %H'
+          src="$RUNNER_TEMP/tomosu-src"
+          url="https://github.com/$REPO.git"
+          case "$KIND" in
+            branch) git clone --quiet --depth 1 --branch "$WANT" "$url" "$src" ;;
+            commit)
+              # git clone --branch takes no commit: fetch that one commit instead.
+              [[ "$WANT" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::Not a commit SHA: $WANT"; exit 1; }
+              git init --quiet "$src"
+              git -C "$src" remote add origin "$url"
+              git -C "$src" fetch --quiet --depth 1 origin "$WANT"
+              git -C "$src" checkout --quiet --detach FETCH_HEAD ;;
+            *) echo "::error::Unknown source selection: $KIND"; exit 1 ;;
+          esac
+          git -C "$src" log -1 --format='Building %H'
 
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         if: steps.which.outputs.mode == 'source'
@@ -141,8 +201,8 @@ jobs:
           val() { awk -v k="$1" -F': *' '$1==k {sub(/ *#.*/, "", $2); print $2}' "$src/branding.yaml"; }
           # The ldflags of `make build` (every name and address from branding.yaml), from the
           # source's own Makefile. The version is set here: in this shallow clone `git describe`
-          # gives only the commit, or a release tag when the branch's head has one, and this
-          # build is neither a release nor verified.
+          # gives only the commit, or a release tag when that commit has one, and this build is
+          # neither a release nor verified.
           ldflags=$(make -s -C "$src" ldflags VERSION="dev-$(git -C "$src" rev-parse --short HEAD)")
           cd "$src/engine"
           go mod download && go mod verify
