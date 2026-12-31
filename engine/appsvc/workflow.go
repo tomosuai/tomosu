@@ -57,10 +57,28 @@ func yamlString(s string) string {
 	return strings.TrimSpace(b.String())
 }
 
+// branchFilter is name as a push: branches: pattern that matches only that
+// branch. GitHub reads branch filters as glob patterns, in which * ? + [ ]
+// and a leading ! are special; each is escaped with a backslash, as GitHub's
+// filter-pattern docs say, and so is a backslash itself. Git refuses most of
+// these in branch names, but + ! and ] are allowed.
+func branchFilter(name string) string {
+	var b strings.Builder
+	for _, r := range name {
+		switch r {
+		case '*', '?', '+', '[', ']', '!', '\\':
+			b.WriteByte('\\')
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
+}
+
 // WorkflowYAML is the workflow file a setup pull request adds: it runs the
 // reusable workflow on pull requests, on pushes to defaultBranch, and when
 // the app starts it for a button or a command. The badge stays off until
-// the repository's owner turns it on.
+// the repository's owner turns it on. defaultBranch is escaped for GitHub's
+// branch filter (branchFilter), then quoted for YAML.
 func WorkflowYAML(defaultBranch, ref string) string {
 	if ref == "" {
 		ref = DefaultWorkflowRef
@@ -71,13 +89,13 @@ func WorkflowYAML(defaultBranch, ref string) string {
 	b.WriteString(`on:
   pull_request:
   push:
-    branches: [` + yamlString(defaultBranch) + `]
+    branches: [` + yamlString(branchFilter(defaultBranch)) + `]
   workflow_dispatch:
     inputs:
-      ` + appcontract.InputCommand + `: { description: "` + appcontract.CommandRescan + ` | ` + appcontract.CommandFix + ` | ` + appcontract.CommandExplain + `", default: ` + appcontract.CommandRescan + ` }
-      ` + appcontract.InputPR + `: { description: "pull request number", default: "" }
-      ` + appcontract.InputFinding + `: { description: "finding id, or ` + appcontract.FindingAll + `", default: "" }
-      ` + appcontract.InputRequestedBy + `: { description: "who asked", default: "" }
+      ` + appcontract.InputCommand + `: { description: "` + appcontract.CommandRescan + ` | ` + appcontract.CommandFix + ` | ` + appcontract.CommandExplain + `", type: string, default: ` + appcontract.CommandRescan + ` }
+      ` + appcontract.InputPR + `: { description: "pull request number", type: string, default: "" }
+      ` + appcontract.InputFinding + `: { description: "finding id, or ` + appcontract.FindingAll + `", type: string, default: "" }
+      ` + appcontract.InputRequestedBy + `: { description: "who asked", type: string, default: "" }
 permissions:
   contents: read
   id-token: write        # GitHub vouches for this run to the app service (never given to forks)

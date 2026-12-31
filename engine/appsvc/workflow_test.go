@@ -22,6 +22,7 @@ type workflowDoc struct {
 		WorkflowDispatch struct {
 			Inputs map[string]struct {
 				Description string `yaml:"description"`
+				Type        string `yaml:"type"`
 				Default     string `yaml:"default"`
 			} `yaml:"inputs"`
 		} `yaml:"workflow_dispatch"`
@@ -56,12 +57,12 @@ func parseWorkflow(t *testing.T, s string) workflowDoc {
 }
 
 func TestWorkflowYAML(t *testing.T) {
-	for _, branch := range []string{"main", "release/1.0", "1.0", "yes", "on", `we"ird #branch: x`, "null"} {
+	for _, branch := range []string{"main", "release/1.0", "1.0", "yes", "on", `we"ird #branch: x`, "null", "c++", "!x", `a\b`} {
 		d := parseWorkflow(t, WorkflowYAML(branch, "v0"))
 		if d.Name != brand.DisplayName {
 			t.Errorf("name: %q", d.Name)
 		}
-		if !reflect.DeepEqual(d.On.Push.Branches, []string{branch}) {
+		if !reflect.DeepEqual(d.On.Push.Branches, []string{branchFilter(branch)}) {
 			t.Errorf("branch %q read back as %v", branch, d.On.Push.Branches)
 		}
 		inputs := d.On.WorkflowDispatch.Inputs
@@ -69,8 +70,10 @@ func TestWorkflowYAML(t *testing.T) {
 			t.Errorf("inputs: %+v", inputs)
 		}
 		for _, k := range []string{"command", "pr", "finding", "requested_by"} {
-			if _, ok := inputs[k]; !ok {
+			if in, ok := inputs[k]; !ok {
 				t.Errorf("no input %q", k)
+			} else if in.Type != "string" {
+				t.Errorf("input %q has type %q, want string", k, in.Type)
 			}
 		}
 		if !reflect.DeepEqual(d.Permissions, map[string]string{"contents": "read", "id-token": "write"}) {
@@ -89,6 +92,31 @@ func TestWorkflowYAML(t *testing.T) {
 	}
 	if !strings.Contains(WorkflowYAML("main", ""), "app.yml@"+DefaultWorkflowRef+"\n") {
 		t.Error("an empty ref is not the default")
+	}
+}
+
+// A default branch with glob characters in its name is escaped, so the push
+// filter matches that branch only (GitHub: special characters "can be
+// escaped with \").
+func TestBranchFilterEscapesGlobs(t *testing.T) {
+	for name, want := range map[string]string{
+		"main":           "main",
+		"release/1.0":    "release/1.0",
+		"release+1":      `release\+1`,
+		"c++":            `c\+\+`,
+		"!important":     `\!important`,
+		"v[1]":           `v\[1\]`,
+		"a*b?c":          `a\*b\?c`,
+		`back\slash`:     `back\\slash`,
+		"feature/x-y_z.": "feature/x-y_z.",
+	} {
+		if got := branchFilter(name); got != want {
+			t.Errorf("branchFilter(%q) = %q, want %q", name, got, want)
+		}
+	}
+	d := parseWorkflow(t, WorkflowYAML("release+1", "v0"))
+	if !reflect.DeepEqual(d.On.Push.Branches, []string{`release\+1`}) {
+		t.Errorf("push branches %q", d.On.Push.Branches)
 	}
 }
 

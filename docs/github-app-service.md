@@ -196,7 +196,9 @@ the pull request is the repository owner's choice, and merging it as it is publi
 PRI badge stays off (`publish-badge: false`) until the owner sets it to `true` and adds the badge
 line to the README, as the pull request's description explains.
 
-The file, with the default branch and `--workflow-ref` filled in:
+The file, with the default branch and `--workflow-ref` filled in. GitHub reads `branches:` as glob
+patterns, so any `*`, `?`, `+`, `[`, `]`, `!` or `\` in the default branch's name is escaped with `\`
+(a branch `release+1` becomes `"release\\+1"` in the file), and the filter matches that branch only:
 
 ```yaml
 # .github/workflows/tomosu.yml — added by the Tomosu GitHub App
@@ -207,10 +209,10 @@ on:
     branches: ["main"]
   workflow_dispatch:
     inputs:
-      command: { description: "rescan | fix | explain", default: rescan }
-      pr: { description: "pull request number", default: "" }
-      finding: { description: "finding id, or all", default: "" }
-      requested_by: { description: "who asked", default: "" }
+      command: { description: "rescan | fix | explain", type: string, default: rescan }
+      pr: { description: "pull request number", type: string, default: "" }
+      finding: { description: "finding id, or all", type: string, default: "" }
+      requested_by: { description: "who asked", type: string, default: "" }
 permissions:
   contents: read
   id-token: write        # GitHub vouches for this run to the app service (never given to forks)

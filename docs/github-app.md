@@ -32,13 +32,13 @@ name: Tomosu
 on:
   pull_request:
   push:
-    branches: [main]          # your default branch
+    branches: [main]          # your default branch (glob characters such as + escaped with \)
   workflow_dispatch:
     inputs:
-      command: { description: "rescan | fix | explain", default: rescan }
-      pr: { description: "pull request number", default: "" }
-      finding: { description: "finding id, or all", default: "" }
-      requested_by: { description: "who asked", default: "" }
+      command: { description: "rescan | fix | explain", type: string, default: rescan }
+      pr: { description: "pull request number", type: string, default: "" }
+      finding: { description: "finding id, or all", type: string, default: "" }
+      requested_by: { description: "who asked", type: string, default: "" }
 permissions:
   contents: read
   id-token: write        # GitHub vouches for this run to the app service (never given to forks)
