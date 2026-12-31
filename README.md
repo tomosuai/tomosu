@@ -400,6 +400,7 @@ code, and a person reviews and merges every fix pull request.
 | [`docs/badge.md`](docs/badge.md) | The PRI badge: publish your repository's score in its README, keep it fresh from GitHub Actions, take it down |
 | [`docs/console.md`](docs/console.md) | The web console: dashboard, settings, rules editor, contributions, setup health |
 | [`docs/github.md`](docs/github.md) | Connect GitHub: your own GitHub App, sign-in, who may do what, fix pull requests |
+| [`docs/github-app-service.md`](docs/github-app-service.md) | `app serve`: the GitHub App service that gives workflows one-repository tokens (webhooks, OIDC) |
 | [`docs/parity.md`](docs/parity.md) | Every feature and console action with its terminal command |
 | [`docs/integrations.md`](docs/integrations.md) | GitHub, GitLab and Bitbucket: sign-in, comments, native reports, `publish`, CI files |
 | [`docs/model-assist.md`](docs/model-assist.md) | Model assist with your own model: the three cases, budget, memory, digest, rule proposals, settings |

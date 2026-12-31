@@ -173,6 +173,9 @@ Rule delivery (online and air-gapped; see docs/air-gapped.md):
   %[1]s auth status [--json]             show the GitHub connection, who is signed in, and the engines this terminal is signed in to
   %[1]s signals show | export --out DIR   the learning signals the next upload holds, or write them to an outbox
 
+GitHub App service (self-hosted; see docs/github-app-service.md):
+  %[1]s app serve [flags]                receive the app's webhooks and give workflows a short-lived token for their own repository (OIDC)
+
 Everything the console does, on a running engine (--engine URL, or %[3]s; see docs/parity.md).
 Sign this terminal in first to act as you (pull and merge requests as you, your branches):
   %[1]s login github|gitlab|bitbucket --engine URL [--no-browser]   sign this terminal in to the engine, like the console's sign-in
@@ -362,6 +365,8 @@ func runCommand(args []string, out, errw io.Writer) error {
 		return runLogout(args[1:], out, errw)
 	case "auth":
 		return runAuth(args[1:], out, errw)
+	case "app":
+		return runApp(args[1:], out, errw)
 	case "dev":
 		if len(args) >= 2 && args[1] == "fake-github" {
 			return devFakeGitHub(args[2:], out)

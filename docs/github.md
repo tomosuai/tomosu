@@ -154,6 +154,14 @@ Connecting GitHub lets your team sign in with their GitHub accounts, and lets **
 
 GitLab and Bitbucket keep using tokens for now (see [integrations](integrations.md)).
 
+## A shared GitHub App whose work runs in Actions (`app serve`)
+
+Connect GitHub gives each engine its own private app. For one app installed on many accounts, whose
+scans and fixes run in each repository's own GitHub Actions runner, `tomosu app serve` runs the
+service behind it: it receives the app's webhooks and hands each workflow run a short-lived token
+for its own repository only, after checking the run's OIDC token. The service never sees code. See
+[github-app-service.md](github-app-service.md).
+
 ## If GitHub does not show your organisation or its repositories
 
 The app is **private**, and GitHub only lets a private app be installed on the account that created it:

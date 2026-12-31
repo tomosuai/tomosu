@@ -888,6 +888,19 @@ var directSections = []struct {
 		{name: "REGISTRY_URL", about: "rules registry address for `rules pull` (default: the built-in one)", example: "https://rules.example.com"},
 		{name: "TRUST", about: "extra trusted public key files for rule bundles and Pro keys, comma-separated", example: "/etc/" + brand.BinaryName + "/keys/signing.pub.json"},
 	}},
+	{"GitHub App service", []string{
+		"Read by `app serve` (docs/github-app-service.md); the flags of the same name win.",
+	}, []directVar{
+		{name: "APP_SERVE_LISTEN", about: "address the service listens on (default 127.0.0.1:7700)", example: "0.0.0.0:7700"},
+		{name: "APP_SERVE_APP_ID", about: "the GitHub App's id (or its client id)", example: "123456"},
+		{name: "APP_SERVE_PRIVATE_KEY_FILE", about: "the GitHub App's private key (PEM file)", example: "/run/secrets/github-app.pem"},
+		{name: "APP_SERVE_WEBHOOK_SECRET_FILE", about: "file holding the app's webhook secret", example: "/run/secrets/github-webhook-secret"},
+		{name: "APP_SERVE_WEBHOOK_SECRET", about: "the app's webhook secret itself, when no file is given", example: "change-me-to-a-long-random-value", secret: true},
+		{name: "APP_SERVE_GITHUB_API", about: "GitHub REST API address (https://HOST/api/v3 for GitHub Enterprise Server)", example: "https://api.github.com"},
+		{name: "APP_SERVE_OIDC_ISSUER", about: "OIDC issuer of the workflows' tokens", example: "https://token.actions.githubusercontent.com"},
+		{name: "APP_SERVE_OIDC_AUDIENCE", about: "audience workflows request their OIDC token for (required)", example: "https://app-service.example.com"},
+		{name: "APP_SERVE_TRUST_PROXY", about: "true behind a reverse proxy: rate-limit by the last X-Forwarded-For address", example: "true"},
+	}},
 }
 
 // DirectEnvVariables are the variable names directSections documents.
