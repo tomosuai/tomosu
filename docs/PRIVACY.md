@@ -13,7 +13,7 @@ Any "off" wins over every "on".
 | How | What it stops | Where |
 |---|---|---|
 | `tomosu cloud off` | Everything sent to Tomosu cloud for your user account on this computer (all folders), with or without a running engine (a running one stops at once). It does not reach engines run by another user account, a container or a CI runner: use `cloud.enabled: false` or `DO_NOT_TRACK=1` there. `tomosu cloud on` undoes it | A file in your user account's data folder (`~/.tomosu/data/cloud-off`), and in `--data-dir` when you give one |
-| `cloud.enabled: false` | Everything sent to Tomosu cloud: learning signals, identity, PRI, the PRI badge, fix outcomes, Pro rules, the team lookup, the Tomosu free account, the CI/CD check. Sign-in is refused | Settings → Tomosu cloud (the first row), `tomosu settings set cloud.enabled=false`, `config.yaml`, `.env`, `TOMOSU_CLOUD_ENABLED=false` |
+| `cloud.enabled: false` | Everything sent to Tomosu cloud: learning signals, identity, PRI, the PRI badge, PRI if merged, fix outcomes, Pro rules, the team lookup, the Tomosu free account, the CI/CD check. Sign-in is refused | Settings → Tomosu cloud (the first row), `tomosu settings set cloud.enabled=false`, `config.yaml`, `.env`, `TOMOSU_CLOUD_ENABLED=false`; for the GitHub App's workflow, `with: cloud: false` ([github-app.md](github-app.md#turning-tomosu-cloud-off)) |
 | `DO_NOT_TRACK=1` ([consoledonottrack.com](https://consoledonottrack.com)) | What is sent without a sign-in: the learning signals and identity. What you sign in for (PRI, Pro rules, fix safety) keeps working. The engine says once on stderr that it honoured it | The environment: any value counts except empty, `0`, `false` and `no` (in any case, spaces ignored) |
 
 A `config.yaml` or environment variable the engine finds but cannot read also turns everything off,
@@ -39,7 +39,7 @@ no cloud address and never sends anything to Tomosu cloud. Release downloads (Gi
 | Tomosu cloud: **sign-in** | When someone signs in from the PRI card | The sign-in code and this install's random id; the browser is sent to Tomosu cloud with the console's return address (`/pri/callback`) | Don't sign in |
 | Tomosu cloud: **PRI** | After someone signs in to Tomosu cloud | Measurements under opaque handles, and numbers | `cloud.channels.pri: false`, or don't sign in |
 | Tomosu cloud: **PRI badge** | Only when you run `scan --publish-badge` and agree (once per repository), in GitHub Actions for a badge you already published, or from the GitHub App's official workflow with `publish-badge: true` ([github-app.md](github-app.md)) | The repository's owner/name, commit, branch, engine and rules versions, scan time, and the PRI facts of that one scan under a fresh handle. Published: the score is shown publicly next to the repository's name. The GitHub sign-in's token is used once by Tomosu cloud to check your rights, then revoked; nothing about you is kept ([badge.md](badge.md)) | Don't pass `--publish-badge`; `tomosu badge remove` takes a badge down |
-| Tomosu cloud: **PRI if merged** (GitHub App) | On each pull request scanned by the GitHub App's workflow (`tomosu app run`) while the app gives the run its token: not for forks, not in plain mode | The repository's owner/name and the PRI facts of the pull request's merge base and of its head, each under a fresh handle (rules passed and failed by category, rule ids replaced by numbers, how many open findings and files), with GitHub's signed token for the run. No code, file or function names, findings, commits or branch names, and no install id. Tomosu cloud scores them and keeps nothing | Uninstall the app, or `cloud.enabled: false` (`TOMOSU_CLOUD_ENABLED=false` in the workflow) |
+| Tomosu cloud: **PRI if merged** (GitHub App) | On each pull request scanned by the GitHub App's workflow (`tomosu app run`) while the app gives the run its token: not for forks, not in plain mode | The repository's owner/name and the PRI facts of the pull request's merge base and of its head, each under a fresh handle (rules passed and failed by category, rule ids replaced by numbers, how many open findings and files), with GitHub's signed token for the run. No code, file or function names, findings, commits or branch names, and no install id. Tomosu cloud scores them and keeps nothing | `with: cloud: false` in your `.github/workflows/tomosu.yml` (a `TOMOSU_CLOUD_ENABLED` set in your own workflow's `env:` does not reach the app's workflow), or uninstall the app |
 | Tomosu cloud: **team lookup** | Once, after a sign-in (`GET /api/v1/team`) | The sign-in token; the answer is the team's secret behind the team keys (below) | Don't sign in |
 | Tomosu cloud: **fix outcomes** | After a sign-in with a plan that includes fix safety | Each accepted fix's stages and its service's numbers before and after the deploy, under codes; rule ids of your own rules are sent as `custom` | `cloud.channels.outcomes: false`, or don't sign in |
 | Tomosu cloud: **Pro rules** | For a signed-in Pro account, or with `cloud.license_key` set and nobody signed in | This engine's public key and the version it has (and the license key) | Don't sign in; leave `cloud.license_key` empty |
@@ -152,11 +152,13 @@ it. It never receives code. What reaches it:
 ([github-app.md](github-app.md)). Your code stays in the runner. It sends:
 
 - **to the app service**, the run's GitHub Actions OIDC token (above) and the step it needs a token
-  for (`scan` or `fix`), nothing else;
+  for (`scan` or `fix`), nothing else. This is the app itself, not Tomosu cloud: `cloud: false`
+  does not stop it (without the token the run is in plain mode). To stop it, uninstall the app;
 - **to GitHub**, with the token the service returns: the check run, the pull request comment and
   replies, and for a fix the changed files, the commit and the fix pull request, all in your own
   repository;
 - **to Tomosu cloud**, PRI if merged and, with `publish-badge: true`, the badge (the table above).
+  With `with: cloud: false` in the workflow file, nothing: not even an OIDC token is asked for it.
 
 The baseline it writes on pushes (finding ids, rules, files, lines and the nameless PRI facts) stays
 in your repository's Actions cache. It prints no token, and never reads `.env` or `config.yaml` from

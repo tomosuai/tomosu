@@ -712,6 +712,52 @@ func TestAppRunDryRunPostsNothing(t *testing.T) {
 	noToken(t, "the dry run", out)
 }
 
+// cloud: false in the workflow sets TOMOSU_CLOUD_ENABLED=false: app run
+// then sends nothing to the cloud (no PRI if merged, no badge, not even an
+// OIDC token for it), while the app itself (the app service's token, the
+// check run, the comment) still works.
+func TestAppRunCloudOffSendsNothingToTheCloud(t *testing.T) {
+	rulesDir, src, base, head, g := appRepo(t)
+	f := newFakeAppWorld(t)
+	t.Setenv(brand.Env("CLOUD_ENABLED"), "false")
+	args := func(extra ...string) []string {
+		return append([]string{"app", "run", src, "--rules", rulesDir, "--data-dir", t.TempDir(), "--baseline", filepath.Join(t.TempDir(), "b.json")}, extra...)
+	}
+
+	appEnv(t, f, "pull_request", head, map[string]any{"pull_request": prJSON(7, base, head, "Octo/Widget")})
+	out, err := cli(t, args()...)
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if len(f.preview) != 0 || !strings.Contains(out, "PRI if merged is left out: nothing is sent") {
+		t.Errorf("cloud off: %d previews\n%s", len(f.preview), out)
+	}
+	if len(f.tokenSteps) != 1 || len(f.find("POST", "check-runs")) != 1 || len(f.comments) != 1 || strings.Contains(f.comments[0].Body, "PRI if merged") {
+		t.Errorf("the app's own work: tokens %v, comments %+v", f.tokenSteps, f.comments)
+	}
+
+	// A dry run does not pretend it would ask.
+	out, err = cli(t, args("--dry-run")...)
+	if err != nil || strings.Contains(out, "would ask") {
+		t.Errorf("dry run with the cloud off: %v\n%s", err, out)
+	}
+
+	g("checkout", "-q", "main")
+	appEnv(t, f, "push", base, map[string]any{"ref": "refs/heads/main", "after": base})
+	out, err = cli(t, args("--publish-badge")...)
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if f.publish != 0 || !strings.Contains(out, "the PRI badge was not refreshed: nothing is sent") {
+		t.Errorf("cloud off: %d publishes\n%s", f.publish, out)
+	}
+	for _, aud := range f.audiences {
+		if aud != f.URL+"/app" {
+			t.Errorf("an OIDC token was asked for %q with the cloud off", aud)
+		}
+	}
+}
+
 func TestAppRunOutsideActions(t *testing.T) {
 	withEnv(t, map[string]string{})
 	if _, err := cli(t, "app", "run"); err == nil || !strings.Contains(err.Error(), "GitHub Actions") {

@@ -282,6 +282,8 @@ func (r *appRunner) push() error {
 	fmt.Fprintf(r.errw, "%s: %d problems at %s\n", brand.DisplayName, len(head.findings), shortSHA(head.idx.Commit))
 	if r.publish {
 		switch {
+		case cloudOff(nil, r.ef.dir()) != "":
+			r.note("the PRI badge was not refreshed: nothing is sent to %s cloud (%s)", brand.DisplayName, cloudOff(nil, r.ef.dir()))
 		case r.dryRun:
 			fmt.Fprintln(r.out, "dry run: would refresh the PRI badge (docs/badge.md)")
 		case !onDefault:
@@ -456,14 +458,18 @@ func (r *appRunner) preview(base, head *pri.TargetPayload) *apprun.PRIChange {
 	if head == nil || r.gh == nil {
 		return nil
 	}
+	link := newCloudLink(nil, r.ef.dir(), nil)
+	if !link.Open() {
+		return nil
+	}
+	if why := link.Off(); why != "" {
+		fmt.Fprintf(r.errw, "note: PRI if merged is left out: nothing is sent to %s cloud (%s)\n", brand.DisplayName, why)
+		return nil
+	}
 	payload := badge.Preview(r.env.Repo, base, *head)
 	if r.dryRun {
 		b, _ := json.MarshalIndent(payload, "  ", "  ")
 		fmt.Fprintf(r.out, "dry run: would ask %s cloud for PRI if merged, sending:\n  %s\n", brand.DisplayName, b)
-		return nil
-	}
-	link := newCloudLink(nil, r.ef.dir(), nil)
-	if !link.Open() {
 		return nil
 	}
 	c, err := link.BadgeClient()

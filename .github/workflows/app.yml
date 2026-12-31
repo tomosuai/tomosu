@@ -10,6 +10,7 @@
 #       uses: tomosuai/tomosu/.github/workflows/app.yml@v0
 #       with:
 #         publish-badge: false
+#         cloud: true           # false: send nothing to Tomosu cloud (docs/PRIVACY.md)
 #
 # Everything runs in the calling repository's runner: the release binary is downloaded from
 # this repository's releases and verified (sha256 and build provenance) before it runs (when the
@@ -32,6 +33,11 @@ on:
         type: boolean
         required: false
         default: false
+      cloud:
+        description: "Send nameless PRI facts to Tomosu cloud for 'PRI if merged' and the badge (docs/PRIVACY.md)"
+        type: boolean
+        required: false
+        default: true
 
 permissions: {}
 
@@ -156,9 +162,13 @@ jobs:
           BIN: ${{ steps.release.outputs.bin || steps.source.outputs.bin }}
           RULES: ${{ steps.source.outputs.rules }}
           PUBLISH_BADGE: ${{ inputs.publish-badge }}
+          CLOUD: ${{ inputs.cloud }}
           BASELINE: ${{ runner.temp }}/tomosu-baseline/baseline.json
         run: |
           set -euo pipefail
+          # cloud: false sends nothing to Tomosu cloud (no PRI if merged, no badge). The caller's own
+          # env: does not reach this workflow, so the input is the switch.
+          if [ "$CLOUD" = "false" ]; then export TOMOSU_CLOUD_ENABLED=false; fi
           args=(app run --baseline "$BASELINE")
           # A development build scans with the rules of its own source (a badge is never published from them).
           if [ -n "$RULES" ]; then args+=(--rules "$RULES"); fi

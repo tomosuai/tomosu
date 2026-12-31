@@ -53,6 +53,9 @@ Review it like any other pull request, then merge it. To show your PRI badge, se
 `publish-badge: true` before merging and add the README line from [badge.md](badge.md); merged as it
 is, the workflow publishes nothing.
 
+The workflow takes two inputs under `with:`: `publish-badge` (default `false`) and `cloud` (default
+`true`; `false` sends nothing to Tomosu cloud, see [Turning Tomosu cloud off](#turning-tomosu-cloud-off)).
+
 The app skips archived and empty repositories, repositories that already have the file, and opens at
 most a limited number of setup pull requests per installation event (20 by default). For any other
 repository, add the file above yourself.
@@ -195,6 +198,29 @@ Your code never leaves the runner. What leaves it:
 | Tomosu cloud: the badge | Only with `publish-badge: true`, on pushes to the default branch: what [badge.md](badge.md#what-is-sent) lists |
 
 The baseline stays in your repository's Actions cache. Details: [PRIVACY.md](PRIVACY.md).
+
+### Turning Tomosu cloud off
+
+To send nothing to Tomosu cloud, add `cloud: false` to the workflow file:
+
+```yaml
+jobs:
+  tomosu:
+    uses: tomosuai/tomosu/.github/workflows/app.yml@v0
+    with:
+      publish-badge: false
+      cloud: false   # no PRI if merged, no badge
+```
+
+The workflow then runs `tomosu app run` with `TOMOSU_CLOUD_ENABLED=false`: the pull request comment
+leaves out PRI if merged, and the badge is never published or refreshed. Setting
+`TOMOSU_CLOUD_ENABLED` in your own workflow's `env:` does not work: GitHub does not pass a caller's
+environment to a reusable workflow.
+
+`cloud: false` does not stop the token request to the app service: that is the app itself, which
+needs the token to post the check run, the comment and fixes. It carries the run's OIDC token and
+the step, nothing else. To stop it, uninstall the app (the workflow then runs in
+[plain mode](#pull-requests-from-forks-and-plain-mode)).
 
 ## `tomosu app run` reference
 
