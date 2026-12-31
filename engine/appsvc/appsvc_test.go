@@ -54,6 +54,12 @@ type fakeGitHub struct {
 	// installs answers GET /repos/{owner}/{repo}/installation: what GitHub
 	// knows when the service's own store does not.
 	installs map[string]map[string]any
+	// repos answers the repository API the service calls for its own work
+	// (setup pull requests, buttons, commands), and records every call.
+	repos *fakeRepos
+	// gate, when set, holds every request to the repository API and the
+	// token endpoint until it is closed.
+	gate chan struct{}
 }
 
 type tokenCall struct {
@@ -67,10 +73,16 @@ type tokenCall struct {
 
 func newFakeGitHub(t *testing.T) *fakeGitHub {
 	t.Helper()
-	f := &fakeGitHub{keys: map[string]*rsa.PrivateKey{"k1": newKey(t)}, installs: map[string]map[string]any{}}
+	f := &fakeGitHub{keys: map[string]*rsa.PrivateKey{"k1": newKey(t)}, installs: map[string]map[string]any{}, repos: newFakeRepos()}
 	installPath := regexp.MustCompile(`^/repos/([^/]+/[^/]+)/installation$`)
 	tokenPath := regexp.MustCompile(`^/app/installations/(\d+)/access_tokens$`)
 	f.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		f.mu.Lock()
+		gate := f.gate
+		f.mu.Unlock()
+		if gate != nil && !strings.HasPrefix(r.URL.Path, "/.well-known/") {
+			<-gate
+		}
 		f.mu.Lock()
 		defer f.mu.Unlock()
 		switch {
@@ -110,6 +122,8 @@ func newFakeGitHub(t *testing.T) *fakeGitHub {
 			w.WriteHeader(http.StatusCreated)
 			json.NewEncoder(w).Encode(map[string]any{"token": "ghs_test_token", "expires_at": "2030-01-01T00:00:00Z",
 				"permissions": c.Body.Permissions, "repositories": repos})
+		case strings.HasPrefix(r.URL.Path, "/repos/"):
+			f.repos.serve(w, r)
 		default:
 			http.NotFound(w, r)
 		}

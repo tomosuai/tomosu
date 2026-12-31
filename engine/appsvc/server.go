@@ -53,7 +53,26 @@ type Config struct {
 	// TokenRate and TokenBurst limit POST /token per client address
 	// (default 30 a minute, bursts of 10).
 	TokenRate, TokenBurst int
-	Log                   *log.Logger
+
+	// SetupPRLimit is how many repositories of one installation event get
+	// a setup pull request; 0 turns setup pull requests off.
+	SetupPRLimit int
+	// WorkflowRef is the tag (or branch, or commit) of the reusable
+	// workflow the setup pull request's workflow calls (default
+	// DefaultWorkflowRef).
+	WorkflowRef string
+	// BadgeBaseURL is where PRI badges are served
+	// (<base>/badge/OWNER/REPO.svg, <base>/report/OWNER/REPO), for the
+	// badge line the setup pull request offers. Empty leaves the line out.
+	BadgeBaseURL string
+	// DocsURL is linked from the setup pull request and from replies to
+	// commands. Empty: the replies name the docs without a link.
+	DocsURL string
+	// Workers and QueueSize size the queue of work that calls GitHub back
+	// (default 4 workers, 256 waiting).
+	Workers, QueueSize int
+
+	Log *log.Logger
 	// HTTP is the client for GitHub and the issuer (tests).
 	HTTP *http.Client
 	Now  func() time.Time
@@ -76,7 +95,14 @@ func (c *Config) Validate() error {
 	if _, err := c.app().JWT(time.Now()); err != nil {
 		return fmt.Errorf("GitHub App private key: %w", err)
 	}
-	for name, u := range map[string]string{"GitHub API address": c.GitHubAPI, "OIDC issuer": c.Issuer} {
+	if c.SetupPRLimit < 0 {
+		return errors.New("the setup pull request limit cannot be negative (0 turns setup pull requests off)")
+	}
+	if c.WorkflowRef != "" && !validRef(c.WorkflowRef) {
+		return fmt.Errorf("workflow ref %q is not a tag, branch or commit name", c.WorkflowRef)
+	}
+	for name, u := range map[string]string{"GitHub API address": c.GitHubAPI, "OIDC issuer": c.Issuer,
+		"badge base URL": c.BadgeBaseURL, "docs URL": c.DocsURL} {
 		if u == "" {
 			continue
 		}
@@ -106,6 +132,7 @@ type Server struct {
 	gh       *ghapp.Client
 	app      *ghapp.App
 	limit    *limiter
+	queue    *workQueue
 }
 
 // New checks cfg and opens the store.
@@ -117,6 +144,11 @@ func New(cfg Config) (*Server, error) {
 		cfg.GitHubAPI = ghapp.DefaultHosts.API
 	}
 	cfg.GitHubAPI = strings.TrimRight(cfg.GitHubAPI, "/")
+	cfg.BadgeBaseURL = strings.TrimRight(strings.TrimSpace(cfg.BadgeBaseURL), "/")
+	cfg.DocsURL = strings.TrimSpace(cfg.DocsURL)
+	if cfg.WorkflowRef == "" {
+		cfg.WorkflowRef = DefaultWorkflowRef
+	}
 	if err := cfg.Validate(); err != nil {
 		return nil, err
 	}
@@ -140,18 +172,23 @@ func New(cfg Config) (*Server, error) {
 	}
 	gh := ghapp.NewClient(ghapp.HostsFor(cfg.GitHubAPI, ""))
 	gh.HTTP = hc
-	return &Server{
+	s := &Server{
 		cfg: cfg, store: store, gh: gh, app: cfg.app(),
 		verifier: &Verifier{Issuer: cfg.Issuer, Audience: cfg.Audience, HTTP: hc, Now: cfg.Now},
 		limit:    newLimiter(cfg.TokenRate, cfg.TokenBurst, cfg.Now),
-	}, nil
+	}
+	s.queue = newWorkQueue(cfg.Workers, cfg.QueueSize, s.logf)
+	return s, nil
 }
 
 // Store is the installations store.
 func (s *Server) Store() *Store { return s.store }
 
-// Close closes the store.
-func (s *Server) Close() error { return s.store.Close() }
+// Close lets queued work finish (up to 30 seconds), then closes the store.
+func (s *Server) Close() error {
+	s.queue.close(drainGrace)
+	return s.store.Close()
+}
 
 func (s *Server) now() time.Time { return s.cfg.Now() }
 
@@ -177,8 +214,9 @@ func (s *Server) Handler() http.Handler {
 	return mux
 }
 
-// Serve answers on ln until ctx ends, then stops taking requests and lets
-// those in flight finish (up to 15 seconds).
+// Serve answers on ln until ctx ends, then stops taking requests, lets
+// those in flight finish (up to 15 seconds), and lets queued work that calls
+// GitHub back finish (up to 30 seconds more).
 func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
 	srv := &http.Server{
 		Handler:           s.Handler(),
@@ -201,6 +239,7 @@ func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
 	if e := <-errc; e != nil && !errors.Is(e, http.ErrServerClosed) && err == nil {
 		err = e
 	}
+	s.queue.close(drainGrace)
 	return err
 }
 

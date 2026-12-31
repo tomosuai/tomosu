@@ -70,9 +70,10 @@ func (g ghInstallation) installation() Installation {
 		Suspended: g.SuspendedAt != nil && *g.SuspendedAt != "", Selection: g.RepositorySelection}
 }
 
-// laterPhaseEvents are acknowledged and otherwise left alone for now: pull
-// request reviews, check run buttons and comment commands come later.
-var laterPhaseEvents = map[string]bool{"pull_request": true, "check_run": true, "issue_comment": true, "push": true}
+// queuedEvents are answered 202: what they ask for, if anything, runs off
+// the request. pull_request and push need nothing from the service: the
+// workflow in the repository does that work.
+var queuedEvents = map[string]bool{"pull_request": true, "check_run": true, "issue_comment": true, "push": true}
 
 func (s *Server) handleWebhook(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
@@ -106,17 +107,21 @@ func (s *Server) handleWebhook(w http.ResponseWriter, r *http.Request) {
 		body = []byte(v.Get("payload"))
 	}
 
-	var ch change
-	status := http.StatusOK
+	var (
+		ch     change
+		setup  []Repository
+		in     Installation
+		status = http.StatusOK
+	)
 	switch {
 	case event == "ping":
 		writeJSON(w, http.StatusOK, map[string]string{"status": "pong"})
 		return
 	case event == "installation":
-		ch, err = installationChange(body, s.now())
+		ch, in, setup, err = installationChange(body, s.now())
 	case event == "installation_repositories":
-		ch, err = installationRepositoriesChange(body, s.now())
-	case laterPhaseEvents[event]:
+		ch, in, setup, err = installationRepositoriesChange(body, s.now())
+	case queuedEvents[event]:
 		status = http.StatusAccepted
 	default:
 		status = http.StatusAccepted
@@ -137,6 +142,16 @@ func (s *Server) handleWebhook(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.logf("webhook %s", event)
+	// Work that calls GitHub back is queued only for a delivery seen for
+	// the first time, and never holds up the answer.
+	switch event {
+	case "installation", "installation_repositories":
+		s.queueSetup(event, in, setup)
+	case "check_run":
+		s.queueCheckRun(body)
+	case "issue_comment":
+		s.queueIssueComment(body)
+	}
 	if status == http.StatusAccepted {
 		writeJSON(w, status, map[string]string{"status": "accepted"})
 		return
@@ -147,8 +162,9 @@ func (s *Server) handleWebhook(w http.ResponseWriter, r *http.Request) {
 var errNoInstallation = errors.New("the payload has no installation or account")
 
 // installationChange is the effect of an installation event: created,
-// deleted, suspend, unsuspend or new_permissions_accepted.
-func installationChange(body []byte, now time.Time) (change, error) {
+// deleted, suspend, unsuspend or new_permissions_accepted. setup lists the
+// repositories of a new installation, for setup pull requests.
+func installationChange(body []byte, now time.Time) (ch change, in Installation, setup []Repository, err error) {
 	var ev struct {
 		Action       string         `json:"action"`
 		Installation ghInstallation `json:"installation"`
@@ -157,22 +173,26 @@ func installationChange(body []byte, now time.Time) (change, error) {
 		Repositories *[]ghRepo `json:"repositories"`
 	}
 	if err := json.Unmarshal(body, &ev); err != nil {
-		return nil, errors.New("unreadable installation payload")
+		return nil, in, nil, errors.New("unreadable installation payload")
 	}
-	in := ev.Installation.installation()
+	in = ev.Installation.installation()
 	if in.ID <= 0 || in.AccountID <= 0 {
-		return nil, errNoInstallation
+		return nil, in, nil, errNoInstallation
 	}
 	switch ev.Action {
 	case "deleted":
-		return func(tx *sql.Tx) error { return deleteInstallation(tx, in.ID) }, nil
+		return func(tx *sql.Tx) error { return deleteInstallation(tx, in.ID) }, in, nil, nil
 	case "suspend":
 		in.Suspended = true
 	case "unsuspend":
 		in.Suspended = false
-	case "created", "new_permissions_accepted":
+	case "created":
+		if ev.Repositories != nil {
+			setup = repos(*ev.Repositories)
+		}
+	case "new_permissions_accepted":
 	default:
-		return nil, nil // nothing this service keeps changed
+		return nil, in, nil, nil // nothing this service keeps changed
 	}
 	return func(tx *sql.Tx) error {
 		if err := upsertInstallation(tx, in, now); err != nil {
@@ -182,12 +202,12 @@ func installationChange(body []byte, now time.Time) (change, error) {
 			return replaceRepositories(tx, in.ID, repos(*ev.Repositories))
 		}
 		return nil
-	}, nil
+	}, in, setup, nil
 }
 
 // installationRepositoriesChange is the effect of repositories being added
-// to or removed from an installation.
-func installationRepositoriesChange(body []byte, now time.Time) (change, error) {
+// to or removed from an installation. setup lists the added ones.
+func installationRepositoriesChange(body []byte, now time.Time) (ch change, in Installation, setup []Repository, err error) {
 	var ev struct {
 		Action              string         `json:"action"`
 		Installation        ghInstallation `json:"installation"`
@@ -196,17 +216,20 @@ func installationRepositoriesChange(body []byte, now time.Time) (change, error) 
 		Removed             []ghRepo       `json:"repositories_removed"`
 	}
 	if err := json.Unmarshal(body, &ev); err != nil {
-		return nil, errors.New("unreadable installation_repositories payload")
+		return nil, in, nil, errors.New("unreadable installation_repositories payload")
 	}
-	in := ev.Installation.installation()
+	in = ev.Installation.installation()
 	if in.ID <= 0 || in.AccountID <= 0 {
-		return nil, errNoInstallation
+		return nil, in, nil, errNoInstallation
 	}
 	if ev.RepositorySelection != "" {
 		in.Selection = ev.RepositorySelection
 	}
 	if ev.Action != "added" && ev.Action != "removed" {
-		return nil, nil
+		return nil, in, nil, nil
+	}
+	if ev.Action == "added" {
+		setup = repos(ev.Added)
 	}
 	return func(tx *sql.Tx) error {
 		// The installation itself is refreshed too, so a missed "created"
@@ -218,5 +241,5 @@ func installationRepositoriesChange(body []byte, now time.Time) (change, error) 
 			return err
 		}
 		return removeRepositories(tx, in.ID, repos(ev.Removed))
-	}, nil
+	}, in, setup, nil
 }
