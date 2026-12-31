@@ -146,6 +146,16 @@ it. It never receives code. What reaches it:
   who sent it. Setup pull requests are opened from the installation webhooks; nothing about them is
   kept.
 
+It sends nothing anywhere but GitHub, unless whoever runs it sets `--events-url`. Then it sends
+**events** about what it did to that address, and only there
+([github-app-service.md](github-app-service.md#events)): the event's name and time; the installation
+id; the account the app is installed on (its id, login and whether it is an organization or a personal
+account, so for a personal account that login is the account owner's); the repository's id and full
+name; the pull request number; and only these details: the token step (`scan` or `fix`), the GitHub
+event name, the command (`fix`, `explain` or `rescan`), a reason code and a count. Never code, a
+comment's text, a finding id, a token, an address, or who commented, pressed a button or started a
+workflow. Off by default; to stop it, leave `--events-url` empty.
+
 ### The app's workflow (`app run`)
 
 `tomosu app run` runs in your own GitHub Actions runner, from the GitHub App's official workflow

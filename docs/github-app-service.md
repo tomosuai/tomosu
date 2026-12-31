@@ -71,9 +71,13 @@ a flag on the command line wins. All of them are in `tomosu config init --env`.
 | `--workflow-ref` | `TOMOSU_APP_SERVE_WORKFLOW_REF` | `v0` | the tag (or branch, or commit) of the reusable workflow `tomosuai/tomosu/.github/workflows/app.yml` that the added workflow calls |
 | `--badge-base-url` | `TOMOSU_APP_SERVE_BADGE_BASE_URL` | (none) | where PRI badges are served (`<url>/badge/OWNER/REPO.svg`, `<url>/report/OWNER/REPO`), for the badge line the setup pull request offers; without it the pull request points to the [badge docs](badge.md) instead |
 | `--docs-url` | `TOMOSU_APP_SERVE_DOCS_URL` | (none) | documentation linked from setup pull requests and from replies to commands; without it they name the docs without a link |
+| `--events-url` | `TOMOSU_APP_SERVE_EVENTS_URL` | (none: off) | where to send [events](#events) about what the service did; `https://`, or `http://` only to this machine (`localhost`, `127.0.0.1`, `::1`) |
+| `--events-token-file` | `TOMOSU_APP_SERVE_EVENTS_TOKEN_FILE` | (required with `--events-url`) | file holding the bearer token sent with the events (a trailing newline is ignored) |
 
 The service **refuses to start** without a webhook secret (it would accept forged webhooks) or an
-audience (it would accept a workflow token minted for any other service).
+audience (it would accept a workflow token minted for any other service). With `--events-url` it also
+refuses to start without a token file, or with an `http://` address that is not this machine, or with a
+user name or password in the address.
 
 ## Endpoints
 
@@ -248,6 +252,60 @@ to review, the pull request's own branch is never pushed to, and nothing is merg
 - **Fix all** works only on check runs this app created (matched by `--app-id`; a client id is matched
   against the check run's app's client id).
 
+## Events
+
+Off by default. With `--events-url`, the service tells that address what it did, so whoever runs the
+app can count installations, setup pull requests, commands and tokens. The address is yours to choose;
+the service sends nothing anywhere else.
+
+Events are sent in batches, as `POST <events-url>` with `Authorization: Bearer <the token in
+--events-token-file>`, `Content-Type: application/json` and the body `{"events": [...]}`: up to 100
+events per request, and whatever is waiting at least every 5 seconds. Each event has exactly these
+keys:
+
+```json
+{"event": "command.dispatched", "at": "2026-12-30T13:00:00Z", "installation_id": 7,
+ "account": {"id": 11, "login": "acme", "type": "Organization"},
+ "repository": {"id": 101, "full_name": "acme/shop"}, "pr": 17,
+ "detail": {"command": "rescan"}}
+```
+
+`installation_id`, `account`, `repository` and `pr` are `null` when they do not apply (or are not
+known, as for a token request whose repository the app is not installed on). `account` is the account
+the app is installed on, an organization or a personal account (`type` `Organization` or `User`).
+`detail` holds only these keys, each when it applies: `step` (`scan` or `fix`), `event_name` (a GitHub
+event name), `command` (`fix`, `explain` or `rescan`), `reason` (a `lower_snake_case` code, 40
+characters at most) and `count` (a number).
+
+| Event | When | Carries |
+|---|---|---|
+| `installation.created`, `.deleted`, `.suspended`, `.unsuspended`, `.permissions_accepted` | An `installation` webhook (`created`, `deleted`, `suspend`, `unsuspend`, `new_permissions_accepted`) | The installation and its account; `count`: the repositories the payload lists, when it lists them |
+| `repositories.added`, `repositories.removed` | An `installation_repositories` webhook: one event per repository | The installation, its account and the repository |
+| `setup_pr.opened` | A [setup pull request](#setup-pull-requests) was opened | The installation, its account, the repository and the pull request number |
+| `setup_pr.skipped` | A repository got no setup pull request | As above, without a number; `reason`: `exists` (the workflow is already on the default branch), `open_pr`, `archived`, `disabled`, `empty`, `limit` (past `--setup-pr-limit`), `branch_taken` (both setup branches exist), `suspended`, `error` |
+| `command.dispatched` | A comment command started the workflow | The installation, its account, the repository, the pull request and `command` |
+| `fix_all.dispatched` | The **Fix all** button started the workflow | The installation, its account, the repository and the pull request |
+| `command.refused` | A command or a button press was not run | As above; `command` when it is known, `event_name` (`issue_comment` or `check_run`) and `reason`: `not_writer`, `fork`, `unknown`, `bot`, `workflow_missing`, `workflow_outdated` (the workflow takes no such command), `github_error` |
+| `token.issued` | `POST /token` gave a workflow run a token | The installation, its account, the repository from the run's OIDC token, `step` and `event_name` (the run's workflow event) |
+| `token.refused` | `POST /token` refused a run with a valid OIDC token | The repository (when the token names one), the installation and account when known, `step`, `event_name` and `reason`: `no_repository`, `refused_event`, `step_event`, `not_installed`, `suspended`, `owner_mismatch`, `bad_request`, `store_error`, `github_error` |
+
+A token request whose OIDC token fails a check (`401`), that is rate-limited (`429`) or that arrives
+while the issuer's keys are unavailable (`503`) sends no event: nothing in it can be trusted. A
+redelivered webhook sends nothing again.
+
+**Never who.** No event names the person who installed the app, commented, pressed a button or
+started a workflow: no sender or commenter login, no comment text, no finding id, no token, no
+address. The names are in the service's code (`engine/appcontract`), and a test checks that a
+sender's login and a comment's words never reach the events.
+
+**It never gets in the way.** Events wait in memory, at most 10,000; when that is full, new events are
+dropped and counted. A batch that meets a network error, a `429` or a `5xx` is tried three times in
+all, with a pause between tries, and then dropped; any other `4xx` drops it at once. Trouble with the
+address is logged at most once a minute, with how many events were lost, and never with the token.
+Webhooks and `POST /token` are answered the same whether the address works or not. On Ctrl-C or
+SIGTERM, after queued work finishes, what is waiting is sent for up to 5 seconds more; the rest is
+dropped. Events are not kept on disk, so a restart loses those not yet sent.
+
 ## Security model
 
 - **Code never reaches the service.** Scans and fixes run in the repository owner's runner; the
@@ -282,3 +340,5 @@ to review, the pull request's own branch is never pushed to, and nothing is merg
   step and the workflow event, and why a request was refused; for each setup pull request, button and
   command, the repository, the pull request number, the command and finding id, and what was done or
   why it was not. Never a token, a comment's text or who asked.
+- **What is sent elsewhere.** Nothing, unless `--events-url` is set: then the [events](#events)
+  above, to that address only.
