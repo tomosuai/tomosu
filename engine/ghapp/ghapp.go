@@ -950,3 +950,29 @@ func IsStatus(err error, status int) bool {
 	var e *Error
 	return errors.As(err, &e) && e.Status == status
 }
+
+// Message is the "message" of GitHub's error body, or "" when the body is
+// not GitHub's JSON error.
+func (e *Error) Message() string {
+	var b struct {
+		Message string `json:"message"`
+	}
+	if json.Unmarshal([]byte(e.Body), &b) != nil {
+		return ""
+	}
+	return b.Message
+}
+
+// RefExistsMessage is what GitHub says when POST /git/refs names a ref
+// that is already there.
+const RefExistsMessage = "Reference already exists"
+
+// IsRefExists reports whether err is GitHub refusing to create a ref
+// because it already exists: a 422 whose message says so. GitHub answers
+// 422 for other reasons too ("Validation failed, or the endpoint has been
+// spammed": a bad sha or name, or too many refs created), and those are
+// not this.
+func IsRefExists(err error) bool {
+	var e *Error
+	return errors.As(err, &e) && e.Status == http.StatusUnprocessableEntity && strings.Contains(e.Message(), RefExistsMessage)
+}

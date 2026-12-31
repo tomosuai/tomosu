@@ -7,6 +7,7 @@ package ghapp
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -71,5 +72,28 @@ func TestPullFromForkAndComment(t *testing.T) {
 	}
 	if len(got) != 4 || got[3] != "POST /repos/o/r/issues/1/comments Bearer tok" {
 		t.Errorf("calls %v", got)
+	}
+}
+
+// Only GitHub's own "Reference already exists" is a ref that exists: other
+// 422s (a bad sha, the endpoint spammed) are errors like any other.
+func TestIsRefExists(t *testing.T) {
+	for _, tc := range []struct {
+		err  error
+		want bool
+	}{
+		{&Error{Status: 422, Body: `{"message":"Reference already exists","documentation_url":"https://docs.github.com/rest/git/refs#create-a-reference","status":"422"}`}, true},
+		{fmt.Errorf("POST /repos/o/r/git/refs: %w", &Error{Status: 422, Body: `{"message":"Reference already exists"}`}), true},
+		{&Error{Status: 422, Body: `{"message":"Object does not exist"}`}, false},
+		{&Error{Status: 422, Body: `{"message":"Validation Failed","errors":[{"message":"Reference already exists"}]}`}, false},
+		{&Error{Status: 422, Body: `Reference already exists`}, false}, // not GitHub's JSON
+		{&Error{Status: 409, Body: `{"message":"Reference already exists"}`}, false},
+		{&Error{Status: 422, Body: ``}, false},
+		{fmt.Errorf("network"), false},
+		{nil, false},
+	} {
+		if got := IsRefExists(tc.err); got != tc.want {
+			t.Errorf("IsRefExists(%v) = %v", tc.err, got)
+		}
 	}
 }

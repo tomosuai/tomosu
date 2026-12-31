@@ -310,10 +310,11 @@ func (g *GitHub) CreateCommit(ctx context.Context, repo, message, tree string, p
 var ErrBranchExists = errors.New("the branch already exists")
 
 // CreateBranch creates a new branch at sha. An existing branch is an error,
-// never an update.
+// never an update: ErrBranchExists when GitHub says the reference already
+// exists. Any other refusal (another 422 included) is returned as it is.
 func (g *GitHub) CreateBranch(ctx context.Context, repo, branch, sha string) error {
 	err := g.do(ctx, http.MethodPost, repoPath(repo)+"/git/refs", map[string]string{"ref": "refs/heads/" + branch, "sha": sha}, nil)
-	if ghapp.IsStatus(err, http.StatusUnprocessableEntity) {
+	if ghapp.IsRefExists(err) {
 		return ErrBranchExists
 	}
 	return err

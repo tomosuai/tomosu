@@ -51,6 +51,9 @@ type fakeRepo struct {
 	// refuseDispatch answers 422, as GitHub does for a workflow without
 	// these inputs.
 	refuseDispatch bool
+	// spamRefs answers every ref creation with 422 "Validation Failed", as
+	// GitHub does when the endpoint has been spammed.
+	spamRefs bool
 }
 
 type fakePull struct {
@@ -150,6 +153,10 @@ func (f *fakeRepos) serve(w http.ResponseWriter, r *http.Request) {
 
 	case r.Method == http.MethodPost && rest == "/git/refs":
 		branch := strings.TrimPrefix(str("ref"), "refs/heads/")
+		if repo.spamRefs {
+			fail(http.StatusUnprocessableEntity, "Validation Failed")
+			return
+		}
 		if _, ok := repo.refs[branch]; ok {
 			fail(http.StatusUnprocessableEntity, "Reference already exists")
 			return

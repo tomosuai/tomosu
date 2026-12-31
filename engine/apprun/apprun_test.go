@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -15,6 +16,7 @@ import (
 	"testing"
 
 	"github.com/tomosuai/tomosu/engine/finding"
+	"github.com/tomosuai/tomosu/engine/ghapp"
 )
 
 func TestDispatchInputs(t *testing.T) {
@@ -159,5 +161,46 @@ func TestGitHubClientIsGuarded(t *testing.T) {
 	}
 	if http.DefaultClient.CheckRedirect != nil {
 		t.Error("the default client was changed")
+	}
+}
+
+// CreateBranch reports ErrBranchExists only for GitHub's "Reference already
+// exists"; any other 422 is an error of its own, never taken as "exists".
+func TestCreateBranchExistsOnlyOnGitHubsMessage(t *testing.T) {
+	answers := map[string]string{
+		"taken":   `{"message":"Reference already exists","status":"422"}`,
+		"bad-sha": `{"message":"Object does not exist","status":"422"}`,
+		"spammed": `{"message":"Validation Failed","status":"422"}`,
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var in struct{ Ref string }
+		_ = json.NewDecoder(r.Body).Decode(&in)
+		if r.Method != http.MethodPost || r.URL.Path != "/repos/o/r/git/refs" {
+			http.NotFound(w, r)
+			return
+		}
+		if body, ok := answers[strings.TrimPrefix(in.Ref, "refs/heads/")]; ok {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusUnprocessableEntity)
+			_, _ = w.Write([]byte(body))
+			return
+		}
+		w.WriteHeader(http.StatusCreated)
+		_, _ = w.Write([]byte(`{"ref":"` + in.Ref + `"}`))
+	}))
+	defer srv.Close()
+	g := NewGitHub(srv.URL, "t", nil)
+	ctx := context.Background()
+	if err := g.CreateBranch(ctx, "o/r", "fresh", "abc"); err != nil {
+		t.Errorf("fresh: %v", err)
+	}
+	if err := g.CreateBranch(ctx, "o/r", "taken", "abc"); !errors.Is(err, ErrBranchExists) {
+		t.Errorf("taken: %v", err)
+	}
+	for _, b := range []string{"bad-sha", "spammed"} {
+		err := g.CreateBranch(ctx, "o/r", b, "abc")
+		if err == nil || errors.Is(err, ErrBranchExists) || !ghapp.IsStatus(err, http.StatusUnprocessableEntity) {
+			t.Errorf("%s: %v", b, err)
+		}
 	}
 }

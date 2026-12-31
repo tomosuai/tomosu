@@ -264,10 +264,11 @@ func (c *repoClient) openSetupPull(ctx context.Context) (int, error) {
 }
 
 // createBranch creates branch at sha. created is false, with no error, when
-// the branch is already there (GitHub answers 422); it is then left as it is.
+// the branch is already there (GitHub answers 422 "Reference already
+// exists"); it is then left as it is. Any other 422 is an error.
 func (c *repoClient) createBranch(ctx context.Context, branch, sha string) (created bool, err error) {
 	err = c.call(ctx, "setup", http.MethodPost, "/git/refs", map[string]string{"ref": "refs/heads/" + branch, "sha": sha}, nil)
-	if ghapp.IsStatus(err, http.StatusUnprocessableEntity) {
+	if ghapp.IsRefExists(err) {
 		return false, nil
 	}
 	return err == nil, err

@@ -260,6 +260,27 @@ func TestSetupPullRequestSkipsWhenBothBranchesExist(t *testing.T) {
 	assertNoPushOrMerge(t, e.gh.repos)
 }
 
+// A 422 that is not GitHub's "Reference already exists" is an error: the
+// service neither takes the branch as existing (and tries another) nor
+// writes anything.
+func TestSetupPullRequestOtherRefRefusalIsAnError(t *testing.T) {
+	e := newEnv(t, withSetup(20))
+	r := e.gh.repos.add(404, "acme/spammed")
+	e.gh.repos.do(func() { r.spamRefs = true })
+	got, err := e.srv.openSetupPR(context.Background(), 7, Repository{ID: 404, FullName: "acme/spammed"})
+	if err == nil || !strings.Contains(err.Error(), "creating branch "+SetupBranch) {
+		t.Fatalf("got %q, %v; want an error creating %s", got, err, SetupBranch)
+	}
+	if refs := e.gh.repos.find(http.MethodPost, "/git/refs"); len(refs) != 1 {
+		t.Fatalf("branches tried: %+v", refs)
+	}
+	for _, c := range e.gh.repos.recorded() {
+		if c.Method != http.MethodGet && !strings.HasSuffix(c.Path, "/git/refs") {
+			t.Errorf("wrote after the refusal: %s %s", c.Method, c.Path)
+		}
+	}
+}
+
 func TestSetupPullRequestLimit(t *testing.T) {
 	e := newEnv(t, withSetup(2))
 	for i, n := range []string{"acme/a", "acme/b", "acme/c"} {
