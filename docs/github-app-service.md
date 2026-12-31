@@ -29,9 +29,15 @@ tomosu app serve \
 ```
 
 Put it behind an HTTPS reverse proxy, and point the app's webhook (in the app's settings on GitHub)
-at `https://<your address>/webhook`, with the same webhook secret. Subscribe the app to the
-`installation`, `installation_repositories`, `check_run` and `issue_comment` events (`pull_request`
-and `push` are accepted too, and need nothing from the service).
+at `https://<your address>/webhook`, with the same webhook secret. The events it needs:
+
+- `installation` and `installation_repositories`: GitHub sends these to every app; they cannot be
+  subscribed to or turned off;
+- `check_run` (the **Fix all** button): sent automatically to an app with Checks write;
+- `issue_comment` (commands in pull requests): subscribe to **Issue comment**, which needs the
+  Issues read permission.
+
+`pull_request` and `push` are accepted too, and need nothing from the service.
 
 ### Permissions the app needs
 
@@ -46,7 +52,7 @@ further, to one repository and to what that one call or step needs.
 | Pull requests | Read and write | Opening the setup pull request; answering commands; in the runner, the review comment and fix pull requests |
 | Checks | Read and write | In the runner, the check run, its annotations and its **Fix all** button |
 | Actions | Read and write | Starting the workflow (`workflow_dispatch`) for a button or a command |
-| Issues | Read | Only if GitHub requires it to subscribe the app to the **Issue comment** event; the service never writes to issues |
+| Issues | Read | Required to subscribe the app to the **Issue comment** event, which carries `/tomosu` commands. Read only: the service never writes to issues, and adds no reaction to a command |
 
 It stops cleanly on Ctrl-C or SIGTERM: it stops taking requests and lets those in flight finish.
 

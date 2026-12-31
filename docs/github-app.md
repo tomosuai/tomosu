@@ -186,6 +186,7 @@ unavailable never fails the job.
 | Contents | Read and write | Read: the runner reads code, in your runner only. Write: the branch of a fix pull request. Nothing is ever pushed to an existing branch, or merged |
 | Actions | Read and write | Start the workflow when someone presses Fix all or comments a command |
 | Workflows | Read and write | The one setup pull request that adds `.github/workflows/tomosu.yml`. Fix pull requests never change workflow files |
+| Issues | Read | Receiving `/tomosu` comments (GitHub sends the **Issue comment** event only to apps that can read issues). Nothing is ever written to issues |
 
 **The workflow's permissions** are `contents: read` and `id-token: write`. The job's own
 `GITHUB_TOKEN` only reads. Each run gets a **separate installation token from the app service**, for
