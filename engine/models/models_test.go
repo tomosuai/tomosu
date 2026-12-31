@@ -252,3 +252,23 @@ func TestModelMismatch(t *testing.T) {
 		}
 	}
 }
+
+// GitHub's token formats as of 2026: installation tokens in the stateless
+// ghs_<app id>_<JWT> form (dots, dashes and underscores), and fine-grained
+// personal access tokens. Built by concatenation so no whole token sits in
+// the source (secret scanners would flag the test file).
+func TestRedactGitHubTokenFormats(t *testing.T) {
+	stateless := "ghs" + "_6474718_" + "eyJhbGciOiJSUzI1NiJ9" + "." + "eyJpc3MiOiJ4LXktejEyMyJ9" + "." + "c2lnbmF0dXJlLXBhcnQtLV8xMjM0NTY"
+	fineGrained := "github" + "_pat_" + "11ABCDEFG0123456789_" + strings.Repeat("aB3", 20)
+	classic := "ghp" + "_" + "abcdefghijklmnopqrstuvwxyz0123"
+	in := "auth = \"" + stateless + "\"\nheaders = {\"Authorization\": \"Bearer " + fineGrained + "\"}\nold(" + classic + ")\nghost_user = lookup(name)\n"
+	out := Redact(in)
+	for _, s := range []string{stateless, "6474718_eyJ", fineGrained, "11ABCDEFG", classic} {
+		if strings.Contains(out, s) {
+			t.Errorf("%q survived redaction:\n%s", s, out)
+		}
+	}
+	if !strings.Contains(out, "ghost_user = lookup(name)") {
+		t.Errorf("an ordinary name that starts like a token prefix was changed:\n%s", out)
+	}
+}
