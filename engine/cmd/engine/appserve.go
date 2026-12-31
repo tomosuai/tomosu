@@ -58,6 +58,8 @@ func appServe(ctx context.Context, args []string, out, errw io.Writer) error {
 	workflowRef := fs.String("workflow-ref", appsvc.DefaultWorkflowRef, "tag of the reusable workflow the setup pull request's workflow calls")
 	badgeBase := fs.String("badge-base-url", "", "where PRI badges are served (<url>/badge/OWNER/REPO.svg), for the badge line the setup pull request offers; empty leaves the line out")
 	docsURL := fs.String("docs-url", "", "documentation linked from setup pull requests and command replies")
+	eventsURL := fs.String("events-url", "", "where to send what the service did, as JSON events (https, or http to this machine); empty sends nothing")
+	eventsTokenFile := fs.String("events-token-file", "", "file holding the bearer token sent with the events; required with --events-url")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -91,12 +93,26 @@ func appServe(ctx context.Context, args []string, out, errw io.Writer) error {
 	if err != nil {
 		return fmt.Errorf("private key: %w", err)
 	}
+	var eventsToken string
+	switch {
+	case strings.TrimSpace(*eventsURL) != "" && *eventsTokenFile == "":
+		return errors.New("app serve --events-url needs --events-token-file: the file holding the bearer token sent with the events")
+	case strings.TrimSpace(*eventsURL) != "":
+		b, err := os.ReadFile(expandHome(*eventsTokenFile))
+		if err != nil {
+			return fmt.Errorf("events token: %w", err)
+		}
+		eventsToken = strings.TrimRight(string(b), "\r\n")
+	case *eventsTokenFile != "":
+		fmt.Fprintln(errw, "app serve: --events-token-file is set but --events-url is not; no events are sent")
+	}
 
 	srv, err := appsvc.New(appsvc.Config{
 		AppID: *appID, PrivateKeyPEM: string(pemBytes), WebhookSecret: secret,
 		DataDir:   expandHome(firstNonEmpty(*dataDir, brand.ConfigDir+"/data")),
 		GitHubAPI: *api, Issuer: *issuer, Audience: *audience, TrustProxy: *trustProxy,
 		SetupPRLimit: *setupLimit, WorkflowRef: *workflowRef, BadgeBaseURL: *badgeBase, DocsURL: *docsURL,
+		EventsURL: *eventsURL, EventsToken: eventsToken,
 		Log: log.New(errw, "app serve: ", log.LstdFlags),
 	})
 	if err != nil {

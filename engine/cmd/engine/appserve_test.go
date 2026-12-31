@@ -28,7 +28,7 @@ import (
 func appServeEnv(t *testing.T) (dir string, flags map[string]string) {
 	t.Helper()
 	dir = t.TempDir()
-	for _, v := range []string{"LISTEN", "APP_ID", "PRIVATE_KEY_FILE", "WEBHOOK_SECRET_FILE", "WEBHOOK_SECRET", "GITHUB_API", "OIDC_ISSUER", "OIDC_AUDIENCE", "TRUST_PROXY", "DATA_DIR", "SETUP_PR_LIMIT", "WORKFLOW_REF", "BADGE_BASE_URL", "DOCS_URL"} {
+	for _, v := range []string{"LISTEN", "APP_ID", "PRIVATE_KEY_FILE", "WEBHOOK_SECRET_FILE", "WEBHOOK_SECRET", "GITHUB_API", "OIDC_ISSUER", "OIDC_AUDIENCE", "TRUST_PROXY", "DATA_DIR", "SETUP_PR_LIMIT", "WORKFLOW_REF", "BADGE_BASE_URL", "DOCS_URL", "EVENTS_URL", "EVENTS_TOKEN_FILE"} {
 		t.Setenv(brand.Env("APP_SERVE_"+v), "")
 	}
 	t.Setenv(brand.Env("DATA_DIR"), filepath.Join(dir, "data"))
@@ -146,5 +146,45 @@ func TestAppServeChecksSetupFlags(t *testing.T) {
 	t.Setenv(brand.Env("APP_SERVE_WORKFLOW_REF"), "v0\nrun: evil")
 	if err := appServe(context.Background(), flagArgs(flags, ""), io.Discard, io.Discard); err == nil || !strings.Contains(err.Error(), "workflow ref") {
 		t.Errorf("a bad ref from the environment: %v", err)
+	}
+}
+
+// The event sink is off without --events-url; with one, app serve refuses
+// to start without a usable token file or with an address it would send
+// the token to in the clear.
+func TestAppServeChecksEventFlags(t *testing.T) {
+	dir, flags := appServeEnv(t)
+	tokFile := filepath.Join(dir, "events-token")
+	os.WriteFile(tokFile, []byte("sink-token\n"), 0o600)
+	emptyTok := filepath.Join(dir, "events-token-empty")
+	os.WriteFile(emptyTok, []byte("\n"), 0o600)
+	for name, tc := range map[string]struct {
+		extra []string
+		want  string
+	}{
+		"url without a token file": {[]string{"--events-url", "https://events.example.test/in"}, "events-token-file"},
+		"token file missing":       {[]string{"--events-url", "https://events.example.test/in", "--events-token-file", filepath.Join(dir, "nope")}, "events token"},
+		"empty token file":         {[]string{"--events-url", "https://events.example.test/in", "--events-token-file", emptyTok}, "token"},
+		"http to another machine":  {[]string{"--events-url", "http://events.example.test/in", "--events-token-file", tokFile}, "http is allowed only"},
+		"not http(s)":              {[]string{"--events-url", "ftp://events.example.test/in", "--events-token-file", tokFile}, "not an http(s) address"},
+		"credentials in the url":   {[]string{"--events-url", "https://u:p@events.example.test/in", "--events-token-file", tokFile}, "user name or password"},
+	} {
+		err := appServe(context.Background(), append(flagArgs(flags, ""), tc.extra...), io.Discard, io.Discard)
+		if err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: %v, want an error about %q", name, err, tc.want)
+		}
+	}
+	// From the environment too.
+	t.Setenv(brand.Env("APP_SERVE_EVENTS_URL"), "https://events.example.test/in")
+	if err := appServe(context.Background(), flagArgs(flags, ""), io.Discard, io.Discard); err == nil || !strings.Contains(err.Error(), "events-token-file") {
+		t.Errorf("events URL from the environment without a token: %v", err)
+	}
+	// http to this machine is fine: it starts, and stops when asked.
+	t.Setenv(brand.Env("APP_SERVE_EVENTS_URL"), "http://127.0.0.1:1/in")
+	t.Setenv(brand.Env("APP_SERVE_EVENTS_TOKEN_FILE"), tokFile)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	if err := appServe(ctx, flagArgs(flags, ""), io.Discard, io.Discard); err != nil {
+		t.Errorf("events to a loopback address: %v", err)
 	}
 }
