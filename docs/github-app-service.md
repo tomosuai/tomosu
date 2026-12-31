@@ -242,7 +242,9 @@ to review, the pull request's own branch is never pushed to, and nothing is merg
 - **A pull request from a fork:** `fix` gets a reply that fixes can't be pushed to a fork; `explain`
   and `rescan` still run.
 - **No `tomosu.yml` on the default branch** (or one that takes no commands): one reply saying so,
-  linking `--docs-url` when it is set.
+  linking `--docs-url` when it is set, once per pull request; later commands on it are only logged.
+  The service remembers which pull requests it told in memory (the last 10,000), so a restart can
+  lead to one more reply.
 - **Fix all** works only on check runs this app created (matched by `--app-id`; a client id is matched
   against the check run's app's client id).
 

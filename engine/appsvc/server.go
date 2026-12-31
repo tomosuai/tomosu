@@ -133,6 +133,9 @@ type Server struct {
 	app      *ghapp.App
 	limit    *limiter
 	queue    *workQueue
+	// toldNoWorkflow are the pull requests already told that the workflow
+	// is missing or out of date: each is told once.
+	toldNoWorkflow *pullSet
 }
 
 // New checks cfg and opens the store.
@@ -174,8 +177,9 @@ func New(cfg Config) (*Server, error) {
 	gh.HTTP = hc
 	s := &Server{
 		cfg: cfg, store: store, gh: gh, app: cfg.app(),
-		verifier: &Verifier{Issuer: cfg.Issuer, Audience: cfg.Audience, HTTP: hc, Now: cfg.Now},
-		limit:    newLimiter(cfg.TokenRate, cfg.TokenBurst, cfg.Now),
+		verifier:       &Verifier{Issuer: cfg.Issuer, Audience: cfg.Audience, HTTP: hc, Now: cfg.Now},
+		limit:          newLimiter(cfg.TokenRate, cfg.TokenBurst, cfg.Now),
+		toldNoWorkflow: newPullSet(maxRepliedPulls),
 	}
 	s.queue = newWorkQueue(cfg.Workers, cfg.QueueSize, s.logf)
 	return s, nil

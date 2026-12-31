@@ -5,6 +5,7 @@
 package appsvc
 
 import (
+	"fmt"
 	"net/http"
 	"reflect"
 	"strings"
@@ -292,6 +293,8 @@ func TestCommentFixOnFork(t *testing.T) {
 	}
 }
 
+// The reply that the workflow is missing comes once per pull request, not
+// on every command.
 func TestCommandWithoutTheWorkflow(t *testing.T) {
 	e, r := cmdEnv(t)
 	e.srv.cfg.DocsURL = testDocs
@@ -301,23 +304,59 @@ func TestCommandWithoutTheWorkflow(t *testing.T) {
 	if len(got) != 1 || !strings.Contains(got[0], "is not on the default branch") || !strings.Contains(got[0], testDocs) {
 		t.Fatalf("replies: %q", got)
 	}
-	// The button too.
+	// Not again for this pull request: another command, or the button.
+	e.send("issue_comment", commentEvent(user("alice"), cmdPrefix+" explain "+testFinding))
 	e.send("check_run", checkRunEvent(user("alice"), testAppID, prNumber))
-	if got := comments(e); len(got) != 2 {
-		t.Fatalf("replies after the button: %q", got)
+	if got := comments(e); len(got) != 1 {
+		t.Fatalf("replies after more commands: %q", got)
 	}
-	// A workflow that takes no such inputs is named as out of date.
-	e.gh.repos.do(func() {
-		r.files["main"][".github/workflows/"+WorkflowFile] = "name: old\n"
-		r.refuseDispatch = true
-	})
-	e.srv.cfg.DocsURL = ""
-	e.send("issue_comment", commentEvent(user("alice"), cmdPrefix+" rescan"))
-	got = comments(e)
-	if len(got) != 3 || !strings.Contains(got[2], "doesn't accept this command") || strings.Contains(got[2], "http") {
-		t.Fatalf("replies: %q", got)
+	if n := len(e.gh.repos.find(http.MethodPost, "/dispatches")); n != 3 {
+		t.Fatalf("each command still tried the workflow: %d dispatches", n)
+	}
+	// Another pull request is told once too.
+	other := commentEvent(user("alice"), cmdPrefix+" rescan")
+	other["issue"] = map[string]any{"number": prNumber + 1, "pull_request": map[string]any{"url": "x"}}
+	e.send("issue_comment", other)
+	e.send("issue_comment", other)
+	if n := len(e.gh.repos.find(http.MethodPost, fmt.Sprintf("/issues/%d/comments", prNumber+1))); n != 1 {
+		t.Fatalf("replies on #%d: %d", prNumber+1, n)
 	}
 	assertNoPushOrMerge(t, e.gh.repos)
+
+	// A workflow that takes no such inputs is named as out of date.
+	e2, r2 := cmdEnv(t)
+	e2.gh.repos.do(func() {
+		r2.files["main"][".github/workflows/"+WorkflowFile] = "name: old\n"
+		r2.refuseDispatch = true
+	})
+	e2.send("issue_comment", commentEvent(user("alice"), cmdPrefix+" rescan"))
+	e2.send("issue_comment", commentEvent(user("alice"), cmdPrefix+" rescan"))
+	got = comments(e2)
+	if len(got) != 1 || !strings.Contains(got[0], "doesn't accept this command") || strings.Contains(got[0], "http") {
+		t.Fatalf("replies: %q", got)
+	}
+	assertNoPushOrMerge(t, e2.gh.repos)
+}
+
+// The remembered pull requests are bounded: the oldest is forgotten first.
+func TestPullSetIsBounded(t *testing.T) {
+	p := newPullSet(3)
+	for i := 1; i <= 3; i++ {
+		if !p.first(pullKey{1, i}) {
+			t.Fatalf("#%d not new", i)
+		}
+	}
+	if p.first(pullKey{1, 2}) || !p.first(pullKey{2, 2}) {
+		t.Fatal("a repository's pull requests are not told apart")
+	}
+	// #1 was the oldest, so it went to make room.
+	if p.len() != 3 || !p.first(pullKey{1, 1}) || p.first(pullKey{2, 2}) {
+		t.Fatalf("eviction: %d remembered", p.len())
+	}
+	p.forget(pullKey{2, 2})
+	if !p.first(pullKey{2, 2}) {
+		t.Fatal("forget")
+	}
 }
 
 // The app's own check runs are known by client id when the service is

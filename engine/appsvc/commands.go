@@ -263,7 +263,14 @@ func (s *Server) runCommand(ctx context.Context, c *repoClient, r commandRun) {
 	})
 	if errors.Is(err, errNoWorkflow) || errors.Is(err, errWorkflowRefused) {
 		s.logf("%s: %s not started: %v", where, cmd.Name, err)
+		// Once per pull request: every later command would get the same answer.
+		key := pullKey{repoID: c.repoID, pr: pr}
+		if !s.toldNoWorkflow.first(key) {
+			s.logf("%s: already told about the workflow; not replying again", where)
+			return
+		}
 		if err := c.comment(ctx, pr, s.noWorkflowReply(err)); err != nil {
+			s.toldNoWorkflow.forget(key)
 			s.logf("%s: replying: %v", where, err)
 		}
 		return
