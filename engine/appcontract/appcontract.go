@@ -145,7 +145,7 @@ const (
 
 	// command.refused
 	ReasonNotWriter        = "not_writer"        // the requester has no write access
-	ReasonFork             = "fork"              // a fix for a pull request from a fork
+	ReasonFork             = "fork"              // a fix for a pull request from a fork (also token.refused: a pull request run from a fork, or whose ref names no pull request)
 	ReasonUnknown          = "unknown"           // not a command the app knows
 	ReasonWorkflowMissing  = "workflow_missing"  // the workflow is not on the default branch
 	ReasonWorkflowOutdated = "workflow_outdated" // the workflow takes no such command

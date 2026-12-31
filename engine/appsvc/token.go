@@ -7,9 +7,12 @@ package appsvc
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"maps"
 	"net/http"
+	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -38,6 +41,33 @@ var stepEvents = map[string]map[string]bool{
 // on behalf of pull requests from forks.
 var refusedEvents = map[string]bool{"pull_request_target": true, "workflow_run": true}
 
+// pullEvents run for a pull request, at refs/pull/<n>/merge. GitHub gives
+// such a run from a fork no OIDC token by default, but a private
+// repository can send fork pull requests write tokens, and the OIDC token
+// says nothing about forks: the service reads the pull request and refuses
+// one whose head is in another repository.
+var pullEvents = map[string]bool{"pull_request": true, "pull_request_review": true, "pull_request_review_comment": true}
+
+// pullCheckPermissions are the token the service mints to read that pull
+// request, and nothing more.
+var pullCheckPermissions = map[string]string{"pull_requests": "read", "metadata": "read"}
+
+var pullRef = regexp.MustCompile(`^refs/pull/([1-9][0-9]{0,9})/merge$`)
+
+// pullNumber is the pull request number in a pull request run's ref, 0
+// when the ref is not refs/pull/<n>/merge.
+func pullNumber(ref string) int {
+	m := pullRef.FindStringSubmatch(ref)
+	if m == nil {
+		return 0
+	}
+	n, err := strconv.Atoi(m[1])
+	if err != nil || n <= 0 {
+		return 0
+	}
+	return n
+}
+
 const maxTokenBody = 4 << 10
 
 // TokenReply is the answer to POST /token.
@@ -59,6 +89,18 @@ func (s *Server) installationFromGitHub(r *http.Request, repo string) (*Installa
 		return nil, err
 	}
 	return &Installation{ID: gi.ID, AccountID: gi.Account.ID, Login: gi.Account.Login, AccountType: gi.Account.Type, Suspended: gi.SuspendedAt != nil}, nil
+}
+
+// pullFromFork reads pull request n of the repository, with a token of
+// the installation for that repository that can only read pull requests,
+// and says whether it comes from a fork (or a deleted one).
+func (s *Server) pullFromFork(r *http.Request, inst, repoID int64, repo string, n int) (bool, error) {
+	tok, err := s.gh.ScopedInstallationToken(r.Context(), s.app, inst, ghapp.TokenScope{
+		RepositoryIDs: []int64{repoID}, Permissions: maps.Clone(pullCheckPermissions)})
+	if err != nil {
+		return false, fmt.Errorf("token to read the pull request: %w", err)
+	}
+	return s.gh.PullFromFork(r.Context(), tok.Token, repo, n)
 }
 
 func (s *Server) handleToken(w http.ResponseWriter, r *http.Request) {
@@ -184,6 +226,29 @@ func (s *Server) handleToken(w http.ResponseWriter, r *http.Request) {
 		refuse(in, appcontract.ReasonOwnerMismatch)
 		writeError(w, http.StatusForbidden, "the repository's owner is not the installation's account")
 		return
+	}
+
+	if pullEvents[claims.EventName] {
+		n := pullNumber(claims.Ref)
+		if n == 0 {
+			s.logf("token: refused %s: event %s at ref %q, which names no pull request", who, claims.EventName, claims.Ref)
+			refuse(in, appcontract.ReasonFork)
+			writeError(w, http.StatusForbidden, "the run's ref names no pull request, so it cannot be checked for a fork")
+			return
+		}
+		fork, err := s.pullFromFork(r, in.ID, claims.RepositoryID, claims.Repository, n)
+		if err != nil {
+			s.logf("token: reading %s#%d: %v", who, n, err)
+			refuse(in, appcontract.ReasonGitHubError)
+			writeError(w, http.StatusBadGateway, "could not read the pull request from GitHub")
+			return
+		}
+		if fork {
+			s.logf("token: refused %s: pull request #%d is from a fork", who, n)
+			refuse(in, appcontract.ReasonFork)
+			writeError(w, http.StatusForbidden, "runs for pull requests from forks get no token")
+			return
+		}
 	}
 
 	tok, err := s.gh.ScopedInstallationToken(r.Context(), s.app, in.ID, ghapp.TokenScope{

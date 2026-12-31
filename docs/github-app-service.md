@@ -131,6 +131,11 @@ Content-Type: application/json
 | `scan` | contents: read, checks: write, pull requests: write, metadata: read |
 | `fix` | contents: write, pull requests: write, metadata: read; only for a run started by `workflow_dispatch` (the fix workflow the app starts) |
 
+For a pull request run, the service first reads that pull request (the number in the token's `ref`,
+`refs/pull/<number>/merge`) with a second installation token for the same repository that can only
+read pull requests and metadata, and refuses a pull request from a fork; see [Security
+model](#security-model).
+
 Which installation covers the repository comes from the webhooks the service has received. When it has
 no record (a webhook was missed while it was down, or a new repository joined an "all repositories"
 installation, which GitHub sends no event for), it asks GitHub once with the app's own key. Either way
@@ -144,10 +149,10 @@ keep it or log it.
 | Answer | When |
 |---|---|
 | `401` | No OIDC token, or one that fails a check below |
-| `403` | The token names no repository; the run was started by `pull_request_target` or `workflow_run`; a `fix` step from any event but `workflow_dispatch`; the app is not installed on the repository; the installation is suspended; or the repository's owner is not the installation's account |
+| `403` | The token names no repository; the run was started by `pull_request_target` or `workflow_run`; a `fix` step from any event but `workflow_dispatch`; the app is not installed on the repository; the installation is suspended; the repository's owner is not the installation's account; or a pull request run (`pull_request`, `pull_request_review`, `pull_request_review_comment`) whose pull request is from a fork (or a deleted one), or whose `ref` names no pull request |
 | `400` | A body that is not JSON, or an unknown `step` |
 | `429` | More than 30 requests a minute (bursts of 10) from one address |
-| `502` | GitHub did not issue the token (for example, the installation lacks a permission), or could not be asked which installation covers the repository |
+| `502` | GitHub did not issue the token (for example, the installation lacks a permission), could not be asked which installation covers the repository, or could not say whether a pull request run's pull request is from a fork |
 | `503` | The OIDC issuer's keys could not be fetched |
 
 A workflow gets a token like this (it needs `permissions: id-token: write`):
@@ -215,7 +220,7 @@ on:
       requested_by: { description: "who asked", type: string, default: "" }
 permissions:
   contents: read
-  id-token: write        # GitHub vouches for this run to the app service (never given to forks)
+  id-token: write        # GitHub vouches for this run to the app service (by default not given to forks' pull requests)
 jobs:
   tomosu:
     uses: tomosuai/tomosu/.github/workflows/app.yml@v0
@@ -290,7 +295,7 @@ characters at most) and `count` (a number).
 | `fix_all.dispatched` | The **Fix all** button started the workflow | The installation, its account, the repository and the pull request |
 | `command.refused` | A command or a button press was not run | As above; `command` when it is known, `event_name` (`issue_comment` or `check_run`) and `reason`: `not_writer`, `fork`, `unknown`, `bot`, `workflow_missing`, `workflow_outdated` (the workflow takes no such command), `github_error` |
 | `token.issued` | `POST /token` gave a workflow run a token | The installation, its account, the repository from the run's OIDC token, `step` and `event_name` (the run's workflow event) |
-| `token.refused` | `POST /token` refused a run with a valid OIDC token | The repository (when the token names one), the installation and account when known, `step`, `event_name` and `reason`: `no_repository`, `refused_event`, `step_event`, `not_installed`, `suspended`, `owner_mismatch`, `bad_request`, `store_error`, `github_error` |
+| `token.refused` | `POST /token` refused a run with a valid OIDC token | The repository (when the token names one), the installation and account when known, `step`, `event_name` and `reason`: `no_repository`, `refused_event`, `step_event`, `not_installed`, `suspended`, `owner_mismatch`, `fork` (a pull request run from a fork, or one whose `ref` names no pull request), `bad_request`, `store_error`, `github_error` |
 
 A token request whose OIDC token fails a check (`401`), that is rate-limited (`429`) or that arrives
 while the issuer's keys are unavailable (`503`) sends no event: nothing in it can be trusted. A
@@ -325,9 +330,14 @@ dropped. Events are not kept on disk, so a restart loses those not yet sent.
 - **The repository must belong to the installation's account.** The run's `repository_owner_id` must
   be the installation's account id, so a repository that moved to another account gets nothing
   until the app is installed there.
-- **Forks get nothing.** GitHub gives no OIDC token to workflows run for pull requests from forks,
-  and runs started by `pull_request_target` or `workflow_run` (the base repository's rights on a fork's behalf) are
-  refused. Fork pull requests get the plain Action's results only.
+- **Forks get nothing.** By default GitHub gives no OIDC token to workflows run for pull requests
+  from forks. A private repository can change that ("Send write tokens to workflows from pull
+  requests"), and the OIDC token does not say whether the pull request is from a fork, so for a run
+  started by `pull_request`, `pull_request_review` or `pull_request_review_comment` the service reads
+  the pull request named in the token's `ref` (`refs/pull/<number>/merge`) and refuses (`403`) one
+  whose head is in another repository, or in a deleted one, and a run whose `ref` names no pull
+  request. Runs started by `pull_request_target` or `workflow_run` (the base repository's rights on a
+  fork's behalf) are refused. Fork pull requests get the plain Action's results only.
 - **Suspended installations get nothing.**
 - **Webhooks are signed.** Unsigned or wrongly signed webhooks are refused before they are read, and
   replays of a delivery are ignored.

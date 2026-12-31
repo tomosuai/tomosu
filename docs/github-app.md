@@ -41,7 +41,7 @@ on:
       requested_by: { description: "who asked", type: string, default: "" }
 permissions:
   contents: read
-  id-token: write        # GitHub vouches for this run to the app service (never given to forks)
+  id-token: write        # GitHub vouches for this run to the app service (by default not given to forks' pull requests)
 jobs:
   tomosu:
     uses: tomosuai/tomosu/.github/workflows/app.yml@v0
@@ -161,8 +161,10 @@ branch like a push.
 
 ## Pull requests from forks, and plain mode
 
-GitHub gives no OIDC token to pull requests from forks, so the app cannot vouch for them and gives
-them no token. Their runs are in **plain mode**: the result is in the job summary, and new problems
+By default GitHub gives no OIDC token to pull requests from forks, so the app cannot vouch for them
+and gives them no token. A private repository can send tokens to fork pull requests ("Send write
+tokens to workflows from pull requests" in its Actions settings); the app service then reads the
+pull request and still refuses a run whose pull request comes from a fork. Their runs are in **plain mode**: the result is in the job summary, and new problems
 are annotations in the run (workflow commands, which need no token). Nothing is posted to the pull
 request and the job passes. Fix pull requests are never made for forks; `/tomosu explain` and
 `/tomosu rescan` still work on them, run from your default branch.

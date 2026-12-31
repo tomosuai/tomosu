@@ -135,8 +135,10 @@ it. It never receives code. What reaches it:
   token, when the workflow asks for an installation token. GitHub puts details of the run in it
   (repository, owner, branch or tag, workflow, event, the person who started it). The service uses
   the repository's id and name, the owner's id, the event and the ref to decide, keeps none of
-  them, and logs the repository name, the step, the event and the installation id. The token it
-  returns is GitHub's, for that one repository, and is neither kept nor logged.
+  them, and logs the repository name, the step, the event and the installation id. For a pull
+  request run it also reads that pull request from GitHub, only to see whether it comes from a fork,
+  and keeps nothing of it. The token it returns is GitHub's, for that one repository, and is neither
+  kept nor logged.
 - **From button presses and pull request comments** (the `check_run` and `issue_comment`
   webhooks), the check run's app and pull request number, the comment's text and who sent it. The
   service reads a comment only to see whether its first line is a `/tomosu` command, asks GitHub

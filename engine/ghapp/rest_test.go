@@ -97,3 +97,30 @@ func TestIsRefExists(t *testing.T) {
 		}
 	}
 }
+
+// With both repositories' ids, the head is compared with the base by id, so
+// a renamed repository is not a fork and a fork with the same name is.
+func TestPullFromForkByID(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		side := func(id int64, name string) map[string]any {
+			return map[string]any{"repo": map[string]any{"id": id, "full_name": name}}
+		}
+		switch r.URL.Path {
+		case "/repos/o/r/pulls/1": // renamed since the run started
+			_ = json.NewEncoder(w).Encode(map[string]any{"head": side(5, "o/r-new"), "base": side(5, "o/r-new")})
+		case "/repos/o/r/pulls/2": // a fork that took the same name
+			_ = json.NewEncoder(w).Encode(map[string]any{"head": side(6, "o/r"), "base": side(5, "o/r")})
+		case "/repos/o/r/pulls/3": // a deleted fork
+			_ = json.NewEncoder(w).Encode(map[string]any{"head": map[string]any{"repo": nil}, "base": side(5, "o/r")})
+		default:
+			http.Error(w, `{"message":"Not Found"}`, http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+	c := NewClient(HostsFor(srv.URL, ""))
+	for n, want := range map[int]bool{1: false, 2: true, 3: true} {
+		if fork, err := c.PullFromFork(context.Background(), "tok", "o/r", n); err != nil || fork != want {
+			t.Errorf("#%d: fork %v %v, want %v", n, fork, err, want)
+		}
+	}
+}

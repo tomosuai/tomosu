@@ -255,7 +255,8 @@ type ActionsRun struct {
 
 // FromActions reads GitHub Actions' environment. ok is false outside Actions.
 // CanSign says whether the workflow may ask for a signed token
-// (permissions: id-token: write; never given to pull requests from forks).
+// (permissions: id-token: write; by default GitHub does not give it to pull
+// requests from forks).
 func FromActions(getenv func(string) string) (run ActionsRun, ok bool) {
 	if getenv("GITHUB_ACTIONS") != "true" {
 		return ActionsRun{}, false

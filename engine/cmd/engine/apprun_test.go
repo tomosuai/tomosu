@@ -446,7 +446,8 @@ func TestAppRunPlainModeWritesNothingToGitHub(t *testing.T) {
 		return out
 	}
 
-	// A fork: no token is even asked for (GitHub gives forks no OIDC token anyway).
+	// A fork: no token is even asked for (GitHub gives forks no OIDC token by
+	// default, and the service refuses them when it does).
 	env, summary := appEnv(t, f, "pull_request", head, map[string]any{"pull_request": prJSON(7, base, head, "Evil/Widget")})
 	out := run(env, summary)
 	if len(f.tokenSteps) != 0 || !strings.Contains(out, "forks") {

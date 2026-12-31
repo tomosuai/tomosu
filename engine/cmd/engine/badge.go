@@ -188,7 +188,7 @@ func refreshBadgeFromActions(ctx context.Context, cfg *config.Config, dataDir st
 		return errors.New(badge.Reason("wrong_event"))
 	}
 	if !run.CanSign() {
-		return errors.New("add `permissions: id-token: write` to the job so GitHub can vouch for this run (it is never given to pull requests from forks)")
+		return errors.New("add `permissions: id-token: write` to the job so GitHub can vouch for this run (by default GitHub does not give it to pull requests from forks)")
 	}
 	c, audience, err := badgeCloud(cfg, dataDir)
 	if err != nil {

@@ -98,7 +98,7 @@ func WorkflowYAML(defaultBranch, ref string) string {
       ` + appcontract.InputRequestedBy + `: { description: "who asked", type: string, default: "" }
 permissions:
   contents: read
-  id-token: write        # GitHub vouches for this run to the app service (never given to forks)
+  id-token: write        # GitHub vouches for this run to the app service (by default not given to forks' pull requests)
 jobs:
   ` + brand.ProductName + `:
     uses: ` + reusableWorkflow(ref) + `

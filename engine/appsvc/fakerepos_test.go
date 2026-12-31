@@ -229,11 +229,18 @@ func (f *fakeRepos) serve(w http.ResponseWriter, r *http.Request) {
 		n, _ := strconv.Atoi(strings.TrimPrefix(rest, "/pulls/"))
 		for _, p := range repo.pulls {
 			if p.Number == n {
+				// As GitHub: each side's repository with its id (a fork's is
+				// another id), and null for a deleted fork.
 				var hr any
 				if p.HeadRepo != "" {
-					hr = map[string]string{"full_name": p.HeadRepo}
+					id := repo.ID
+					if !strings.EqualFold(p.HeadRepo, repo.FullName) {
+						id = 900000 + int64(n)
+					}
+					hr = map[string]any{"id": id, "full_name": p.HeadRepo}
 				}
-				reply(http.StatusOK, map[string]any{"number": n, "head": map[string]any{"ref": p.Head, "repo": hr}})
+				reply(http.StatusOK, map[string]any{"number": n, "head": map[string]any{"ref": p.Head, "repo": hr},
+					"base": map[string]any{"ref": p.Base, "repo": map[string]any{"id": repo.ID, "full_name": repo.FullName}}})
 				return
 			}
 		}

@@ -35,6 +35,7 @@ func EscapePath(p string) string {
 // RepoRef is a repository as GitHub names it in a pull request's head or
 // base.
 type RepoRef struct {
+	ID       int64  `json:"id,omitempty"`
 	FullName string `json:"full_name"`
 }
 
@@ -45,17 +46,25 @@ func FromFork(head *RepoRef, repo string) bool {
 }
 
 // PullFromFork reads pull request n of repo and says whether it comes from
-// a fork.
+// a fork: its head repository is not its base repository (compared by id
+// when GitHub gives both, else by name with repo), or was deleted.
 func (c *Client) PullFromFork(ctx context.Context, token, repo string, n int) (bool, error) {
 	var pr struct {
 		Head struct {
 			Repo *RepoRef `json:"repo"`
 		} `json:"head"`
+		Base struct {
+			Repo *RepoRef `json:"repo"`
+		} `json:"base"`
 	}
 	if err := c.API(ctx, http.MethodGet, fmt.Sprintf("%s/pulls/%d", RepoPath(repo), n), token, nil, &pr); err != nil {
 		return false, err
 	}
-	return FromFork(pr.Head.Repo, repo), nil
+	head, base := pr.Head.Repo, pr.Base.Repo
+	if head != nil && base != nil && head.ID > 0 && base.ID > 0 {
+		return head.ID != base.ID, nil
+	}
+	return FromFork(head, repo), nil
 }
 
 // CommentPath is where comments on issue or pull request n of repo are
