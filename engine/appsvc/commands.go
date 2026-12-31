@@ -266,11 +266,6 @@ func (s *Server) runCommand(ctx context.Context, c *repoClient, r commandRun) {
 		s.refused(c, r, appcontract.ReasonUnknown)
 		return
 	}
-	if r.commentID > 0 {
-		if err := c.react(ctx, r.commentID, "eyes"); err != nil {
-			s.logf("%s: reacting: %v", where, err) // not worth stopping for
-		}
-	}
 	if cmd.Name == appcontract.CommandFix && r.commentID > 0 {
 		fork, err := c.fromFork(ctx, pr)
 		if err != nil {

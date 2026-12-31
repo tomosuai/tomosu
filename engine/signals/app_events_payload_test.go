@@ -60,7 +60,7 @@ func TestAppEventsCarryNoPerson(t *testing.T) {
 	defer sink.Close()
 
 	// GitHub, as far as a command needs it: tokens, the sender's access,
-	// the pull request, the reaction, replies and the workflow dispatch.
+	// the pull request, replies and the workflow dispatch.
 	gh := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		p := r.URL.Path
@@ -72,7 +72,7 @@ func TestAppEventsCarryNoPerson(t *testing.T) {
 			io.WriteString(w, `{"permission":"write","role_name":"write"}`)
 		case p == "/repos/acme/shop/pulls/17":
 			io.WriteString(w, `{"number":17,"head":{"ref":"feature","repo":{"full_name":"acme/shop"}}}`)
-		case strings.HasSuffix(p, "/reactions"), strings.HasSuffix(p, "/comments"):
+		case strings.HasSuffix(p, "/comments"):
 			w.WriteHeader(http.StatusCreated)
 			io.WriteString(w, `{"id":1}`)
 		case p == "/repos/acme/shop/actions/workflows/"+appcontract.WorkflowFile+"/dispatches":

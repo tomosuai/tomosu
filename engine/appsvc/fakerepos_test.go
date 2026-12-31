@@ -21,7 +21,7 @@ import (
 
 // fakeRepos is the part of the stand-in GitHub the service calls for its
 // own work: repositories, refs, contents, pull requests, collaborator
-// permissions, workflow dispatches, comments and reactions. Every call is
+// permissions, workflow dispatches, and comments. Every call is
 // recorded, whatever its answer.
 type fakeRepos struct {
 	mu    sync.Mutex
@@ -278,9 +278,6 @@ func (f *fakeRepos) serve(w http.ResponseWriter, r *http.Request) {
 
 	case r.Method == http.MethodPost && regexp.MustCompile(`^/issues/\d+/comments$`).MatchString(rest):
 		reply(http.StatusCreated, map[string]any{"id": 9000})
-
-	case r.Method == http.MethodPost && regexp.MustCompile(`^/issues/comments/\d+/reactions$`).MatchString(rest):
-		reply(http.StatusCreated, map[string]any{"content": str("content")})
 
 	default:
 		fail(http.StatusNotFound, "Not Found")

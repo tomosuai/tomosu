@@ -201,8 +201,8 @@ func TestCommentCommands(t *testing.T) {
 		if len(got) != 1 || !reflect.DeepEqual(got[0], dispatchBody(tc.command, tc.finding, "alice")) {
 			t.Fatalf("%q: dispatches %v", tc.body, got)
 		}
-		reacts := e.gh.repos.find(http.MethodPost, "/reactions")
-		if len(reacts) != 1 || reacts[0].Path != "/repos/acme/shop/issues/comments/555/reactions" || reacts[0].Body["content"] != "eyes" {
+		// No reaction: it would need issues write. The run's reply is the feedback.
+		if reacts := e.gh.repos.find(http.MethodPost, "/reactions"); len(reacts) != 0 {
 			t.Fatalf("%q: reactions %+v", tc.body, reacts)
 		}
 		if got := comments(e); len(got) != 0 {

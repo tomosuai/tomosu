@@ -43,7 +43,7 @@ further, to one repository and to what that one call or step needs.
 | Metadata | Read | Required by GitHub; the service also reads a commenter's access level with it |
 | Contents | Read and write | The setup pull request's branch and file; in the runner, reading the code and pushing a fix pull request's branch |
 | Workflows | Read and write | The setup pull request adds a file under `.github/workflows/`, which GitHub allows only with this permission. Fix pull requests never change workflow files |
-| Pull requests | Read and write | Opening the setup pull request; reacting to and answering commands; in the runner, the review comment and fix pull requests |
+| Pull requests | Read and write | Opening the setup pull request; answering commands; in the runner, the review comment and fix pull requests |
 | Checks | Read and write | In the runner, the check run, its annotations and its **Fix all** button |
 | Actions | Read and write | Starting the workflow (`workflow_dispatch`) for a button or a command |
 | Issues | Read | Only if GitHub requires it to subscribe the app to the **Issue comment** event; the service never writes to issues |
@@ -235,9 +235,10 @@ maintain or admin) can ask for work on a pull request:
 | Comment `/tomosu rescan` | The pull request is scanned again at its current head |
 
 A finding id looks like `f-0123456789ab`; the check run lists them. The command must open the
-comment's first line. The service reacts 👀 to the comment, then starts `tomosu.yml` on the default
-branch with `workflow_dispatch` and the inputs `command`, `pr`, `finding` and `requested_by`; the work
-runs in the repository's own runner. Fixes are proposals: each arrives as a new pull request for you
+comment's first line. The service starts `tomosu.yml` on the default branch with `workflow_dispatch`
+and the inputs `command`, `pr`, `finding` and `requested_by`; the work runs in the repository's own
+runner. The service adds no reaction to the comment (that would need issues write, which the app
+does not ask for): the run's reply, comment or check run is the answer. Fixes are proposals: each arrives as a new pull request for you
 to review, the pull request's own branch is never pushed to, and nothing is merged.
 
 - **No write access:** no response at all.

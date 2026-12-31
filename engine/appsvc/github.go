@@ -25,9 +25,10 @@ import (
 //     pull request). Writing a file under .github/workflows needs workflows.
 //   - dispatch: check who may run a command (metadata) and start the
 //     workflow (actions).
-//   - reply: react to a command, read a pull request to see whether it is
-//     from a fork, and answer on it. GitHub takes pull requests write for
-//     reactions to and comments on a pull request's conversation.
+//   - reply: read a pull request to see whether it is from a fork, and
+//     answer on it. GitHub takes pull requests write for comments on a pull
+//     request's conversation. The service adds no reaction to a command:
+//     that would need issues write, which the app does not ask for.
 var ServicePermissions = map[string]map[string]string{
 	"setup":    {"contents": "write", "workflows": "write", "pull_requests": "write", "metadata": "read"},
 	"dispatch": {"actions": "write", "metadata": "read"},
@@ -154,11 +155,6 @@ func (c *repoClient) comment(ctx context.Context, n int, body string) error {
 	}
 	_, err = c.s.gh.Comment(ctx, tok, c.repo, n, body)
 	return err
-}
-
-// react adds content (eyes, …) to an issue or pull request comment.
-func (c *repoClient) react(ctx context.Context, commentID int64, content string) error {
-	return c.call(ctx, "reply", http.MethodPost, fmt.Sprintf("/issues/comments/%d/reactions", commentID), map[string]string{"content": content}, nil)
 }
 
 // fromFork reports whether pull request n comes from another repository
