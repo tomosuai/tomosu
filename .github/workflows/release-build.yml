@@ -45,6 +45,10 @@ jobs:
           - { os: macos-15-intel, goos: darwin, goarch: amd64 }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
+    env:
+      # Without it, cgo targets the runner's own macOS (v0.1.0-rc.1 needed 15.0). 13.0 is the
+      # oldest macOS Go 1.27 supports; raise it with the Go toolchain (go.dev/wiki/MinimumRequirements).
+      MACOSX_DEPLOYMENT_TARGET: "13.0"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { fetch-depth: 0, persist-credentials: false }
@@ -62,9 +66,27 @@ jobs:
         if: inputs.test-key
         run: cp "$RUNNER_TEMP/rules/release.pub.json" engine/internal/snapshot/release.pub.json
       - name: Build with the signed community rules
-        run: make snapshot-signed RELEASE_BUNDLE="$RUNNER_TEMP/rules/rules-community-$VERSION.json" VERSION="$VERSION"
+        run: make snapshot-signed RELEASE_BUNDLE="$RUNNER_TEMP/rules/rules-community-$VERSION.json" VERSION="$VERSION" 2>&1 | tee "$RUNNER_TEMP/build.log"
       - name: Smoke test
         run: scripts/release-smoke.sh "$VERSION"
+      # The newest glibc the binary needs, from its symbol versions: 2.34 or older runs on RHEL 9,
+      # Amazon Linux 2023, Ubuntu 22.04 and Debian 12.
+      - name: The Linux binary runs on glibc 2.34 and later
+        if: runner.os == 'Linux'
+        run: |
+          bin=$(awk '/^binary_name:/{print $2}' branding.yaml)
+          need=$(objdump -T "bin/$bin" | grep -oE 'GLIBC_[0-9]+\.[0-9]+(\.[0-9]+)?' | sed 's/GLIBC_//' | sort -V | tail -1)
+          echo "needs glibc $need"
+          [ "$(printf '%s\n' "$need" 2.34 | sort -V | tail -1)" = 2.34 ] || { echo "::error::bin/$bin needs glibc $need; the floor is 2.34"; exit 1; }
+      - name: The macOS binary runs on macOS 13 and later
+        if: runner.os == 'macOS'
+        run: |
+          bin=$(awk '/^binary_name:/{print $2}' branding.yaml)
+          minos=$(otool -l "bin/$bin" | awk '/LC_BUILD_VERSION/{f=1} f&&$1=="minos"{print $2; exit}')
+          echo "minos=$minos"
+          [ "$minos" = "$MACOSX_DEPLOYMENT_TARGET" ] || { echo "::error::bin/$bin needs macOS $minos, want $MACOSX_DEPLOYMENT_TARGET"; exit 1; }
+          # The C code (tree-sitter, SQLite) too: the linker warns about any object built for a newer macOS.
+          if grep -m3 "was built for newer" "$RUNNER_TEMP/build.log"; then echo "::error::C objects target a newer macOS than $MACOSX_DEPLOYMENT_TARGET"; exit 1; fi
       - name: Third-party licences
         run: make third-party-licenses
       - name: Package, and check what the tarball holds
