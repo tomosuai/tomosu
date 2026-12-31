@@ -22,3 +22,4 @@ install_script_url: https://get.example.invalid
 rules_registry_url: https://rules.example.invalid
 docs_url: https://tomosu.ai/docs   # documentation site (SARIF informationUri)
 cloud_url: https://user-ms.tomosu.ai   # Tomosu cloud: PRI sign-up (Google or GitHub)
+app_url: https://user-ms.tomosu.ai/app   # the GitHub App service `app run` asks for its token (docs/github-app.md)
