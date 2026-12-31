@@ -12,15 +12,12 @@ package main
 import (
 	"bytes"
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"net/http"
-	"os"
-	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -32,11 +29,9 @@ import (
 	"github.com/tomosuai/tomosu/engine/cloudclient"
 	"github.com/tomosuai/tomosu/engine/explain"
 	"github.com/tomosuai/tomosu/engine/finding"
-	"github.com/tomosuai/tomosu/engine/fixes"
 	"github.com/tomosuai/tomosu/engine/indexer"
 	"github.com/tomosuai/tomosu/engine/internal/brand"
 	"github.com/tomosuai/tomosu/engine/internal/safehttp"
-	"github.com/tomosuai/tomosu/engine/internal/safepath"
 	"github.com/tomosuai/tomosu/engine/premerge"
 	"github.com/tomosuai/tomosu/engine/pri"
 	"github.com/tomosuai/tomosu/engine/rules"
@@ -266,6 +261,15 @@ func (r *appRunner) checkName(id string) string {
 	return ""
 }
 
+// repo is the checkout, fetching with the app's token when there is one.
+func (r *appRunner) repo() apprun.Git {
+	g := apprun.Git{Root: r.root}
+	if r.gh != nil {
+		g.Auth = apprun.FetchAuth(r.env.ServerURL, r.gh.Token)
+	}
+	return g
+}
+
 func scanFailed(err error) error {
 	return codeError{code: exitScanError, msg: "scan failed: " + err.Error()}
 }
@@ -341,16 +345,16 @@ type prResult struct {
 // compare scans the pull request's head and its merge base (or reads the
 // baseline when it is of the merge base). done removes the worktrees.
 func (r *appRunner) compare(pr *apprun.Pull) (*prResult, error) {
-	headDir, done, err := r.checkoutAt(pr.Head.SHA, fmt.Sprintf("refs/pull/%d/head", pr.Number))
+	headDir, done, err := r.repo().CheckoutAt(r.ctx, pr.Head.SHA, fmt.Sprintf("refs/pull/%d/head", pr.Number))
 	if err != nil {
 		return nil, err
 	}
 	res := &prResult{done: done}
 	fail := func(err error) (*prResult, error) { done(); return nil, err }
-	if err := r.ensureCommit(pr.Base.SHA, "refs/heads/"+pr.Base.Ref); err != nil {
+	if err := r.repo().EnsureCommit(r.ctx, pr.Base.SHA, "refs/heads/"+pr.Base.Ref); err != nil {
 		return fail(err)
 	}
-	if res.mergeBase, err = r.git(r.root, nil, "merge-base", pr.Head.SHA, pr.Base.SHA); err != nil {
+	if res.mergeBase, err = r.repo().MergeBase(r.ctx, pr.Head.SHA, pr.Base.SHA); err != nil {
 		return fail(fmt.Errorf("the merge base of #%d: %w", pr.Number, err))
 	}
 	if res.head, err = r.scan(headDir); err != nil {
@@ -365,7 +369,7 @@ func (r *appRunner) compare(pr *apprun.Pull) (*prResult, error) {
 		fmt.Fprintf(r.errw, "base: the baseline of %s (%d findings)\n", shortSHA(b.Commit), len(b.Findings))
 		base, res.baseTarget = b.Findings, b.PRI
 	} else {
-		dir, doneBase, err := r.checkoutAt(res.mergeBase, "")
+		dir, doneBase, err := r.repo().CheckoutAt(r.ctx, res.mergeBase, "")
 		if err != nil {
 			return fail(err)
 		}
@@ -444,12 +448,11 @@ func anyDropIn(fs []finding.Finding) bool {
 
 // changed is the lines the pull request changes (nothing on error).
 func (r *appRunner) changed(base, head string) premerge.Changes {
-	out, err := r.git(r.root, nil, "diff", "--no-color", "--no-ext-diff", "--unified=0", "--diff-filter=AMR", base, head)
+	ch, err := r.repo().Changed(r.ctx, base, head)
 	if err != nil {
 		fmt.Fprintf(r.errw, "warning: the changed lines are unknown (%v); no annotations\n", err)
-		return premerge.Changes{}
 	}
-	return premerge.ParseUnifiedDiff(out)
+	return ch
 }
 
 // preview asks the cloud for "PRI if merged". Anything in the way leaves the
@@ -496,80 +499,6 @@ func (r *appRunner) preview(base, head *pri.TargetPayload) *apprun.PRIChange {
 		pc.Base = &b
 	}
 	return pc
-}
-
-// ── git: commits, fetches and temporary worktrees ────────────────────────────
-
-// git runs git in dir with extra environment.
-func (r *appRunner) git(dir string, env []string, args ...string) (string, error) {
-	cmd := exec.CommandContext(r.ctx, "git", append([]string{"-C", dir}, args...)...)
-	cmd.Env = append(append(os.Environ(), "GIT_TERMINAL_PROMPT=0"), env...)
-	var out, errb bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &out, &errb
-	if err := cmd.Run(); err != nil {
-		msg := strings.TrimSpace(errb.String())
-		if msg == "" {
-			msg = err.Error()
-		}
-		return "", fmt.Errorf("git %s: %s", args[0], msg)
-	}
-	return strings.TrimSpace(out.String()), nil
-}
-
-// fetchAuth lets git fetch with the app's token, through the environment
-// (never the command line, where other processes could read it).
-func (r *appRunner) fetchAuth() []string {
-	if r.gh == nil {
-		return nil
-	}
-	server := strings.TrimRight(firstNonEmpty(r.env.ServerURL, "https://github.com"), "/")
-	basic := base64.StdEncoding.EncodeToString([]byte("x-access-token:" + r.gh.Token))
-	return []string{"GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=http." + server + "/.extraheader", "GIT_CONFIG_VALUE_0=AUTHORIZATION: basic " + basic}
-}
-
-// ensureCommit fetches sha (through ref) when the checkout lacks it.
-func (r *appRunner) ensureCommit(sha, ref string) error {
-	has := func() bool { _, err := r.git(r.root, nil, "cat-file", "-e", sha+"^{commit}"); return err == nil }
-	if has() {
-		return nil
-	}
-	var last error
-	for _, what := range []string{ref, sha} {
-		if what == "" || what == "refs/heads/" {
-			continue
-		}
-		if _, last = r.git(r.root, r.fetchAuth(), "fetch", "--no-tags", "--quiet", "origin", what); last == nil && has() {
-			return nil
-		}
-	}
-	if last == nil {
-		last = errors.New("not found")
-	}
-	return fmt.Errorf("commit %s is not in the checkout and could not be fetched: %v", shortSHA(sha), last)
-}
-
-// checkoutAt is a folder with commit sha checked out: the checkout itself
-// when it is at sha, else a temporary worktree that done removes.
-func (r *appRunner) checkoutAt(sha, ref string) (string, func(), error) {
-	if cur, err := r.git(r.root, nil, "rev-parse", "HEAD"); err == nil && cur == sha {
-		return r.root, func() {}, nil
-	}
-	if err := r.ensureCommit(sha, ref); err != nil {
-		return "", nil, err
-	}
-	dir, err := os.MkdirTemp("", brand.ProductName+"-worktree-")
-	if err != nil {
-		return "", nil, err
-	}
-	if _, err := r.git(r.root, nil, "worktree", "add", "--detach", "--force", dir, sha); err != nil {
-		os.RemoveAll(dir)
-		return "", nil, err
-	}
-	return dir, func() {
-		_, _ = r.git(r.root, nil, "worktree", "remove", "--force", dir)
-		os.RemoveAll(dir)
-		_, _ = r.git(r.root, nil, "worktree", "prune")
-	}, nil
 }
 
 // ── Commands from the pull request: fix and explain ─────────────────────────
@@ -628,7 +557,7 @@ func (r *appRunner) explain(d apprun.Dispatch) error {
 	if pr == nil {
 		return nil
 	}
-	dir, done, err := r.checkoutAt(pr.Head.SHA, fmt.Sprintf("refs/pull/%d/head", pr.Number))
+	dir, done, err := r.repo().CheckoutAt(r.ctx, pr.Head.SHA, fmt.Sprintf("refs/pull/%d/head", pr.Number))
 	if err != nil {
 		return scanFailed(err)
 	}
@@ -647,81 +576,6 @@ func (r *appRunner) explain(d apprun.Dispatch) error {
 	r.reply(pr.Number, fmt.Sprintf("%s**%s: why `%s`** (%s, `%s:%d`)\n\n%s", mention(d.RequestedBy), brand.DisplayName, f.ID,
 		firstNonEmpty(r.checkName(f.CheckID), f.CheckID), f.Location.File, f.Location.StartLine, apprun.Fence(b.String())))
 	return nil
-}
-
-// fixFile is one file of a fix commit.
-type fixFile struct {
-	path    string
-	mode    string
-	content []byte
-}
-
-// fixPlan is what a fix commit changes, and what it leaves out and why.
-type fixPlan struct {
-	files   []fixFile
-	applied []finding.Finding
-	refused []string
-}
-
-// planFixes applies the drop-in fixes of fs to the files at dir (commit
-// sha), never writing them: the new contents become the fix commit. Edits
-// under .github/workflows are refused, as are links and anything outside
-// the checkout.
-func (r *appRunner) planFixes(dir, sha string, fs []finding.Finding) fixPlan {
-	var p fixPlan
-	byFile := map[string][]finding.Finding{}
-	var order []string
-	for _, f := range fs {
-		switch {
-		case !f.Fix.DropIn():
-			p.refused = append(p.refused, fmt.Sprintf("`%s`: no drop-in fix", f.ID))
-		case apprun.Protected(f.Location.File):
-			p.refused = append(p.refused, fmt.Sprintf("`%s`: %s never changes files under .github/workflows", f.ID, brand.DisplayName))
-		default:
-			if byFile[f.Location.File] == nil {
-				order = append(order, f.Location.File)
-			}
-			byFile[f.Location.File] = append(byFile[f.Location.File], f)
-		}
-	}
-	for _, file := range order {
-		group := byFile[file]
-		refuse := func(why string) {
-			for _, f := range group {
-				p.refused = append(p.refused, fmt.Sprintf("`%s`: %s", f.ID, why))
-			}
-		}
-		mode := "100644"
-		if ls, err := r.git(dir, nil, "ls-tree", sha, "--", file); err == nil && ls != "" {
-			mode = strings.Fields(ls)[0]
-		}
-		if mode != "100644" && mode != "100755" {
-			refuse("not a regular file")
-			continue
-		}
-		path, err := safepath.Join(dir, file)
-		if err != nil {
-			refuse("outside the repository")
-			continue
-		}
-		src, err := os.ReadFile(path)
-		if err != nil {
-			refuse("could not be read")
-			continue
-		}
-		var edits []finding.TextEdit
-		for _, f := range group {
-			edits = append(edits, f.Fix.Edits...)
-		}
-		out, err := fixes.ApplyText(src, edits)
-		if err != nil {
-			refuse("the fix no longer fits the file")
-			continue
-		}
-		p.files = append(p.files, fixFile{path: file, mode: mode, content: out})
-		p.applied = append(p.applied, group...)
-	}
-	return p
 }
 
 func (r *appRunner) fix(d apprun.Dispatch) error {
@@ -759,7 +613,7 @@ func (r *appRunner) fix(d apprun.Dispatch) error {
 			return nil
 		}
 	} else {
-		dir, done, err := r.checkoutAt(pr.Head.SHA, fmt.Sprintf("refs/pull/%d/head", pr.Number))
+		dir, done, err := r.repo().CheckoutAt(r.ctx, pr.Head.SHA, fmt.Sprintf("refs/pull/%d/head", pr.Number))
 		if err != nil {
 			return scanFailed(err)
 		}
@@ -774,16 +628,16 @@ func (r *appRunner) fix(d apprun.Dispatch) error {
 		}
 		picked = []finding.Finding{*f}
 	}
-	plan := r.planFixes(head.dir, pr.Head.SHA, picked)
-	if len(plan.files) == 0 {
-		r.reply(pr.Number, fmt.Sprintf("%sNo fix pull request: %s.", mention(d.RequestedBy), strings.Join(plan.refused, "; ")))
+	plan := apprun.PlanFixes(r.ctx, r.repo(), head.dir, pr.Head.SHA, picked)
+	if len(plan.Files) == 0 {
+		r.reply(pr.Number, fmt.Sprintf("%sNo fix pull request: %s.", mention(d.RequestedBy), strings.Join(plan.Refused, "; ")))
 		return nil
 	}
-	title, body := r.fixText(pr, d, plan)
+	title, body := apprun.FixText(brand.DisplayName, pr, d, plan, r.checkName)
 	if r.dryRun {
 		fmt.Fprintf(r.out, "dry run: would commit %d file(s) on a new branch from %s and open a pull request into %s:\n  %s\n",
-			len(plan.files), shortSHA(pr.Head.SHA), pr.Head.Ref, title)
-		for _, f := range plan.applied {
+			len(plan.Files), shortSHA(pr.Head.SHA), pr.Head.Ref, title)
+		for _, f := range plan.Applied {
 			fmt.Fprint(r.out, f.Fix.Patch)
 		}
 		fmt.Fprintln(r.out, body)
@@ -796,57 +650,27 @@ func (r *appRunner) fix(d apprun.Dispatch) error {
 		return nil
 	}
 	r.reply(pr.Number, fmt.Sprintf("%sOpened %s with %s for #%d. Review it before merging: %s never merges, and never pushes to this branch.",
-		mention(d.RequestedBy), url, apprun.Plural(len(plan.applied), "fix", "fixes"), pr.Number, brand.DisplayName))
+		mention(d.RequestedBy), url, apprun.Plural(len(plan.Applied), "fix", "fixes"), pr.Number, brand.DisplayName))
 	return nil
-}
-
-// fixText is the fix pull request's title and body.
-func (r *appRunner) fixText(pr *apprun.Pull, d apprun.Dispatch, plan fixPlan) (string, string) {
-	title := fmt.Sprintf("%s fixes for #%d", brand.DisplayName, pr.Number)
-	if len(plan.applied) == 1 {
-		f := plan.applied[0]
-		title = fmt.Sprintf("%s fix: %s in %s", brand.DisplayName, firstNonEmpty(r.checkName(f.CheckID), f.CheckID), f.Location.File)
-	}
-	var b strings.Builder
-	fmt.Fprintf(&b, "Drop-in fixes from %s's rules for problems in #%d.\n\n", brand.DisplayName, pr.Number)
-	for _, f := range plan.applied {
-		fmt.Fprintf(&b, "- `%s` **%s** at `%s:%d`: %s", f.ID, firstNonEmpty(r.checkName(f.CheckID), f.CheckID), f.Location.File,
-			f.Location.StartLine, strings.TrimSpace(f.Risk))
-		if f.Fix.Guidance != "" {
-			fmt.Fprintf(&b, " Fix: %s", strings.TrimSpace(f.Fix.Guidance))
-		}
-		b.WriteString("\n")
-	}
-	if len(plan.refused) > 0 {
-		fmt.Fprintf(&b, "\nLeft out: %s.\n", strings.Join(plan.refused, "; "))
-	}
-	b.WriteString("\n")
-	if d.RequestedBy != "" {
-		fmt.Fprintf(&b, "Requested by @%s on #%d. ", d.RequestedBy, pr.Number)
-	} else {
-		fmt.Fprintf(&b, "Requested on #%d. ", pr.Number)
-	}
-	fmt.Fprintf(&b, "Review before merging; %s never merges. The fixes are unverified until your tests pass.\n", brand.DisplayName)
-	return title, b.String()
 }
 
 // commitFixes makes the app's commit through the Git Data API (blobs, a
 // tree, a commit on the pull request's head), puts it on a new branch and
 // opens a pull request into the pull request's head branch. It never pushes
 // to an existing branch and never merges.
-func (r *appRunner) commitFixes(pr *apprun.Pull, title, body string, plan fixPlan) (string, error) {
-	baseTree, err := r.git(r.root, nil, "rev-parse", pr.Head.SHA+"^{tree}")
+func (r *appRunner) commitFixes(pr *apprun.Pull, title, body string, plan apprun.FixPlan) (string, error) {
+	baseTree, err := r.repo().Tree(r.ctx, pr.Head.SHA)
 	if err != nil {
 		return "", err
 	}
-	sort.Slice(plan.files, func(i, j int) bool { return plan.files[i].path < plan.files[j].path })
+	sort.Slice(plan.Files, func(i, j int) bool { return plan.Files[i].Path < plan.Files[j].Path })
 	var entries []apprun.TreeEntry
-	for _, f := range plan.files {
-		sha, err := r.gh.CreateBlob(r.ctx, r.env.Repo, f.content)
+	for _, f := range plan.Files {
+		sha, err := r.gh.CreateBlob(r.ctx, r.env.Repo, f.Content)
 		if err != nil {
 			return "", err
 		}
-		entries = append(entries, apprun.TreeEntry{Path: f.path, Mode: f.mode, Type: "blob", SHA: sha})
+		entries = append(entries, apprun.TreeEntry{Path: f.Path, Mode: f.Mode, Type: "blob", SHA: sha})
 	}
 	tree, err := r.gh.CreateTree(r.ctx, r.env.Repo, baseTree, entries)
 	if err != nil {

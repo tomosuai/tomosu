@@ -5,7 +5,6 @@
 package main
 
 import (
-	"context"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -20,7 +19,6 @@ import (
 	"testing"
 
 	"github.com/tomosuai/tomosu/engine/apprun"
-	"github.com/tomosuai/tomosu/engine/finding"
 	"github.com/tomosuai/tomosu/engine/internal/brand"
 )
 
@@ -625,20 +623,6 @@ func TestAppRunFixRefusesForksAndUnknownFindings(t *testing.T) {
 	}
 	if len(f.find("POST", "git/blobs")) != 0 {
 		t.Error("an unknown finding made a commit")
-	}
-}
-
-func TestAppRunFixNeverTouchesWorkflows(t *testing.T) {
-	dir := t.TempDir()
-	r := &appRunner{ctx: context.Background(), root: dir}
-	fix := &finding.Fix{Kind: finding.FixTemplate, Patch: "+x", Edits: []finding.TextEdit{{Line: 1, Col: 1, Text: "x"}}}
-	var fs []finding.Finding
-	for i, p := range []string{".github/workflows/ci.py", "./.github/workflows/x/a.py", ".GitHub/Workflows/b.py"} {
-		fs = append(fs, finding.Finding{ID: fmt.Sprintf("f-%d", i), Fix: fix, Location: finding.Location{File: p, StartLine: 1}})
-	}
-	plan := r.planFixes(dir, "HEAD", fs)
-	if len(plan.files) != 0 || len(plan.refused) != 3 || !strings.Contains(plan.refused[0], ".github/workflows") {
-		t.Fatalf("plan: %+v", plan)
 	}
 }
 

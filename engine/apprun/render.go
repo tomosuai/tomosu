@@ -160,10 +160,7 @@ func writeTable(b *strings.Builder, fs []finding.Finding, name func(string) stri
 // findings, the first ones, and why the run is in plain mode if it is.
 func Overview(display, commit string, fs []finding.Finding, name func(string) string, plain string) string {
 	var b strings.Builder
-	if len(commit) > 7 {
-		commit = commit[:7]
-	}
-	fmt.Fprintf(&b, "**%s: %s at %s**\n", display, Plural(len(fs), "problem", "problems"), commit)
+	fmt.Fprintf(&b, "**%s: %s at %s**\n", display, Plural(len(fs), "problem", "problems"), short(commit))
 	if name == nil {
 		name = func(id string) string { return id }
 	}
