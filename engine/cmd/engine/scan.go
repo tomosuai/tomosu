@@ -320,14 +320,19 @@ func runScan(args []string, out, errw io.Writer) error {
 	}
 	ctx := context.Background()
 	var idx *indexer.Index
-	var changes premerge.Changes
+	var res *premerge.Result
+	so := codeScanOptions{repo: *repoFlag, excludes: excludes, workers: *workers, includeTests: *includeTests,
+		excludeThirdParty: *excludeThirdParty, rulesVersion: src.version}
 	if *diff != "" {
-		if changes, err = premerge.GitChanges(root, *diff); err != nil {
+		if so.changes, err = premerge.GitChanges(root, *diff); err != nil {
 			return fail(err)
 		}
 	}
 	if *indexFile != "" {
 		if idx, err = readIndex(*indexFile); err != nil {
+			return fail(err)
+		}
+		if res, err = premerge.Evaluate(ctx, ev, src.checks, idx, so.evaluate("")); err != nil {
 			return fail(err)
 		}
 	} else {
@@ -338,22 +343,9 @@ func runScan(args []string, out, errw io.Writer) error {
 		if !st.IsDir() {
 			return usageError{"scan takes a directory"}
 		}
-		repo, commit := premerge.GitInfo(root)
-		o := premerge.IndexOptions{Repo: firstNonEmpty(*repoFlag, repo), Commit: commit, Excludes: excludes, Workers: *workers, SkipTests: !*includeTests}
-		if changes != nil {
-			o.Files = changedSupported(root, changes)
-		}
-		if idx, err = premerge.IndexRepo(ctx, root, o); err != nil {
+		if idx, res, err = codeScan(ctx, ev, src.checks, root, so); err != nil {
 			return fail(err)
 		}
-	}
-	po := premerge.Options{IncludeTests: *includeTests, ExcludeThirdParty: *excludeThirdParty, Changed: changes, RulesVersion: src.version}
-	if *indexFile == "" {
-		po.SourceRoot = root
-	}
-	res, err := premerge.Evaluate(ctx, ev, src.checks, idx, po)
-	if err != nil {
-		return fail(err)
 	}
 	for id, n := range res.Stats.CheckErrors {
 		fmt.Fprintf(errw, "warning: check %s could not be evaluated %d times (budget or error); skipped\n", id, n)
@@ -469,6 +461,44 @@ func runScan(args []string, out, errw io.Writer) error {
 		return codeError{code: exitFindings}
 	}
 	return nil
+}
+
+// codeScanOptions are what a scan of a folder's code takes.
+type codeScanOptions struct {
+	repo              string // recorded instead of the git origin (finding ids hash it)
+	excludes          []string
+	workers           int
+	includeTests      bool
+	excludeThirdParty bool
+	changes           premerge.Changes // only findings on these lines (scan --diff)
+	rulesVersion      string
+}
+
+// evaluate is the evaluation's options; root "" for a code index (no source,
+// so written guidance only).
+func (o codeScanOptions) evaluate(root string) premerge.Options {
+	return premerge.Options{IncludeTests: o.includeTests, ExcludeThirdParty: o.excludeThirdParty, Changed: o.changes,
+		RulesVersion: o.rulesVersion, SourceRoot: root}
+}
+
+// codeScan indexes the code under root and runs the checks on it, with
+// drop-in fixes: the folder scan of `scan` and of `app run`, so both give a
+// finding the same id.
+func codeScan(ctx context.Context, ev *rules.Evaluator, checks []*rules.Check, root string, o codeScanOptions) (*indexer.Index, *premerge.Result, error) {
+	repo, commit := premerge.GitInfo(root)
+	ixo := premerge.IndexOptions{Repo: firstNonEmpty(o.repo, repo), Commit: commit, Excludes: o.excludes, Workers: o.workers, SkipTests: !o.includeTests}
+	if o.changes != nil {
+		ixo.Files = changedSupported(root, o.changes)
+	}
+	idx, err := premerge.IndexRepo(ctx, root, ixo)
+	if err != nil {
+		return nil, nil, err
+	}
+	res, err := premerge.Evaluate(ctx, ev, checks, idx, o.evaluate(root))
+	if err != nil {
+		return nil, nil, err
+	}
+	return idx, res, nil
 }
 
 // joinPreMerge labels code findings seen in production; a scan only reports
