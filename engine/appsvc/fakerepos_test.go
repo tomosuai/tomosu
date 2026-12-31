@@ -209,7 +209,11 @@ func (f *fakeRepos) serve(w http.ResponseWriter, r *http.Request) {
 		for _, p := range repo.pulls {
 			owner, _, _ := strings.Cut(repo.FullName, "/")
 			if (q.Get("state") != "open" || p.Open) && (q.Get("head") == "" || q.Get("head") == owner+":"+p.Head) {
-				out = append(out, map[string]any{"number": p.Number})
+				var hr any
+				if p.HeadRepo != "" {
+					hr = map[string]string{"full_name": p.HeadRepo}
+				}
+				out = append(out, map[string]any{"number": p.Number, "head": map[string]any{"ref": p.Head, "repo": hr}})
 			}
 		}
 		reply(http.StatusOK, out)
@@ -230,7 +234,7 @@ func (f *fakeRepos) serve(w http.ResponseWriter, r *http.Request) {
 
 	case r.Method == http.MethodPost && rest == "/pulls":
 		for _, p := range repo.pulls {
-			if p.Open && p.Head == str("head") {
+			if p.Open && p.Head == str("head") && p.HeadRepo == repo.FullName {
 				fail(http.StatusUnprocessableEntity, "A pull request already exists")
 				return
 			}
@@ -283,7 +287,7 @@ func (f *fakeRepos) serve(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// assertNoPushOrMerge fails when the service wrote anywhere but the setup
+// assertNoPushOrMerge fails when the service wrote anywhere but a setup
 // branch, or called anything that merges.
 func assertNoPushOrMerge(t *testing.T, f *fakeRepos) {
 	t.Helper()
@@ -297,19 +301,37 @@ func assertNoPushOrMerge(t *testing.T, f *fakeRepos) {
 		}
 		switch {
 		case strings.HasSuffix(c.Path, "/git/refs") && c.Method == http.MethodPost:
-			if c.Body["ref"] != "refs/heads/"+SetupBranch {
-				t.Errorf("a branch other than %s created: %s", SetupBranch, desc)
+			if ref, _ := c.Body["ref"].(string); !isSetupBranch(strings.TrimPrefix(ref, "refs/heads/")) || !strings.HasPrefix(ref, "refs/heads/") {
+				t.Errorf("a branch other than a setup branch created: %s", desc)
 			}
 		case strings.Contains(c.Path, "/contents/") && c.Method != http.MethodGet:
-			if c.Body["branch"] != SetupBranch {
-				t.Errorf("a file written outside %s: %s", SetupBranch, desc)
+			if b, _ := c.Body["branch"].(string); !isSetupBranch(b) {
+				t.Errorf("a file written outside a setup branch: %s", desc)
 			}
 		case strings.Contains(c.Path, "/git/") && c.Method != http.MethodGet:
 			t.Errorf("git data written: %s", desc)
 		case strings.HasSuffix(c.Path, "/pulls") && c.Method == http.MethodPost:
-			if c.Body["head"] != SetupBranch {
-				t.Errorf("a pull request from a branch other than %s: %s", SetupBranch, desc)
+			if h, _ := c.Body["head"].(string); !isSetupBranch(h) {
+				t.Errorf("a pull request from a branch other than a setup branch: %s", desc)
 			}
+		}
+	}
+}
+
+// assertWritesOnlyTo fails when a file was written, a branch created or a
+// pull request opened from any setup branch but branch: an existing one is
+// never written to.
+func assertWritesOnlyTo(t *testing.T, f *fakeRepos, repo, branch string) {
+	t.Helper()
+	for _, c := range f.recorded() {
+		if !strings.HasPrefix(c.Path, "/repos/"+repo+"/") || c.Method == http.MethodGet {
+			continue
+		}
+		switch {
+		case strings.Contains(c.Path, "/contents/") && c.Body["branch"] != branch:
+			t.Errorf("a file written on %v, not %s", c.Body["branch"], branch)
+		case strings.HasSuffix(c.Path, "/pulls") && c.Body["head"] != branch:
+			t.Errorf("a pull request from %v, not %s", c.Body["head"], branch)
 		}
 	}
 }

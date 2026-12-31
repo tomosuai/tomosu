@@ -172,19 +172,22 @@ steps:
 When the app is installed, or repositories are added to an installation, the service opens one pull
 request in each repository that adds the workflow the app runs, `.github/workflows/tomosu.yml`. It
 skips a repository that is archived or empty, that already has that file on its default branch, or
-that already has an open pull request from the branch `tomosu/setup`. At most `--setup-pr-limit`
+that already has an open pull request from a setup branch (`tomosu/setup` or `tomosu/setup-<commit>`). At most `--setup-pr-limit`
 repositories (20) of one event are looked at; the rest are logged by name, and their owners can add
 the file by hand (below). A suspended installation gets none.
 
 For each repository it:
 
 1. gets a token for that repository only, with contents, workflows and pull requests write;
-2. creates the branch `tomosu/setup` from the default branch's head (a branch of that name left by an
-   earlier, closed setup pull request is reused);
+2. creates the branch `tomosu/setup` from the default branch's head. A branch that is already there
+   (left by an earlier, closed setup pull request, say) is never written to: the service creates
+   `tomosu/setup-<first 7 characters of the default branch's commit>` instead, and skips the
+   repository, with a log line, when that one exists too;
 3. adds the file on that branch, in a commit named `Add Tomosu reliability checks`;
 4. opens the pull request `Add Tomosu reliability checks` into the default branch.
 
-`tomosu/setup` is the only branch the service ever writes to, and it never merges anything. Merging
+A setup branch the service has just created is the only branch it ever writes to, and it never
+merges anything. Merging
 the pull request is the repository owner's choice, and merging it as it is publishes nothing: the
 PRI badge stays off (`publish-badge: false`) until the owner sets it to `true` and adds the badge
 line to the README, as the pull request's description explains.
@@ -267,8 +270,8 @@ to review, the pull request's own branch is never pushed to, and nothing is merg
   replays of a delivery are ignored.
 - **The service's own calls are narrow too.** For a setup pull request, a button or a command it mints
   an installation token for that one repository, per kind of call: setup (contents, workflows and pull
-  requests write), dispatch (actions write) and reply (pull requests write). It writes only to the
-  branch `tomosu/setup`, and never merges.
+  requests write), dispatch (actions write) and reply (pull requests write). It writes only to a
+  setup branch it has just created (`tomosu/setup`, or `tomosu/setup-<commit>`), and never merges.
 - **What is stored.** `<data-dir>/app-service/app.db` (folder `0700`, files `0600`) holds, for each
   installation: its id, the account's login, id and type, whether it is suspended and whether it
   covers all or selected repositories; the id and full name of each repository it covers; and

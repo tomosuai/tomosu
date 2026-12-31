@@ -168,13 +168,15 @@ func TestSetupPullRequestSkips(t *testing.T) {
 	assertNoPushOrMerge(t, f)
 }
 
-// Repositories added later get one too; a branch left by an earlier, closed
-// setup pull request is reused.
-func TestSetupPullRequestOnAddedRepositoryReusesBranch(t *testing.T) {
+// Repositories added later get one too. A setup branch left by an earlier,
+// closed setup pull request is never written to: a fresh branch named after
+// the default branch's commit is made instead.
+func TestSetupPullRequestNeverReusesABranch(t *testing.T) {
 	e := newEnv(t, withSetup(20))
 	r := e.gh.repos.add(repoB, "acme/api")
+	mainSHA := sha("acme/api@main")
 	e.gh.repos.do(func() {
-		r.refs[SetupBranch] = sha("acme/api@main")
+		r.refs[SetupBranch] = "0ld5e7up"
 		r.files[SetupBranch] = map[string]string{".github/workflows/" + WorkflowFile: "name: outdated\n"}
 		r.pulls = append(r.pulls, &fakePull{Number: 2, Head: SetupBranch, Base: "main", HeadRepo: "acme/api"}) // closed
 	})
@@ -184,13 +186,25 @@ func TestSetupPullRequestOnAddedRepositoryReusesBranch(t *testing.T) {
 		t.Fatal(code)
 	}
 	e.srv.queue.wait()
-	puts := e.gh.repos.find(http.MethodPut, "/contents/.github/workflows/"+WorkflowFile)
-	if len(puts) != 1 || puts[0].Body["sha"] != sha("name: outdated\n") {
-		t.Fatalf("file update on the reused branch: %+v", puts)
+	fresh := SetupBranch + "-" + mainSHA[:7]
+	refs := e.gh.repos.find(http.MethodPost, "/git/refs")
+	if len(refs) != 2 || refs[0].Body["ref"] != "refs/heads/"+SetupBranch || refs[1].Body["ref"] != "refs/heads/"+fresh || refs[1].Body["sha"] != mainSHA {
+		t.Fatalf("branches: %+v", refs)
 	}
-	if pulls := setupPulls(e); len(pulls) != 1 {
+	puts := e.gh.repos.find(http.MethodPut, "/contents/.github/workflows/"+WorkflowFile)
+	if len(puts) != 1 || puts[0].Body["branch"] != fresh || puts[0].Body["sha"] != nil {
+		t.Fatalf("file: %+v", puts)
+	}
+	pulls := setupPulls(e)
+	if len(pulls) != 1 || pulls[0].Body["head"] != fresh || pulls[0].Body["base"] != "main" {
 		t.Fatalf("pull requests: %+v", pulls)
 	}
+	e.gh.repos.do(func() {
+		if r.refs[SetupBranch] != "0ld5e7up" || r.files[SetupBranch][".github/workflows/"+WorkflowFile] != "name: outdated\n" {
+			t.Errorf("the old branch was changed: %s %q", r.refs[SetupBranch], r.files[SetupBranch])
+		}
+	})
+	assertWritesOnlyTo(t, e.gh.repos, "acme/api", fresh)
 	// Removing repositories opens nothing.
 	e.webhook("installation_repositories", map[string]any{"action": "removed", "installation": installation(7, ownerID, "acme"),
 		"repositories_added": []any{}, "repositories_removed": []any{repo(repoB, "acme/api")}})
@@ -198,6 +212,51 @@ func TestSetupPullRequestOnAddedRepositoryReusesBranch(t *testing.T) {
 	if pulls := setupPulls(e); len(pulls) != 1 {
 		t.Fatalf("pull requests after removal: %+v", pulls)
 	}
+	assertNoPushOrMerge(t, e.gh.repos)
+}
+
+// When the fresh branch is there too, the repository is skipped, and an
+// open pull request from a fresh setup branch counts as an open setup pull
+// request.
+func TestSetupPullRequestSkipsWhenBothBranchesExist(t *testing.T) {
+	e := newEnv(t, withSetup(20))
+	both := e.gh.repos.add(401, "acme/both")
+	waiting := e.gh.repos.add(402, "acme/waiting")
+	forked := e.gh.repos.add(403, "acme/forked")
+	e.gh.repos.do(func() {
+		both.refs[SetupBranch] = "x1"
+		both.refs[freshSetupBranch(sha("acme/both@main"))] = "x2"
+		waiting.refs[SetupBranch+"-abcdef0"] = "x3"
+		waiting.pulls = append(waiting.pulls, &fakePull{Number: 9, Head: SetupBranch + "-abcdef0", Base: "main", HeadRepo: "acme/waiting", Open: true})
+		// A fork's branch of the same name is not this repository's setup pull request.
+		forked.pulls = append(forked.pulls, &fakePull{Number: 4, Head: SetupBranch, Base: "main", HeadRepo: "mallory/forked", Open: true})
+	})
+	ctx := context.Background()
+	for _, tc := range []struct {
+		id   int64
+		name string
+		want string
+	}{
+		{401, "acme/both", "skipped: branches " + SetupBranch + " and " + freshSetupBranch(sha("acme/both@main")) + " already exist"},
+		{402, "acme/waiting", "skipped: setup pull request #9 is open"},
+		{403, "acme/forked", "opened setup pull request"},
+	} {
+		got, err := e.srv.openSetupPR(ctx, 7, Repository{ID: tc.id, FullName: tc.name})
+		if err != nil || !strings.HasPrefix(got, tc.want) {
+			t.Errorf("%s: %q %v, want %q", tc.name, got, err, tc.want)
+		}
+	}
+	for _, c := range e.gh.repos.recorded() {
+		if c.Method != http.MethodGet && !strings.HasPrefix(c.Path, "/repos/acme/forked/") &&
+			!(c.Method == http.MethodPost && strings.HasSuffix(c.Path, "/git/refs")) {
+			t.Errorf("a skipped repository was written to: %s %s %v", c.Method, c.Path, c.Body)
+		}
+	}
+	e.gh.repos.do(func() {
+		if both.refs[SetupBranch] != "x1" || both.refs[freshSetupBranch(sha("acme/both@main"))] != "x2" {
+			t.Errorf("existing branches moved: %v", both.refs)
+		}
+	})
 	assertNoPushOrMerge(t, e.gh.repos)
 }
 

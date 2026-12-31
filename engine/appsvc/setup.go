@@ -5,12 +5,12 @@
 package appsvc
 
 import (
-	"bytes"
 	"context"
 	"encoding/base64"
 	"fmt"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 
 	"github.com/tomosuai/tomosu/engine/ghapp"
@@ -59,24 +59,11 @@ func (s *Server) queueSetup(event string, in Installation, repos []Repository) {
 	})
 }
 
-type contentsFile struct {
-	SHA      string `json:"sha"`
-	Content  string `json:"content"`
-	Encoding string `json:"encoding"`
-}
-
-func (f *contentsFile) bytes() ([]byte, bool) {
-	if f.Encoding != "base64" {
-		return nil, false
-	}
-	b, err := base64.StdEncoding.DecodeString(strings.NewReplacer("\n", "", "\r", "").Replace(f.Content))
-	return b, err == nil
-}
-
 // openSetupPR opens the setup pull request in one repository, unless it is
 // archived or empty, already has the workflow on its default branch, or
-// already has a setup pull request open. It writes only to SetupBranch, and
-// never merges. It reports what it did.
+// already has a setup pull request open. It writes only to a setup branch it
+// has just created (never to one that was already there), and never merges.
+// It reports what it did.
 func (s *Server) openSetupPR(ctx context.Context, inst int64, r Repository) (string, error) {
 	c, err := s.forRepo(inst, r.ID, r.FullName)
 	if err != nil {
@@ -125,56 +112,43 @@ func (s *Server) openSetupPR(ctx context.Context, inst int64, r Repository) (str
 		return "", fmt.Errorf("looking for %s: %w", workflowPath(), err)
 	}
 
-	var open []struct {
-		Number int `json:"number"`
-	}
-	q := url.Values{"state": {"open"}, "head": {c.owner() + ":" + SetupBranch}, "per_page": {"1"}}
-	if err := c.call(ctx, "setup", http.MethodGet, "/pulls?"+q.Encode(), nil, &open); err != nil {
+	if n, err := c.openSetupPull(ctx); err != nil {
 		return "", fmt.Errorf("looking for an open setup pull request: %w", err)
-	}
-	if len(open) > 0 {
-		return fmt.Sprintf("skipped: setup pull request #%d is open", open[0].Number), nil
-	}
-
-	// The branch, from the default branch's head; one left by an earlier
-	// setup pull request that was closed is reused.
-	err = c.call(ctx, "setup", http.MethodPost, "/git/refs", map[string]string{"ref": "refs/heads/" + SetupBranch, "sha": head.Object.SHA}, nil)
-	reused := ghapp.IsStatus(err, http.StatusUnprocessableEntity)
-	if err != nil && !reused {
-		return "", fmt.Errorf("creating branch %s: %w", SetupBranch, err)
+	} else if n > 0 {
+		return fmt.Sprintf("skipped: setup pull request #%d is open", n), nil
 	}
 
-	want := []byte(WorkflowYAML(base, s.cfg.WorkflowRef))
+	// A new branch from the default branch's head. A setup branch that is
+	// already there (left by a closed setup pull request, or made by someone
+	// else) is never written to: a fresh one named after the commit is made
+	// instead, and when that one exists too the repository is skipped.
+	branch := SetupBranch
+	created, err := c.createBranch(ctx, branch, head.Object.SHA)
+	if err == nil && !created {
+		branch = freshSetupBranch(head.Object.SHA)
+		created, err = c.createBranch(ctx, branch, head.Object.SHA)
+	}
+	if err != nil {
+		return "", fmt.Errorf("creating branch %s: %w", branch, err)
+	}
+	if !created {
+		return fmt.Sprintf("skipped: branches %s and %s already exist; delete them for a new setup pull request", SetupBranch, branch), nil
+	}
+
 	put := map[string]string{
 		"message": SetupPRTitle,
-		"content": base64.StdEncoding.EncodeToString(want),
-		"branch":  SetupBranch,
+		"content": base64.StdEncoding.EncodeToString([]byte(WorkflowYAML(base, s.cfg.WorkflowRef))),
+		"branch":  branch,
 	}
-	write := true
-	if reused {
-		var existing contentsFile
-		err := c.call(ctx, "setup", http.MethodGet, contents+"?ref="+url.QueryEscape(SetupBranch), nil, &existing)
-		switch {
-		case err == nil:
-			put["sha"] = existing.SHA
-			if b, ok := existing.bytes(); ok && bytes.Equal(b, want) {
-				write = false
-			}
-		case !ghapp.IsStatus(err, http.StatusNotFound):
-			return "", fmt.Errorf("reading %s on %s: %w", workflowPath(), SetupBranch, err)
-		}
-	}
-	if write {
-		if err := c.call(ctx, "setup", http.MethodPut, contents, put, nil); err != nil {
-			return "", fmt.Errorf("adding %s on %s: %w", workflowPath(), SetupBranch, err)
-		}
+	if err := c.call(ctx, "setup", http.MethodPut, contents, put, nil); err != nil {
+		return "", fmt.Errorf("adding %s on %s: %w", workflowPath(), branch, err)
 	}
 
 	var pr struct {
 		Number int `json:"number"`
 	}
 	if err := c.call(ctx, "setup", http.MethodPost, "/pulls", map[string]any{
-		"title": SetupPRTitle, "head": SetupBranch, "base": base, "body": s.setupPRBody(r.FullName, base),
+		"title": SetupPRTitle, "head": branch, "base": base, "body": s.setupPRBody(r.FullName, base),
 	}, &pr); err != nil {
 		return "", fmt.Errorf("opening the pull request: %w", err)
 	}
@@ -205,4 +179,59 @@ func (s *Server) setupPRBody(fullName, base string) string {
 	}
 	b.WriteString(".\n")
 	return b.String()
+}
+
+// freshSetupBranch is the setup branch used when SetupBranch already exists:
+// SetupBranch-<the first 7 characters of the default branch's commit>.
+func freshSetupBranch(sha string) string {
+	if len(sha) > 7 {
+		sha = sha[:7]
+	}
+	return SetupBranch + "-" + sha
+}
+
+// isSetupBranch says whether ref is SetupBranch or a fresh one made after it.
+func isSetupBranch(ref string) bool {
+	return ref == SetupBranch || strings.HasPrefix(ref, SetupBranch+"-")
+}
+
+// maxPullPages bounds how many pages of open pull requests (100 each) are
+// looked through for an open setup pull request.
+const maxPullPages = 10
+
+// openSetupPull is the number of an open pull request from a setup branch
+// of this repository (not a fork's), 0 when there is none.
+func (c *repoClient) openSetupPull(ctx context.Context) (int, error) {
+	for page := 1; page <= maxPullPages; page++ {
+		var open []struct {
+			Number int `json:"number"`
+			Head   struct {
+				Ref  string         `json:"ref"`
+				Repo *ghapp.RepoRef `json:"repo"`
+			} `json:"head"`
+		}
+		q := url.Values{"state": {"open"}, "per_page": {"100"}, "page": {strconv.Itoa(page)}}
+		if err := c.call(ctx, "setup", http.MethodGet, "/pulls?"+q.Encode(), nil, &open); err != nil {
+			return 0, err
+		}
+		for _, p := range open {
+			if isSetupBranch(p.Head.Ref) && !ghapp.FromFork(p.Head.Repo, c.repo) {
+				return p.Number, nil
+			}
+		}
+		if len(open) < 100 {
+			break
+		}
+	}
+	return 0, nil
+}
+
+// createBranch creates branch at sha. created is false, with no error, when
+// the branch is already there (GitHub answers 422); it is then left as it is.
+func (c *repoClient) createBranch(ctx context.Context, branch, sha string) (created bool, err error) {
+	err = c.call(ctx, "setup", http.MethodPost, "/git/refs", map[string]string{"ref": "refs/heads/" + branch, "sha": sha}, nil)
+	if ghapp.IsStatus(err, http.StatusUnprocessableEntity) {
+		return false, nil
+	}
+	return err == nil, err
 }

@@ -20,8 +20,9 @@ var (
 	// WorkflowFile is the workflow the setup pull request adds, under
 	// .github/workflows/; buttons and commands start it.
 	WorkflowFile = appcontract.WorkflowFile
-	// SetupBranch is the branch the setup pull request comes from. It is
-	// the only branch the service ever writes to.
+	// SetupBranch is the branch the setup pull request comes from. When it
+	// already exists, a fresh SetupBranch-<commit> is made instead: the
+	// service writes only to a setup branch it has just created.
 	SetupBranch = brand.ProductName + "/setup"
 )
 
