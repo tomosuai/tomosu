@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/tomosuai/tomosu/engine/appcontract"
 	"github.com/tomosuai/tomosu/engine/internal/brand"
 )
 
@@ -18,7 +19,7 @@ import (
 var (
 	// WorkflowFile is the workflow the setup pull request adds, under
 	// .github/workflows/; buttons and commands start it.
-	WorkflowFile = brand.ProductName + ".yml"
+	WorkflowFile = appcontract.WorkflowFile
 	// SetupBranch is the branch the setup pull request comes from. It is
 	// the only branch the service ever writes to.
 	SetupBranch = brand.ProductName + "/setup"
@@ -72,10 +73,10 @@ func WorkflowYAML(defaultBranch, ref string) string {
     branches: [` + yamlString(defaultBranch) + `]
   workflow_dispatch:
     inputs:
-      command: { description: "rescan | fix | explain", default: rescan }
-      pr: { description: "pull request number", default: "" }
-      finding: { description: "finding id, or all", default: "" }
-      requested_by: { description: "who asked", default: "" }
+      ` + appcontract.InputCommand + `: { description: "` + appcontract.CommandRescan + ` | ` + appcontract.CommandFix + ` | ` + appcontract.CommandExplain + `", default: ` + appcontract.CommandRescan + ` }
+      ` + appcontract.InputPR + `: { description: "pull request number", default: "" }
+      ` + appcontract.InputFinding + `: { description: "finding id, or ` + appcontract.FindingAll + `", default: "" }
+      ` + appcontract.InputRequestedBy + `: { description: "who asked", default: "" }
 permissions:
   contents: read
   id-token: write        # GitHub vouches for this run to the app service (never given to forks)

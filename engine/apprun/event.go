@@ -13,9 +13,10 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"regexp"
 	"strconv"
 	"strings"
+
+	"github.com/tomosuai/tomosu/engine/appcontract"
 )
 
 // Env is what GitHub Actions says about the run.
@@ -82,24 +83,11 @@ func ReadEvent(path string) (*Event, error) {
 // Dispatch is a workflow_dispatch run's request: what the app's button or a
 // /<product> command asked for.
 type Dispatch struct {
-	Command     string // rescan, fix or explain
+	Command     string // appcontract.CommandRescan, CommandFix or CommandExplain
 	PR          int    // 0: none (a run started by hand)
-	Finding     string // a finding id, or "all" (fix)
+	Finding     string // a finding id, or appcontract.FindingAll (fix)
 	RequestedBy string // a GitHub login, "" when not given or not one
 }
-
-// The dispatch commands.
-const (
-	CommandRescan  = "rescan"
-	CommandFix     = "fix"
-	CommandExplain = "explain"
-)
-
-var (
-	findingRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,79}$`)
-	// GitHub logins, and app bots' "name[bot]".
-	loginRE = regexp.MustCompile(`^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})(?:\[bot\])?$`)
-)
 
 func input(in map[string]any, k string) string {
 	switch v := in[k].(type) {
@@ -115,37 +103,33 @@ func input(in map[string]any, k string) string {
 
 // Dispatch reads and checks a workflow_dispatch event's inputs.
 func (e *Event) Dispatch() (Dispatch, error) {
-	d := Dispatch{Command: strings.ToLower(input(e.Inputs, "command")), Finding: input(e.Inputs, "finding")}
+	d := Dispatch{Command: strings.ToLower(input(e.Inputs, appcontract.InputCommand)),
+		Finding: strings.ToLower(input(e.Inputs, appcontract.InputFinding))}
 	if d.Command == "" {
-		d.Command = CommandRescan
+		d.Command = appcontract.CommandRescan
 	}
-	switch d.Command {
-	case CommandRescan, CommandFix, CommandExplain:
-	default:
-		return d, fmt.Errorf("unknown command %q: use rescan, fix or explain", d.Command)
+	if !appcontract.KnownCommand(d.Command) {
+		return d, fmt.Errorf("unknown command %q: use %s", d.Command, appcontract.ListCommands())
 	}
-	if pr := strings.TrimPrefix(input(e.Inputs, "pr"), "#"); pr != "" {
+	if pr := strings.TrimPrefix(input(e.Inputs, appcontract.InputPR), "#"); pr != "" {
 		n, err := strconv.Atoi(pr)
 		if err != nil || n <= 0 {
 			return d, fmt.Errorf("pr %q is not a pull request number", pr)
 		}
 		d.PR = n
 	}
-	if d.Finding != "" && !strings.EqualFold(d.Finding, "all") && !findingRE.MatchString(d.Finding) {
+	if d.Finding != "" && d.Finding != appcontract.FindingAll && !appcontract.FindingID.MatchString(d.Finding) {
 		return d, fmt.Errorf("finding %q is not a finding id", d.Finding)
 	}
-	if strings.EqualFold(d.Finding, "all") {
-		d.Finding = "all"
-	}
 	switch {
-	case d.Command != CommandRescan && d.PR == 0:
+	case d.Command != appcontract.CommandRescan && d.PR == 0:
 		return d, fmt.Errorf("%s needs a pull request number (pr)", d.Command)
-	case d.Command == CommandFix && d.Finding == "":
-		return d, errors.New("fix needs a finding id, or all")
-	case d.Command == CommandExplain && (d.Finding == "" || d.Finding == "all"):
-		return d, errors.New("explain needs one finding id")
+	case d.Command == appcontract.CommandFix && d.Finding == "":
+		return d, fmt.Errorf("%s needs a finding id, or %s", appcontract.CommandFix, appcontract.FindingAll)
+	case d.Command == appcontract.CommandExplain && (d.Finding == "" || d.Finding == appcontract.FindingAll):
+		return d, fmt.Errorf("%s needs one finding id", appcontract.CommandExplain)
 	}
-	if by := strings.TrimPrefix(input(e.Inputs, "requested_by"), "@"); loginRE.MatchString(by) {
+	if by := strings.TrimPrefix(input(e.Inputs, appcontract.InputRequestedBy), "@"); appcontract.Login.MatchString(by) {
 		d.RequestedBy = by
 	}
 	return d, nil
@@ -175,7 +159,7 @@ func (e *TokenError) Error() string {
 }
 
 // AppToken trades the run's OIDC token (for the app service's audience) for
-// an installation token for step ("scan" or "fix").
+// an installation token for step (appcontract.StepScan or StepFix).
 func AppToken(ctx context.Context, hc *http.Client, appURL, oidc, step string) (TokenReply, error) {
 	body, _ := json.Marshal(map[string]string{"step": step})
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(appURL, "/")+"/token", bytes.NewReader(body))

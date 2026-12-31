@@ -14,6 +14,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/tomosuai/tomosu/engine/appcontract"
 	"github.com/tomosuai/tomosu/engine/ghapp"
 )
 
@@ -33,10 +34,7 @@ var ServicePermissions = map[string]map[string]string{
 	"reply":    {"pull_requests": "write", "metadata": "read"},
 }
 
-var (
-	fullNamePattern = regexp.MustCompile(`^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$`)
-	loginPattern    = regexp.MustCompile(`^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})(?:\[bot\])?$`)
-)
+var fullNamePattern = regexp.MustCompile(`^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$`)
 
 // repoClient calls GitHub for one repository with tokens of the app's
 // installation scoped to that repository. Each scope's token is minted on
@@ -113,7 +111,7 @@ func (c *repoClient) defaultBranch(ctx context.Context, given, scope string) (st
 // canWrite reports whether login has write access (write, maintain or
 // admin) to the repository.
 func (c *repoClient) canWrite(ctx context.Context, login string) (bool, error) {
-	if !loginPattern.MatchString(login) {
+	if !appcontract.Login.MatchString(login) {
 		return false, nil
 	}
 	var p struct {

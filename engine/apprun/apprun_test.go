@@ -26,7 +26,10 @@ func TestDispatchInputs(t *testing.T) {
 		{map[string]any{}, Dispatch{Command: "rescan"}, ""},
 		{map[string]any{"command": "fix", "pr": "#7", "finding": "ALL", "requested_by": "@octocat"}, Dispatch{Command: "fix", PR: 7, Finding: "all", RequestedBy: "octocat"}, ""},
 		{map[string]any{"command": "explain", "pr": float64(3), "finding": "f-0123456789ab", "requested_by": "x\n@evil"}, Dispatch{Command: "explain", PR: 3, Finding: "f-0123456789ab"}, ""},
-		{map[string]any{"command": "fix", "pr": "7", "requested_by": "dependabot[bot]", "finding": "f-1"}, Dispatch{Command: "fix", PR: 7, Finding: "f-1", RequestedBy: "dependabot[bot]"}, ""},
+		{map[string]any{"command": "fix", "pr": "7", "requested_by": "dependabot[bot]", "finding": "f-00000000000a"}, Dispatch{Command: "fix", PR: 7, Finding: "f-00000000000a", RequestedBy: "dependabot[bot]"}, ""},
+		// Finding ids are "f-" and 12 hex digits (engine/premerge), as the app service checks.
+		{map[string]any{"command": "fix", "pr": "7", "finding": "f-1"}, Dispatch{}, "not a finding id"},
+		{map[string]any{"command": "explain", "pr": "7", "finding": "anything-else"}, Dispatch{}, "not a finding id"},
 		{map[string]any{"command": "merge", "pr": "7"}, Dispatch{}, "unknown command"},
 		{map[string]any{"command": "fix", "pr": "-1", "finding": "all"}, Dispatch{}, "not a pull request number"},
 		{map[string]any{"command": "fix", "pr": "7"}, Dispatch{}, "needs a finding"},

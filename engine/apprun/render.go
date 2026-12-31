@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/tomosuai/tomosu/engine/appcontract"
 	"github.com/tomosuai/tomosu/engine/finding"
 )
 
@@ -18,7 +19,7 @@ import (
 func Marker(product string) string { return "<!-- " + product + "-app -->" }
 
 // FixAllAction is the check run button the app service answers.
-var FixAllAction = CheckAction{Label: "Fix all", Description: "Open a pull request with the fixes", Identifier: "fix-all"}
+var FixAllAction = CheckAction{Label: appcontract.ActionFixAllLabel, Description: appcontract.ActionFixAllDescription, Identifier: appcontract.ActionFixAll}
 
 // PRIChange is "PRI if merged": the base's score (nil when unknown) and the
 // head's.
@@ -112,11 +113,11 @@ func (r Report) Markdown() string {
 			fmt.Fprintf(&b, "**Fix all** on %s opens a pull request with every drop-in fix above. ", check)
 		}
 		if !r.Fork {
-			fmt.Fprintf(&b, "Comment `%[1]s fix <finding>` for one fix (`%[1]s fix all` for every one), ", r.Command)
+			fmt.Fprintf(&b, "Comment `%[1]s %[2]s <finding>` for one fix (`%[1]s %[2]s %[3]s` for every one), ", r.Command, appcontract.CommandFix, appcontract.FindingAll)
 		} else {
 			b.WriteString("Comment ")
 		}
-		fmt.Fprintf(&b, "`%[1]s explain <finding>` for the reasoning, `%[1]s rescan` to scan again.", r.Command)
+		fmt.Fprintf(&b, "`%[1]s %[2]s <finding>` for the reasoning, `%[1]s %[3]s` to scan again.", r.Command, appcontract.CommandExplain, appcontract.CommandRescan)
 		if !r.Fork {
 			b.WriteString(" Fixes arrive as a separate pull request into this branch: nothing is merged and this branch is never pushed to.")
 		}

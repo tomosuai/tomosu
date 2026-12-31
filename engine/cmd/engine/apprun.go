@@ -26,6 +26,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tomosuai/tomosu/engine/appcontract"
 	"github.com/tomosuai/tomosu/engine/apprun"
 	"github.com/tomosuai/tomosu/engine/badge"
 	"github.com/tomosuai/tomosu/engine/cloudclient"
@@ -126,7 +127,7 @@ func appRun(ctx context.Context, args []string, out, errw io.Writer) error {
 			return codeError{code: exitScanError, msg: "the pull_request event has no pull request in it"}
 		}
 		fork := pr.FromFork(env.Repo)
-		r.connect("scan", fork)
+		r.connect(appcontract.StepScan, fork)
 		return r.pullRequest(pr, fork)
 	case "pull_request_target", "workflow_run":
 		// They run with the base repository's rights on behalf of forks: the
@@ -141,16 +142,16 @@ func appRun(ctx context.Context, args []string, out, errw io.Writer) error {
 		}
 		if d.PR == 0 {
 			// Run by hand from the Actions tab: a full scan of the branch.
-			r.connect("scan", false)
+			r.connect(appcontract.StepScan, false)
 			return r.push()
 		}
 		switch d.Command {
-		case apprun.CommandFix:
+		case appcontract.CommandFix:
 			return r.fix(d)
-		case apprun.CommandExplain:
+		case appcontract.CommandExplain:
 			return r.explain(d)
 		}
-		r.connect("scan", false)
+		r.connect(appcontract.StepScan, false)
 		if r.gh == nil {
 			r.note("rescan of #%d needs the app's token, so it did nothing (plain mode: %s)", d.PR, r.plain)
 			return nil
@@ -162,7 +163,7 @@ func appRun(ctx context.Context, args []string, out, errw io.Writer) error {
 		}
 		return r.pullRequest(pr, pr.FromFork(env.Repo))
 	default:
-		r.connect("scan", false)
+		r.connect(appcontract.StepScan, false)
 		return r.push()
 	}
 }
@@ -609,12 +610,12 @@ func findByID(fs []finding.Finding, id string) *finding.Finding {
 }
 
 func (r *appRunner) notFoundReply(d apprun.Dispatch, pr *apprun.Pull) {
-	r.reply(pr.Number, fmt.Sprintf("%sThere is no finding `%s` at %s. Ids change when the code they point at changes: `/%s rescan` lists the current ones.",
-		mention(d.RequestedBy), d.Finding, shortSHA(pr.Head.SHA), brand.ProductName))
+	r.reply(pr.Number, fmt.Sprintf("%sThere is no finding `%s` at %s. Ids change when the code they point at changes: `/%s %s` lists the current ones.",
+		mention(d.RequestedBy), d.Finding, shortSHA(pr.Head.SHA), brand.ProductName, appcontract.CommandRescan))
 }
 
 func (r *appRunner) explain(d apprun.Dispatch) error {
-	r.connect("scan", false)
+	r.connect(appcontract.StepScan, false)
 	pr := r.openPull(d)
 	if pr == nil {
 		return nil
@@ -716,7 +717,7 @@ func (r *appRunner) planFixes(dir, sha string, fs []finding.Finding) fixPlan {
 }
 
 func (r *appRunner) fix(d apprun.Dispatch) error {
-	r.connect("fix", false)
+	r.connect(appcontract.StepFix, false)
 	if r.gh == nil {
 		r.note("fix on #%d needs the app's token, so it did nothing (plain mode: %s)", d.PR, r.plain)
 		return nil
@@ -726,13 +727,13 @@ func (r *appRunner) fix(d apprun.Dispatch) error {
 		return nil
 	}
 	if pr.FromFork(r.env.Repo) {
-		r.reply(pr.Number, fmt.Sprintf("%s#%d comes from a fork, so %s cannot push fixes for it. `/%s explain <finding>` still works, and each finding's fix is in the check run.",
-			mention(d.RequestedBy), pr.Number, brand.DisplayName, brand.ProductName))
+		r.reply(pr.Number, fmt.Sprintf("%s#%d comes from a fork, so %s cannot push fixes for it. `/%s %s <finding>` still works, and each finding's fix is in the check run.",
+			mention(d.RequestedBy), pr.Number, brand.DisplayName, brand.ProductName, appcontract.CommandExplain))
 		return nil
 	}
 	var picked []finding.Finding
 	var head *appScan
-	if d.Finding == "all" {
+	if d.Finding == appcontract.FindingAll {
 		res, err := r.compare(pr)
 		if err != nil {
 			return scanFailed(err)

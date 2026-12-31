@@ -9,17 +9,15 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"regexp"
 	"strconv"
 	"strings"
 
+	"github.com/tomosuai/tomosu/engine/appcontract"
 	"github.com/tomosuai/tomosu/engine/internal/brand"
 )
 
 // FixAllAction is the identifier of the check run's "Fix all" button.
-const FixAllAction = "fix-all"
-
-var findingPattern = regexp.MustCompile(`^f-[0-9a-f]{12}$`)
+const FixAllAction = appcontract.ActionFixAll
 
 // Command is a request from a pull request comment: "/tomosu fix <finding|all>",
 // "/tomosu explain <finding>" or "/tomosu rescan".
@@ -43,11 +41,11 @@ func ParseCommand(body string) (cmd Command, addressed, ok bool) {
 	}
 	name := strings.ToLower(args[0])
 	switch {
-	case name == "rescan" && len(args) == 1:
+	case name == appcontract.CommandRescan && len(args) == 1:
 		return Command{Name: name}, true, true
-	case (name == "fix" || name == "explain") && len(args) == 2:
+	case (name == appcontract.CommandFix || name == appcontract.CommandExplain) && len(args) == 2:
 		id := strings.ToLower(args[1])
-		if findingPattern.MatchString(id) || (name == "fix" && id == "all") {
+		if appcontract.ValidFinding(name, id) {
 			return Command{Name: name, Finding: id}, true, true
 		}
 	}
@@ -56,16 +54,17 @@ func ParseCommand(body string) (cmd Command, addressed, ok bool) {
 
 func commandUsage() string {
 	p := "/" + brand.ProductName
+	fix, explain, rescan := p+" "+appcontract.CommandFix, p+" "+appcontract.CommandExplain, p+" "+appcontract.CommandRescan
 	return fmt.Sprintf("%s didn't recognise that command. It understands:\n\n"+
-		"- `%s fix <finding>` or `%s fix all`: open a pull request with the fix, for you to review\n"+
-		"- `%s explain <finding>`: explain a finding here\n"+
-		"- `%s rescan`: scan this pull request again\n\n"+
-		"A finding id looks like `f-0123456789ab`; the check run lists them.", brand.DisplayName, p, p, p, p)
+		"- `%s <finding>` or `%s %s`: open a pull request with the fix, for you to review\n"+
+		"- `%s <finding>`: explain a finding here\n"+
+		"- `%s`: scan this pull request again\n\n"+
+		"A finding id looks like `f-0123456789ab`; the check run lists them.", brand.DisplayName, fix, fix, appcontract.FindingAll, explain, rescan)
 }
 
 func forkReply() string {
-	return fmt.Sprintf("Fixes can't be pushed to a fork, so %s won't open one for this pull request. Use `/%s explain <finding>` to see what to change.",
-		brand.DisplayName, brand.ProductName)
+	return fmt.Sprintf("Fixes can't be pushed to a fork, so %s won't open one for this pull request. Use `/%s %s <finding>` to see what to change.",
+		brand.DisplayName, brand.ProductName, appcontract.CommandExplain)
 }
 
 func (s *Server) noWorkflowReply(err error) string {
@@ -153,7 +152,7 @@ func (s *Server) queueCheckRun(body []byte) {
 	pr, login, branch := ev.CheckRun.PullRequests[0].Number, ev.Sender.Login, ev.Repository.DefaultBranch
 	where := fmt.Sprintf("%s#%d", repo, pr)
 	s.queue.add("check_run "+where, func(ctx context.Context) {
-		s.runCommand(ctx, c, where, pr, 0, branch, login, Command{Name: "fix", Finding: "all"})
+		s.runCommand(ctx, c, where, pr, 0, branch, login, Command{Name: appcontract.CommandFix, Finding: appcontract.FindingAll})
 	})
 }
 
@@ -231,7 +230,7 @@ func (s *Server) runCommand(ctx context.Context, c *repoClient, where string, pr
 			s.logf("%s: reacting: %v", where, err) // not worth stopping for
 		}
 	}
-	if cmd.Name == "fix" && commentID > 0 {
+	if cmd.Name == appcontract.CommandFix && commentID > 0 {
 		fork, err := c.fromFork(ctx, pr)
 		if err != nil {
 			s.logf("%s: reading the pull request: %v", where, err)
@@ -251,7 +250,8 @@ func (s *Server) runCommand(ctx context.Context, c *repoClient, where string, pr
 		return
 	}
 	err = c.dispatch(ctx, branch, map[string]string{
-		"command": cmd.Name, "pr": strconv.Itoa(pr), "finding": cmd.Finding, "requested_by": login,
+		appcontract.InputCommand: cmd.Name, appcontract.InputPR: strconv.Itoa(pr),
+		appcontract.InputFinding: cmd.Finding, appcontract.InputRequestedBy: login,
 	})
 	if errors.Is(err, errNoWorkflow) || errors.Is(err, errWorkflowRefused) {
 		s.logf("%s: %s not started: %v", where, cmd.Name, err)

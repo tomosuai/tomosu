@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tomosuai/tomosu/engine/appcontract"
 	"github.com/tomosuai/tomosu/engine/ghapp"
 )
 
@@ -20,8 +21,8 @@ import (
 // more: a scan reads code and reports (check run, pull request comment); a
 // fix pushes a branch and opens a pull request.
 var StepPermissions = map[string]map[string]string{
-	"scan": {"contents": "read", "checks": "write", "pull_requests": "write", "metadata": "read"},
-	"fix":  {"contents": "write", "pull_requests": "write", "metadata": "read"},
+	appcontract.StepScan: {"contents": "read", "checks": "write", "pull_requests": "write", "metadata": "read"},
+	appcontract.StepFix:  {"contents": "write", "pull_requests": "write", "metadata": "read"},
 }
 
 // stepEvents limit a step to the workflow events it is meant for: a fix
@@ -29,7 +30,7 @@ var StepPermissions = map[string]map[string]string{
 // (workflow_dispatch) may ask for one. A step not listed here may run from
 // any event that is not refused.
 var stepEvents = map[string]map[string]bool{
-	"fix": {"workflow_dispatch": true},
+	appcontract.StepFix: {"workflow_dispatch": true},
 }
 
 // refusedEvents are workflow events whose runs must never get a token:
@@ -105,7 +106,7 @@ func (s *Server) handleToken(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if req.Step == "" {
-		req.Step = "scan"
+		req.Step = appcontract.StepScan
 	}
 	perms, ok := StepPermissions[req.Step]
 	if !ok {
