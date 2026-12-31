@@ -272,10 +272,9 @@ func run(args []string, out, errw io.Writer) error {
 
 func runCommand(args []string, out, errw io.Writer) error {
 	// A .env file (./.env, or the file named by <PREFIX>ENV_FILE) fills in
-	// variables the environment does not already set. Not for app run: its
-	// working folder is a pull request's code, which must not pick the
-	// addresses it sends to.
-	if !(args[0] == "app" && len(args) > 1 && args[1] == "run") {
+	// variables the environment does not already set, except for the
+	// commands in noDotEnv.
+	if !skipsDotEnv(args) {
 		if _, err := config.LoadDotEnv(""); err != nil {
 			return codeError{code: exitScanError, msg: err.Error()}
 		}
@@ -697,6 +696,17 @@ func keysGenerate(args []string, out io.Writer) error {
 	}
 	fmt.Fprintf(out, "development key %s written to %s (never commit this directory)\n", k.KeyID, *dir)
 	return nil
+}
+
+// noDotEnv are the commands, by command path ("app run"), that never read a
+// .env file. app run: its working folder is a pull request's code, which
+// must not pick the addresses it sends to (or the tokens it sends them).
+var noDotEnv = map[string]bool{"app run": true}
+
+// skipsDotEnv says whether the command args name is in noDotEnv, by its
+// first word or its first two.
+func skipsDotEnv(args []string) bool {
+	return noDotEnv[args[0]] || (len(args) > 1 && noDotEnv[args[0]+" "+args[1]])
 }
 
 // countedCommands are the commands the learning signals count (by name

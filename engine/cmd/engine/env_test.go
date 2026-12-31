@@ -96,3 +96,12 @@ func TestConfigInitEnv(t *testing.T) {
 		t.Errorf("must not overwrite without --force: %v", err)
 	}
 }
+
+// app run never reads .env: its working folder is a pull request's code.
+func TestNoDotEnvCommands(t *testing.T) {
+	for args, want := range map[string]bool{"app run": true, "app run --dry-run": true, "app serve": false, "app": false, "scan": false, "run": false} {
+		if got := skipsDotEnv(strings.Fields(args)); got != want {
+			t.Errorf("skipsDotEnv(%q) = %v", args, got)
+		}
+	}
+}
