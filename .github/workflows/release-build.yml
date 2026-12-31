@@ -35,6 +35,8 @@ env:
 jobs:
   binaries:
     strategy:
+      # Every platform reports its own result: one failing must not cancel the others.
+      fail-fast: false
       matrix:
         include:
           # Native builds: the engine needs cgo (tree-sitter and SQLite are C), and each
@@ -93,9 +95,12 @@ jobs:
         env: { TARGET_OS: '${{ matrix.goos }}', TARGET_ARCH: '${{ matrix.goarch }}' }
         run: |
           tarball=$(scripts/release-package.sh "$VERSION" "$TARGET_OS" "$TARGET_ARCH")
-          files=$(tar -tzf "$tarball" | sed 's|^[^/]*/||' | grep -v '^$' | sort | tr '\n' ' ')
+          # Both lists in byte order (LC_ALL=C): sort's default order depends on the locale,
+          # and differs between the Linux and macOS runners.
+          files=$(tar -tzf "$tarball" | sed 's|^[^/]*/||' | grep -v '^$' | LC_ALL=C sort | tr '\n' ' ')
+          want=$(printf '%s\n' ADDITIONAL-TERMS.md LICENSE LICENSE-rules NOTICE README.md THIRD_PARTY_LICENSES TRADEMARKS.md \
+            "$(awk '/^binary_name:/{print $2}' branding.yaml)" | LC_ALL=C sort | tr '\n' ' ')
           echo "$tarball: $files"
-          want="ADDITIONAL-TERMS.md LICENSE LICENSE-rules NOTICE README.md THIRD_PARTY_LICENSES TRADEMARKS.md $(awk '/^binary_name:/{print $2}' branding.yaml) "
           [ "$files" = "$want" ] || { echo "::error::$tarball holds: $files; expected: $want"; exit 1; }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -187,9 +192,10 @@ jobs:
             -v "$PWD/demo/shop:/src:ro" release-check:local scan /src | tail -1)
           echo "$last"
           grep -qF "rules community/$VERSION" <<<"$last" || { echo "::error::image does not report community/$VERSION"; exit 1; }
-          docs=$(docker run --rm --entrypoint ls release-check:local "/usr/share/doc/$bin" | sort | tr '\n' ' ')
+          docs=$(docker run --rm --entrypoint ls release-check:local "/usr/share/doc/$bin" | LC_ALL=C sort | tr '\n' ' ')
+          want=$(printf '%s\n' ADDITIONAL-TERMS.md LICENSE LICENSE-rules NOTICE THIRD_PARTY_LICENSES TRADEMARKS.md | LC_ALL=C sort | tr '\n' ' ')
           echo "docs: $docs"
-          [ "$docs" = "ADDITIONAL-TERMS.md LICENSE LICENSE-rules NOTICE THIRD_PARTY_LICENSES TRADEMARKS.md " ] || { echo "::error::legal files missing"; exit 1; }
+          [ "$docs" = "$want" ] || { echo "::error::/usr/share/doc/$bin holds: $docs; expected: $want"; exit 1; }
           label=$(docker inspect -f '{{ index .Config.Labels "io.modelcontextprotocol.server.name" }}' release-check:local)
           echo "MCP Registry label: $label"
           [ "$label" = "io.github.$org/$bin" ] || { echo "::error::MCP Registry label is '$label', want io.github.$org/$bin"; exit 1; }
