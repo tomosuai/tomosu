@@ -91,16 +91,31 @@ func (s *Server) handleToken(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// From here the claims are GitHub's: what is refused, and what is
+	// issued, is sent to the event sink (the repository, never who ran the
+	// workflow).
 	var req struct {
 		Step string `json:"step"`
 	}
+	tokenEvent := func(name string, in *Installation, reason string) {
+		e := newEvent(name).withRepo(claims.RepositoryID, claims.Repository).
+			withDetail(eventDetail{Step: req.Step, EventName: claims.EventName, Reason: reason})
+		if in != nil {
+			e = e.withInstallation(*in)
+		}
+		s.emit(e)
+	}
+	refuse := func(in *Installation, reason string) { tokenEvent(appcontract.EventTokenRefused, in, reason) }
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxTokenBody))
 	if err != nil {
+		refuse(nil, appcontract.ReasonBadRequest)
 		writeError(w, http.StatusBadRequest, "request body too large")
 		return
 	}
 	if len(strings.TrimSpace(string(body))) > 0 {
 		if err := json.Unmarshal(body, &req); err != nil {
+			req.Step = ""
+			refuse(nil, appcontract.ReasonBadRequest)
 			writeError(w, http.StatusBadRequest, `the body must be JSON: {"step": "scan"|"fix"}`)
 			return
 		}
@@ -110,6 +125,7 @@ func (s *Server) handleToken(w http.ResponseWriter, r *http.Request) {
 	}
 	perms, ok := StepPermissions[req.Step]
 	if !ok {
+		refuse(nil, appcontract.ReasonBadRequest)
 		writeError(w, http.StatusBadRequest, `unknown step; use "scan" or "fix"`)
 		return
 	}
@@ -117,22 +133,26 @@ func (s *Server) handleToken(w http.ResponseWriter, r *http.Request) {
 	who := claims.Repository
 	if claims.RepositoryID <= 0 {
 		s.logf("token: refused %s: no repository_id", who)
+		refuse(nil, appcontract.ReasonNoRepository)
 		writeError(w, http.StatusForbidden, "the token names no repository")
 		return
 	}
 	if refusedEvents[claims.EventName] {
 		s.logf("token: refused %s: event %s", who, claims.EventName)
+		refuse(nil, appcontract.ReasonRefusedEvent)
 		writeError(w, http.StatusForbidden, "workflows run by "+claims.EventName+" get no token")
 		return
 	}
 	if allowed, limited := stepEvents[req.Step]; limited && !allowed[claims.EventName] {
 		s.logf("token: refused %s: step %s from event %s", who, req.Step, claims.EventName)
+		refuse(nil, appcontract.ReasonStepEvent)
 		writeError(w, http.StatusForbidden, "the "+req.Step+" step runs only from the workflow the app starts")
 		return
 	}
 	in, err := s.store.ForRepository(r.Context(), claims.RepositoryID)
 	if err != nil {
 		s.logf("token: store: %v", err)
+		refuse(nil, appcontract.ReasonStoreError)
 		writeError(w, http.StatusInternalServerError, "could not read the installations")
 		return
 	}
@@ -143,6 +163,7 @@ func (s *Server) handleToken(w http.ResponseWriter, r *http.Request) {
 		// GitHub refuses it if the installation does not cover the repository.
 		if in, err = s.installationFromGitHub(r, claims.Repository); err != nil {
 			s.logf("token: asking GitHub about %s: %v", who, err)
+			refuse(nil, appcontract.ReasonGitHubError)
 			writeError(w, http.StatusBadGateway, "could not ask GitHub about the installation")
 			return
 		}
@@ -150,14 +171,17 @@ func (s *Server) handleToken(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case in == nil:
 		s.logf("token: refused %s: not installed", who)
+		refuse(nil, appcontract.ReasonNotInstalled)
 		writeError(w, http.StatusForbidden, "the app is not installed on this repository")
 		return
 	case in.Suspended:
 		s.logf("token: refused %s: installation %d suspended", who, in.ID)
+		refuse(in, appcontract.ReasonSuspended)
 		writeError(w, http.StatusForbidden, "the app's installation is suspended")
 		return
 	case claims.RepositoryOwnerID <= 0 || in.AccountID != claims.RepositoryOwnerID:
 		s.logf("token: refused %s: owner %d is not installation %d's account", who, claims.RepositoryOwnerID, in.ID)
+		refuse(in, appcontract.ReasonOwnerMismatch)
 		writeError(w, http.StatusForbidden, "the repository's owner is not the installation's account")
 		return
 	}
@@ -168,10 +192,12 @@ func (s *Server) handleToken(w http.ResponseWriter, r *http.Request) {
 		// GitHub's own message only (never a token); it says which permission
 		// the installation lacks, for example.
 		s.logf("token: GitHub refused %s (installation %d, %s): %v", who, in.ID, req.Step, err)
+		refuse(in, appcontract.ReasonGitHubError)
 		writeError(w, http.StatusBadGateway, "GitHub did not issue a token")
 		return
 	}
 	s.logf("token: issued for %s (installation %d, %s, event %s)", who, in.ID, req.Step, claims.EventName)
+	tokenEvent(appcontract.EventTokenIssued, in, "")
 	granted := tok.Permissions
 	if len(granted) == 0 {
 		granted = perms

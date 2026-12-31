@@ -88,9 +88,10 @@ type ghSender struct {
 func (u ghSender) bot() bool { return u.Type == "Bot" || strings.HasSuffix(u.Login, "[bot]") }
 
 type ghEventRepo struct {
-	ID            int64  `json:"id"`
-	FullName      string `json:"full_name"`
-	DefaultBranch string `json:"default_branch"`
+	ID            int64     `json:"id"`
+	FullName      string    `json:"full_name"`
+	DefaultBranch string    `json:"default_branch"`
+	Owner         ghAccount `json:"owner"`
 }
 
 type ghEventInstallation struct {
@@ -139,6 +140,12 @@ func (s *Server) queueCheckRun(body []byte) {
 		return
 	case ev.Sender.bot():
 		s.logf("check_run %s: ignored: requested by a bot", repo)
+		pr := 0
+		if len(ev.CheckRun.PullRequests) > 0 {
+			pr = ev.CheckRun.PullRequests[0].Number
+		}
+		s.emitCommand(appcontract.EventCommandRefused, ev.Installation.ID, ev.Repository, pr,
+			eventDetail{Command: appcontract.CommandFix, EventName: sourceCheckRun, Reason: appcontract.ReasonBot})
 		return
 	case len(ev.CheckRun.PullRequests) == 0 || ev.CheckRun.PullRequests[0].Number <= 0:
 		s.logf("check_run %s: ignored: the check run names no pull request", repo)
@@ -151,7 +158,7 @@ func (s *Server) queueCheckRun(body []byte) {
 	}
 	pr := ev.CheckRun.PullRequests[0].Number
 	run := commandRun{where: fmt.Sprintf("%s#%d", repo, pr), pr: pr, branch: ev.Repository.DefaultBranch, login: ev.Sender.Login,
-		cmd: Command{Name: appcontract.CommandFix, Finding: appcontract.FindingAll}}
+		cmd: Command{Name: appcontract.CommandFix, Finding: appcontract.FindingAll}, source: sourceCheckRun, owner: ev.Repository.Owner}
 	s.queue.add("check_run "+run.where, func(ctx context.Context) { s.runCommand(ctx, c, run) })
 }
 
@@ -187,6 +194,8 @@ func (s *Server) queueIssueComment(body []byte) {
 	where := fmt.Sprintf("%s#%d", repo, ev.Issue.Number)
 	if ev.Sender.bot() || ev.Comment.User.bot() {
 		s.logf("issue_comment %s: ignored: a bot's comment", where)
+		s.emitCommand(appcontract.EventCommandRefused, ev.Installation.ID, ev.Repository, ev.Issue.Number,
+			eventDetail{Command: cmd.Name, EventName: sourceIssueComment, Reason: appcontract.ReasonBot})
 		return
 	}
 	c, err := s.forRepo(ev.Installation.ID, ev.Repository.ID, repo)
@@ -198,7 +207,7 @@ func (s *Server) queueIssueComment(body []byte) {
 		cmd = Command{} // answered with the usage, if the sender may write
 	}
 	run := commandRun{where: where, pr: ev.Issue.Number, commentID: ev.Comment.ID, branch: ev.Repository.DefaultBranch,
-		login: ev.Sender.Login, cmd: cmd}
+		login: ev.Sender.Login, cmd: cmd, source: sourceIssueComment, owner: ev.Repository.Owner}
 	s.queue.add("issue_comment "+where, func(ctx context.Context) { s.runCommand(ctx, c, run) })
 }
 
@@ -210,6 +219,27 @@ type commandRun struct {
 	branch    string // the default branch; "" when the event did not name it
 	login     string // who asked
 	cmd       Command
+	source    string    // the webhook event: sourceCheckRun or sourceIssueComment
+	owner     ghAccount // the repository's owner, the installation's account
+}
+
+// The webhook events a command comes from, as an event's detail names them.
+const (
+	sourceCheckRun     = "check_run"
+	sourceIssueComment = "issue_comment"
+)
+
+// emitCommand sends a command's event: where it was asked, never who asked
+// or what the comment said.
+func (s *Server) emitCommand(name string, inst int64, repo ghEventRepo, pr int, d eventDetail) {
+	s.emit(newEvent(name).withInstallationID(inst).withAccount(repo.Owner.ID, repo.Owner.Login, repo.Owner.Type).
+		withRepo(repo.ID, repo.FullName).withPR(pr).withDetail(d))
+}
+
+// refused sends command.refused for r, for reason.
+func (s *Server) refused(c *repoClient, r commandRun, reason string) {
+	s.emitCommand(appcontract.EventCommandRefused, c.inst, ghEventRepo{ID: c.repoID, FullName: c.repo, Owner: r.owner}, r.pr,
+		eventDetail{Command: r.cmd.Name, EventName: r.source, Reason: reason})
 }
 
 // runCommand runs a button press or a comment command: it checks that its
@@ -220,10 +250,12 @@ func (s *Server) runCommand(ctx context.Context, c *repoClient, r commandRun) {
 	allowed, err := c.canWrite(ctx, r.login)
 	if err != nil {
 		s.logf("%s: checking access: %v", where, err)
+		s.refused(c, r, appcontract.ReasonGitHubError)
 		return
 	}
 	if !allowed {
 		s.logf("%s: ignored: the requester has no write access", where)
+		s.refused(c, r, appcontract.ReasonNotWriter)
 		return
 	}
 	if cmd.Name == "" {
@@ -231,6 +263,7 @@ func (s *Server) runCommand(ctx context.Context, c *repoClient, r commandRun) {
 			s.logf("%s: replying with the usage: %v", where, err)
 		}
 		s.logf("%s: unknown command, answered with the usage", where)
+		s.refused(c, r, appcontract.ReasonUnknown)
 		return
 	}
 	if r.commentID > 0 {
@@ -242,6 +275,7 @@ func (s *Server) runCommand(ctx context.Context, c *repoClient, r commandRun) {
 		fork, err := c.fromFork(ctx, pr)
 		if err != nil {
 			s.logf("%s: reading the pull request: %v", where, err)
+			s.refused(c, r, appcontract.ReasonGitHubError)
 			return
 		}
 		if fork {
@@ -249,12 +283,14 @@ func (s *Server) runCommand(ctx context.Context, c *repoClient, r commandRun) {
 				s.logf("%s: replying: %v", where, err)
 			}
 			s.logf("%s: fix refused: the pull request is from a fork", where)
+			s.refused(c, r, appcontract.ReasonFork)
 			return
 		}
 	}
 	branch, err := c.defaultBranch(ctx, r.branch, "dispatch")
 	if err != nil {
 		s.logf("%s: %v", where, err)
+		s.refused(c, r, appcontract.ReasonGitHubError)
 		return
 	}
 	err = c.dispatch(ctx, branch, map[string]string{
@@ -263,6 +299,11 @@ func (s *Server) runCommand(ctx context.Context, c *repoClient, r commandRun) {
 	})
 	if errors.Is(err, errNoWorkflow) || errors.Is(err, errWorkflowRefused) {
 		s.logf("%s: %s not started: %v", where, cmd.Name, err)
+		if errors.Is(err, errWorkflowRefused) {
+			s.refused(c, r, appcontract.ReasonWorkflowOutdated)
+		} else {
+			s.refused(c, r, appcontract.ReasonWorkflowMissing)
+		}
 		// Once per pull request: every later command would get the same answer.
 		key := pullKey{repoID: c.repoID, pr: pr}
 		if !s.toldNoWorkflow.first(key) {
@@ -277,7 +318,14 @@ func (s *Server) runCommand(ctx context.Context, c *repoClient, r commandRun) {
 	}
 	if err != nil {
 		s.logf("%s: starting %s: %v", where, WorkflowFile, err)
+		s.refused(c, r, appcontract.ReasonGitHubError)
 		return
 	}
 	s.logf("%s: started %s (%s %s)", where, WorkflowFile, cmd.Name, cmd.Finding)
+	at := ghEventRepo{ID: c.repoID, FullName: c.repo, Owner: r.owner}
+	if r.source == sourceCheckRun {
+		s.emitCommand(appcontract.EventFixAllDispatched, c.inst, at, pr, eventDetail{})
+	} else {
+		s.emitCommand(appcontract.EventCommandDispatched, c.inst, at, pr, eventDetail{Command: cmd.Name})
+	}
 }

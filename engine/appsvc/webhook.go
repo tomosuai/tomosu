@@ -17,6 +17,8 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"github.com/tomosuai/tomosu/engine/appcontract"
 )
 
 // maxWebhookBody is the largest payload GitHub sends (25 MiB); anything
@@ -111,6 +113,7 @@ func (s *Server) handleWebhook(w http.ResponseWriter, r *http.Request) {
 		ch     change
 		setup  []Repository
 		in     Installation
+		evs    []sinkEvent
 		status = http.StatusOK
 	)
 	switch {
@@ -118,9 +121,9 @@ func (s *Server) handleWebhook(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]string{"status": "pong"})
 		return
 	case event == "installation":
-		ch, in, setup, err = installationChange(body, s.now())
+		ch, in, setup, evs, err = installationChange(body, s.now())
 	case event == "installation_repositories":
-		ch, in, setup, err = installationRepositoriesChange(body, s.now())
+		ch, in, setup, evs, err = installationRepositoriesChange(body, s.now())
 	case queuedEvents[event]:
 		status = http.StatusAccepted
 	default:
@@ -142,6 +145,9 @@ func (s *Server) handleWebhook(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.logf("webhook %s", event)
+	for _, e := range evs {
+		s.emit(e)
+	}
 	// Work that calls GitHub back is queued only for a delivery seen for
 	// the first time, and never holds up the answer.
 	switch event {
@@ -161,10 +167,20 @@ func (s *Server) handleWebhook(w http.ResponseWriter, r *http.Request) {
 
 var errNoInstallation = errors.New("the payload has no installation or account")
 
+// installationEvents name the event each installation action is sent as.
+var installationEvents = map[string]string{
+	"created":                  appcontract.EventInstallationCreated,
+	"deleted":                  appcontract.EventInstallationDeleted,
+	"suspend":                  appcontract.EventInstallationSuspended,
+	"unsuspend":                appcontract.EventInstallationUnsuspended,
+	"new_permissions_accepted": appcontract.EventInstallationPermissionsAccepted,
+}
+
 // installationChange is the effect of an installation event: created,
 // deleted, suspend, unsuspend or new_permissions_accepted. setup lists the
-// repositories of a new installation, for setup pull requests.
-func installationChange(body []byte, now time.Time) (ch change, in Installation, setup []Repository, err error) {
+// repositories of a new installation, for setup pull requests; evs are the
+// events to send once the change is stored.
+func installationChange(body []byte, now time.Time) (ch change, in Installation, setup []Repository, evs []sinkEvent, err error) {
 	var ev struct {
 		Action       string         `json:"action"`
 		Installation ghInstallation `json:"installation"`
@@ -173,15 +189,22 @@ func installationChange(body []byte, now time.Time) (ch change, in Installation,
 		Repositories *[]ghRepo `json:"repositories"`
 	}
 	if err := json.Unmarshal(body, &ev); err != nil {
-		return nil, in, nil, errors.New("unreadable installation payload")
+		return nil, in, nil, nil, errors.New("unreadable installation payload")
 	}
 	in = ev.Installation.installation()
 	if in.ID <= 0 || in.AccountID <= 0 {
-		return nil, in, nil, errNoInstallation
+		return nil, in, nil, nil, errNoInstallation
+	}
+	if name, ok := installationEvents[ev.Action]; ok {
+		e := newEvent(name).withInstallation(in)
+		if ev.Repositories != nil {
+			e = e.withCount(len(*ev.Repositories))
+		}
+		evs = []sinkEvent{e}
 	}
 	switch ev.Action {
 	case "deleted":
-		return func(tx *sql.Tx) error { return deleteInstallation(tx, in.ID) }, in, nil, nil
+		return func(tx *sql.Tx) error { return deleteInstallation(tx, in.ID) }, in, nil, evs, nil
 	case "suspend":
 		in.Suspended = true
 	case "unsuspend":
@@ -192,7 +215,7 @@ func installationChange(body []byte, now time.Time) (ch change, in Installation,
 		}
 	case "new_permissions_accepted":
 	default:
-		return nil, in, nil, nil // nothing this service keeps changed
+		return nil, in, nil, nil, nil // nothing this service keeps changed
 	}
 	return func(tx *sql.Tx) error {
 		if err := upsertInstallation(tx, in, now); err != nil {
@@ -202,12 +225,13 @@ func installationChange(body []byte, now time.Time) (ch change, in Installation,
 			return replaceRepositories(tx, in.ID, repos(*ev.Repositories))
 		}
 		return nil
-	}, in, setup, nil
+	}, in, setup, evs, nil
 }
 
 // installationRepositoriesChange is the effect of repositories being added
-// to or removed from an installation. setup lists the added ones.
-func installationRepositoriesChange(body []byte, now time.Time) (ch change, in Installation, setup []Repository, err error) {
+// to or removed from an installation. setup lists the added ones; evs are
+// one event per repository added or removed.
+func installationRepositoriesChange(body []byte, now time.Time) (ch change, in Installation, setup []Repository, evs []sinkEvent, err error) {
 	var ev struct {
 		Action              string         `json:"action"`
 		Installation        ghInstallation `json:"installation"`
@@ -216,20 +240,26 @@ func installationRepositoriesChange(body []byte, now time.Time) (ch change, in I
 		Removed             []ghRepo       `json:"repositories_removed"`
 	}
 	if err := json.Unmarshal(body, &ev); err != nil {
-		return nil, in, nil, errors.New("unreadable installation_repositories payload")
+		return nil, in, nil, nil, errors.New("unreadable installation_repositories payload")
 	}
 	in = ev.Installation.installation()
 	if in.ID <= 0 || in.AccountID <= 0 {
-		return nil, in, nil, errNoInstallation
+		return nil, in, nil, nil, errNoInstallation
 	}
 	if ev.RepositorySelection != "" {
 		in.Selection = ev.RepositorySelection
 	}
 	if ev.Action != "added" && ev.Action != "removed" {
-		return nil, in, nil, nil
+		return nil, in, nil, nil, nil
 	}
 	if ev.Action == "added" {
 		setup = repos(ev.Added)
+	}
+	for _, r := range ev.Added {
+		evs = append(evs, newEvent(appcontract.EventRepositoriesAdded).withInstallation(in).withRepo(r.ID, r.FullName))
+	}
+	for _, r := range ev.Removed {
+		evs = append(evs, newEvent(appcontract.EventRepositoriesRemoved).withInstallation(in).withRepo(r.ID, r.FullName))
 	}
 	return func(tx *sql.Tx) error {
 		// The installation itself is refreshed too, so a missed "created"
@@ -241,5 +271,5 @@ func installationRepositoriesChange(body []byte, now time.Time) (ch change, in I
 			return err
 		}
 		return removeRepositories(tx, in.ID, repos(ev.Removed))
-	}, in, setup, nil
+	}, in, setup, evs, nil
 }

@@ -69,7 +69,8 @@ func cmdEnv(t *testing.T) (*env, *fakeRepo) {
 }
 
 func eventRepo() map[string]any {
-	return map[string]any{"id": repoA, "full_name": "acme/shop", "default_branch": "main", "name": "shop", "owner": map[string]any{"login": "acme"}}
+	return map[string]any{"id": repoA, "full_name": "acme/shop", "default_branch": "main", "name": "shop",
+		"owner": map[string]any{"login": "acme", "id": ownerID, "type": "Organization"}}
 }
 
 func user(login string) map[string]any { return map[string]any{"login": login, "type": "User"} }

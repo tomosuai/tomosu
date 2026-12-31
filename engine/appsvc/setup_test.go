@@ -242,7 +242,7 @@ func TestSetupPullRequestSkipsWhenBothBranchesExist(t *testing.T) {
 		{403, "acme/forked", "opened setup pull request"},
 	} {
 		got, err := e.srv.openSetupPR(ctx, 7, Repository{ID: tc.id, FullName: tc.name})
-		if err != nil || !strings.HasPrefix(got, tc.want) {
+		if err != nil || !strings.HasPrefix(got.String(), tc.want) {
 			t.Errorf("%s: %q %v, want %q", tc.name, got, err, tc.want)
 		}
 	}

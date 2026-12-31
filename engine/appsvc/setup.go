@@ -7,12 +7,14 @@ package appsvc
 import (
 	"context"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
 
+	"github.com/tomosuai/tomosu/engine/appcontract"
 	"github.com/tomosuai/tomosu/engine/ghapp"
 	"github.com/tomosuai/tomosu/engine/internal/brand"
 )
@@ -29,14 +31,22 @@ func (s *Server) queueSetup(event string, in Installation, repos []Repository) {
 	if limit <= 0 || len(repos) == 0 {
 		return
 	}
+	skipped := func(r Repository, reason string) {
+		s.emit(newEvent(appcontract.EventSetupPRSkipped).withInstallation(in).withRepo(r.ID, r.FullName).
+			withDetail(eventDetail{Reason: reason}))
+	}
 	if in.Suspended {
 		s.logf("setup: installation %d is suspended; no setup pull requests", in.ID)
+		for _, r := range repos {
+			skipped(r, appcontract.ReasonSuspended)
+		}
 		return
 	}
 	if len(repos) > limit {
 		var rest []string
 		for _, r := range repos[limit:] {
 			rest = append(rest, r.FullName)
+			skipped(r, appcontract.ReasonLimit)
 		}
 		s.logf("setup: %s lists %d repositories; setup pull requests for the first %d only (limit), not for: %s",
 			event, len(repos), limit, strings.Join(rest, ", "))
@@ -49,25 +59,49 @@ func (s *Server) queueSetup(event string, in Installation, repos []Repository) {
 				s.logf("setup: stopped before %s: %v", r.FullName, ctx.Err())
 				return
 			}
-			outcome, err := s.openSetupPR(ctx, in.ID, r)
-			if err != nil {
+			out, err := s.openSetupPR(ctx, in.ID, r)
+			switch {
+			case err != nil:
 				s.logf("setup: %s: %v", r.FullName, err)
+				skipped(r, appcontract.ReasonError)
 				continue
+			case out.pr > 0:
+				s.emit(newEvent(appcontract.EventSetupPROpened).withInstallation(in).withRepo(r.ID, r.FullName).withPR(out.pr))
+			default:
+				skipped(r, out.reason)
 			}
-			s.logf("setup: %s: %s", r.FullName, outcome)
+			s.logf("setup: %s: %s", r.FullName, out)
 		}
 	})
 }
+
+// setupOutcome is what openSetupPR did: opened pull request pr, or skipped
+// the repository for reason (an appcontract reason code), as note says.
+type setupOutcome struct {
+	pr     int
+	reason string
+	note   string
+}
+
+func (o setupOutcome) String() string {
+	if o.pr > 0 {
+		return fmt.Sprintf("opened setup pull request #%d", o.pr)
+	}
+	return "skipped: " + o.note
+}
+
+func skip(reason, note string) setupOutcome { return setupOutcome{reason: reason, note: note} }
 
 // openSetupPR opens the setup pull request in one repository, unless it is
 // archived or empty, already has the workflow on its default branch, or
 // already has a setup pull request open. It writes only to a setup branch it
 // has just created (never to one that was already there), and never merges.
 // It reports what it did.
-func (s *Server) openSetupPR(ctx context.Context, inst int64, r Repository) (string, error) {
+func (s *Server) openSetupPR(ctx context.Context, inst int64, r Repository) (setupOutcome, error) {
+	var none setupOutcome
 	c, err := s.forRepo(inst, r.ID, r.FullName)
 	if err != nil {
-		return "", err
+		return none, err
 	}
 	var info struct {
 		Archived      bool   `json:"archived"`
@@ -75,15 +109,15 @@ func (s *Server) openSetupPR(ctx context.Context, inst int64, r Repository) (str
 		DefaultBranch string `json:"default_branch"`
 	}
 	if err := c.call(ctx, "setup", http.MethodGet, "", nil, &info); err != nil {
-		return "", fmt.Errorf("reading the repository: %w", err)
+		return none, fmt.Errorf("reading the repository: %w", err)
 	}
 	switch {
 	case info.Archived:
-		return "skipped: archived", nil
+		return skip(appcontract.ReasonArchived, "archived"), nil
 	case info.Disabled:
-		return "skipped: disabled", nil
+		return skip(appcontract.ReasonDisabled, "disabled"), nil
 	case info.DefaultBranch == "":
-		return "skipped: empty", nil
+		return skip(appcontract.ReasonEmpty, "empty"), nil
 	}
 	base := info.DefaultBranch
 
@@ -94,28 +128,28 @@ func (s *Server) openSetupPR(ctx context.Context, inst int64, r Repository) (str
 	}
 	err = c.call(ctx, "setup", http.MethodGet, "/git/ref/heads/"+ghapp.EscapePath(base), nil, &head)
 	if ghapp.IsStatus(err, http.StatusNotFound) || ghapp.IsStatus(err, http.StatusConflict) {
-		return "skipped: empty", nil // GitHub answers 409 for a repository with no commits
+		return skip(appcontract.ReasonEmpty, "empty"), nil // GitHub answers 409 for a repository with no commits
 	}
 	if err != nil {
-		return "", fmt.Errorf("reading %s: %w", base, err)
+		return none, fmt.Errorf("reading %s: %w", base, err)
 	}
 	if head.Object.SHA == "" {
-		return "skipped: empty", nil
+		return skip(appcontract.ReasonEmpty, "empty"), nil
 	}
 
 	contents := "/contents/" + workflowPath()
 	err = c.call(ctx, "setup", http.MethodGet, contents+"?ref="+url.QueryEscape(base), nil, nil)
 	if err == nil {
-		return "skipped: " + workflowPath() + " is already on " + base, nil
+		return skip(appcontract.ReasonExists, workflowPath()+" is already on "+base), nil
 	}
 	if !ghapp.IsStatus(err, http.StatusNotFound) {
-		return "", fmt.Errorf("looking for %s: %w", workflowPath(), err)
+		return none, fmt.Errorf("looking for %s: %w", workflowPath(), err)
 	}
 
 	if n, err := c.openSetupPull(ctx); err != nil {
-		return "", fmt.Errorf("looking for an open setup pull request: %w", err)
+		return none, fmt.Errorf("looking for an open setup pull request: %w", err)
 	} else if n > 0 {
-		return fmt.Sprintf("skipped: setup pull request #%d is open", n), nil
+		return skip(appcontract.ReasonOpenPR, fmt.Sprintf("setup pull request #%d is open", n)), nil
 	}
 
 	// A new branch from the default branch's head. A setup branch that is
@@ -129,10 +163,10 @@ func (s *Server) openSetupPR(ctx context.Context, inst int64, r Repository) (str
 		created, err = c.createBranch(ctx, branch, head.Object.SHA)
 	}
 	if err != nil {
-		return "", fmt.Errorf("creating branch %s: %w", branch, err)
+		return none, fmt.Errorf("creating branch %s: %w", branch, err)
 	}
 	if !created {
-		return fmt.Sprintf("skipped: branches %s and %s already exist; delete them for a new setup pull request", SetupBranch, branch), nil
+		return skip(appcontract.ReasonBranchTaken, fmt.Sprintf("branches %s and %s already exist; delete them for a new setup pull request", SetupBranch, branch)), nil
 	}
 
 	put := map[string]string{
@@ -141,7 +175,7 @@ func (s *Server) openSetupPR(ctx context.Context, inst int64, r Repository) (str
 		"branch":  branch,
 	}
 	if err := c.call(ctx, "setup", http.MethodPut, contents, put, nil); err != nil {
-		return "", fmt.Errorf("adding %s on %s: %w", workflowPath(), branch, err)
+		return none, fmt.Errorf("adding %s on %s: %w", workflowPath(), branch, err)
 	}
 
 	var pr struct {
@@ -150,9 +184,12 @@ func (s *Server) openSetupPR(ctx context.Context, inst int64, r Repository) (str
 	if err := c.call(ctx, "setup", http.MethodPost, "/pulls", map[string]any{
 		"title": SetupPRTitle, "head": branch, "base": base, "body": s.setupPRBody(r.FullName, base),
 	}, &pr); err != nil {
-		return "", fmt.Errorf("opening the pull request: %w", err)
+		return none, fmt.Errorf("opening the pull request: %w", err)
 	}
-	return fmt.Sprintf("opened setup pull request #%d", pr.Number), nil
+	if pr.Number <= 0 {
+		return none, errors.New("GitHub opened the pull request but gave no number")
+	}
+	return setupOutcome{pr: pr.Number}, nil
 }
 
 // setupPRBody is the setup pull request's description. The badge is

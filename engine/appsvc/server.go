@@ -23,6 +23,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/tomosuai/tomosu/engine/ghapp"
@@ -69,6 +70,14 @@ type Config struct {
 	// commands. Empty: the replies name the docs without a link.
 	DocsURL string
 
+	// EventsURL is where the service sends what it did (events.go): empty
+	// sends nothing. https, or http to this machine only. EventsToken is
+	// the bearer token sent with each batch; required with EventsURL.
+	EventsURL   string
+	EventsToken string
+	// eventsTune shortens the sink's limits (tests); nil is the default.
+	eventsTune *eventsTuning
+
 	Log *log.Logger
 	// HTTP is the client for GitHub and the issuer (tests).
 	HTTP *http.Client
@@ -107,6 +116,14 @@ func (c *Config) Validate() error {
 			return fmt.Errorf("%s %q is not an http(s) address", name, u)
 		}
 	}
+	if c.EventsURL != "" {
+		if err := validEventsURL(c.EventsURL); err != nil {
+			return err
+		}
+		if err := validEventsToken(c.EventsToken); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
@@ -133,6 +150,10 @@ type Server struct {
 	// toldNoWorkflow are the pull requests already told that the workflow
 	// is missing or out of date: each is told once.
 	toldNoWorkflow *pullSet
+	// events is the event sink; nil when Config.EventsURL is empty.
+	events    *eventSink
+	closeOnce sync.Once
+	closeErr  error
 }
 
 // New checks cfg and opens the store.
@@ -146,6 +167,7 @@ func New(cfg Config) (*Server, error) {
 	cfg.GitHubAPI = strings.TrimRight(cfg.GitHubAPI, "/")
 	cfg.BadgeBaseURL = strings.TrimRight(strings.TrimSpace(cfg.BadgeBaseURL), "/")
 	cfg.DocsURL = strings.TrimSpace(cfg.DocsURL)
+	cfg.EventsURL = strings.TrimSpace(cfg.EventsURL)
 	if cfg.WorkflowRef == "" {
 		cfg.WorkflowRef = DefaultWorkflowRef
 	}
@@ -179,16 +201,31 @@ func New(cfg Config) (*Server, error) {
 		toldNoWorkflow: newPullSet(maxRepliedPulls),
 	}
 	s.queue = newWorkQueue(defaultWorkers, defaultQueueSize, s.logf)
+	if cfg.EventsURL != "" {
+		tune := defaultEventsTuning()
+		if cfg.eventsTune != nil {
+			tune = *cfg.eventsTune
+		}
+		s.events = newEventSink(cfg.EventsURL, cfg.EventsToken, cfg.HTTP, s.logf, tune)
+	}
 	return s, nil
 }
 
 // Store is the installations store.
 func (s *Server) Store() *Store { return s.store }
 
-// Close lets queued work finish (up to 30 seconds), then closes the store.
+// Close lets queued work finish (up to 30 seconds), sends the events left
+// (up to 5 seconds more), then closes the store. Calling it again does
+// nothing.
 func (s *Server) Close() error {
-	s.queue.close(drainGrace)
-	return s.store.Close()
+	s.closeOnce.Do(func() {
+		s.queue.close(drainGrace)
+		if s.events != nil {
+			s.events.close()
+		}
+		s.closeErr = s.store.Close()
+	})
+	return s.closeErr
 }
 
 func (s *Server) now() time.Time { return s.cfg.Now() }
