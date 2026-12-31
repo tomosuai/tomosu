@@ -85,3 +85,83 @@ func KnownCommand(name string) bool {
 func ListCommands() string {
 	return strings.Join(Commands[:len(Commands)-1], ", ") + " or " + Commands[len(Commands)-1]
 }
+
+// The events the app service sends to its event sink (`app serve
+// --events-url`), and the only keys an event's detail may carry. A sink can
+// validate events against these strictly: nothing else is ever sent.
+const (
+	EventInstallationCreated             = "installation.created"
+	EventInstallationDeleted             = "installation.deleted"
+	EventInstallationSuspended           = "installation.suspended"
+	EventInstallationUnsuspended         = "installation.unsuspended"
+	EventInstallationPermissionsAccepted = "installation.permissions_accepted"
+	EventRepositoriesAdded               = "repositories.added"
+	EventRepositoriesRemoved             = "repositories.removed"
+	EventSetupPROpened                   = "setup_pr.opened"
+	EventSetupPRSkipped                  = "setup_pr.skipped"
+	EventCommandDispatched               = "command.dispatched"
+	EventCommandRefused                  = "command.refused"
+	EventFixAllDispatched                = "fix_all.dispatched"
+	EventTokenIssued                     = "token.issued"
+	EventTokenRefused                    = "token.refused"
+)
+
+// Events are every event name, in the order the docs list them.
+var Events = []string{
+	EventInstallationCreated, EventInstallationDeleted, EventInstallationSuspended, EventInstallationUnsuspended,
+	EventInstallationPermissionsAccepted, EventRepositoriesAdded, EventRepositoriesRemoved,
+	EventSetupPROpened, EventSetupPRSkipped, EventCommandDispatched, EventCommandRefused, EventFixAllDispatched,
+	EventTokenIssued, EventTokenRefused,
+}
+
+// The keys an event's detail may carry, each optional: the token step
+// (StepScan or StepFix), a GitHub event name, a command, a reason code and
+// a count.
+const (
+	DetailStep      = "step"
+	DetailEventName = "event_name"
+	DetailCommand   = "command"
+	DetailReason    = "reason"
+	DetailCount     = "count"
+)
+
+// DetailKeys are every detail key.
+var DetailKeys = []string{DetailStep, DetailEventName, DetailCommand, DetailReason, DetailCount}
+
+// Reason codes: why a setup pull request was skipped, a command refused or
+// a token refused. Each is lower_snake_case, at most 40 characters
+// (ReasonCode).
+const (
+	// setup_pr.skipped
+	ReasonExists      = "exists"       // the workflow is already on the default branch
+	ReasonOpenPR      = "open_pr"      // a setup pull request is already open
+	ReasonArchived    = "archived"     // the repository is archived
+	ReasonDisabled    = "disabled"     // GitHub has disabled the repository
+	ReasonEmpty       = "empty"        // the repository has no commits
+	ReasonLimit       = "limit"        // past --setup-pr-limit for one event
+	ReasonBranchTaken = "branch_taken" // both setup branch names exist
+	ReasonSuspended   = "suspended"    // the installation is suspended (also token.refused)
+	ReasonError       = "error"        // GitHub answered with an error
+
+	// command.refused
+	ReasonNotWriter        = "not_writer"        // the requester has no write access
+	ReasonFork             = "fork"              // a fix for a pull request from a fork
+	ReasonUnknown          = "unknown"           // not a command the app knows
+	ReasonWorkflowMissing  = "workflow_missing"  // the workflow is not on the default branch
+	ReasonWorkflowOutdated = "workflow_outdated" // the workflow takes no such command
+	ReasonBot              = "bot"               // asked by a bot
+	ReasonGitHubError      = "github_error"      // GitHub answered with an error (also token.refused)
+
+	// token.refused
+	ReasonNotInstalled  = "not_installed"  // the app is not installed on the repository
+	ReasonOwnerMismatch = "owner_mismatch" // the repository's owner is not the installation's account
+	ReasonRefusedEvent  = "refused_event"  // pull_request_target or workflow_run
+	ReasonStepEvent     = "step_event"     // the step may not run from this event
+	ReasonNoRepository  = "no_repository"  // the OIDC token names no repository
+	ReasonBadRequest    = "bad_request"    // a body that is not JSON, or an unknown step
+	ReasonStoreError    = "store_error"    // the installations could not be read
+)
+
+// ReasonCode is what a reason, and a GitHub event name in an event's
+// detail, looks like.
+var ReasonCode = regexp.MustCompile(`^[a-z][a-z0-9_]{0,39}$`)
