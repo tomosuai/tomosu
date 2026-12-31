@@ -149,11 +149,10 @@ func (s *Server) queueCheckRun(body []byte) {
 		s.logf("check_run: ignored: %v", err)
 		return
 	}
-	pr, login, branch := ev.CheckRun.PullRequests[0].Number, ev.Sender.Login, ev.Repository.DefaultBranch
-	where := fmt.Sprintf("%s#%d", repo, pr)
-	s.queue.add("check_run "+where, func(ctx context.Context) {
-		s.runCommand(ctx, c, where, pr, 0, branch, login, Command{Name: appcontract.CommandFix, Finding: appcontract.FindingAll})
-	})
+	pr := ev.CheckRun.PullRequests[0].Number
+	run := commandRun{where: fmt.Sprintf("%s#%d", repo, pr), pr: pr, branch: ev.Repository.DefaultBranch, login: ev.Sender.Login,
+		cmd: Command{Name: appcontract.CommandFix, Finding: appcontract.FindingAll}}
+	s.queue.add("check_run "+run.where, func(ctx context.Context) { s.runCommand(ctx, c, run) })
 }
 
 // queueIssueComment handles a comment on a pull request that starts with
@@ -198,18 +197,27 @@ func (s *Server) queueIssueComment(body []byte) {
 	if !ok {
 		cmd = Command{} // answered with the usage, if the sender may write
 	}
-	pr, commentID, login, branch := ev.Issue.Number, ev.Comment.ID, ev.Sender.Login, ev.Repository.DefaultBranch
-	s.queue.add("issue_comment "+where, func(ctx context.Context) {
-		s.runCommand(ctx, c, where, pr, commentID, branch, login, cmd)
-	})
+	run := commandRun{where: where, pr: ev.Issue.Number, commentID: ev.Comment.ID, branch: ev.Repository.DefaultBranch,
+		login: ev.Sender.Login, cmd: cmd}
+	s.queue.add("issue_comment "+where, func(ctx context.Context) { s.runCommand(ctx, c, run) })
 }
 
-// runCommand runs a button press or a comment command for pull request pr:
-// it checks that login may write to the repository, then starts the
-// workflow. commentID is the command's comment (0 for a button); a Command
+// commandRun is one button press or comment command for a pull request.
+type commandRun struct {
+	where     string // owner/name#pr, for the log
+	pr        int
+	commentID int64  // the command's comment; 0 for a button
+	branch    string // the default branch; "" when the event did not name it
+	login     string // who asked
+	cmd       Command
+}
+
+// runCommand runs a button press or a comment command: it checks that its
+// sender may write to the repository, then starts the workflow. A Command
 // with no name is an unknown command, answered with the usage.
-func (s *Server) runCommand(ctx context.Context, c *repoClient, where string, pr int, commentID int64, branch, login string, cmd Command) {
-	allowed, err := c.canWrite(ctx, login)
+func (s *Server) runCommand(ctx context.Context, c *repoClient, r commandRun) {
+	where, pr, cmd := r.where, r.pr, r.cmd
+	allowed, err := c.canWrite(ctx, r.login)
 	if err != nil {
 		s.logf("%s: checking access: %v", where, err)
 		return
@@ -225,12 +233,12 @@ func (s *Server) runCommand(ctx context.Context, c *repoClient, where string, pr
 		s.logf("%s: unknown command, answered with the usage", where)
 		return
 	}
-	if commentID > 0 {
-		if err := c.react(ctx, commentID, "eyes"); err != nil {
+	if r.commentID > 0 {
+		if err := c.react(ctx, r.commentID, "eyes"); err != nil {
 			s.logf("%s: reacting: %v", where, err) // not worth stopping for
 		}
 	}
-	if cmd.Name == appcontract.CommandFix && commentID > 0 {
+	if cmd.Name == appcontract.CommandFix && r.commentID > 0 {
 		fork, err := c.fromFork(ctx, pr)
 		if err != nil {
 			s.logf("%s: reading the pull request: %v", where, err)
@@ -244,14 +252,14 @@ func (s *Server) runCommand(ctx context.Context, c *repoClient, where string, pr
 			return
 		}
 	}
-	branch, err = c.defaultBranch(ctx, branch, "dispatch")
+	branch, err := c.defaultBranch(ctx, r.branch, "dispatch")
 	if err != nil {
 		s.logf("%s: %v", where, err)
 		return
 	}
 	err = c.dispatch(ctx, branch, map[string]string{
 		appcontract.InputCommand: cmd.Name, appcontract.InputPR: strconv.Itoa(pr),
-		appcontract.InputFinding: cmd.Finding, appcontract.InputRequestedBy: login,
+		appcontract.InputFinding: cmd.Finding, appcontract.InputRequestedBy: r.login,
 	})
 	if errors.Is(err, errNoWorkflow) || errors.Is(err, errWorkflowRefused) {
 		s.logf("%s: %s not started: %v", where, cmd.Name, err)
