@@ -35,14 +35,16 @@ import (
 	"github.com/tomosuai/tomosu/engine/fixes"
 	"github.com/tomosuai/tomosu/engine/indexer"
 	"github.com/tomosuai/tomosu/engine/internal/brand"
+	"github.com/tomosuai/tomosu/engine/internal/safehttp"
 	"github.com/tomosuai/tomosu/engine/internal/safepath"
 	"github.com/tomosuai/tomosu/engine/premerge"
 	"github.com/tomosuai/tomosu/engine/pri"
 	"github.com/tomosuai/tomosu/engine/rules"
 )
 
-// appHTTP talks to the app service and GitHub; tests replace it.
-var appHTTP = &http.Client{Timeout: 30 * time.Second}
+// appHTTP talks to the app service and GitHub. A redirect never carries a
+// token or a body to another host (safehttp.Guard).
+var appHTTP = safehttp.Guard(&http.Client{Timeout: 30 * time.Second})
 
 // maxWorkflowCommands bounds plain mode's annotations (GitHub shows ten a step).
 const maxWorkflowCommands = 50
@@ -211,7 +213,7 @@ func (r *appRunner) connect(step string, fork bool) {
 		} else if !strings.EqualFold(tr.Repository, r.env.Repo) {
 			why = "the app service's token is for another repository"
 		} else {
-			r.gh = &apprun.GitHub{API: r.apiURL, Token: tr.Token, HTTP: appHTTP}
+			r.gh = apprun.NewGitHub(r.apiURL, tr.Token, appHTTP)
 			if r.dryRun {
 				r.gh.DryRun = r.out
 			}

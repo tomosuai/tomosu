@@ -130,7 +130,8 @@ func TestGitHubDryRunSendsNoWrites(t *testing.T) {
 	}))
 	defer srv.Close()
 	var dry bytes.Buffer
-	g := &GitHub{API: srv.URL, Token: "secret-token", DryRun: &dry}
+	g := NewGitHub(srv.URL, "secret-token", nil)
+	g.DryRun = &dry
 	ctx := context.Background()
 	p, err := g.PullRequest(ctx, "o/r", 1)
 	if err != nil || p.FromFork("o/r") || !p.FromFork("x/r") {
@@ -141,5 +142,22 @@ func TestGitHubDryRunSendsNoWrites(t *testing.T) {
 	}
 	if len(got) != 1 || !strings.Contains(dry.String(), "would POST /repos/o/r/issues/1/comments") || strings.Contains(dry.String(), "secret-token") {
 		t.Errorf("sent %v, printed %q", got, dry.String())
+	}
+}
+
+// Every client follows redirects through safehttp.Guard, whatever HTTP
+// client it is given: the token never reaches another host.
+func TestGitHubClientIsGuarded(t *testing.T) {
+	for _, hc := range []*http.Client{nil, {}, http.DefaultClient} {
+		g := NewGitHub("", "t", hc)
+		if g.Client.HTTP == nil || g.Client.HTTP.CheckRedirect == nil || g.Client.HTTP == http.DefaultClient {
+			t.Errorf("client for %v is not guarded", hc)
+		}
+		if g.Client.Hosts.API != "https://api.github.com" {
+			t.Errorf("API %q", g.Client.Hosts.API)
+		}
+	}
+	if http.DefaultClient.CheckRedirect != nil {
+		t.Error("the default client was changed")
 	}
 }

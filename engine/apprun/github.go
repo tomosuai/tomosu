@@ -15,7 +15,6 @@
 package apprun
 
 import (
-	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -23,102 +22,62 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/url"
 	"strconv"
 	"strings"
+
+	"github.com/tomosuai/tomosu/engine/ghapp"
+	"github.com/tomosuai/tomosu/engine/internal/safehttp"
 )
 
-// GitHub is a GitHub REST client with one installation token.
+// GitHub is a GitHub REST client with one installation token. It sends
+// through ghapp.Client, whose errors are *ghapp.Error (ghapp.IsStatus).
 type GitHub struct {
-	// API is the REST address, https://api.github.com or https://HOST/api/v3.
-	API   string
-	Token string
-	HTTP  *http.Client
+	Client *ghapp.Client
+	Token  string
 	// DryRun, when set, receives every write instead of GitHub: what would
 	// be sent, never the token. Reads still go to GitHub.
 	DryRun io.Writer
 }
 
-// APIError is GitHub's refusal. It carries GitHub's message, never the token.
-type APIError struct {
-	Method, Path string
-	Status       int
-	Message      string
+// NewGitHub is a client for the REST API at api (https://api.github.com, or
+// https://HOST/api/v3; "" is github.com) with token. hc is the HTTP client
+// to send with (nil: ghapp's own); it always follows redirects through
+// safehttp.Guard, so the token never reaches another host.
+func NewGitHub(api, token string, hc *http.Client) *GitHub {
+	c := ghapp.NewClient(ghapp.HostsFor(api, ""))
+	if hc != nil {
+		c.HTTP = safehttp.Guard(hc)
+	}
+	return &GitHub{Client: c, Token: token}
 }
 
-func (e *APIError) Error() string {
-	return fmt.Sprintf("GitHub %s %s: HTTP %d: %s", e.Method, e.Path, e.Status, e.Message)
-}
-
-// IsStatus says whether err is GitHub answering with this status.
-func IsStatus(err error, status int) bool {
-	var ae *APIError
-	return errors.As(err, &ae) && ae.Status == status
+// dryRun prints a write instead of sending it, and says so (reads and a
+// client without DryRun go ahead).
+func (g *GitHub) dryRun(method, path string, in any) bool {
+	if method == http.MethodGet || g.DryRun == nil {
+		return false
+	}
+	fmt.Fprintf(g.DryRun, "dry run: would %s %s\n", method, path)
+	if in != nil {
+		if b, err := json.MarshalIndent(in, "  ", "  "); err == nil {
+			fmt.Fprintf(g.DryRun, "  %s\n", b)
+		}
+	}
+	return true
 }
 
 func (g *GitHub) do(ctx context.Context, method, path string, in, out any) error {
-	var body []byte
-	if in != nil {
-		var err error
-		if body, err = json.Marshal(in); err != nil {
-			return err
-		}
-	}
-	if method != http.MethodGet && g.DryRun != nil {
-		fmt.Fprintf(g.DryRun, "dry run: would %s %s\n", method, path)
-		if in != nil {
-			var pretty bytes.Buffer
-			if json.Indent(&pretty, body, "  ", "  ") == nil {
-				fmt.Fprintf(g.DryRun, "  %s\n", pretty.String())
-			}
-		}
+	if g.dryRun(method, path, in) {
 		return nil
 	}
-	req, err := http.NewRequestWithContext(ctx, method, strings.TrimRight(g.API, "/")+path, bytes.NewReader(body))
-	if err != nil {
-		return err
-	}
-	req.Header.Set("Accept", "application/vnd.github+json")
-	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
-	req.Header.Set("Authorization", "Bearer "+g.Token)
-	if in != nil {
-		req.Header.Set("Content-Type", "application/json")
-	}
-	hc := g.HTTP
-	if hc == nil {
-		hc = http.DefaultClient
-	}
-	resp, err := hc.Do(req)
-	if err != nil {
-		// The URL holds no token; the error is safe to show.
-		return fmt.Errorf("GitHub %s %s: %w", method, path, err)
-	}
-	defer resp.Body.Close()
-	data, _ := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
-	if resp.StatusCode/100 != 2 {
-		var e struct {
-			Message string `json:"message"`
-		}
-		_ = json.Unmarshal(data, &e)
-		msg := e.Message
-		if msg == "" {
-			msg = http.StatusText(resp.StatusCode)
-		}
-		return &APIError{Method: method, Path: path, Status: resp.StatusCode, Message: msg}
-	}
-	if out == nil || len(bytes.TrimSpace(data)) == 0 {
-		return nil
-	}
-	if err := json.Unmarshal(data, out); err != nil {
-		return fmt.Errorf("GitHub %s %s: the answer was not understood", method, path)
+	if err := g.Client.API(ctx, method, path, g.Token, in, out); err != nil {
+		// The path holds no token; the error is safe to show.
+		return fmt.Errorf("%s %s: %w", method, path, err)
 	}
 	return nil
 }
 
-func repoPath(repo string) string {
-	owner, name, _ := strings.Cut(repo, "/")
-	return "/repos/" + url.PathEscape(owner) + "/" + url.PathEscape(name)
-}
+func repoPath(repo string) string { return ghapp.RepoPath(repo) }
 
 // ── Pull requests ────────────────────────────────────────────────────────────
 
@@ -140,15 +99,11 @@ type PullRef struct {
 }
 
 // RepoName is a repository as GitHub names it.
-type RepoName struct {
-	FullName string `json:"full_name"`
-}
+type RepoName = ghapp.RepoRef
 
 // FromFork says whether the pull request's head is in another repository
 // than repo (a deleted fork counts as one).
-func (p *Pull) FromFork(repo string) bool {
-	return p.Head.Repo == nil || !strings.EqualFold(p.Head.Repo.FullName, repo)
-}
+func (p *Pull) FromFork(repo string) bool { return ghapp.FromFork(p.Head.Repo, repo) }
 
 // PullRequest reads pull request n.
 func (g *GitHub) PullRequest(ctx context.Context, repo string, n int) (*Pull, error) {
@@ -273,7 +228,7 @@ func (g *GitHub) UpsertComment(ctx context.Context, repo string, n int, marker, 
 	var found *comment
 	for page := 1; page <= maxCommentPages; page++ {
 		var cs []comment
-		path := fmt.Sprintf("%s/issues/%d/comments?per_page=100&page=%d", repoPath(repo), n, page)
+		path := fmt.Sprintf("%s?per_page=100&page=%d", ghapp.CommentPath(repo, n), page)
 		if err := g.do(ctx, http.MethodGet, path, nil, &cs); err != nil {
 			return "", err
 		}
@@ -302,9 +257,15 @@ func (g *GitHub) UpsertComment(ctx context.Context, repo string, n int, marker, 
 
 // Comment posts a new comment on pull request (or issue) n.
 func (g *GitHub) Comment(ctx context.Context, repo string, n int, body string) (string, error) {
-	var c comment
-	err := g.do(ctx, http.MethodPost, fmt.Sprintf("%s/issues/%d/comments", repoPath(repo), n), map[string]string{"body": body}, &c)
-	return c.HTMLURL, err
+	path := ghapp.CommentPath(repo, n)
+	if g.dryRun(http.MethodPost, path, map[string]string{"body": body}) {
+		return "", nil
+	}
+	u, err := g.Client.Comment(ctx, g.Token, repo, n, body)
+	if err != nil {
+		return "", fmt.Errorf("%s %s: %w", http.MethodPost, path, err)
+	}
+	return u, nil
 }
 
 // ── Git data: a commit made by the app, on a new branch ──────────────────────
@@ -352,7 +313,7 @@ var ErrBranchExists = errors.New("the branch already exists")
 // never an update.
 func (g *GitHub) CreateBranch(ctx context.Context, repo, branch, sha string) error {
 	err := g.do(ctx, http.MethodPost, repoPath(repo)+"/git/refs", map[string]string{"ref": "refs/heads/" + branch, "sha": sha}, nil)
-	if IsStatus(err, http.StatusUnprocessableEntity) {
+	if ghapp.IsStatus(err, http.StatusUnprocessableEntity) {
 		return ErrBranchExists
 	}
 	return err
