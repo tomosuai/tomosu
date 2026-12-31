@@ -44,3 +44,48 @@ func TestBadgePayloadHoldsNothingForbidden(t *testing.T) {
 		t.Fatalf("the finding is not counted: %s", b)
 	}
 }
+
+// "PRI if merged" (app run on a pull request) sends the same nameless facts
+// for the merge base and the head, with the repository's name and nothing
+// else: no commit, branch, file, function, finding or person.
+func TestBadgePreviewPayloadHoldsNothingForbidden(t *testing.T) {
+	checks := []*rules.Check{
+		{ID: "acme.internal-payments-check", Kind: rules.KindPreMerge, Category: "acme", Status: rules.StatusActive, Weight: 2,
+			Detect: &rules.Detect{Analyzer: "cel", Target: "call", Applies: "true", Condition: "true"}},
+	}
+	measure := func(fs ...finding.Finding) pri.TargetPayload {
+		m := pri.Collect(pri.Input{Kind: pri.KindRepo, Name: "acme/payments-secret", Scanned: true, Findings: fs,
+			Checks: checks, CategoryName: func(string) string { return "Billing secrets" }, Files: 9})
+		tp, err := badge.Target(m)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return tp
+	}
+	f := finding.Finding{ID: "f-0123456789ab", CheckID: "acme.internal-payments-check", Title: "Retry repeats payments for jane@acme.com",
+		Location: finding.Location{Repo: "acme/payments-secret", Commit: strings.Repeat("c", 40), File: "app/payments.py", StartLine: 7,
+			Symbol: "def charge", Branch: "feature/refund-retry"}}
+	base := measure()
+	p := badge.Preview("Acme/payments-secret", &base, measure(f))
+	b, _ := json.Marshal(p)
+	rest := strings.ToLower(strings.Replace(string(b), `"repository":"Acme/payments-secret"`, "", 1))
+	for _, bad := range []string{"payments", "acme", "jane", "@", "app/", ".py", "def charge", "internal", "retry", "refund",
+		"f-0123456789ab", "cccccccc", "feature", "https://", "commit", "branch"} {
+		if strings.Contains(rest, bad) {
+			t.Errorf("preview payload holds %q:\n%s", bad, b)
+		}
+	}
+	var keys map[string]json.RawMessage
+	_ = json.Unmarshal(b, &keys)
+	if len(keys) != 3 || keys["base"] == nil || keys["head"] == nil || keys["repository"] == nil {
+		t.Errorf("preview payload keys: %s", b)
+	}
+	if p.Head.Dev == nil || len(p.Head.Dev.RecFiles) != 1 || p.Head.Handle == base.Handle {
+		t.Fatalf("the head's finding is not counted, or the two sides share a handle: %s", b)
+	}
+	// No base: null, never left out (the cloud tells "no base" from a mistake).
+	b, _ = json.Marshal(badge.Preview("Acme/payments-secret", nil, measure(f)))
+	if !strings.Contains(string(b), `"base":null`) {
+		t.Errorf("no base: %s", b)
+	}
+}
