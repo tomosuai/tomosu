@@ -35,7 +35,8 @@ func (p *PRIChange) String() string {
 	return fmt.Sprintf("%d → %d", *p.Base, p.Head)
 }
 
-func plural(n int, one, many string) string {
+// Plural is n with the word that fits it: "1 fix", "2 fixes".
+func Plural(n int, one, many string) string {
 	if n == 1 {
 		return "1 " + one
 	}
@@ -45,7 +46,7 @@ func plural(n int, one, many string) string {
 // Headline is the first line of the comment and the check run's title:
 // "Tomosu: 2 new problems, 1 fixed · PRI if merged: 71 → 69".
 func Headline(display string, added, fixed int, p *PRIChange) string {
-	s := fmt.Sprintf("%s: %s, %d fixed", display, plural(added, "new problem", "new problems"), fixed)
+	s := fmt.Sprintf("%s: %s, %d fixed", display, Plural(added, "new problem", "new problems"), fixed)
 	if p != nil {
 		s += " · PRI if merged: " + p.String()
 	}
@@ -162,7 +163,7 @@ func Overview(display, commit string, fs []finding.Finding, name func(string) st
 	if len(commit) > 7 {
 		commit = commit[:7]
 	}
-	fmt.Fprintf(&b, "**%s: %s at %s**\n", display, plural(len(fs), "problem", "problems"), commit)
+	fmt.Fprintf(&b, "**%s: %s at %s**\n", display, Plural(len(fs), "problem", "problems"), commit)
 	if name == nil {
 		name = func(id string) string { return id }
 	}

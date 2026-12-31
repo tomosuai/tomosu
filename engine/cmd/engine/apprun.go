@@ -790,15 +790,8 @@ func (r *appRunner) fix(d apprun.Dispatch) error {
 		return nil
 	}
 	r.reply(pr.Number, fmt.Sprintf("%sOpened %s with %s for #%d. Review it before merging: %s never merges, and never pushes to this branch.",
-		mention(d.RequestedBy), url, pluralWord(len(plan.applied), "fix", "fixes"), pr.Number, brand.DisplayName))
+		mention(d.RequestedBy), url, apprun.Plural(len(plan.applied), "fix", "fixes"), pr.Number, brand.DisplayName))
 	return nil
-}
-
-func pluralWord(n int, one, many string) string {
-	if n == 1 {
-		return "1 " + one
-	}
-	return fmt.Sprintf("%d %s", n, many)
 }
 
 // fixText is the fix pull request's title and body.
