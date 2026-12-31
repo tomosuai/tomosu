@@ -2,12 +2,15 @@
 
 `tomosu app serve` runs the small web service behind a GitHub App whose scans and fixes run in each
 repository's **own GitHub Actions runner**. The service never clones, reads or receives code. It
-does two things:
+does three things:
 
 1. it receives the app's **webhooks** and remembers which accounts and repositories the app is
    installed on;
 2. it hands a workflow run a **short-lived installation token for its own repository only**, with
-   only the permissions its step needs, after checking the run's GitHub Actions **OIDC token**.
+   only the permissions its step needs, after checking the run's GitHub Actions **OIDC token**;
+3. it **starts the work** in the repository: it opens one [setup pull request](#setup-pull-requests)
+   that adds the workflow, and starts that workflow when someone with write access clicks
+   **Fix all** on a check run or [comments a command](#commands-in-pull-requests) on a pull request.
 
 It is generic and self-hostable: the app, the GitHub address and the OIDC issuer and audience are
 all configuration. This is different from [Connect GitHub](github.md), where each engine creates its
@@ -27,8 +30,23 @@ tomosu app serve \
 
 Put it behind an HTTPS reverse proxy, and point the app's webhook (in the app's settings on GitHub)
 at `https://<your address>/webhook`, with the same webhook secret. Subscribe the app to the
-`installation` and `installation_repositories` events (and `pull_request`, `check_run`,
-`issue_comment` and `push`, which the service already accepts for later features).
+`installation`, `installation_repositories`, `check_run` and `issue_comment` events (`pull_request`
+and `push` are accepted too, and need nothing from the service).
+
+### Permissions the app needs
+
+Set these in the app's settings on GitHub. Every token the service or a workflow gets is narrowed
+further, to one repository and to what that one call or step needs.
+
+| Permission | Access | Why |
+|---|---|---|
+| Metadata | Read | Required by GitHub; the service also reads a commenter's access level with it |
+| Contents | Read and write | The setup pull request's branch and file; in the runner, reading the code and pushing a fix pull request's branch |
+| Workflows | Read and write | The setup pull request adds a file under `.github/workflows/`, which GitHub allows only with this permission. Fix pull requests never change workflow files |
+| Pull requests | Read and write | Opening the setup pull request; reacting to and answering commands; in the runner, the review comment and fix pull requests |
+| Checks | Read and write | In the runner, the check run, its annotations and its **Fix all** button |
+| Actions | Read and write | Starting the workflow (`workflow_dispatch`) for a button or a command |
+| Issues | Read | Only if GitHub requires it to subscribe the app to the **Issue comment** event; the service never writes to issues |
 
 It stops cleanly on Ctrl-C or SIGTERM: it stops taking requests and lets those in flight finish.
 
@@ -49,6 +67,10 @@ a flag on the command line wins. All of them are in `tomosu config init --env`.
 | `--oidc-issuer` | `TOMOSU_APP_SERVE_OIDC_ISSUER` | `https://token.actions.githubusercontent.com` | issuer of the workflows' OIDC tokens; `https://HOST/_services/token` for GitHub Enterprise Server |
 | `--oidc-audience` | `TOMOSU_APP_SERVE_OIDC_AUDIENCE` | (required) | the audience workflows request their OIDC token for; any token for another audience is refused. Use the service's own address |
 | `--trust-proxy` | `TOMOSU_APP_SERVE_TRUST_PROXY` | `false` | behind a reverse proxy that appends the client's address to `X-Forwarded-For`: rate-limit by that address (the last entry) instead of the proxy's |
+| `--setup-pr-limit` | `TOMOSU_APP_SERVE_SETUP_PR_LIMIT` | `20` | how many repositories of one installation event get a [setup pull request](#setup-pull-requests); `0` turns setup pull requests off |
+| `--workflow-ref` | `TOMOSU_APP_SERVE_WORKFLOW_REF` | `v0` | the tag (or branch, or commit) of the reusable workflow `tomosuai/tomosu/.github/workflows/app.yml` that the added workflow calls |
+| `--badge-base-url` | `TOMOSU_APP_SERVE_BADGE_BASE_URL` | (none) | where PRI badges are served (`<url>/badge/OWNER/REPO.svg`, `<url>/report/OWNER/REPO`), for the badge line the setup pull request offers; without it the pull request points to the [badge docs](badge.md) instead |
+| `--docs-url` | `TOMOSU_APP_SERVE_DOCS_URL` | (none) | documentation linked from setup pull requests and from replies to commands; without it they name the docs without a link |
 
 The service **refuses to start** without a webhook secret (it would accept forged webhooks) or an
 audience (it would accept a workflow token minted for any other service).
@@ -66,11 +88,20 @@ anything in it is read; a missing or wrong signature is `401`.
 | `ping` | `200` |
 | `installation` (`created`, `deleted`, `suspend`, `unsuspend`, `new_permissions_accepted`) | Adds, updates or removes the installation (its id, the account's login, id and type, whether it is suspended) and, when the payload lists them, its repositories |
 | `installation_repositories` (`added`, `removed`) | Adds or removes repositories (id and full name) |
-| `pull_request`, `check_run`, `issue_comment`, `push` | `202`, nothing else yet (reviews, fix buttons and comment commands come later) |
+| `installation` `created`, `installation_repositories` `added` | Also queues [setup pull requests](#setup-pull-requests) for the repositories listed |
+| `check_run` `requested_action` | `202`; the **Fix all** button: see [Commands in pull requests](#commands-in-pull-requests) |
+| `issue_comment` `created` | `202`; a `/tomosu` command on a pull request: see [Commands in pull requests](#commands-in-pull-requests) |
+| `pull_request`, `push` | `202`, nothing else (the workflow in the repository does that work) |
 | anything else | `202`, ignored |
 
 Each delivery id (`X-GitHub-Delivery`) is remembered for three days, the time GitHub allows a
-redelivery; a delivery seen before is answered `200` and changes nothing.
+redelivery; a delivery seen before is answered `200` and changes nothing, and queues no work.
+
+GitHub expects an answer within 10 seconds, so nothing that calls GitHub back (setup pull requests,
+access checks, starting workflows) runs while the webhook waits. It goes on a small queue (4 workers,
+256 waiting); when the queue is full, the work is dropped and logged, and the webhook is still
+answered. On Ctrl-C or SIGTERM the service lets queued work finish for up to 30 seconds after the
+last request, then cancels what is left.
 
 ### `POST /token`
 
@@ -136,6 +167,82 @@ steps:
 
 `200` while the service is up, for load balancers and container health checks.
 
+## Setup pull requests
+
+When the app is installed, or repositories are added to an installation, the service opens one pull
+request in each repository that adds the workflow the app runs, `.github/workflows/tomosu.yml`. It
+skips a repository that is archived or empty, that already has that file on its default branch, or
+that already has an open pull request from the branch `tomosu/setup`. At most `--setup-pr-limit`
+repositories (20) of one event are looked at; the rest are logged by name, and their owners can add
+the file by hand (below). A suspended installation gets none.
+
+For each repository it:
+
+1. gets a token for that repository only, with contents, workflows and pull requests write;
+2. creates the branch `tomosu/setup` from the default branch's head (a branch of that name left by an
+   earlier, closed setup pull request is reused);
+3. adds the file on that branch, in a commit named `Add Tomosu reliability checks`;
+4. opens the pull request `Add Tomosu reliability checks` into the default branch.
+
+`tomosu/setup` is the only branch the service ever writes to, and it never merges anything. Merging
+the pull request is the repository owner's choice, and merging it as it is publishes nothing: the
+PRI badge stays off (`publish-badge: false`) until the owner sets it to `true` and adds the badge
+line to the README, as the pull request's description explains.
+
+The file, with the default branch and `--workflow-ref` filled in:
+
+```yaml
+# .github/workflows/tomosu.yml — added by the Tomosu GitHub App
+name: "Tomosu"
+on:
+  pull_request:
+  push:
+    branches: ["main"]
+  workflow_dispatch:
+    inputs:
+      command: { description: "rescan | fix | explain", default: rescan }
+      pr: { description: "pull request number", default: "" }
+      finding: { description: "finding id, or all", default: "" }
+      requested_by: { description: "who asked", default: "" }
+permissions:
+  contents: read
+  id-token: write        # GitHub vouches for this run to the app service (never given to forks)
+jobs:
+  tomosu:
+    uses: tomosuai/tomosu/.github/workflows/app.yml@v0
+    with:
+      publish-badge: false   # set true to publish your PRI badge (see the badge docs)
+```
+
+## Commands in pull requests
+
+Once the workflow is on the default branch, people with **write access** to the repository (write,
+maintain or admin) can ask for work on a pull request:
+
+| Ask | What happens |
+|---|---|
+| Click **Fix all** on the Tomosu check run | A pull request with the drop-in fixes for every new finding that has one |
+| Comment `/tomosu fix <finding>` | A pull request with that finding's fix |
+| Comment `/tomosu fix all` | The same as **Fix all** |
+| Comment `/tomosu explain <finding>` | A comment explaining the finding |
+| Comment `/tomosu rescan` | The pull request is scanned again at its current head |
+
+A finding id looks like `f-0123456789ab`; the check run lists them. The command must open the
+comment's first line. The service reacts 👀 to the comment, then starts `tomosu.yml` on the default
+branch with `workflow_dispatch` and the inputs `command`, `pr`, `finding` and `requested_by`; the work
+runs in the repository's own runner. Fixes are proposals: each arrives as a new pull request for you
+to review, the pull request's own branch is never pushed to, and nothing is merged.
+
+- **No write access:** no response at all.
+- **Bots** (including the app itself) are ignored.
+- **An unknown command** from someone with write access gets one reply listing the commands.
+- **A pull request from a fork:** `fix` gets a reply that fixes can't be pushed to a fork; `explain`
+  and `rescan` still run.
+- **No `tomosu.yml` on the default branch** (or one that takes no commands): one reply saying so,
+  linking `--docs-url` when it is set.
+- **Fix all** works only on check runs this app created (matched by `--app-id`; a client id is matched
+  against the check run's app's client id).
+
 ## Security model
 
 - **Code never reaches the service.** Scans and fixes run in the repository owner's runner; the
@@ -158,9 +265,15 @@ steps:
 - **Suspended installations get nothing.**
 - **Webhooks are signed.** Unsigned or wrongly signed webhooks are refused before they are read, and
   replays of a delivery are ignored.
+- **The service's own calls are narrow too.** For a setup pull request, a button or a command it mints
+  an installation token for that one repository, per kind of call: setup (contents, workflows and pull
+  requests write), dispatch (actions write) and reply (pull requests write). It writes only to the
+  branch `tomosu/setup`, and never merges.
 - **What is stored.** `<data-dir>/app-service/app.db` (folder `0700`, files `0600`) holds, for each
   installation: its id, the account's login, id and type, whether it is suspended and whether it
   covers all or selected repositories; the id and full name of each repository it covers; and
   webhook delivery ids for three days. Nothing else: no code, no tokens, no OIDC claims.
 - **What is logged.** Event names; for each token request the repository, the installation id, the
-  step and the workflow event, and why a request was refused. Never a token.
+  step and the workflow event, and why a request was refused; for each setup pull request, button and
+  command, the repository, the pull request number, the command and finding id, and what was done or
+  why it was not. Never a token, a comment's text or who asked.

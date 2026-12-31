@@ -136,6 +136,14 @@ it. It never receives code. What reaches it:
   the repository's id and name, the owner's id, the event and the ref to decide, keeps none of
   them, and logs the repository name, the step, the event and the installation id. The token it
   returns is GitHub's, for that one repository, and is neither kept nor logged.
+- **From button presses and pull request comments** (the `check_run` and `issue_comment`
+  webhooks), the check run's app and pull request number, the comment's text and who sent it. The
+  service reads a comment only to see whether its first line is a `/tomosu` command, asks GitHub
+  whether the sender has write access, and passes the command, the pull request number, the finding
+  id and the sender's login to the repository's own workflow. It keeps none of it, and logs the
+  repository, the pull request number, the command and the finding id, never the comment's text or
+  who sent it. Setup pull requests are opened from the installation webhooks; nothing about them is
+  kept.
 
 ## Evidence and pull requests
 
