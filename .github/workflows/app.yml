@@ -139,12 +139,14 @@ jobs:
           set -euo pipefail
           src="$RUNNER_TEMP/tomosu-src"
           val() { awk -v k="$1" -F': *' '$1==k {sub(/ *#.*/, "", $2); print $2}' "$src/branding.yaml"; }
-          pkg=github.com/tomosuai/tomosu/engine/internal/brand
+          # The ldflags of `make build` (every name and address from branding.yaml), from the
+          # source's own Makefile. The version is set here: in this shallow clone `git describe`
+          # gives only the commit, or a release tag when the branch's head has one, and this
+          # build is neither a release nor verified.
+          ldflags=$(make -s -C "$src" ldflags VERSION="dev-$(git -C "$src" rev-parse --short HEAD)")
           cd "$src/engine"
           go mod download && go mod verify
-          go build -trimpath -o "$RUNNER_TEMP/bin/$(val binary_name)" \
-            -ldflags "-X '$pkg.CloudURL=$(val cloud_url)' -X '$pkg.AppURL=$(val app_url)' -X '$pkg.Org=$(val org)' -X '$pkg.Repo=$(val repo)' -X '$pkg.Version=dev-$(git -C "$src" rev-parse --short HEAD)'" \
-            ./cmd/engine
+          go build -trimpath -ldflags "$ldflags" -o "$RUNNER_TEMP/bin/$(val binary_name)" ./cmd/engine
           { echo "bin=$RUNNER_TEMP/bin/$(val binary_name)"; echo "rules=$src/rules"; } >> "$GITHUB_OUTPUT"
 
       # The default branch's baseline, saved by push runs: a pull request whose merge base is

@@ -40,6 +40,7 @@ make deps            # download the Go modules pinned in engine/go.sum and verif
 make tidy-check      # fails if `go mod tidy` would change engine/go.mod or go.sum
 make third-party-licenses  # dist/THIRD_PARTY_LICENSES: licences of everything compiled into the binary
 make build           # bin/<binary_name>
+make -s ldflags      # print the -ldflags `make build` uses, on one line (for go build outside make)
 make test            # unit tests
 make dev-keys        # throwaway signing key in .dev-keys/ (gitignored, never commit)
 make rules-validate  # validate the rules matrix

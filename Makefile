@@ -39,7 +39,7 @@ LDFLAGS := -s -w \
   -X '$(PKG).DocsURL=$(DOCS_URL)' -X '$(PKG).CloudURL=$(CLOUD_URL)' -X '$(PKG).AppURL=$(APP_URL)' -X '$(PKG).Version=$(VERSION)' -X '$(PKG).Commit=$(COMMIT)' \
   -X '$(PKG).ContainerRegistry=$(call brand,container_registry)' -X '$(PKG).Org=$(call brand,org)' -X '$(PKG).Repo=$(call brand,repo)'
 
-.PHONY: all build test vet fmt-check deps tidy-check third-party-licenses dev-keys rules-validate rules-test rules-eval evals demo-e2e rules-pro-stage rules-pro-test check-no-pro-in-snapshot bundle-dev snapshot scan-smoke rename-test ci clean eval eval-live
+.PHONY: all build ldflags test vet fmt-check deps tidy-check third-party-licenses dev-keys rules-validate rules-test rules-eval evals demo-e2e rules-pro-stage rules-pro-test check-no-pro-in-snapshot bundle-dev snapshot scan-smoke rename-test ci clean eval eval-live
 
 all: build
 
@@ -70,6 +70,11 @@ third-party-licenses:  ## dist/THIRD_PARTY_LICENSES
 
 build:           ## build bin/<binary_name>
 	cd engine && go build -trimpath -ldflags "$(LDFLAGS)" -o ../bin/$(BINARY) ./cmd/engine
+
+# The -ldflags of `make build` on one line, for builds outside make (the app
+# workflow's development build): go build -ldflags "$(make -s ldflags)".
+ldflags:         ## print the -ldflags that `make build` uses (one line; run with -s)
+	@echo "$(LDFLAGS)"
 
 test:
 	cd engine && go test ./...
