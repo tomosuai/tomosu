@@ -98,7 +98,7 @@ func (f *fakeAppWorld) serve(w http.ResponseWriter, r *http.Request) {
 	case r.URL.Path == "/api/v1/badge/publish":
 		f.publish++
 		reply(200, map[string]any{"repository": "Octo/Widget", "pri": 71, "band": "Good", "color": "amber", "label": "verified",
-			"report_url": "https://site.test/report/Octo/Widget"})
+			"report_url": "https://site.test/report/Octo/Widget", "markdown": "[![PRI](https://site.test/badge/Octo/Widget.svg)](https://site.test/report/Octo/Widget)"})
 		return
 	}
 	rest, ok := strings.CutPrefix(r.URL.Path, "/gh/repos/Octo/Widget/")
@@ -497,7 +497,7 @@ func TestAppRunPushWritesTheBaselineThatPullRequestsUse(t *testing.T) {
 	if out, _ := crs[0].body["output"].(map[string]any); out["annotations"] != nil {
 		t.Error("a push check run has annotations")
 	}
-	if f.publish != 1 || !strings.Contains(out, "PRI badge refreshed") {
+	if f.publish != 1 || !strings.Contains(out, "PRI badge refreshed") || !strings.Contains(out, "README line: [![PRI]") {
 		t.Errorf("badge: %d publishes\n%s", f.publish, out)
 	}
 	if len(f.comments) != 0 {

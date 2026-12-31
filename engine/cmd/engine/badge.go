@@ -208,6 +208,9 @@ func refreshBadgeFromActions(ctx context.Context, cfg *config.Config, dataDir st
 		return explainBadgeError(err)
 	}
 	fmt.Fprintf(errw, "PRI badge refreshed: %s scores %d (%s), %s\n", res.Repository, res.PRI, res.Band, res.ReportURL)
+	if res.Markdown != "" {
+		fmt.Fprintf(errw, "README line: %s\n", res.Markdown)
+	}
 	return nil
 }
 
