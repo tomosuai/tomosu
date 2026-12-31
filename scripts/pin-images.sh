@@ -16,9 +16,16 @@ check=false
 [ "${1:-}" = "--check" ] && check=true
 status=0
 for f in "${files[@]}"; do
+  stages=" "
   while read -r line; do
     ref=$(echo "$line" | awk '{print $2}')
-    case "$ref" in *@sha256:*) continue ;; esac
+    name=$(echo "$line" | awk 'tolower($3)=="as"{print $4}')
+    # Not registry images, so nothing to pin: Docker's empty base, and earlier stages of this file.
+    skip=false
+    case "$ref" in scratch|*@sha256:*) skip=true ;; esac
+    case "$stages" in *" $ref "*) skip=true ;; esac
+    [ -n "$name" ] && stages="$stages$name "
+    $skip && continue
     if $check; then
       echo "not pinned: $f: $ref"
       status=1

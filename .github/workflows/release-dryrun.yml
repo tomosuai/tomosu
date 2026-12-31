@@ -66,7 +66,8 @@ jobs:
 
   build:
     needs: sign-rules
-    uses: ./.github/workflows/release-build.yml
+    # zizmor suggests '$/...'; actionlint 1.7.12 rejects that form, so keep the standard local path (as in ci.yml).
+    uses: ./.github/workflows/release-build.yml # zizmor: ignore[self-repository]
     permissions:
       contents: read
     with:

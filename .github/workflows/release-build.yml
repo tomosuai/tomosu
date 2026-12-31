@@ -162,14 +162,16 @@ jobs:
       - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - name: Build both platforms
-        uses: ./.github/actions/build-image
+        # zizmor suggests '$/...'; actionlint 1.7.12 rejects that form, so keep the standard local path (as in ci.yml).
+        uses: ./.github/actions/build-image # zizmor: ignore[self-repository]
         with:
           version: ${{ inputs.version }}
           rules-dir: ${{ runner.temp }}/rules
           platforms: linux/amd64,linux/arm64
           tags: release-check:local
       - name: Load the amd64 image (from the cache)
-        uses: ./.github/actions/build-image
+        # zizmor suggests '$/...'; actionlint 1.7.12 rejects that form, so keep the standard local path (as in ci.yml).
+        uses: ./.github/actions/build-image # zizmor: ignore[self-repository]
         with:
           version: ${{ inputs.version }}
           rules-dir: ${{ runner.temp }}/rules
