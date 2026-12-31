@@ -16,8 +16,9 @@ The command prints one line of Markdown to paste into your README:
 ```
 
 The badge shows the score and its colour, `code` (it covers code until production data is connected)
-and `self-reported` (the score was computed on a machine Tomosu does not control). It turns grey and says
-`stale` when there has been no new scan for 30 days, and `not scanned` when the badge was removed.
+and how the score was computed: `verified` or `self-reported` ([below](#verified-and-self-reported)).
+It turns grey and says `stale` when there has been no new scan for 30 days, and `not scanned` when the
+badge was removed.
 
 | Colour | PRI |
 |---|---|
@@ -47,10 +48,41 @@ trend, the scan date and the engine version. It never shows findings.
 - The first publish of a repository shows what will be sent, with the exact request body, and asks
   before sending; pass `--badge-yes` to skip the question once you have read this page.
 
-## Keep it fresh from GitHub Actions
+## Verified and self-reported
 
-After the first publish from a terminal, CI can refresh the badge on every push to the default branch.
-GitHub vouches for the run with a signed token, so no secret is needed:
+| Label | When |
+|---|---|
+| `verified` | The newest score was published by the **official workflow** (`tomosuai/tomosu/.github/workflows/app.yml`, the one the [GitHub App](github-app.md) sets up) called at a **release tag** (such as `@v0` or `@v0.4.0`), on a **GitHub-hosted runner**. GitHub's signed token for the run says all three, and the release binary was checked (checksum and build provenance) before it ran |
+| `self-reported` | Anything else: a terminal, your own workflow, a self-hosted runner, the official workflow at a branch or commit |
+
+The label follows the newest score, so a later publish from a terminal makes a verified badge
+`self-reported` again until the next run of the official workflow.
+
+## Publish from the GitHub App's workflow
+
+With the [GitHub App](github-app.md) installed, set `publish-badge: true` in
+`.github/workflows/tomosu.yml` (the file its setup pull request adds; it is `false` unless you change
+it):
+
+```yaml
+jobs:
+  tomosu:
+    uses: tomosuai/tomosu/.github/workflows/app.yml@v0
+    with:
+      publish-badge: true
+```
+
+Every push to the default branch then refreshes the badge, labelled `verified`. The official workflow
+may also publish a badge **the first time**, with no terminal sign-in, when all of these hold: the run
+is verified (above); the repository is public; it has never had a badge (one you removed with
+`badge remove` stays removed: only a publish from a terminal brings it back); and the run is a push,
+schedule or manual run of the default branch. Add the README line yourself: the run's log prints it (`README line:`).
+The app never changes your README.
+
+## Keep it fresh from your own GitHub Actions workflow
+
+Without the app, after the first publish from a terminal, your own CI can refresh the badge on every
+push to the default branch. GitHub vouches for the run with a signed token, so no secret is needed:
 
 ```yaml
 on:
@@ -67,9 +99,11 @@ jobs:
       - run: tomosu scan . --publish-badge   # with a release build of tomosu installed
 ```
 
-A refresh is accepted only for a badge that is already published, of a public repository, from a
-`push`, `schedule` or `workflow_dispatch` run of the default branch at the checked-out commit. Pull
-requests (and forks, which never get the signed token) cannot change the badge. If a refresh is
+A refresh is accepted only for a badge that is already published (or, from the official workflow,
+a first publish as above), of a public repository, from a `push`, `schedule` or `workflow_dispatch`
+run of the default branch at the checked-out commit. Pull requests (and forks, which never get the
+signed token) cannot change the badge. A pull request's own score, "PRI if merged", is shown in its
+comment by the GitHub App and is never published. If a refresh is
 refused, the scan prints a warning and its own result and exit code stand.
 
 ## Take it down
