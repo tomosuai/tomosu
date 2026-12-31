@@ -5,6 +5,7 @@
 package appsvc
 
 import (
+	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"database/sql"
@@ -17,6 +18,8 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"github.com/tomosuai/tomosu/engine/appcontract"
 )
 
 // maxWebhookBody is the largest payload GitHub sends (25 MiB); anything
@@ -70,9 +73,10 @@ func (g ghInstallation) installation() Installation {
 		Suspended: g.SuspendedAt != nil && *g.SuspendedAt != "", Selection: g.RepositorySelection}
 }
 
-// laterPhaseEvents are acknowledged and otherwise left alone for now: pull
-// request reviews, check run buttons and comment commands come later.
-var laterPhaseEvents = map[string]bool{"pull_request": true, "check_run": true, "issue_comment": true, "push": true}
+// queuedEvents are answered 202: what they ask for, if anything, runs off
+// the request. pull_request and push need nothing from the service: the
+// workflow in the repository does that work.
+var queuedEvents = map[string]bool{"pull_request": true, "check_run": true, "issue_comment": true, "push": true}
 
 func (s *Server) handleWebhook(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
@@ -106,17 +110,28 @@ func (s *Server) handleWebhook(w http.ResponseWriter, r *http.Request) {
 		body = []byte(v.Get("payload"))
 	}
 
-	var ch change
-	status := http.StatusOK
+	var (
+		ch     change
+		setup  []Repository
+		in     Installation
+		evs    []sinkEvent
+		status = http.StatusOK
+		// refetch: the installation's repository selection changed, so
+		// the event's list of repositories is not the whole story.
+		refetch bool
+	)
 	switch {
 	case event == "ping":
 		writeJSON(w, http.StatusOK, map[string]string{"status": "pong"})
 		return
 	case event == "installation":
-		ch, err = installationChange(body, s.now())
+		ch, in, setup, evs, err = installationChange(body, s.now())
 	case event == "installation_repositories":
-		ch, err = installationRepositoriesChange(body, s.now())
-	case laterPhaseEvents[event]:
+		ch, in, setup, evs, err = installationRepositoriesChange(body, s.now())
+		if err == nil && ch != nil {
+			ch = selectionChanged(ch, in, &refetch)
+		}
+	case queuedEvents[event]:
 		status = http.StatusAccepted
 	default:
 		status = http.StatusAccepted
@@ -137,6 +152,22 @@ func (s *Server) handleWebhook(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.logf("webhook %s", event)
+	for _, e := range evs {
+		s.emit(e)
+	}
+	// Work that calls GitHub back is queued only for a delivery seen for
+	// the first time, and never holds up the answer.
+	switch event {
+	case "installation", "installation_repositories":
+		s.queueSetup(event, in, setup)
+		if refetch {
+			s.queueRefetch(in)
+		}
+	case "check_run":
+		s.queueCheckRun(body)
+	case "issue_comment":
+		s.queueIssueComment(body)
+	}
 	if status == http.StatusAccepted {
 		writeJSON(w, status, map[string]string{"status": "accepted"})
 		return
@@ -146,9 +177,20 @@ func (s *Server) handleWebhook(w http.ResponseWriter, r *http.Request) {
 
 var errNoInstallation = errors.New("the payload has no installation or account")
 
+// installationEvents name the event each installation action is sent as.
+var installationEvents = map[string]string{
+	"created":                  appcontract.EventInstallationCreated,
+	"deleted":                  appcontract.EventInstallationDeleted,
+	"suspend":                  appcontract.EventInstallationSuspended,
+	"unsuspend":                appcontract.EventInstallationUnsuspended,
+	"new_permissions_accepted": appcontract.EventInstallationPermissionsAccepted,
+}
+
 // installationChange is the effect of an installation event: created,
-// deleted, suspend, unsuspend or new_permissions_accepted.
-func installationChange(body []byte, now time.Time) (change, error) {
+// deleted, suspend, unsuspend or new_permissions_accepted. setup lists the
+// repositories of a new installation, for setup pull requests; evs are the
+// events to send once the change is stored.
+func installationChange(body []byte, now time.Time) (ch change, in Installation, setup []Repository, evs []sinkEvent, err error) {
 	var ev struct {
 		Action       string         `json:"action"`
 		Installation ghInstallation `json:"installation"`
@@ -157,22 +199,33 @@ func installationChange(body []byte, now time.Time) (change, error) {
 		Repositories *[]ghRepo `json:"repositories"`
 	}
 	if err := json.Unmarshal(body, &ev); err != nil {
-		return nil, errors.New("unreadable installation payload")
+		return nil, in, nil, nil, errors.New("unreadable installation payload")
 	}
-	in := ev.Installation.installation()
+	in = ev.Installation.installation()
 	if in.ID <= 0 || in.AccountID <= 0 {
-		return nil, errNoInstallation
+		return nil, in, nil, nil, errNoInstallation
+	}
+	if name, ok := installationEvents[ev.Action]; ok {
+		e := newEvent(name).withInstallation(in)
+		if ev.Repositories != nil {
+			e = e.withCount(len(*ev.Repositories))
+		}
+		evs = []sinkEvent{e}
 	}
 	switch ev.Action {
 	case "deleted":
-		return func(tx *sql.Tx) error { return deleteInstallation(tx, in.ID) }, nil
+		return func(tx *sql.Tx) error { return deleteInstallation(tx, in.ID) }, in, nil, evs, nil
 	case "suspend":
 		in.Suspended = true
 	case "unsuspend":
 		in.Suspended = false
-	case "created", "new_permissions_accepted":
+	case "created":
+		if ev.Repositories != nil {
+			setup = repos(*ev.Repositories)
+		}
+	case "new_permissions_accepted":
 	default:
-		return nil, nil // nothing this service keeps changed
+		return nil, in, nil, nil, nil // nothing this service keeps changed
 	}
 	return func(tx *sql.Tx) error {
 		if err := upsertInstallation(tx, in, now); err != nil {
@@ -182,12 +235,13 @@ func installationChange(body []byte, now time.Time) (change, error) {
 			return replaceRepositories(tx, in.ID, repos(*ev.Repositories))
 		}
 		return nil
-	}, nil
+	}, in, setup, evs, nil
 }
 
 // installationRepositoriesChange is the effect of repositories being added
-// to or removed from an installation.
-func installationRepositoriesChange(body []byte, now time.Time) (change, error) {
+// to or removed from an installation. setup lists the added ones; evs are
+// one event per repository added or removed.
+func installationRepositoriesChange(body []byte, now time.Time) (ch change, in Installation, setup []Repository, evs []sinkEvent, err error) {
 	var ev struct {
 		Action              string         `json:"action"`
 		Installation        ghInstallation `json:"installation"`
@@ -196,17 +250,26 @@ func installationRepositoriesChange(body []byte, now time.Time) (change, error) 
 		Removed             []ghRepo       `json:"repositories_removed"`
 	}
 	if err := json.Unmarshal(body, &ev); err != nil {
-		return nil, errors.New("unreadable installation_repositories payload")
+		return nil, in, nil, nil, errors.New("unreadable installation_repositories payload")
 	}
-	in := ev.Installation.installation()
+	in = ev.Installation.installation()
 	if in.ID <= 0 || in.AccountID <= 0 {
-		return nil, errNoInstallation
+		return nil, in, nil, nil, errNoInstallation
 	}
 	if ev.RepositorySelection != "" {
 		in.Selection = ev.RepositorySelection
 	}
 	if ev.Action != "added" && ev.Action != "removed" {
-		return nil, nil
+		return nil, in, nil, nil, nil
+	}
+	if ev.Action == "added" {
+		setup = repos(ev.Added)
+	}
+	for _, r := range ev.Added {
+		evs = append(evs, newEvent(appcontract.EventRepositoriesAdded).withInstallation(in).withRepo(r.ID, r.FullName))
+	}
+	for _, r := range ev.Removed {
+		evs = append(evs, newEvent(appcontract.EventRepositoriesRemoved).withInstallation(in).withRepo(r.ID, r.FullName))
 	}
 	return func(tx *sql.Tx) error {
 		// The installation itself is refreshed too, so a missed "created"
@@ -218,5 +281,69 @@ func installationRepositoriesChange(body []byte, now time.Time) (change, error) 
 			return err
 		}
 		return removeRepositories(tx, in.ID, repos(ev.Removed))
-	}, nil
+	}, in, setup, evs, nil
+}
+
+// selectionChanged wraps ch, an installation_repositories change, to note
+// whether the installation's repository selection differs from the stored
+// one, read in the same transaction before ch runs. GitHub lists no
+// repositories removed when an installation goes from all repositories to
+// selected ones (and may list only some when it goes the other way), so
+// the stored list is then fetched again from GitHub. With no stored
+// installation, a "selected" one is fetched too: the event lists only what
+// changed.
+func selectionChanged(ch change, in Installation, refetch *bool) change {
+	if in.Selection == "" {
+		return ch
+	}
+	return func(tx *sql.Tx) error {
+		var prev string
+		err := tx.QueryRow(`SELECT repository_selection FROM installations WHERE id=?`, in.ID).Scan(&prev)
+		switch {
+		case errors.Is(err, sql.ErrNoRows):
+			*refetch = in.Selection == "selected"
+		case err != nil:
+			return err
+		default:
+			*refetch = prev != in.Selection
+		}
+		return ch(tx)
+	}
+}
+
+// maxInstallationRepoPages bounds a refetch: 100 pages of 100 repositories.
+// An installation with more is left as the webhooks describe it.
+const maxInstallationRepoPages = 100
+
+// queueRefetch replaces the stored repositories of installation in with
+// the list GitHub gives now, off the request.
+func (s *Server) queueRefetch(in Installation) {
+	id := in.ID
+	s.queue.add("installation repositories", func(ctx context.Context) {
+		rs, err := s.gh.InstallationRepositories(ctx, s.app, id, maxInstallationRepoPages)
+		if err != nil {
+			s.logf("installation %d: listing its repositories after the selection changed: %v", id, err)
+			return
+		}
+		list := make([]Repository, 0, len(rs))
+		for _, r := range rs {
+			list = append(list, Repository{ID: r.ID, FullName: r.FullName})
+		}
+		_, err = s.store.apply(ctx, "", s.now(), func(tx *sql.Tx) error {
+			// The installation may have been deleted meanwhile: then there
+			// is nothing to replace.
+			var one int
+			if err := tx.QueryRow(`SELECT 1 FROM installations WHERE id=?`, id).Scan(&one); errors.Is(err, sql.ErrNoRows) {
+				return nil
+			} else if err != nil {
+				return err
+			}
+			return replaceRepositories(tx, id, list)
+		})
+		if err != nil {
+			s.logf("installation %d: storing its repositories: %v", id, err)
+			return
+		}
+		s.logf("installation %d: repository selection %s; %d repositories, from GitHub", id, in.Selection, len(list))
+	})
 }

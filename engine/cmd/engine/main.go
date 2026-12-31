@@ -175,6 +175,7 @@ Rule delivery (online and air-gapped; see docs/air-gapped.md):
 
 GitHub App service (self-hosted; see docs/github-app-service.md):
   %[1]s app serve [flags]                receive the app's webhooks and give workflows a short-lived token for their own repository (OIDC)
+  %[1]s app run [flags] [path]           in the app's GitHub Actions workflow: scan, check run, pull request comment, fix pull requests (see docs/github-app.md)
 
 Everything the console does, on a running engine (--engine URL, or %[3]s; see docs/parity.md).
 Sign this terminal in first to act as you (pull and merge requests as you, your branches):
@@ -271,9 +272,12 @@ func run(args []string, out, errw io.Writer) error {
 
 func runCommand(args []string, out, errw io.Writer) error {
 	// A .env file (./.env, or the file named by <PREFIX>ENV_FILE) fills in
-	// variables the environment does not already set.
-	if _, err := config.LoadDotEnv(""); err != nil {
-		return codeError{code: exitScanError, msg: err.Error()}
+	// variables the environment does not already set, except for the
+	// commands in noDotEnv.
+	if !skipsDotEnv(args) {
+		if _, err := config.LoadDotEnv(""); err != nil {
+			return codeError{code: exitScanError, msg: err.Error()}
+		}
 	}
 	if countedCommands[args[0]] && !helpAsked(args[1:]) {
 		countUse(commandDataDir(args[1:]), "cmd."+args[0])
@@ -692,6 +696,17 @@ func keysGenerate(args []string, out io.Writer) error {
 	}
 	fmt.Fprintf(out, "development key %s written to %s (never commit this directory)\n", k.KeyID, *dir)
 	return nil
+}
+
+// noDotEnv are the commands, by command path ("app run"), that never read a
+// .env file. app run: its working folder is a pull request's code, which
+// must not pick the addresses it sends to (or the tokens it sends them).
+var noDotEnv = map[string]bool{"app run": true}
+
+// skipsDotEnv says whether the command args name is in noDotEnv, by its
+// first word or its first two.
+func skipsDotEnv(args []string) bool {
+	return noDotEnv[args[0]] || (len(args) > 1 && noDotEnv[args[0]+" "+args[1]])
 }
 
 // countedCommands are the commands the learning signals count (by name

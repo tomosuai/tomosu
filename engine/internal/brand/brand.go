@@ -27,6 +27,10 @@ var (
 	// CloudURL is Tomosu cloud, where PRI is unlocked by signing up with
 	// Google or GitHub (placeholder until the real domain exists).
 	CloudURL = "https://cloud.example.invalid"
+	// AppURL is the GitHub App service (`app serve`) whose token `app run`
+	// asks for in GitHub Actions. A placeholder (a host ending in .invalid)
+	// means the app is off: `app run` reports in plain mode.
+	AppURL = "https://app.example.invalid"
 	// ContainerRegistry is where the engine image is published.
 	ContainerRegistry = "ghcr.io/tomosuai"
 	// Org and Repo name the engine's own source repository (for the GitHub

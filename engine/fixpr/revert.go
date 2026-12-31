@@ -88,7 +88,7 @@ func OpenRevert(ctx context.Context, r RevertRequest) (*Record, error) {
 			Content string `json:"content"`
 			SHA     string `json:"sha"`
 		}
-		if err := cl.API(ctx, "GET", "/repos/"+repo+"/contents/"+escapePath(p)+"?ref="+url.QueryEscape(ref), r.Token, nil, &f); err != nil {
+		if err := cl.API(ctx, "GET", "/repos/"+repo+"/contents/"+ghapp.EscapePath(p)+"?ref="+url.QueryEscape(ref), r.Token, nil, &f); err != nil {
 			return nil, "", err
 		}
 		b, err := base64.StdEncoding.DecodeString(strings.ReplaceAll(f.Content, "\n", ""))
@@ -130,19 +130,19 @@ func OpenRevert(ctx context.Context, r RevertRequest) (*Record, error) {
 			SHA string `json:"sha"`
 		} `json:"object"`
 	}
-	if err := cl.API(ctx, "GET", "/repos/"+repo+"/git/ref/heads/"+escapePath(base), r.Token, nil, &ref); err != nil {
+	if err := cl.API(ctx, "GET", "/repos/"+repo+"/git/ref/heads/"+ghapp.EscapePath(base), r.Token, nil, &ref); err != nil {
 		return nil, err
 	}
 	err := cl.API(ctx, "POST", "/repos/"+repo+"/git/refs", r.Token, map[string]string{"ref": "refs/heads/" + branch, "sha": ref.Object.SHA}, nil)
 	if ghapp.IsStatus(err, 422) {
-		err = cl.API(ctx, "PATCH", "/repos/"+repo+"/git/refs/heads/"+escapePath(branch), r.Token, map[string]any{"sha": ref.Object.SHA, "force": true}, nil)
+		err = cl.API(ctx, "PATCH", "/repos/"+repo+"/git/refs/heads/"+ghapp.EscapePath(branch), r.Token, map[string]any{"sha": ref.Object.SHA, "force": true}, nil)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("creating the branch %s: %w", branch, err)
 	}
 	for _, c := range changes {
 		msg := fmt.Sprintf("revert: %s fix from #%d\n\n%s-Revert: %s (finding %s)", r.Fix.CheckID, r.Fix.Number, brand.DisplayName, r.Fix.CheckID, r.Fix.FindingID)
-		if err := cl.API(ctx, "PUT", "/repos/"+repo+"/contents/"+escapePath(c.path), r.Token, map[string]string{
+		if err := cl.API(ctx, "PUT", "/repos/"+repo+"/contents/"+ghapp.EscapePath(c.path), r.Token, map[string]string{
 			"message": msg, "content": base64.StdEncoding.EncodeToString(c.src), "sha": c.sha, "branch": branch,
 		}, nil); err != nil {
 			return nil, fmt.Errorf("committing the revert: %w", err)

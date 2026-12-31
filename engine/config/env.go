@@ -900,6 +900,18 @@ var directSections = []struct {
 		{name: "APP_SERVE_OIDC_ISSUER", about: "OIDC issuer of the workflows' tokens", example: "https://token.actions.githubusercontent.com"},
 		{name: "APP_SERVE_OIDC_AUDIENCE", about: "audience workflows request their OIDC token for (required)", example: "https://app-service.example.com"},
 		{name: "APP_SERVE_TRUST_PROXY", about: "true behind a reverse proxy: rate-limit by the last X-Forwarded-For address", example: "true"},
+		{name: "APP_SERVE_SETUP_PR_LIMIT", about: "repositories per installation event that get a setup pull request (default 20; 0 turns them off)", example: "20"},
+		{name: "APP_SERVE_WORKFLOW_REF", about: "tag of the reusable workflow the setup pull request's workflow calls (default v0)", example: "v0"},
+		{name: "APP_SERVE_BADGE_BASE_URL", about: "where PRI badges are served, for the badge line in setup pull requests (empty: no line)", example: "https://badges.example.com"},
+		{name: "APP_SERVE_DOCS_URL", about: "documentation linked from setup pull requests and command replies", example: "https://docs.example.com/github-app"},
+		{name: "APP_SERVE_EVENTS_URL", about: "where to send what the service did, as JSON events (https, or http to this machine; empty: off)", example: "https://events.example.com/app-events"},
+		{name: "APP_SERVE_EVENTS_TOKEN_FILE", about: "file holding the bearer token sent with the events (required with the events URL)", example: "/run/secrets/app-events-token"},
+	}},
+	{"GitHub App workflow", []string{
+		"Read by `app run` in the app's GitHub Actions workflow (docs/github-app.md). It never reads .env:",
+		"set these in the workflow's environment.",
+	}, []directVar{
+		{name: "APP_URL", about: "the GitHub App service app run asks for its token (default: the build's; a placeholder means plain mode)", example: "https://app-service.example.com"},
 	}},
 }
 

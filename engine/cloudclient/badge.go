@@ -79,6 +79,39 @@ func (c *Client) BadgePublish(ctx context.Context, token string, p BadgePayload)
 	return r, err
 }
 
+// BadgePreviewPayload asks what a pull request would do to a repository's
+// PRI ("PRI if merged"): the nameless facts of the merge base and of the
+// pull request's head. Base is null when the base could not be scored.
+// Like a publish it names the repository and nothing else; the cloud scores
+// both and stores nothing.
+type BadgePreviewPayload struct {
+	Repository string             `json:"repository"`
+	Base       *pri.TargetPayload `json:"base"`
+	Head       pri.TargetPayload  `json:"head"`
+}
+
+// BadgeScore is one scored side of a preview.
+type BadgeScore struct {
+	PRI   int    `json:"pri"`
+	Band  string `json:"band"`
+	Color string `json:"color"`
+}
+
+// BadgePreviewResult is the preview's answer. Base is nil when no base was
+// sent (or the cloud could not score it).
+type BadgePreviewResult struct {
+	Base *BadgeScore `json:"base"`
+	Head *BadgeScore `json:"head"`
+}
+
+// BadgePreview scores a pull request's base and head with a GitHub Actions
+// token. One attempt: the answer is a nicety, never worth holding a run up.
+func (c *Client) BadgePreview(ctx context.Context, token string, p BadgePreviewPayload) (BadgePreviewResult, error) {
+	var r BadgePreviewResult
+	err := c.do(ctx, http.MethodPost, "/api/v1/badge/preview", token, 1, p, &r)
+	return r, err
+}
+
 // BadgeUnpublish takes a repository's badge and report down.
 func (c *Client) BadgeUnpublish(ctx context.Context, token, repo string) error {
 	return c.do(ctx, http.MethodPost, "/api/v1/badge/unpublish", token, 1, map[string]string{"repository": repo}, nil)

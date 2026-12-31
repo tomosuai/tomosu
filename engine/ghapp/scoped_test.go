@@ -12,9 +12,11 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -114,5 +116,52 @@ func TestScopedInstallationToken(t *testing.T) {
 	}
 	if gotPath != "" {
 		t.Fatalf("an invalid scope reached GitHub: %s", gotPath)
+	}
+}
+
+// Listing an installation's repositories takes a metadata-only token for the
+// whole installation, follows pages, and refuses to return a partial list.
+func TestInstallationRepositories(t *testing.T) {
+	const total = 230
+	var tokenBody map[string]any
+	pages := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/app/installations/9/access_tokens":
+			b, _ := io.ReadAll(r.Body)
+			_ = json.Unmarshal(b, &tokenBody)
+			w.WriteHeader(http.StatusCreated)
+			_, _ = io.WriteString(w, `{"token":"ghs_list","expires_at":"2030-01-01T00:00:00Z"}`)
+		case r.Method == http.MethodGet && r.URL.Path == "/installation/repositories" && r.Header.Get("Authorization") == "Bearer ghs_list":
+			pages++
+			var page, per int
+			_, _ = fmt.Sscan(r.URL.Query().Get("page"), &page)
+			_, _ = fmt.Sscan(r.URL.Query().Get("per_page"), &per)
+			var rs []map[string]any
+			for i := (page - 1) * per; i < min(page*per, total); i++ {
+				rs = append(rs, map[string]any{"id": 1000 + i, "full_name": fmt.Sprintf("acme/r%d", i)})
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"total_count": total, "repositories": rs})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	c := ghapp.NewClient(ghapp.HostsFor(srv.URL, ""))
+	a := &ghapp.App{ID: 42, PEM: testPEM(t)}
+	ctx := context.Background()
+
+	rs, err := c.InstallationRepositories(ctx, a, 9, 10)
+	if err != nil || len(rs) != total || rs[0].ID != 1000 || rs[total-1].FullName != fmt.Sprintf("acme/r%d", total-1) || pages != 3 {
+		t.Fatalf("%d repositories, %d pages, %v", len(rs), pages, err)
+	}
+	if _, ok := tokenBody["repository_ids"]; ok || !reflect.DeepEqual(tokenBody["permissions"], map[string]any{"metadata": "read"}) {
+		t.Fatalf("token request %v", tokenBody)
+	}
+	if rs, err := c.InstallationRepositories(ctx, a, 9, 2); err == nil || rs != nil {
+		t.Fatalf("past the page limit: %d repositories, %v", len(rs), err)
+	}
+	if _, err := c.InstallationRepositories(ctx, a, 0, 10); err == nil {
+		t.Fatal("installation 0: want an error")
 	}
 }

@@ -50,20 +50,37 @@ const (
 // nothing the PRI channel ever sent. Only the code side is sent: a badge
 // covers code.
 func Build(m pri.Measurement, co Checkout, engineVersion, rulesVersion string, at time.Time) (cloudclient.BadgePayload, error) {
+	t, err := Target(m)
+	if err != nil {
+		return cloudclient.BadgePayload{}, err
+	}
+	return cloudclient.BadgePayload{Repository: co.Repo, Commit: co.Commit, Branch: co.Branch, EngineVersion: engineVersion,
+		RulesVersion: rulesVersion, ScannedAt: at.UTC().Format(time.RFC3339), Target: t}, nil
+}
+
+// Target is the nameless PRI facts of one measurement, code side only, under
+// a handle made with a fresh random salt (what a badge sends as its target).
+func Target(m pri.Measurement) (pri.TargetPayload, error) {
 	m.Facts.Prod, m.Facts.Logs = nil, nil
 	if m.Facts.Dev == nil {
-		return cloudclient.BadgePayload{}, errors.New("the scan has nothing to score")
+		return pri.TargetPayload{}, errors.New("the scan has nothing to score")
 	}
 	salt := make([]byte, 32)
 	if _, err := rand.Read(salt); err != nil {
-		return cloudclient.BadgePayload{}, err
+		return pri.TargetPayload{}, err
 	}
 	ts := pri.BuildPayload(salt, []pri.Measurement{m})
 	if len(ts) != 1 {
-		return cloudclient.BadgePayload{}, errors.New("the scan has nothing to score")
+		return pri.TargetPayload{}, errors.New("the scan has nothing to score")
 	}
-	return cloudclient.BadgePayload{Repository: co.Repo, Commit: co.Commit, Branch: co.Branch, EngineVersion: engineVersion,
-		RulesVersion: rulesVersion, ScannedAt: at.UTC().Format(time.RFC3339), Target: ts[0]}, nil
+	return ts[0], nil
+}
+
+// Preview is what "PRI if merged" sends: the repository's name and the
+// targets of the pull request's base (nil when it could not be scored) and
+// head. Nothing else: no commit, branch, finding or file.
+func Preview(repo string, base *pri.TargetPayload, head pri.TargetPayload) cloudclient.BadgePreviewPayload {
+	return cloudclient.BadgePreviewPayload{Repository: repo, Base: base, Head: head}
 }
 
 // Summary lists, in words, what a publish sends, followed by the exact
@@ -238,7 +255,8 @@ type ActionsRun struct {
 
 // FromActions reads GitHub Actions' environment. ok is false outside Actions.
 // CanSign says whether the workflow may ask for a signed token
-// (permissions: id-token: write; never given to pull requests from forks).
+// (permissions: id-token: write; by default GitHub does not give it to pull
+// requests from forks).
 func FromActions(getenv func(string) string) (run ActionsRun, ok bool) {
 	if getenv("GITHUB_ACTIONS") != "true" {
 		return ActionsRun{}, false
@@ -371,7 +389,7 @@ func Reason(code string) string {
 	case "not_on_default_branch":
 		return "the commit is not on the repository's default branch on GitHub (push it, or scan the default branch)"
 	case "not_published":
-		return "this repository has no published badge; publish it once from a laptop with --publish-badge"
+		return "this repository has no published badge; publish it once from a laptop with --publish-badge, or from the official workflow (docs/badge.md)"
 	case "not_public":
 		return "the repository is not public"
 	case "wrong_event":
