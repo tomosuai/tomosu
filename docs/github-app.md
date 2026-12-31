@@ -61,7 +61,10 @@ repository, add the file above yourself.
 
 1. checks out your repository (whole history: a pull request is compared with its merge base);
 2. downloads the `tomosu` release for the runner from this repository's GitHub Releases: the release
-   of the tag the workflow was called at when that is a release tag, otherwise the latest release;
+   of the tag the workflow was called at when that is a release tag, otherwise the latest release.
+   Called at a branch instead (`@main`, or a branch being tested), it builds a development binary
+   from that branch's source and scans with that branch's rules; a development build never
+   publishes or refreshes a badge;
 3. checks it before running it: its SHA-256 against the release's `checksums.txt`, and its build
    provenance with `gh attestation verify <file> --repo tomosuai/tomosu`, signed by this repository's
    release workflow;

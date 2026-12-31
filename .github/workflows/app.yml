@@ -12,7 +12,9 @@
 #         publish-badge: false
 #
 # Everything runs in the calling repository's runner: the release binary is downloaded from
-# this repository's releases and verified (sha256 and build provenance) before it runs, and code
+# this repository's releases and verified (sha256 and build provenance) before it runs (when the
+# workflow is called at a branch instead of a release tag, a development binary is built from that
+# branch's source; it never publishes a badge), and code
 # never leaves the runner. `app run` asks the app service for a token with the run's OIDC token;
 # without one (forks, an app that is not installed) it reports in the job summary and as
 # annotations only.
@@ -46,12 +48,8 @@ jobs:
           fetch-depth: 0 # the merge base of a pull request, and its head in workflow_dispatch runs
           persist-credentials: false
 
-      - name: Download and verify the release
-        id: release
-        env:
-          GH_TOKEN: ${{ github.token }}
-          BIN: tomosu
-          DEFAULT_REPO: tomosuai/tomosu
+      - name: Which build to run
+        id: which
         run: |
           set -euo pipefail
           repo="$DEFAULT_REPO"; ref=""
@@ -65,9 +63,28 @@ jobs:
               ref="${wf#*@}"
             fi
           fi
+          # A release tag (or no ref) runs a verified release; a branch is a development build,
+          # built here from that branch's source (never verified, never publishes a badge).
+          mode=release
+          case "$ref" in refs/heads/*) mode=source ;; esac
+          { echo "repo=$repo"; echo "ref=$ref"; echo "mode=$mode"; } >> "$GITHUB_OUTPUT"
+        env:
+          DEFAULT_REPO: tomosuai/tomosu
+
+      - name: Download and verify the release
+        id: release
+        if: steps.which.outputs.mode == 'release'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BIN: tomosu
+          REPO: ${{ steps.which.outputs.repo }}
+          REF: ${{ steps.which.outputs.ref }}
+        run: |
+          set -euo pipefail
+          repo="$REPO"
           # The release of the tag the workflow was called at, else the latest release.
           tag=""
-          case "$ref" in refs/tags/v*) tag="${ref#refs/tags/}" ;; esac
+          case "$REF" in refs/tags/v*) tag="${REF#refs/tags/}" ;; esac
           if [ -z "$tag" ] || ! gh release view "$tag" -R "$repo" >/dev/null 2>&1; then
             tag=$(gh release view -R "$repo" --json tagName -q .tagName)
           fi
@@ -91,6 +108,39 @@ jobs:
           echo "Verified $repo $tag ($platform)"
           echo "bin=$dir/$name/$BIN" >> "$GITHUB_OUTPUT"
 
+      # Development builds: the source of the branch the workflow was called at, cloned outside
+      # the checkout (the scan must see only the repository's own files).
+      - name: Fetch the source of a development build
+        if: steps.which.outputs.mode == 'source'
+        env:
+          REPO: ${{ steps.which.outputs.repo }}
+          REF: ${{ steps.which.outputs.ref }}
+        run: |
+          set -euo pipefail
+          git clone --quiet --depth 1 --branch "${REF#refs/heads/}" "https://github.com/$REPO.git" "$RUNNER_TEMP/tomosu-src"
+          git -C "$RUNNER_TEMP/tomosu-src" log -1 --format='Building %H'
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        if: steps.which.outputs.mode == 'source'
+        with:
+          go-version-file: ${{ runner.temp }}/tomosu-src/engine/go.mod
+          cache-dependency-path: ${{ runner.temp }}/tomosu-src/engine/go.sum
+
+      - name: Build a development binary
+        id: source
+        if: steps.which.outputs.mode == 'source'
+        run: |
+          set -euo pipefail
+          src="$RUNNER_TEMP/tomosu-src"
+          val() { awk -v k="$1" -F': *' '$1==k {sub(/ *#.*/, "", $2); print $2}' "$src/branding.yaml"; }
+          pkg=github.com/tomosuai/tomosu/engine/internal/brand
+          cd "$src/engine"
+          go mod download && go mod verify
+          go build -trimpath -o "$RUNNER_TEMP/bin/$(val binary_name)" \
+            -ldflags "-X '$pkg.CloudURL=$(val cloud_url)' -X '$pkg.AppURL=$(val app_url)' -X '$pkg.Org=$(val org)' -X '$pkg.Repo=$(val repo)' -X '$pkg.Version=dev-$(git -C "$src" rev-parse --short HEAD)'" \
+            ./cmd/engine
+          { echo "bin=$RUNNER_TEMP/bin/$(val binary_name)"; echo "rules=$src/rules"; } >> "$GITHUB_OUTPUT"
+
       # The default branch's baseline, saved by push runs: a pull request whose merge base is
       # that commit needs no second scan. It stays in this repository's cache.
       - name: Restore the baseline
@@ -103,12 +153,15 @@ jobs:
 
       - name: Scan
         env:
-          BIN: ${{ steps.release.outputs.bin }}
+          BIN: ${{ steps.release.outputs.bin || steps.source.outputs.bin }}
+          RULES: ${{ steps.source.outputs.rules }}
           PUBLISH_BADGE: ${{ inputs.publish-badge }}
           BASELINE: ${{ runner.temp }}/tomosu-baseline/baseline.json
         run: |
           set -euo pipefail
           args=(app run --baseline "$BASELINE")
+          # A development build scans with the rules of its own source (a badge is never published from them).
+          if [ -n "$RULES" ]; then args+=(--rules "$RULES"); fi
           if [ "$PUBLISH_BADGE" = "true" ]; then args+=(--publish-badge); fi
           "$BIN" "${args[@]}"
 
