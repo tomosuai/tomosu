@@ -106,12 +106,12 @@ func OpenBatch(ctx context.Context, rs []Request) (*BatchResult, error) {
 			SHA string `json:"sha"`
 		} `json:"object"`
 	}
-	if err := cl.API(ctx, "GET", "/repos/"+repo+"/git/ref/heads/"+escapePath(base), rs[0].Token, nil, &ref); err != nil {
+	if err := cl.API(ctx, "GET", "/repos/"+repo+"/git/ref/heads/"+ghapp.EscapePath(base), rs[0].Token, nil, &ref); err != nil {
 		return nil, err
 	}
 	err := cl.API(ctx, "POST", "/repos/"+repo+"/git/refs", rs[0].Token, map[string]string{"ref": "refs/heads/" + branch, "sha": ref.Object.SHA}, nil)
 	if ghapp.IsStatus(err, 422) {
-		err = cl.API(ctx, "PATCH", "/repos/"+repo+"/git/refs/heads/"+escapePath(branch), rs[0].Token, map[string]any{"sha": ref.Object.SHA, "force": true}, nil)
+		err = cl.API(ctx, "PATCH", "/repos/"+repo+"/git/refs/heads/"+ghapp.EscapePath(branch), rs[0].Token, map[string]any{"sha": ref.Object.SHA, "force": true}, nil)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("creating the branch %s: %w", branch, err)
@@ -138,7 +138,7 @@ func OpenBatch(ctx context.Context, rs []Request) (*BatchResult, error) {
 			SHA      string `json:"sha"`
 		}
 		fp := f.Location.File
-		if err := cl.API(ctx, "GET", "/repos/"+repo+"/contents/"+escapePath(fp)+"?ref="+url.QueryEscape(branch), r.Token, nil, &file); err != nil {
+		if err := cl.API(ctx, "GET", "/repos/"+repo+"/contents/"+ghapp.EscapePath(fp)+"?ref="+url.QueryEscape(branch), r.Token, nil, &file); err != nil {
 			out.Skipped[f.ID] = fmt.Sprintf("%s is not on %s any more", fp, branch)
 			continue
 		}
@@ -155,7 +155,7 @@ func OpenBatch(ctx context.Context, rs []Request) (*BatchResult, error) {
 		name := fixName(r)
 		msg := fmt.Sprintf("fix: %s in %s\n\n%s\n\n%s-Fix: %s v%d (finding %s)",
 			name, firstNonEmpty(f.Location.Symbol, fp), f.Risk, brand.DisplayName, f.CheckID, f.CheckVersion, f.ID)
-		if err := cl.API(ctx, "PUT", "/repos/"+repo+"/contents/"+escapePath(fp), r.Token, map[string]string{
+		if err := cl.API(ctx, "PUT", "/repos/"+repo+"/contents/"+ghapp.EscapePath(fp), r.Token, map[string]string{
 			"message": msg, "content": base64.StdEncoding.EncodeToString(newSrc), "sha": file.SHA, "branch": branch,
 		}, nil); err != nil {
 			out.Skipped[f.ID] = "committing the fix: " + err.Error()

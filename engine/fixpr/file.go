@@ -34,7 +34,7 @@ func FileAt(ctx context.Context, hosts ghapp.Hosts, token, repo, branch, file st
 	var f struct {
 		Content string `json:"content"`
 	}
-	if err := cl.API(ctx, "GET", "/repos/"+repo+"/contents/"+escapePath(file)+"?ref="+url.QueryEscape(branch), token, nil, &f); err != nil {
+	if err := cl.API(ctx, "GET", "/repos/"+repo+"/contents/"+ghapp.EscapePath(file)+"?ref="+url.QueryEscape(branch), token, nil, &f); err != nil {
 		return nil, err
 	}
 	src, err := base64.StdEncoding.DecodeString(strings.ReplaceAll(f.Content, "\n", ""))

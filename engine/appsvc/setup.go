@@ -105,7 +105,7 @@ func (s *Server) openSetupPR(ctx context.Context, inst int64, r Repository) (str
 			SHA string `json:"sha"`
 		} `json:"object"`
 	}
-	err = c.call(ctx, "setup", http.MethodGet, "/git/ref/heads/"+escapeRef(base), nil, &head)
+	err = c.call(ctx, "setup", http.MethodGet, "/git/ref/heads/"+ghapp.EscapePath(base), nil, &head)
 	if ghapp.IsStatus(err, http.StatusNotFound) || ghapp.IsStatus(err, http.StatusConflict) {
 		return "skipped: empty", nil // GitHub answers 409 for a repository with no commits
 	}

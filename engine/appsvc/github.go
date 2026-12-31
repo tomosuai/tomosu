@@ -82,15 +82,6 @@ func (c *repoClient) call(ctx context.Context, scope, method, path string, in, o
 	return c.s.gh.API(ctx, method, "/repos/"+c.repo+path, tok, in, out)
 }
 
-// escapeRef escapes each part of a branch name for a URL path.
-func escapeRef(ref string) string {
-	parts := strings.Split(ref, "/")
-	for i, p := range parts {
-		parts[i] = url.PathEscape(p)
-	}
-	return strings.Join(parts, "/")
-}
-
 // defaultBranch is given when the event named it, else asked of GitHub.
 func (c *repoClient) defaultBranch(ctx context.Context, given, scope string) (string, error) {
 	if given != "" {
@@ -157,7 +148,12 @@ func (c *repoClient) dispatch(ctx context.Context, branch string, inputs map[str
 
 // comment posts body on issue or pull request n.
 func (c *repoClient) comment(ctx context.Context, n int, body string) error {
-	return c.call(ctx, "reply", http.MethodPost, fmt.Sprintf("/issues/%d/comments", n), map[string]string{"body": body}, nil)
+	tok, err := c.token(ctx, "reply")
+	if err != nil {
+		return err
+	}
+	_, err = c.s.gh.Comment(ctx, tok, c.repo, n, body)
+	return err
 }
 
 // react adds content (eyes, …) to an issue or pull request comment.
@@ -168,15 +164,9 @@ func (c *repoClient) react(ctx context.Context, commentID int64, content string)
 // fromFork reports whether pull request n comes from another repository
 // (or from one that was deleted).
 func (c *repoClient) fromFork(ctx context.Context, n int) (bool, error) {
-	var pr struct {
-		Head struct {
-			Repo *struct {
-				FullName string `json:"full_name"`
-			} `json:"repo"`
-		} `json:"head"`
-	}
-	if err := c.call(ctx, "reply", http.MethodGet, fmt.Sprintf("/pulls/%d", n), nil, &pr); err != nil {
+	tok, err := c.token(ctx, "reply")
+	if err != nil {
 		return false, err
 	}
-	return pr.Head.Repo == nil || !strings.EqualFold(pr.Head.Repo.FullName, c.repo), nil
+	return c.s.gh.PullFromFork(ctx, tok, c.repo, n)
 }

@@ -170,7 +170,7 @@ func Open(ctx context.Context, r Request) (*Record, error) {
 		SHA      string `json:"sha"`
 	}
 	fp := f.Location.File
-	if err := cl.API(ctx, "GET", "/repos/"+repo+"/contents/"+escapePath(fp)+"?ref="+url.QueryEscape(base), r.Token, nil, &file); err != nil {
+	if err := cl.API(ctx, "GET", "/repos/"+repo+"/contents/"+ghapp.EscapePath(fp)+"?ref="+url.QueryEscape(base), r.Token, nil, &file); err != nil {
 		if ghapp.IsStatus(err, 404) {
 			return nil, fmt.Errorf("%s is not on %s's branch %s any more", fp, repo, base)
 		}
@@ -191,21 +191,21 @@ func Open(ctx context.Context, r Request) (*Record, error) {
 			SHA string `json:"sha"`
 		} `json:"object"`
 	}
-	if err := cl.API(ctx, "GET", "/repos/"+repo+"/git/ref/heads/"+escapePath(base), r.Token, nil, &ref); err != nil {
+	if err := cl.API(ctx, "GET", "/repos/"+repo+"/git/ref/heads/"+ghapp.EscapePath(base), r.Token, nil, &ref); err != nil {
 		return nil, err
 	}
 	err = cl.API(ctx, "POST", "/repos/"+repo+"/git/refs", r.Token, map[string]string{"ref": "refs/heads/" + branch, "sha": ref.Object.SHA}, nil)
 	if ghapp.IsStatus(err, 422) {
 		// Left over from an earlier, closed attempt: start it again from
 		// the default branch. This branch is only ever tomosu's own.
-		err = cl.API(ctx, "PATCH", "/repos/"+repo+"/git/refs/heads/"+escapePath(branch), r.Token, map[string]any{"sha": ref.Object.SHA, "force": true}, nil)
+		err = cl.API(ctx, "PATCH", "/repos/"+repo+"/git/refs/heads/"+ghapp.EscapePath(branch), r.Token, map[string]any{"sha": ref.Object.SHA, "force": true}, nil)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("creating the branch %s: %w", branch, err)
 	}
 	name := fixName(r)
 	msg := fmt.Sprintf("fix: %s in %s\n\n%s\n\n%s-Fix: %s v%d (finding %s)", name, firstNonEmpty(f.Location.Symbol, fp), f.Risk, brand.DisplayName, f.CheckID, f.CheckVersion, f.ID)
-	if err := cl.API(ctx, "PUT", "/repos/"+repo+"/contents/"+escapePath(fp), r.Token, map[string]string{
+	if err := cl.API(ctx, "PUT", "/repos/"+repo+"/contents/"+ghapp.EscapePath(fp), r.Token, map[string]string{
 		"message": msg, "content": base64.StdEncoding.EncodeToString(newSrc), "sha": file.SHA, "branch": branch,
 	}, nil); err != nil {
 		return nil, fmt.Errorf("committing the fix: %w", err)
@@ -338,14 +338,6 @@ func newRecord(r Request, repo, branch string, info repoInfo, p pull) *Record {
 		FixSource: firstNonEmpty(r.FixSource, "template"), Public: !info.Private && info.Visibility != "internal", OpenedAt: time.Now().UTC()}
 }
 
-func escapePath(p string) string {
-	parts := strings.Split(p, "/")
-	for i, s := range parts {
-		parts[i] = url.PathEscape(s)
-	}
-	return strings.Join(parts, "/")
-}
-
 func abs(n int) int {
 	if n < 0 {
 		return -n
@@ -396,7 +388,7 @@ func addTo(ctx context.Context, cl *ghapp.Client, r Request, repo, base string, 
 	}
 	// The file as it is on the pull request's branch, so fixes to the same
 	// file build on each other.
-	if err := cl.API(ctx, "GET", "/repos/"+repo+"/contents/"+escapePath(fp)+"?ref="+url.QueryEscape(in.Branch), r.Token, nil, &file); err != nil {
+	if err := cl.API(ctx, "GET", "/repos/"+repo+"/contents/"+ghapp.EscapePath(fp)+"?ref="+url.QueryEscape(in.Branch), r.Token, nil, &file); err != nil {
 		if ghapp.IsStatus(err, 404) {
 			return nil, fmt.Errorf("%s is not on %s's branch %s any more", fp, repo, in.Branch)
 		}
@@ -413,7 +405,7 @@ func addTo(ctx context.Context, cl *ghapp.Client, r Request, repo, base string, 
 	name := fixName(r)
 	where := firstNonEmpty(f.Location.Symbol, fp)
 	msg := fmt.Sprintf("fix: %s in %s\n\n%s\n\n%s-Fix: %s (finding %s)", name, where, f.Risk, brand.DisplayName, f.CheckID, f.ID)
-	if err := cl.API(ctx, "PUT", "/repos/"+repo+"/contents/"+escapePath(fp), r.Token, map[string]string{
+	if err := cl.API(ctx, "PUT", "/repos/"+repo+"/contents/"+ghapp.EscapePath(fp), r.Token, map[string]string{
 		"message": msg, "content": base64.StdEncoding.EncodeToString(newSrc), "sha": file.SHA, "branch": in.Branch,
 	}, nil); err != nil {
 		return nil, fmt.Errorf("adding the fix to pull request #%d: %w", in.Number, err)
