@@ -28,7 +28,7 @@ import (
 func appServeEnv(t *testing.T) (dir string, flags map[string]string) {
 	t.Helper()
 	dir = t.TempDir()
-	for _, v := range []string{"LISTEN", "APP_ID", "PRIVATE_KEY_FILE", "WEBHOOK_SECRET_FILE", "WEBHOOK_SECRET", "GITHUB_API", "OIDC_ISSUER", "OIDC_AUDIENCE", "TRUST_PROXY", "DATA_DIR"} {
+	for _, v := range []string{"LISTEN", "APP_ID", "PRIVATE_KEY_FILE", "WEBHOOK_SECRET_FILE", "WEBHOOK_SECRET", "GITHUB_API", "OIDC_ISSUER", "OIDC_AUDIENCE", "TRUST_PROXY", "DATA_DIR", "SETUP_PR_LIMIT", "WORKFLOW_REF", "BADGE_BASE_URL", "DOCS_URL"} {
 		t.Setenv(brand.Env("APP_SERVE_"+v), "")
 	}
 	t.Setenv(brand.Env("DATA_DIR"), filepath.Join(dir, "data"))
@@ -126,5 +126,25 @@ func TestAppServeStartsAndStops(t *testing.T) {
 		}
 	case <-time.After(20 * time.Second):
 		t.Fatal("app serve did not stop")
+	}
+}
+
+// The setup pull request and command flags are checked before the service
+// starts, from the command line or the environment.
+func TestAppServeChecksSetupFlags(t *testing.T) {
+	_, flags := appServeEnv(t)
+	for name, extra := range map[string][]string{
+		"negative limit":    {"--setup-pr-limit", "-1"},
+		"ref with a space":  {"--workflow-ref", "v0 # pinned"},
+		"badge not http(s)": {"--badge-base-url", "badges.example.test"},
+		"docs not http(s)":  {"--docs-url", "javascript:alert(1)"},
+	} {
+		if err := appServe(context.Background(), append(flagArgs(flags, ""), extra...), io.Discard, io.Discard); err == nil {
+			t.Errorf("%s: started anyway", name)
+		}
+	}
+	t.Setenv(brand.Env("APP_SERVE_WORKFLOW_REF"), "v0\nrun: evil")
+	if err := appServe(context.Background(), flagArgs(flags, ""), io.Discard, io.Discard); err == nil || !strings.Contains(err.Error(), "workflow ref") {
+		t.Errorf("a bad ref from the environment: %v", err)
 	}
 }

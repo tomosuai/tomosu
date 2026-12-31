@@ -51,6 +51,10 @@ func appServe(ctx context.Context, args []string, out, errw io.Writer) error {
 	issuer := fs.String("oidc-issuer", appsvc.DefaultIssuer, "OIDC issuer of the workflows' tokens")
 	audience := fs.String("oidc-audience", "", "audience workflows request their OIDC token for; required")
 	trustProxy := fs.Bool("trust-proxy", false, "behind a reverse proxy: rate-limit by the last X-Forwarded-For address")
+	setupLimit := fs.Int("setup-pr-limit", 20, "repositories per installation event that get a setup pull request; 0 turns setup pull requests off")
+	workflowRef := fs.String("workflow-ref", appsvc.DefaultWorkflowRef, "tag of the reusable workflow the setup pull request's workflow calls")
+	badgeBase := fs.String("badge-base-url", "", "where PRI badges are served (<url>/badge/OWNER/REPO.svg), for the badge line the setup pull request offers; empty leaves the line out")
+	docsURL := fs.String("docs-url", "", "documentation linked from setup pull requests and command replies")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -89,6 +93,7 @@ func appServe(ctx context.Context, args []string, out, errw io.Writer) error {
 		AppID: *appID, PrivateKeyPEM: string(pemBytes), WebhookSecret: secret,
 		DataDir:   expandHome(firstNonEmpty(*dataDir, brand.ConfigDir+"/data")),
 		GitHubAPI: *api, Issuer: *issuer, Audience: *audience, TrustProxy: *trustProxy,
+		SetupPRLimit: *setupLimit, WorkflowRef: *workflowRef, BadgeBaseURL: *badgeBase, DocsURL: *docsURL,
 		Log: log.New(errw, "app serve: ", log.LstdFlags),
 	})
 	if err != nil {
