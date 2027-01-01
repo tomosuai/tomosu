@@ -23,13 +23,13 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0     # the scan compares with the base branch
-      - uses: tomosuai/tomosu/action@main
+      - uses: tomosuai/tomosu/action@v0.1.0
         with:
           mode: scan
 ```
 
-`@main` follows the latest code. Once a release is tagged, pin to it (for example
-`tomosuai/tomosu/action@v0.1.0`, or that tag's commit SHA) so a change on `main` cannot change your CI.
+Pin to a release tag, or that tag's commit SHA, so a change on `main` cannot change your CI. `@main`
+follows the latest code.
 
 ## Publishing code indexes
 
@@ -50,7 +50,7 @@ jobs:
         with:
           role-to-assume: arn:aws:iam::123456789012:role/code-index-writer
           aws-region: eu-west-1
-      - uses: tomosuai/tomosu/action@main
+      - uses: tomosuai/tomosu/action@v0.1.0
         with:
           mode: index
           store: s3://acme-code-indexes/shop

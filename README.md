@@ -115,6 +115,21 @@ runtime signal to a function.
 services), builds what is needed and writes the Collector and SDK settings to paste. Every question
 has an unattended option. See [`docs/setup.md`](docs/setup.md).
 
+### 📦 Install a release
+
+For macOS 13 or later and Linux with glibc 2.34 or later (RHEL 9, Ubuntu 22.04, Debian 12 and newer),
+Intel and ARM. On Windows, use WSL or Docker.
+
+```bash
+brew install tomosuai/tap/tomosu                  # Homebrew (macOS, Linux)
+curl -fsSL https://raw.githubusercontent.com/tomosuai/tomosu/main/scripts/install.sh | sh   # or: checks the download, installs to ~/.local/bin
+tomosu scan ~/src/your-service                    # rules are built in: no setup, no account
+```
+
+The image is `ghcr.io/tomosuai/tomosu`; for your assistant, `npx -y @tomosu/mcp` (see
+[below](#use-tomosu-in-your-ai-assistant-mcp)). Every release has checksums, build provenance and a
+signed image: [Releases](https://github.com/tomosuai/tomosu/releases).
+
 ### 🐳 Try the demo (no Go toolchain needed)
 
 Five containers: an instrumented shop with reliability problems planted in it, flaky partner
@@ -236,8 +251,9 @@ Code Insights); public repositories never receive runtime evidence. Every featur
 you: scan code, read findings and production signals, and apply fixes. The engine runs inside it, on
 your computer, so there is nothing else to start and no account is needed.
 
-**1. Install Tomosu.** [Build it from source](#-build-from-source-and-scan-your-code) (macOS or
-Linux; on Windows, use WSL).
+**1. Install Tomosu.** [Install a release](#-install-a-release) or
+[build it from source](#-build-from-source-and-scan-your-code) (macOS or Linux; on Windows, use WSL).
+With Node.js you can skip this step: `claude mcp add tomosu -- npx -y @tomosu/mcp` does both.
 
 **2. Add it to your assistant.** Run this in your project's folder, then restart the assistant:
 
@@ -269,7 +285,7 @@ This offers only the tools that look. For scans and fixes too, make the key with
 add `--write` to the command. It writes the key into the assistant's settings file (`.mcp.json` for Claude Code): keep it out of
 version control.
 
-**With the first release** you can skip the build: `claude mcp add tomosu -- npx -y @tomosu/mcp`,
+Or skip the build: `claude mcp add tomosu -- npx -y @tomosu/mcp`,
 Homebrew, or a one-click Claude Desktop extension. All tools, Datadog setup, MCP over HTTP and
 troubleshooting: [`docs/mcp.md`](docs/mcp.md).
 

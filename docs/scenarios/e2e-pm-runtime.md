@@ -52,7 +52,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0     # the scan compares with the base branch
-      - uses: tomosuai/tomosu/action@main
+      - uses: tomosuai/tomosu/action@v0.1.0
         with:
           mode: scan
 ```
@@ -77,7 +77,7 @@ jobs:
         with:
           role-to-assume: arn:aws:iam::123456789012:role/code-index-writer
           aws-region: us-east-1
-      - uses: tomosuai/tomosu/action@main
+      - uses: tomosuai/tomosu/action@v0.1.0
         with:
           mode: index
           store: s3://acme-tomosu/shop
