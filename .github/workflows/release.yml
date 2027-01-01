@@ -138,7 +138,8 @@ jobs:
   # NPM_TRUSTED_PUBLISHING is true, and the Homebrew tap once HOMEBREW_TAP_TOKEN is set, so a
   # release never fails for a name not yet registered (docs/mcp.md, Releases). Pre-releases go
   # to npm's `next` tag and skip the tap. In the release environment: HOMEBREW_TAP_TOKEN is an
-  # environment secret, and npm's trusted publisher names this environment.
+  # environment secret (a fine-grained token with Contents: write on <org>/homebrew-tap), and
+  # npm's trusted publisher names this environment. Both steps can be re-run.
   publish-packages:
     needs: github-release
     runs-on: ubuntu-24.04
@@ -164,6 +165,9 @@ jobs:
           if [ "$(printf '%s\n' 11.5.1 "$v" | sort -V | head -1)" != 11.5.1 ]; then echo "::error::npm $v is older than 11.5.1, which trusted publishing needs"; exit 1; fi
           case "$GITHUB_REF_NAME" in *-*) tag=next;; *) tag=latest;; esac
           cd out/mcp/npm
+          # A re-run after a later step failed (gh run rerun --failed) must not fail here.
+          name=$(node -p 'require("./package.json").name'); version=$(node -p 'require("./package.json").version')
+          if npm view "$name@$version" version >/dev/null 2>&1; then echo "$name@$version is already on npm"; exit 0; fi
           npm publish --access public --tag "$tag"
       - name: Update the Homebrew tap (when HOMEBREW_TAP_TOKEN is set)
         env: { TAP_TOKEN: '${{ secrets.HOMEBREW_TAP_TOKEN }}' }
