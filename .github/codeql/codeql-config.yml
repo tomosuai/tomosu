@@ -1,0 +1,8 @@
+# The rules matrix, the evals and the demo hold deliberately unreliable or unsafe code: they are
+# the examples rules must catch. Scanning them would bury real alerts.
+name: tomosu
+paths-ignore:
+  - rules/**/tests/**
+  - bench/**
+  - demo/**
+  - engine/**/testdata/**
