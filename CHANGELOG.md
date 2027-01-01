@@ -4,7 +4,7 @@ All notable changes to Tomosu are listed here. Release notes with install and ve
 are on each [GitHub Release](https://github.com/tomosuai/tomosu/releases); which versions get security
 fixes is in [docs/SECURITY.md](docs/SECURITY.md).
 
-## 0.1.0 (unreleased): first public release
+## 0.1.0 (2027-01-02): first public release
 
 - **Pre-merge scanning** of Python, JavaScript, TypeScript, Go and Rust against the deterministic
   rules matrix, with drop-in fixes where a safe one exists (`tomosu scan`, `tomosu fix`).
