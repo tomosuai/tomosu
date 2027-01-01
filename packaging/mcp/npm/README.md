@@ -8,7 +8,7 @@ claude mcp add __BINARY__ -- npx -y @__PRODUCT__/mcp
 
 Cursor, VS Code, Claude Desktop and other clients: start the command `npx -y @__PRODUCT__/mcp`.
 
-The engine runs inside the server, on your computer. Your code never leaves it. The first start downloads the signed `__BINARY__` release for your computer from GitHub, checks it against the release's checksums, and keeps it in `__CONFIG_DIR__/mcp-bin`.
+The engine runs inside the server, on your computer. Your code never leaves it. The first start downloads the signed `__BINARY__` release for your computer from GitHub, checks it against the SHA-256 this package was published with, and keeps it in `__CONFIG_DIR__/mcp-bin`.
 
 A team engine instead: `npx -y @__PRODUCT__/mcp --engine https://engine.example.com --scope write`, with the access key in `__ENV_PREFIX__UI_TOKEN`.
 
