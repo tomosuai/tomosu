@@ -17,7 +17,7 @@
 
 macOS and Linux (Intel and ARM) are supported. On Windows, use WSL or Docker for now.
 
-The npm package is a small launcher: on first start it downloads the signed release for your computer from GitHub, checks it against the release's `checksums.txt`, and keeps it in `~/.tomosu/mcp-bin/<version>`. `TOMOSU_BIN=/path/to/tomosu` uses a binary you already have.
+The npm package is a small launcher: on first start it downloads the signed release for your computer from GitHub, checks it against the SHA-256 written into the package when the release was built (the same sums as the release's `checksums.txt`), and keeps it in `~/.tomosu/mcp-bin/<version>`. `TOMOSU_BIN=/path/to/tomosu` uses a binary you already have.
 
 ## How it works
 

@@ -1,0 +1,68 @@
+# Copyright 2026 Tomosu AI Inc and the Tomosu contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+# Additional terms under AGPL section 7 apply: see ADDITIONAL-TERMS.md.
+
+# Publishes a release to the MCP Registry (registry.modelcontextprotocol.io) under the name in
+# server.json, with GitHub OIDC: no secret, and the registry checks that this repository's
+# owner matches the io.github.<owner>/ name. Runs when a release (not a pre-release) is
+# published, or by hand for a tag (Actions → mcp-registry → Run workflow). server.json is built
+# from packaging/mcp with the release's checksums.txt, as release-build.yml builds it, so the
+# entry follows the registry's current schema; the registry then checks the npm package's
+# mcpName and the image's io.modelcontextprotocol.server.name label against it.
+name: mcp-registry
+
+on:
+  release:
+    types: [released]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to publish, for example v0.1.0
+        required: true
+
+permissions: {}
+
+concurrency:
+  group: mcp-registry
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write       # log in to the MCP Registry with GitHub OIDC
+    env:
+      TAG: ${{ inputs.tag || github.event.release.tag_name }}
+      # mcp-publisher from github.com/modelcontextprotocol/registry, pinned by checksum
+      # (its Sigstore bundle verifies against that repository's release workflow).
+      PUBLISHER_VERSION: v1.8.69
+      PUBLISHER_SHA256: f750aaa8036cc1073286149f22e1d45a11bbc06b6854b64486d812d24e4217be
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - name: The tag is a published release, not a pre-release
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          case "$TAG" in v[0-9]*) ;; *) echo "::error::$TAG is not a release tag"; exit 1;; esac
+          pre=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isPrerelease --jq .isPrerelease)
+          [ "$pre" = false ] || { echo "::error::$TAG is a pre-release; the registry gets releases only"; exit 1; }
+      - name: Build server.json from the release's checksums
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern checksums.txt --dir "$RUNNER_TEMP"
+          scripts/mcp-packages.sh "$TAG" "$RUNNER_TEMP/checksums.txt" "$RUNNER_TEMP/mcp"
+          cat "$RUNNER_TEMP/mcp/server.json"
+      - name: Install mcp-publisher
+        run: |
+          curl -fsSL --proto '=https' -o "$RUNNER_TEMP/p.tar.gz" \
+            "https://github.com/modelcontextprotocol/registry/releases/download/$PUBLISHER_VERSION/mcp-publisher_linux_amd64.tar.gz"
+          echo "$PUBLISHER_SHA256  $RUNNER_TEMP/p.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/p.tar.gz" -C "$RUNNER_TEMP" mcp-publisher
+      - name: Validate, log in with GitHub OIDC, publish
+        working-directory: ${{ runner.temp }}/mcp
+        run: |
+          "$RUNNER_TEMP/mcp-publisher" validate
+          "$RUNNER_TEMP/mcp-publisher" login github-oidc
+          "$RUNNER_TEMP/mcp-publisher" publish
