@@ -121,7 +121,7 @@ For macOS 13 or later and Linux with glibc 2.34 or later (RHEL 9, Ubuntu 22.04, 
 Intel and ARM. On Windows, use WSL or Docker.
 
 ```bash
-brew install tomosuai/tap/tomosu                  # Homebrew (macOS)
+brew install tomosuai/tap/tomosu                  # Homebrew (macOS, Linux)
 curl -fsSL https://raw.githubusercontent.com/tomosuai/tomosu/main/scripts/install.sh | sh   # or: checks the download, installs to ~/.local/bin
 tomosu scan ~/src/your-service                    # rules are built in: no setup, no account
 ```
