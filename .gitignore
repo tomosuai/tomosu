@@ -60,3 +60,4 @@ code-index.json
 
 # Personal notes for coding agents, kept out of the repository
 CLAUDE.local.md
+release-verify-*.log

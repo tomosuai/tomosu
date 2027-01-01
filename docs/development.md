@@ -114,8 +114,9 @@ The script updates `branding.yaml`, rewrites every tracked file, and fails if th
 ## Releases
 
 Pushing a tag such as `v0.1.0` runs `.github/workflows/release.yml`: binaries for Linux and macOS
-(amd64 and arm64) with checksums on the GitHub Release, and the engine image on the registry named
-in `branding.yaml` (`container_registry`). A tag with a hyphen (`v0.2.0-rc.1`) is a pre-release and
+(amd64 and arm64) with checksums on the GitHub Release, the engine image on the registry named
+in `branding.yaml` (`container_registry`), and the MCP install packages (npm, the Homebrew tap, the
+Claude Desktop extension and the MCP Registry entry; see [mcp.md](mcp.md)). A tag with a hyphen (`v0.2.0-rc.1`) is a pre-release and
 does not move the image's `latest` tag.
 
 How the workflow is laid out:
@@ -137,8 +138,8 @@ Each tarball holds the binary, `LICENSE` (AGPL-3.0-only, the engine), `ADDITIONA
 (its section 7 terms), `TRADEMARKS.md`, `LICENSE-rules` (Apache-2.0,
 the community rules embedded in the binary, from `rules/LICENSE`), `NOTICE`, `README.md` and
 `THIRD_PARTY_LICENSES` (generated at release time by `make third-party-licenses`, for that
-platform); the image has the same six legal files in `/usr/share/doc/tomosu/`. The tarballs and `checksums.txt` get a
-build provenance attestation, and the image gets an SBOM and provenance from BuildKit, a
+platform); the image has the same six legal files in `/usr/share/doc/tomosu/`. The tarballs, `checksums.txt`, the Claude
+Desktop extension, the Homebrew formula and `server.json` get a build provenance attestation, and the image gets an SBOM and provenance from BuildKit, a
 provenance attestation and a keyless cosign signature:
 
 ```bash
@@ -154,14 +155,20 @@ cosign verify ghcr.io/<owner>/tomosu:v0.1.0 \
 Before announcing a release, push a pre-release tag (`v0.2.0-rc.1`) and check what it published
 from a clean machine, not from CI:
 
-1. Download a tarball and `checksums.txt` from the GitHub Release; `sha256sum -c checksums.txt
-   --ignore-missing` passes.
-2. `gh attestation verify <tarball> --repo <owner>/<repo>` and the same for the image (above) pass.
-3. `cosign verify` on the image digest passes with the release workflow's identity (above).
-4. The image has an SBOM: `docker buildx imagetools inspect <image>:<tag> --format '{{json .SBOM}}'`.
-5. The binary from the tarball runs (`tomosu version`) and `tomosu scan` on a sample repository
-   gives the same findings as a local build.
-6. Scan the published image (`trivy image <image>:<tag>`) and read the result.
+```bash
+scripts/release-verify.sh v0.2.0-rc.1
+```
+
+It checks, as a user meets them: the assets, their checksums and build provenance (tarballs,
+`checksums.txt`, the Claude Desktop extension, the formula, `server.json`); the image's provenance,
+cosign signature, SBOM, MCP Registry label and a trivy scan (findings accepted with a reason and an
+expiry are in `.trivyignore.yaml`); an MCP handshake from the image; `install.sh`, then `version`
+and a scan; the Claude Desktop extension started as Claude Desktop starts it; the npm package on
+its dist-tag, with provenance, started with `npx`; and the Homebrew tap. For a release (no hyphen)
+it also checks that the release is GitHub's latest and that the tap has its formula. It needs `gh`,
+`docker`, `cosign`, `trivy`, `node`, `curl` and `python3`, and writes `release-verify-<tag>.log`.
+
+Then install the Claude Desktop extension from the release in Claude Desktop itself.
 
 ### Before the first release
 
