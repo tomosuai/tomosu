@@ -97,11 +97,19 @@ async function main() {
     bin = path.join(CONFIG_DIR, "mcp-bin", VERSION, BINARY);
     if (!fs.existsSync(bin)) await install(bin);
   }
-  const child = spawn(bin, ["mcp", ...process.argv.slice(2)], { stdio: "inherit" });
+  // The protocol is relayed through process.stdin and process.stdout, not
+  // by handing the child our file descriptors: Claude Desktop runs this in an
+  // Electron utility process, whose descriptor 0 is always empty and whose
+  // process.stdin and process.stdout carry the messages.
+  const child = spawn(bin, ["mcp", ...process.argv.slice(2)], { stdio: ["pipe", "pipe", "inherit"] });
+  process.stdin.pipe(child.stdin);
+  child.stdout.pipe(process.stdout);
+  child.stdin.on("error", () => {}); // the child exited first; its exit code is reported below
   for (const sig of ["SIGINT", "SIGTERM", "SIGHUP"]) {
     process.on(sig, () => child.kill(sig));
   }
-  child.on("exit", (code, signal) => process.exit(signal ? 1 : code ?? 0));
+  // "close" comes after the child's output has been read; exit once it is written.
+  child.on("close", (code, signal) => process.stdout.write("", () => process.exit(signal ? 1 : code ?? 0)));
   child.on("error", (err) => {
     log(err.message);
     process.exit(1);
