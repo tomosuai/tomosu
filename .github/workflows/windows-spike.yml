@@ -47,3 +47,10 @@ jobs:
           cd engine
           go test ./... 2>&1 | tee "$RUNNER_TEMP/test.txt" | grep -E "^(ok|FAIL|---)" || true
           { echo "### go test on Windows"; echo "ok packages: $(grep -c '^ok' "$RUNNER_TEMP/test.txt")"; echo '```'; grep -E "^(FAIL|--- FAIL)" "$RUNNER_TEMP/test.txt" | head -100; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          # Each failure's message lines (file_test.go:N: ...), so the causes can be grouped.
+          grep -E "^\s+[A-Za-z0-9_]+\.go:[0-9]+:" "$RUNNER_TEMP/test.txt" | head -400 || true
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: windows-go-test
+          path: ${{ runner.temp }}/test.txt
