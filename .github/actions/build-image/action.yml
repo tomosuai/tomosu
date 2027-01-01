@@ -1,0 +1,62 @@
+# Copyright 2026 Tomosu AI Inc and the Tomosu contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+# Additional terms under AGPL section 7 apply: see ADDITIONAL-TERMS.md.
+
+# The engine image build, shared by release-build.yml (which checks the image) and release.yml
+# (which pushes it), so the image that is checked and the one that is published cannot drift.
+# The cache is scoped to this workflow run: the push reuses the checked layers, and no other
+# run's cache can reach a release.
+name: Build the engine image
+description: Release build of the engine image, embedding an already signed rules bundle
+inputs:
+  version: { description: Release version (tag), required: true }
+  rules-dir: { description: Folder holding rules-community-<version>.json and its .sig, required: true }
+  platforms: { description: Platforms to build, required: true }
+  push: { description: Push to the registry with an SBOM and provenance, default: "false" }
+  load: { description: Load the image into the local Docker (one platform only), default: "false" }
+  tags: { description: Image tags, required: true }
+outputs:
+  digest:
+    description: Digest of the pushed image
+    value: ${{ steps.build.outputs.digest }}
+runs:
+  using: composite
+  steps:
+    - name: Labels from branding.yaml
+      id: meta
+      shell: bash
+      run: |
+        org=$(awk '/^org:/{print $2}' branding.yaml)
+        bin=$(awk '/^binary_name:/{print $2}' branding.yaml)
+        {
+          echo "commit=$(git rev-parse --short HEAD)"
+          echo "labels<<EOF"
+          echo "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
+          echo "org.opencontainers.image.version=$VERSION"
+          echo "org.opencontainers.image.revision=$GITHUB_SHA"
+          echo "org.opencontainers.image.licenses=AGPL-3.0-only AND Apache-2.0"
+          # The MCP Registry lists the image only if this matches server.json's name.
+          echo "io.modelcontextprotocol.server.name=io.github.$org/$bin"
+          echo "EOF"
+        } >> "$GITHUB_OUTPUT"
+      env:
+        VERSION: ${{ inputs.version }}
+    - id: build
+      uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+      with:
+        context: .
+        build-contexts: rules=${{ inputs.rules-dir }}
+        platforms: ${{ inputs.platforms }}
+        push: ${{ inputs.push }}
+        load: ${{ inputs.load }}
+        tags: ${{ inputs.tags }}
+        # BuildKit SBOM and SLSA provenance, attached to the image in the registry.
+        sbom: ${{ inputs.push }}
+        provenance: ${{ inputs.push == 'true' && 'mode=max' || 'false' }}
+        cache-from: type=gha,scope=release-image-${{ github.run_id }}
+        cache-to: type=gha,scope=release-image-${{ github.run_id }},mode=max
+        build-args: |
+          RELEASE=1
+          VERSION=${{ inputs.version }}
+          COMMIT=${{ steps.meta.outputs.commit }}
+        labels: ${{ steps.meta.outputs.labels }}

@@ -8,7 +8,7 @@
 #   <out>/<product>.mcpb        the Claude Desktop extension
 #   <out>/<binary>.rb           the Homebrew formula
 #   <out>/server.json           the MCP Registry entry
-# Used by .github/workflows/release.yml; runs anywhere with bash, sed and zip.
+# Used by .github/workflows/release-build.yml; runs anywhere with bash, sed and zip.
 #   scripts/mcp-packages.sh v0.1.0 out/checksums.txt dist/mcp
 set -euo pipefail
 version=${1:?usage: scripts/mcp-packages.sh <version> <checksums.txt> <out-dir>}

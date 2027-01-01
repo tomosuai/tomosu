@@ -38,7 +38,7 @@ LDFLAGS := -s -w \
   -X '$(PKG).DocsURL=$(DOCS_URL)' -X '$(PKG).CloudURL=$(CLOUD_URL)' -X '$(PKG).Version=$(VERSION)' -X '$(PKG).Commit=$(COMMIT)' \
   -X '$(PKG).ContainerRegistry=$(call brand,container_registry)' -X '$(PKG).Org=$(call brand,org)' -X '$(PKG).Repo=$(call brand,repo)'
 
-.PHONY: all build test vet fmt-check deps tidy-check third-party-licenses dev-keys rules-validate rules-test rules-eval evals demo-e2e rules-pro-stage rules-pro-test check-no-pro-in-snapshot bundle-dev snapshot scan-smoke rename-test ci clean eval eval-live
+.PHONY: all build test vet fmt-check deps tidy-check third-party-licenses dev-keys rules-validate rules-release snapshot-signed snapshot-release rules-test rules-eval evals demo-e2e rules-pro-stage rules-pro-test check-no-pro-in-snapshot bundle-dev snapshot scan-smoke rename-test ci clean eval eval-live
 
 all: build
 
@@ -143,14 +143,25 @@ snapshot: bundle-dev  ## embed the signed dev bundle in the binary so `scan` wor
 # Release builds: the same, but the community channel signed with the release
 # key (a GitHub Actions secret in CI) and checked against the committed public key.
 #   make snapshot-release RELEASE_KEY=/path/to/signing.json VERSION=v0.1.0
+# It runs in two halves, which the release workflow runs apart: rules-release signs the bundle
+# (the only step that reads the key, in one job), and snapshot-signed embeds that same bundle in
+# every binary and image, checking it against the committed public key first.
 RELEASE_PUB ?= engine/internal/snapshot/release.pub.json
-snapshot-release: rules-validate
+RELEASE_BUNDLE ?= dist/rules-community-$(VERSION).json
+snapshot-release: rules-release snapshot-signed
+
+rules-release: rules-validate  ## sign the community rules with RELEASE_KEY into RELEASE_BUNDLE (and .sig)
 	@test -f "$(RELEASE_KEY)" || { echo "set RELEASE_KEY to the release signing key file (docs/development.md, Releases)"; exit 1; }
 	@test -f "$(RELEASE_PUB)" || { echo "$(RELEASE_PUB) is missing (docs/development.md, Releases)"; exit 1; }
-	./bin/$(BINARY) rules bundle --channel community --version $(VERSION) --key $(RELEASE_KEY) --out dist/rules-community-$(VERSION).json
-	./bin/$(BINARY) rules verify --pubkey $(RELEASE_PUB) dist/rules-community-$(VERSION).json
-	cp dist/rules-community-$(VERSION).json $(SNAPSHOT_DIR)/bundle.json
-	cp dist/rules-community-$(VERSION).json.sig $(SNAPSHOT_DIR)/bundle.json.sig
+	./bin/$(BINARY) rules bundle --channel community --version $(VERSION) --key $(RELEASE_KEY) --out $(RELEASE_BUNDLE)
+	./bin/$(BINARY) rules verify --pubkey $(RELEASE_PUB) $(RELEASE_BUNDLE)
+
+snapshot-signed: build  ## embed RELEASE_BUNDLE, already signed, after checking it against RELEASE_PUB
+	@test -f "$(RELEASE_PUB)" || { echo "$(RELEASE_PUB) is missing (docs/development.md, Releases)"; exit 1; }
+	@test -f "$(RELEASE_BUNDLE)" && test -f "$(RELEASE_BUNDLE).sig" || { echo "$(RELEASE_BUNDLE) or its .sig is missing: run make rules-release first"; exit 1; }
+	./bin/$(BINARY) rules verify --pubkey $(RELEASE_PUB) $(RELEASE_BUNDLE)
+	cp $(RELEASE_BUNDLE) $(SNAPSHOT_DIR)/bundle.json
+	cp $(RELEASE_BUNDLE).sig $(SNAPSHOT_DIR)/bundle.json.sig
 	cp $(RELEASE_PUB) $(SNAPSHOT_DIR)/trust.pub.json
 	$(MAKE) build check-no-pro-in-snapshot
 

@@ -7,10 +7,12 @@
 #     ADDITIONAL-TERMS.md, TRADEMARKS.md, LICENSE-rules, NOTICE and THIRD_PARTY_LICENSES, plus
 #     checksums.txt, on the GitHub Release, all with build provenance;
 #   - the engine image on the container registry named in branding.yaml, with an SBOM,
-#     build provenance and a keyless cosign signature.
-# Then the MCP install packages (npm, Homebrew, Claude Desktop extension, MCP Registry entry).
-# Both embed the community rules signed with the release key (secret RULES_RELEASE_KEY,
-# checked against engine/internal/snapshot/release.pub.json). See docs/development.md, Releases.
+#     build provenance and a keyless cosign signature;
+#   - the MCP install packages (npm, Homebrew, Claude Desktop extension, MCP Registry entry).
+# The release key (secret RULES_RELEASE_KEY) is read by one job, sign-rules, which signs the
+# community rules once. release-build.yml then builds and checks everything from that bundle,
+# the same steps release-dryrun.yml runs, and the jobs after it only publish what it built.
+# See docs/development.md, Releases.
 name: release
 
 on:
@@ -63,56 +65,48 @@ jobs:
           fi
           [ "$ok" = 1 ]
 
-  binaries:
+  # The only job that reads the release key.
+  sign-rules:
     needs: preflight
-    timeout-minutes: 45
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
     environment: release
     permissions:
       contents: read
-    strategy:
-      matrix:
-        include:
-          # Native builds: the engine needs cgo (tree-sitter and SQLite are C), and each
-          # binary is smoke-tested on the platform it is for.
-          - { os: ubuntu-24.04, goos: linux, goarch: amd64 }
-          - { os: ubuntu-24.04-arm, goos: linux, goarch: arm64 }
-          - { os: macos-15, goos: darwin, goarch: arm64 }
-          - { os: macos-15-intel, goos: darwin, goarch: amd64 }
-    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { fetch-depth: 0, persist-credentials: false }
-      # No module or build cache: release builds start clean.
+        with: { persist-credentials: false }
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with: { go-version-file: engine/go.mod, cache: false }
-      - name: GNU Make 4.3+ (macOS ships 3.81)
-        if: runner.os == 'macOS'
-        run: brew install make && echo "$(brew --prefix)/opt/make/libexec/gnubin" >> "$GITHUB_PATH"
       - name: Download and verify modules (engine/go.sum)
         run: make deps
       - name: Release signing key
         env: { RULES_RELEASE_KEY: '${{ secrets.RULES_RELEASE_KEY }}' }
         run: printf '%s' "$RULES_RELEASE_KEY" > "$RUNNER_TEMP/rules-release.json"
-      - name: Build with the signed community rules
-        run: make snapshot-release RELEASE_KEY="$RUNNER_TEMP/rules-release.json" VERSION="$GITHUB_REF_NAME"
+      - name: Sign the community rules, and check them against release.pub.json
+        run: |
+          mkdir -p "$RUNNER_TEMP/rules"
+          make rules-release RELEASE_KEY="$RUNNER_TEMP/rules-release.json" RELEASE_BUNDLE="$RUNNER_TEMP/rules/rules-community-$GITHUB_REF_NAME.json" VERSION="$GITHUB_REF_NAME"
       - name: Remove the key
         if: always()
         run: rm -f "$RUNNER_TEMP/rules-release.json"
-      - name: Smoke test
-        run: scripts/release-smoke.sh "$GITHUB_REF_NAME"
-      - name: Third-party licences
-        run: make third-party-licenses
-      - name: Package
-        env: { TARGET_OS: '${{ matrix.goos }}', TARGET_ARCH: '${{ matrix.goarch }}' }
-        run: scripts/release-package.sh "$GITHUB_REF_NAME" "$TARGET_OS" "$TARGET_ARCH"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: ${{ matrix.goos }}-${{ matrix.goarch }}
-          path: '*.tar.gz'
+          name: rules
+          path: ${{ runner.temp }}/rules/
           if-no-files-found: error
 
+  build:
+    needs: sign-rules
+    # zizmor suggests '$/...'; actionlint 1.7.12 rejects that form, so keep the standard local path (as in ci.yml).
+    uses: ./.github/workflows/release-build.yml # zizmor: ignore[self-repository]
+    permissions:
+      contents: read
+    with:
+      version: ${{ github.ref_name }}
+
   github-release:
-    needs: binaries
+    needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -120,12 +114,8 @@ jobs:
       id-token: write       # sign the provenance attestation (Sigstore, keyless)
       attestations: write   # store it
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { persist-credentials: false }
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with: { path: out, merge-multiple: true }
-      - name: Checksums
-        run: cd out && sha256sum *.tar.gz > checksums.txt && cat checksums.txt
+        with: { name: release-files, path: out }
       # Verify with: gh attestation verify <file> --repo <owner>/<repo>
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
@@ -137,34 +127,27 @@ jobs:
         run: |
           cd out
           pre=""; case "$GITHUB_REF_NAME" in *-*) pre="--prerelease";; esac
-          gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes $pre *.tar.gz checksums.txt
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes $pre \
+            ./*.tar.gz checksums.txt mcp/*.mcpb mcp/*.rb mcp/server.json
 
-  # The MCP install packages, from the release just made (docs/mcp.md, Install):
-  # the Claude Desktop extension, the Homebrew formula and the MCP Registry entry go on
-  # the release. npm is published with trusted publishing (OIDC, no token) once the repository
-  # variable NPM_TRUSTED_PUBLISHING is true, and the Homebrew tap once HOMEBREW_TAP_TOKEN is set,
-  # so a release never fails for a name not yet registered (docs/mcp.md, Releases).
-  # In the release environment: HOMEBREW_TAP_TOKEN is an environment secret, and npm's
-  # trusted publisher names this environment.
-  mcp-packages:
+  # npm is published with trusted publishing (OIDC, no token) once the repository variable
+  # NPM_TRUSTED_PUBLISHING is true, and the Homebrew tap once HOMEBREW_TAP_TOKEN is set, so a
+  # release never fails for a name not yet registered (docs/mcp.md, Releases). Pre-releases go
+  # to npm's `next` tag and skip the tap. In the release environment: HOMEBREW_TAP_TOKEN is an
+  # environment secret, and npm's trusted publisher names this environment.
+  publish-packages:
     needs: github-release
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     environment: release
     permissions:
-      contents: write       # add the packages to the release
+      contents: read
       id-token: write       # npm trusted publishing and provenance (OIDC, keyless)
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
-      - name: Build the packages
-        env: { GH_TOKEN: '${{ github.token }}' }
-        run: |
-          gh release download "$GITHUB_REF_NAME" -p checksums.txt -D "$RUNNER_TEMP"
-          scripts/mcp-packages.sh "$GITHUB_REF_NAME" "$RUNNER_TEMP/checksums.txt" dist/mcp
-      - name: Add them to the release
-        env: { GH_TOKEN: '${{ github.token }}' }
-        run: gh release upload "$GITHUB_REF_NAME" dist/mcp/*.mcpb dist/mcp/*.rb dist/mcp/server.json --clobber
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: release-files, path: out }
       # Trusted publishing needs npm 11.5.1 or later and Node 22.14 or later.
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         if: vars.NPM_TRUSTED_PUBLISHING == 'true'
@@ -176,7 +159,7 @@ jobs:
           v=$(npm --version)
           if [ "$(printf '%s\n' 11.5.1 "$v" | sort -V | head -1)" != 11.5.1 ]; then echo "::error::npm $v is older than 11.5.1, which trusted publishing needs"; exit 1; fi
           case "$GITHUB_REF_NAME" in *-*) tag=next;; *) tag=latest;; esac
-          cd dist/mcp/npm
+          cd out/mcp/npm
           npm publish --access public --tag "$tag"
       - name: Update the Homebrew tap (when HOMEBREW_TAP_TOKEN is set)
         env: { TAP_TOKEN: '${{ secrets.HOMEBREW_TAP_TOKEN }}' }
@@ -187,18 +170,18 @@ jobs:
           bin=$(awk '/^binary_name:/{print $2}' branding.yaml)
           git clone --depth 1 "https://x-access-token:$TAP_TOKEN@github.com/$org/homebrew-tap.git" "$RUNNER_TEMP/tap"
           mkdir -p "$RUNNER_TEMP/tap/Formula"
-          cp "dist/mcp/$bin.rb" "$RUNNER_TEMP/tap/Formula/$bin.rb"
+          cp "out/mcp/$bin.rb" "$RUNNER_TEMP/tap/Formula/$bin.rb"
           cd "$RUNNER_TEMP/tap"
           git add "Formula/$bin.rb"
           git -c user.name="$org release" -c user.email="noreply@github.com" commit -m "$bin $GITHUB_REF_NAME" || exit 0
           git push
 
+  # Pushes the image release-build.yml built and checked: same build, same inputs, and its
+  # layers from this run's cache.
   image:
-    needs: preflight
+    needs: build
     runs-on: ubuntu-24.04
-    # Two platforms, arm64 under emulation with cgo: the slowest job.
     timeout-minutes: 90
-    environment: release
     permissions:
       contents: read
       packages: write       # push to ghcr.io
@@ -207,6 +190,8 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: rules, path: '${{ runner.temp }}/rules' }
       - name: Image name from branding.yaml
         id: name
         run: |
@@ -215,11 +200,7 @@ jobs:
           image=$(echo "$reg/$bin" | tr '[:upper:]' '[:lower:]')
           tags="$image:$GITHUB_REF_NAME"
           case "$GITHUB_REF_NAME" in *-*) ;; *) tags="$tags,$image:latest";; esac
-          echo "image=$image" >> "$GITHUB_OUTPUT"
-          echo "tags=$tags" >> "$GITHUB_OUTPUT"
-          # The MCP Registry accepts the image only if this label matches server.json's name.
-          echo "mcp_name=io.github.$(awk '/^org:/{print $2}' branding.yaml)/$bin" >> "$GITHUB_OUTPUT"
-          echo "commit=$(git rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
+          { echo "image=$image"; echo "tags=$tags"; } >> "$GITHUB_OUTPUT"
       - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
@@ -228,27 +209,14 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ github.token }}
       - id: build
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        # zizmor suggests '$/...'; actionlint 1.7.12 rejects that form, so keep the standard local path (as in ci.yml).
+        uses: ./.github/actions/build-image # zizmor: ignore[self-repository]
         with:
-          context: .
+          version: ${{ github.ref_name }}
+          rules-dir: ${{ runner.temp }}/rules
           platforms: linux/amd64,linux/arm64
-          push: true
+          push: "true"
           tags: ${{ steps.name.outputs.tags }}
-          # BuildKit SBOM and SLSA provenance, attached to the image in the registry.
-          sbom: true
-          provenance: mode=max
-          build-args: |
-            RELEASE=1
-            VERSION=${{ github.ref_name }}
-            COMMIT=${{ steps.name.outputs.commit }}
-          secrets: |
-            rules_key=${{ secrets.RULES_RELEASE_KEY }}
-          labels: |
-            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
-            org.opencontainers.image.version=${{ github.ref_name }}
-            org.opencontainers.image.revision=${{ github.sha }}
-            org.opencontainers.image.licenses=AGPL-3.0-only AND Apache-2.0
-            io.modelcontextprotocol.server.name=${{ steps.name.outputs.mcp_name }}
       # Verify with: gh attestation verify oci://<image>:<tag> --repo <owner>/<repo>
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:

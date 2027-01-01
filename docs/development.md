@@ -118,6 +118,21 @@ Pushing a tag such as `v0.1.0` runs `.github/workflows/release.yml`: binaries fo
 in `branding.yaml` (`container_registry`). A tag with a hyphen (`v0.2.0-rc.1`) is a pre-release and
 does not move the image's `latest` tag.
 
+How the workflow is laid out:
+
+- **`sign-rules`** is the only job that reads the release key. It signs the community rules once
+  (`make rules-release`) and checks them against `release.pub.json`.
+- **`release-build.yml`** builds everything from that one bundle and checks it, reading no
+  secrets: the four binaries (each smoke-tested and its tarball's files checked), `checksums.txt`,
+  the MCP install packages, and the image for both platforms (the amd64 image is run and its
+  labels checked).
+- **The publish jobs** then put out what it built: the GitHub Release, the image (pushed from the
+  layers that were checked, cached for that run only), npm and the Homebrew tap.
+
+`release-dryrun.yml` runs the same `release-build.yml` with a throwaway key, on pull requests that
+change the release files and by hand (Actions → release-dryrun → Run workflow). A passing dry run
+has run every build step of a release; only the publishing is left untried.
+
 Each tarball holds the binary, `LICENSE` (AGPL-3.0-only, the engine), `ADDITIONAL-TERMS.md`
 (its section 7 terms), `TRADEMARKS.md`, `LICENSE-rules` (Apache-2.0,
 the community rules embedded in the binary, from `rules/LICENSE`), `NOTICE`, `README.md` and
@@ -177,8 +192,9 @@ here, if the first two items are missing.
 5. **Rulesets.** Only maintainers may create `v*` tags, since a tag push publishes a release; and
    pull requests to `main` must pass the `ci` and `dco` checks. The workflow also refuses a tag
    whose commit is not on `main`.
-6. **Dry run.** Push a pre-release tag (`v0.1.0-rc.1`) first; it does not move `latest`. If a
-   run fails, fix it, delete the tag (and the release, if one was created), and tag again.
+6. **Dry run.** Run `release-dryrun` on the commit to release, then push a pre-release tag
+   (`v0.1.0-rc.1`), which tries the publishing too and does not move `latest`. If a release run
+   fails, fix it, delete the tag (and the release, if one was created), and tag again.
 
 If a tag was pushed before `release.pub.json` was committed, delete the tag
 (`git push --delete origin <tag>`), commit the key, and tag the new commit.
@@ -189,9 +205,11 @@ If a tag was pushed before `release.pub.json` was committed, delete the tag
 git tag v0.1.0 && git push origin v0.1.0
 ```
 
-Locally, `make snapshot-release RELEASE_KEY=<signing.json> VERSION=<tag>` builds the same binary. The
-build stops if the key does not match `release.pub.json`. The image build reads the key as the
-build secret `rules_key` and never stores it in the image.
+Locally, `make snapshot-release RELEASE_KEY=<signing.json> VERSION=<tag>` builds the same binary: it
+runs `make rules-release` (sign) and `make snapshot-signed` (embed), the two halves the workflow
+runs in different jobs. The build stops if the bundle's signature does not match `release.pub.json`.
+The image build never sees the key: it gets the signed bundle as the build context `rules`
+(`docker build --build-arg RELEASE=1 --build-arg VERSION=<tag> --build-context rules=<folder> .`).
 
 ### Rolling back a release
 

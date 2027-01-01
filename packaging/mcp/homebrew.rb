@@ -8,6 +8,9 @@ class __CLASS__ < Formula
   version "__NPM_VERSION__"
   license "AGPL-3.0-only"
 
+  # Built for macOS 13 and later (MACOSX_DEPLOYMENT_TARGET in release-build.yml).
+  depends_on macos: :ventura
+
   on_macos do
     on_arm do
       url "https://github.com/__REPO__/releases/download/__VERSION__/__BINARY_____VERSION___darwin_arm64.tar.gz"
