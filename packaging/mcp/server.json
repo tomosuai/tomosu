@@ -1,5 +1,5 @@
 {
-  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-09-29/server.schema.json",
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "io.github.__ORG__/__BINARY__",
   "description": "Reliability findings from your code and OpenTelemetry, linked, with drop-in fixes you confirm.",
   "repository": { "url": "https://github.com/__REPO__", "source": "github" },

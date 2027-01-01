@@ -6,7 +6,9 @@
 #   - zizmor: security lint of the workflows, Dependabot and the composite action
 #     (action/action.yml), which other repositories run.
 #   - gitleaks: no secret anywhere in git history. Known fakes are listed one by
-#     one in .gitleaksignore; anything new fails, even in a test file.
+#     one in .gitleaksignore; anything new fails, even in a test file. Pull requests
+#     and main scan the full history of the commit under test; the weekly run scans
+#     every branch.
 #   - private-names: no tracked file or path names a private Tomosu project or
 #     service (scripts/check-private-names.py keeps only fingerprints of the names).
 #
@@ -67,8 +69,15 @@ jobs:
             "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
           echo "${GITLEAKS_SHA256}  gitleaks.tgz" | sha256sum -c -
           tar -xzf gitleaks.tgz gitleaks
+      # Pull requests and main: the full history of the commit under test, so a change is
+      # judged on what it contains. Without --log-opts gitleaks scans every ref, and a
+      # fake pushed to any branch failed every open pull request. Weekly and by hand:
+      # every branch, as an early warning (push protection also blocks real secrets on push).
       - name: No secrets in git history
-        run: ./gitleaks git --no-banner --redact --exit-code 1 .
+        env: { EVENT: '${{ github.event_name }}' }
+        run: |
+          case "$EVENT" in pull_request|push) scope=HEAD;; *) scope=--all;; esac
+          ./gitleaks git --no-banner --redact --exit-code 1 --log-opts="$scope" .
 
   private-names:
     runs-on: ubuntu-24.04

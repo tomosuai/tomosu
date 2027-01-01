@@ -2,9 +2,9 @@
 # Copyright 2026 Tomosu AI Inc and the Tomosu contributors
 # SPDX-License-Identifier: Apache-2.0
 
-# Checks a binary built by make snapshot-release: a scan of demo/shop reports
+# Checks a binary built by make snapshot-release or snapshot-signed: a scan of demo/shop reports
 # the community rules of this version. No model calls, as in make scan-smoke.
-# Used by .github/workflows/release.yml and release-dryrun.yml.
+# Used by .github/workflows/release-build.yml (for release.yml and release-dryrun.yml).
 #   scripts/release-smoke.sh v0.1.0
 set -euo pipefail
 version=${1:?usage: scripts/release-smoke.sh <version>}

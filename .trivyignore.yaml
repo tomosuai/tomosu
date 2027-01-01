@@ -1,0 +1,11 @@
+# Findings reviewed and accepted for the released image. Each one needs a reason and an expiry,
+# so it gets looked at again. trivy reads this file when run from the repository root;
+# scripts/release-verify.sh passes it explicitly.
+vulnerabilities:
+  - id: CVE-2023-45853
+    paths: []
+    statement: >-
+      zlib1g (Debian 12, will_not_fix, no fixed version). The bug is in minizip's
+      zipOpenNewFileInZip4_6; the image has no libminizip and libz.so has no such symbol;
+      tomosu links only libc (ldd); zlib1g is there for apt/gpgv. Checked 2027-01-02.
+    expired_at: 2027-07-01
