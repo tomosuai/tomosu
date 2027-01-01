@@ -164,9 +164,10 @@ It checks, as a user meets them: the assets, their checksums and build provenanc
 cosign signature, SBOM, MCP Registry label and a trivy scan (findings accepted with a reason and an
 expiry are in `.trivyignore.yaml`); an MCP handshake from the image; `install.sh`, then `version`
 and a scan; the Claude Desktop extension started as Claude Desktop starts it; the npm package on
-its dist-tag, with provenance, started with `npx`; and the Homebrew tap. For a release (no hyphen)
-it also checks that the release is GitHub's latest and that the tap has its formula. It needs `gh`,
-`docker`, `cosign`, `trivy`, `node`, `curl` and `python3`, and writes `release-verify-<tag>.log`.
+its dist-tag, with provenance, started with `npx`; `server.json` against the MCP Registry; and the
+Homebrew tap. For a release (no hyphen) it also checks that the release is GitHub's latest and that
+the tap has its formula. It needs `gh`, `docker`, `cosign`, `trivy`, `node`, `curl`, `python3` and
+`mcp-publisher`, and writes `release-verify-<tag>.log`.
 
 Then install the Claude Desktop extension from the release in Claude Desktop itself.
 
