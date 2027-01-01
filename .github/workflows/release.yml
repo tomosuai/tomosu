@@ -5,7 +5,8 @@
 # Pushing a tag such as v0.1.0 publishes a release:
 #   - binaries for Linux and macOS (amd64 and arm64), each tarball with LICENSE,
 #     ADDITIONAL-TERMS.md, TRADEMARKS.md, LICENSE-rules, NOTICE and THIRD_PARTY_LICENSES, plus
-#     checksums.txt, on the GitHub Release, all with build provenance;
+#     checksums.txt, on the GitHub Release, all with build provenance (as are the Claude Desktop
+#     extension, the Homebrew formula and the MCP Registry entry);
 #   - the engine image on the container registry named in branding.yaml, with an SBOM,
 #     build provenance and a keyless cosign signature;
 #   - the MCP install packages (npm, Homebrew, Claude Desktop extension, MCP Registry entry).
@@ -122,6 +123,9 @@ jobs:
           subject-path: |
             out/*.tar.gz
             out/checksums.txt
+            out/mcp/*.mcpb
+            out/mcp/*.rb
+            out/mcp/server.json
       - name: Create the release
         env: { GH_TOKEN: '${{ github.token }}' }
         run: |
