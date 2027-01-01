@@ -165,6 +165,9 @@ from a clean machine, not from CI:
 
 ### Before the first release
 
+Done for `tomosuai/tomosu` (v0.1.0 was released with it); the steps stay here for forks that
+publish their own releases.
+
 The workflow's first job (`preflight`) stops the release in seconds, with a message pointing
 here, if the first two items are missing.
 

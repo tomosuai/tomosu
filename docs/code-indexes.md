@@ -133,7 +133,7 @@ Credentials are never part of the location, so it is safe to log.
 GitHub Actions, using the bundled action (`action/`):
 
 ```yaml
-- uses: tomosuai/tomosu/action@main
+- uses: tomosuai/tomosu/action@v0.1.0
   with:
     mode: index
     store: s3://acme-tomosu-index/shop
