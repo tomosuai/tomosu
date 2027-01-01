@@ -6,8 +6,8 @@
 # (docs/development.md, Checking a release candidate end to end):
 #   scripts/release-verify.sh v0.1.0-rc.3
 # Prints PASS or FAIL for each check and exits non-zero if any fails; the full output goes to
-# release-verify-<tag>.log. Needs gh, docker (with buildx), cosign, trivy, node, curl and
-# python3; docker pulls need no login, so the image has to be public.
+# release-verify-<tag>.log. Needs gh, docker (with buildx), cosign, trivy, node, curl, python3
+# and mcp-publisher (brew install mcp-publisher); docker pulls need no login, so the image has to be public.
 # No pipefail: several checks stop reading at the first match, and each returns its own result.
 set -u
 cd "$(dirname "$0")/.." || exit 1
@@ -99,6 +99,7 @@ npm_pkg() {
   echo "$INIT" | (HOME="$DIR/npx-home" npm_config_cache="$DIR/npm-cache" npx -y "$NPM_PKG@$NPM_VER" & p=$!; sleep 60; kill $p 2>/dev/null) 2>/dev/null |
     grep -m1 -q '"serverInfo"'
 }
+registry_entry() { (cd "$DIR" && mcp-publisher validate); }
 tap() { # a release updates the formula in <org>/homebrew-tap; a pre-release leaves it alone
   local got
   got=$(gh api "repos/$(val org)/homebrew-tap/contents/Formula/$BIN.rb" --jq .content 2>/dev/null | base64 -d 2>/dev/null)
@@ -129,6 +130,7 @@ check "image: MCP handshake" image_mcp
 check "install.sh $TAG on $os/$arch, then version and scan" install_sh
 check "Claude Desktop extension starts (utility-process stdin)" mcpb
 check "npm $NPM_PKG@$NPM_TAG = $NPM_VER, with provenance, and npx starts it" npm_pkg
+check "server.json is valid for the MCP Registry" registry_entry
 check "Homebrew tap $TAP" tap
 echo "$fails failed; full output: $LOG"
 [ "$fails" = 0 ]
