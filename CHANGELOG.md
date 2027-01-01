@@ -12,7 +12,8 @@ fixes is in [docs/SECURITY.md](docs/SECURITY.md).
   production signals to the code that causes them, and shows both in the local console.
 - **MCP server** (`tomosu mcp`) for Claude Code, Claude Desktop, Cursor, VS Code and other MCP
   clients; changes wait for the person's yes.
-- **Install** from GitHub Releases (macOS and Linux, amd64 and arm64), `install.sh`, Homebrew
+- **Install** from GitHub Releases (macOS 13 or later, and Linux with glibc 2.34 or later; amd64
+  and arm64), `install.sh`, Homebrew
   (`tomosuai/tap/tomosu`), npm (`@tomosu/mcp`), the `ghcr.io/tomosuai/tomosu` image and a Claude
   Desktop extension (`.mcpb`).
 - **Supply chain**: checksums and build provenance attestations for the tarballs; SBOM,
