@@ -96,7 +96,8 @@ npm_pkg() {
   local v
   v=$(npm view "$NPM_PKG@$NPM_TAG" version) && echo "$NPM_PKG@$NPM_TAG = $v" && [ "$v" = "$NPM_VER" ] || return 1
   npm view "$NPM_PKG@$NPM_VER" dist.attestations --json | grep -q provenance || { echo "no provenance on $NPM_PKG@$NPM_VER"; return 1; }
-  echo "$INIT" | (HOME="$DIR/npx-home" npm_config_cache="$DIR/npm-cache" npx -y "$NPM_PKG@$NPM_VER" & p=$!; sleep 60; kill $p 2>/dev/null) 2>/dev/null |
+  # <&0: without it, bash gives a background command /dev/null for input, and the server sees EOF.
+  echo "$INIT" | (HOME="$DIR/npx-home" npm_config_cache="$DIR/npm-cache" npx -y "$NPM_PKG@$NPM_VER" <&0 & p=$!; sleep 60; kill $p 2>/dev/null) 2>/dev/null |
     grep -m1 -q '"serverInfo"'
 }
 tap() { # a release updates the formula in <org>/homebrew-tap; a pre-release leaves it alone
