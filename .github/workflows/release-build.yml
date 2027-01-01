@@ -134,7 +134,18 @@ jobs:
           node --check out/mcp/npm/bin/run.js
           printf '#!/bin/sh\necho "$*"\n' > "$RUNNER_TEMP/fake" && chmod +x "$RUNNER_TEMP/fake"
           test "$(env "${prefix}BIN=$RUNNER_TEMP/fake" node out/mcp/npm/bin/run.js --scope read)" = "mcp --scope read"
-          unzip -l out/mcp/*.mcpb | grep -q manifest.json
+          # It relays the protocol as Claude Desktop runs it, in an Electron utility process:
+          # descriptor 0 empty, the messages only on process.stdin.
+          printf '#!/bin/sh\nexec cat\n' > "$RUNNER_TEMP/relay" && chmod +x "$RUNNER_TEMP/relay"
+          got=$(env "${prefix}BIN=$RUNNER_TEMP/relay" node -e '
+            const { Readable } = require("stream");
+            const input = new Readable({ read() {} });
+            input.push("ping\n");
+            input.push(null);
+            Object.defineProperty(process, "stdin", { value: input });
+            require(process.argv[1]);' "$PWD/out/mcp/npm/bin/run.js" </dev/null)
+          [ "$got" = ping ] || { echo "::error::the launcher does not relay process.stdin (got '$got')"; exit 1; }
+          grep -q manifest.json <<<"$(unzip -l out/mcp/*.mcpb)"
           # The Homebrew formula pins the four tarballs by the release's checksums (the npm
           # launcher reads checksums.txt when it runs).
           sums=$(grep -oE 'sha256 "[0-9a-f]{64}"' "out/mcp/$bin.rb" | grep -oE '[0-9a-f]{64}')
