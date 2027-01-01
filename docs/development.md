@@ -114,8 +114,9 @@ The script updates `branding.yaml`, rewrites every tracked file, and fails if th
 ## Releases
 
 Pushing a tag such as `v0.1.0` runs `.github/workflows/release.yml`: binaries for Linux and macOS
-(amd64 and arm64) with checksums on the GitHub Release, and the engine image on the registry named
-in `branding.yaml` (`container_registry`). A tag with a hyphen (`v0.2.0-rc.1`) is a pre-release and
+(amd64 and arm64) with checksums on the GitHub Release, the engine image on the registry named
+in `branding.yaml` (`container_registry`), and the MCP install packages (npm, the Homebrew tap, the
+Claude Desktop extension and the MCP Registry entry; see [mcp.md](mcp.md)). A tag with a hyphen (`v0.2.0-rc.1`) is a pre-release and
 does not move the image's `latest` tag.
 
 How the workflow is laid out:
@@ -137,8 +138,8 @@ Each tarball holds the binary, `LICENSE` (AGPL-3.0-only, the engine), `ADDITIONA
 (its section 7 terms), `TRADEMARKS.md`, `LICENSE-rules` (Apache-2.0,
 the community rules embedded in the binary, from `rules/LICENSE`), `NOTICE`, `README.md` and
 `THIRD_PARTY_LICENSES` (generated at release time by `make third-party-licenses`, for that
-platform); the image has the same six legal files in `/usr/share/doc/tomosu/`. The tarballs and `checksums.txt` get a
-build provenance attestation, and the image gets an SBOM and provenance from BuildKit, a
+platform); the image has the same six legal files in `/usr/share/doc/tomosu/`. The tarballs, `checksums.txt`, the Claude
+Desktop extension, the Homebrew formula and `server.json` get a build provenance attestation, and the image gets an SBOM and provenance from BuildKit, a
 provenance attestation and a keyless cosign signature:
 
 ```bash
