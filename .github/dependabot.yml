@@ -26,6 +26,9 @@ updates:
       minor-and-patch:
         update-types: [minor, patch]
 
+  # The images install from requirements.lock, which Dependabot doesn't update:
+  # regenerate it on the PR's branch (the command is at its top), or CI's lock
+  # check fails.
   - package-ecosystem: pip
     directories: [/demo, /demo/litellm]
     schedule: { interval: weekly }
@@ -40,6 +43,13 @@ updates:
     directories: [/, /demo, /demo/litellm]
     schedule: { interval: weekly }
     cooldown: { default-days: 7 }
+    ignore:
+      # A new Python (3.12 to 3.15 is "minor" by tag) needs the locks regenerated
+      # for it, and LiteLLM's dependencies don't support 3.14+ yet. Move by hand.
+      - dependency-name: python
+        update-types:
+          - "version-update:semver-major"
+          - "version-update:semver-minor"
     groups:
       minor-and-patch:
         update-types: [minor, patch]

@@ -34,6 +34,8 @@ jobs:
         with:
           go-version-file: engine/go.mod
           cache-dependency-path: engine/go.sum
+      - name: The demo's requirements.lock files match their pins
+        run: scripts/check-demo-locks.sh
       # Modules come from the committed go.sum (download and verify, no re-resolving).
       - name: Download modules
         run: make deps
