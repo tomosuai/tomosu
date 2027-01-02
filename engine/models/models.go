@@ -233,7 +233,13 @@ var secretPatterns = []*regexp.Regexp{
 	regexp.MustCompile(`\bAKIA[0-9A-Z]{16}\b`),
 	regexp.MustCompile(`\b(sk|pk|rk)-[A-Za-z0-9_-]{16,}\b`),
 	regexp.MustCompile(`\bsk-ant-[A-Za-z0-9_-]{16,}\b`),
-	regexp.MustCompile(`\bgh[pousr]_[A-Za-z0-9]{20,}\b`),
+	// GitHub tokens: classic (ghp_, gho_, ghu_, ghs_, ghr_ plus letters and
+	// digits), installation tokens in the stateless ghs_<app id>_<JWT> form that
+	// GitHub began rolling out on 2026-04-27 (dots, dashes and underscores; the
+	// pattern GitHub recommends is ghs_[A-Za-z0-9\.\-_]{36,}), and fine-grained
+	// personal access tokens (github_pat_).
+	regexp.MustCompile(`\bgh[pousr]_[A-Za-z0-9._-]{20,}`),
+	regexp.MustCompile(`\bgithub_pat_[A-Za-z0-9_]{22,}`),
 	regexp.MustCompile(`\bxox[abprs]-[A-Za-z0-9-]{10,}\b`),
 	regexp.MustCompile(`\bAIza[0-9A-Za-z_-]{30,}\b`),
 	regexp.MustCompile(`\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b`),
