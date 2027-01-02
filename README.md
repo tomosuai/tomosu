@@ -12,27 +12,11 @@
 </p>
 
 <p align="center">
-<a href="https://github.com/tomosuai/tomosu/blob/main/LICENSE" target="_blank">
-    <img src="https://img.shields.io/github/license/tomosuai/tomosu" alt="License">
-</a>
-<a href="https://github.com/tomosuai/tomosu/stargazers" target="_blank">
-    <img src="https://img.shields.io/github/stars/tomosuai/tomosu" alt="GitHub Stars">
-</a>
-<a href="https://github.com/tomosuai/tomosu/graphs/contributors" target="_blank">
-    <img src="https://img.shields.io/github/contributors/tomosuai/tomosu" alt="Contributors">
-</a>
-<a href="https://github.com/tomosuai/tomosu/issues" target="_blank">
-    <img src="https://img.shields.io/github/issues/tomosuai/tomosu" alt="GitHub Issues">
-</a>
-<a href="https://github.com/tomosuai/tomosu/commits/main" target="_blank">
-    <img src="https://img.shields.io/github/last-commit/tomosuai/tomosu" alt="Last Commit">
-</a>
-<a href="engine/go.mod" target="_blank">
-    <img src="https://img.shields.io/badge/go-1.26%2B-00ADD8?logo=go&logoColor=white" alt="Go 1.26+">
-</a>
-<a href="https://opentelemetry.io/" target="_blank">
-    <img src="https://img.shields.io/badge/OpenTelemetry-native-425CC7?logo=opentelemetry&logoColor=white" alt="OpenTelemetry native">
-</a>
+<a href="https://github.com/tomosuai/tomosu/releases/latest"><img src="https://img.shields.io/github/v/release/tomosuai/tomosu" alt="Latest release"></a>
+<a href="https://www.npmjs.com/package/@tomosu/mcp"><img src="https://img.shields.io/npm/v/@tomosu/mcp?label=npm%20%40tomosu%2Fmcp" alt="npm"></a>
+<a href="https://github.com/tomosuai/tomosu/actions/workflows/ci.yml?query=branch%3Amain"><img src="https://github.com/tomosuai/tomosu/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
+<a href="https://github.com/tomosuai/tomosu/blob/main/LICENSE"><img src="https://img.shields.io/github/license/tomosuai/tomosu" alt="License"></a>
+<a href="https://opentelemetry.io/"><img src="https://img.shields.io/badge/OpenTelemetry-native-425CC7?logo=opentelemetry&logoColor=white" alt="OpenTelemetry native"></a>
 </p>
 
 <p align="center">
@@ -111,19 +95,32 @@ runtime signal to a function.
 
 ## Quick Start
 
-**One step:** `./setup.sh` asks what you want (the demo, a scan of your code, or the engine for your
-services), builds what is needed and writes the Collector and SDK settings to paste. Every question
-has an unattended option. See [`docs/setup.md`](docs/setup.md).
-
 ### 📦 Install a release
 
 For macOS 13 or later and Linux with glibc 2.34 or later (RHEL 9, Ubuntu 22.04, Debian 12 and newer),
 Intel and ARM. On Windows, use WSL or Docker.
 
 ```bash
-brew install tomosuai/tap/tomosu                  # Homebrew (macOS, Linux)
+brew install tomosuai/tap/tomosu                  # Homebrew (macOS, Linux); answer y to trust the tap
 curl -fsSL https://raw.githubusercontent.com/tomosuai/tomosu/main/scripts/install.sh | sh   # or: checks the download, installs to ~/.local/bin
 tomosu scan ~/src/your-service                    # rules are built in: no setup, no account
+```
+
+Each finding names the place, the production failure it prevents and, where it can, a drop-in fix
+(shortened; from the demo shop in this repository):
+
+```
+1. Critical · [Pre-merge review] Retry repeats payments or other one-time actions (22.retry-repeats-one-time-action)
+   app.py:72  in checkout
+   Risk: A POST or PATCH is retried without an idempotency key, so if the first attempt succeeded but its reply was lost, the action happens twice.
+   Fix (drop-in, unverified until your tests run):
+     +    idempotency_key = str(uuid.uuid4())  # tomosu: 22.retry-repeats-one-time-action
+          for attempt in range(3):
+              try:
+     -            resp = requests.post(PAYMENTS + "/charge", json=order)
+     +            resp = requests.post(PAYMENTS + "/charge", json=order, headers={"Idempotency-Key": idempotency_key})
+...
+17 findings in 1 file · 218 checks · rules community/v0.1.0
 ```
 
 The image is `ghcr.io/tomosuai/tomosu`; for your assistant, `npx -y @tomosu/mcp` (see
@@ -150,6 +147,9 @@ Plain-language walkthroughs: [`docs/try-it/`](docs/try-it/README.md).
 ### 🔨 Build from source and scan your code
 
 Needs **Go 1.26+**, a **C compiler** (tree-sitter is C) and **GNU Make** 3.81+ (macOS's `make` works).
+Or run `./setup.sh`: it asks what you want (the demo, a scan of your code, or the engine for your
+services), builds what is needed and writes the Collector and SDK settings to paste
+([`docs/setup.md`](docs/setup.md)).
 
 ```bash
 make deps snapshot                                # modules, plus bin/tomosu with its rules embedded
@@ -282,12 +282,12 @@ tomosu mcp install claude-code --engine https://engine.example.com --token <acce
 ```
 
 This offers only the tools that look. For scans and fixes too, make the key with `--scope write` and
-add `--write` to the command. It writes the key into the assistant's settings file (`.mcp.json` for Claude Code): keep it out of
-version control.
+add `--write` to the command. It writes the key into the assistant's settings file (`.mcp.json` for
+Claude Code): keep it out of version control.
 
-Or skip the build: `claude mcp add tomosu -- npx -y @tomosu/mcp`,
-Homebrew, or a one-click Claude Desktop extension. All tools, Datadog setup, MCP over HTTP and
-troubleshooting: [`docs/mcp.md`](docs/mcp.md).
+Claude Desktop also installs it in one click: download `tomosu.mcpb` from the
+[latest release](https://github.com/tomosuai/tomosu/releases/latest) and open it. All tools, Datadog
+setup, MCP over HTTP and troubleshooting: [`docs/mcp.md`](docs/mcp.md).
 
 ## Work with Claude
 
