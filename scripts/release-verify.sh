@@ -61,6 +61,10 @@ attest_files() {
     echo "attested: ${f##*/}"
   done
 }
+offline_bundle() { # the release carries its attestation, for verifying without GitHub's API
+  gh release download "$TAG" --repo "$REPO" --dir "$DIR" --pattern "${BIN}_${TAG}.intoto.jsonl" || return 1
+  gh attestation verify "$DIR/$PRODUCT.mcpb" --bundle "$DIR/${BIN}_${TAG}.intoto.jsonl" --repo "$REPO" >/dev/null
+}
 sbom() { docker buildx imagetools inspect "$IMG" --format '{{ json .SBOM }}' | grep -q SPDX; }
 label() {
   local want got
@@ -118,6 +122,7 @@ gh release download "$TAG" --repo "$REPO" --dir "$DIR" --pattern '*.tar.gz' --pa
   --pattern server.json --pattern '*.mcpb' --pattern '*.rb' >>"$LOG" 2>&1
 check "checksums" bash -c "cd '$DIR' && $(declare -f sha256); sha256 -c checksums.txt"
 check "provenance: tarballs, checksums.txt, .mcpb, formula, server.json" attest_files
+check "provenance bundle attached, and the .mcpb verifies against it offline" offline_bundle
 check "provenance: image" gh attestation verify "oci://$IMG" --repo "$REPO"
 check "cosign signature on the image" cosign verify "$IMG" \
   --certificate-identity-regexp "^https://github.com/$REPO/.github/workflows/release.yml@refs/tags/v" \

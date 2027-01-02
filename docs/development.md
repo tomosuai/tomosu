@@ -139,7 +139,8 @@ Each tarball holds the binary, `LICENSE` (AGPL-3.0-only, the engine), `ADDITIONA
 the community rules embedded in the binary, from `rules/LICENSE`), `NOTICE`, `README.md` and
 `THIRD_PARTY_LICENSES` (generated at release time by `make third-party-licenses`, for that
 platform); the image has the same six legal files in `/usr/share/doc/tomosu/`. The tarballs, `checksums.txt`, the Claude
-Desktop extension, the Homebrew formula and `server.json` get a build provenance attestation, and the image gets an SBOM and provenance from BuildKit, a
+Desktop extension, the Homebrew formula and `server.json` get a build provenance attestation (also
+attached to the release as `tomosu_<tag>.intoto.jsonl`, for `gh attestation verify --bundle`), and the image gets an SBOM and provenance from BuildKit, a
 provenance attestation and a keyless cosign signature:
 
 ```bash
