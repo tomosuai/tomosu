@@ -35,6 +35,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -494,7 +495,17 @@ func (a *App) JWT(now time.Time) (string, error) {
 	}
 	enc := base64.RawURLEncoding
 	head := enc.EncodeToString([]byte(`{"alg":"RS256","typ":"JWT"}`))
-	claims, _ := json.Marshal(map[string]any{"iat": now.Add(-time.Minute).Unix(), "exp": now.Add(9 * time.Minute).Unix(), "iss": a.ClientID})
+	// GitHub accepts the client id or the numeric app id as the issuer. An
+	// app made with the manifest flow has both and uses the client id; one
+	// configured by hand (`app serve`) may give only its id.
+	iss := a.ClientID
+	if iss == "" && a.ID != 0 {
+		iss = strconv.FormatInt(a.ID, 10)
+	}
+	if iss == "" {
+		return "", errors.New("the app has neither a client id nor an app id")
+	}
+	claims, _ := json.Marshal(map[string]any{"iat": now.Add(-time.Minute).Unix(), "exp": now.Add(9 * time.Minute).Unix(), "iss": iss})
 	signing := head + "." + enc.EncodeToString(claims)
 	h := sha256.Sum256([]byte(signing))
 	sig, err := rsa.SignPKCS1v15(rand.Reader, key, crypto.SHA256, h[:])
@@ -553,6 +564,83 @@ func (c *Client) InstallationToken(ctx context.Context, a *App, repo string) (st
 		return "", err
 	}
 	return tok.Token, nil
+}
+
+// TokenScope narrows an installation token: the repositories it may reach
+// (by id) and the permissions it carries. Both must be given: GitHub reads
+// an empty scope as everything the installation may do.
+type TokenScope struct {
+	RepositoryIDs []int64           `json:"repository_ids"`
+	Permissions   map[string]string `json:"permissions"`
+}
+
+// ScopedToken is an installation token limited to a TokenScope, as GitHub
+// granted it. GitHub decides the expiry (one hour at most).
+type ScopedToken struct {
+	Token        string            `json:"token"`
+	ExpiresAt    time.Time         `json:"expires_at"`
+	Permissions  map[string]string `json:"permissions"`
+	Repositories []struct {
+		ID       int64  `json:"id"`
+		FullName string `json:"full_name"`
+	} `json:"repositories"`
+}
+
+// ScopedInstallationToken asks GitHub for a token of installation id that
+// reaches only scope's repositories with only scope's permissions. It
+// refuses an empty scope rather than mint a token for the whole
+// installation.
+func (c *Client) ScopedInstallationToken(ctx context.Context, a *App, id int64, scope TokenScope) (*ScopedToken, error) {
+	if id <= 0 {
+		return nil, errors.New("no installation id")
+	}
+	if len(scope.RepositoryIDs) == 0 || len(scope.Permissions) == 0 {
+		return nil, errors.New("a scoped token needs at least one repository and one permission")
+	}
+	jwt, err := a.JWT(time.Now())
+	if err != nil {
+		return nil, err
+	}
+	var tok ScopedToken
+	if err := c.send(ctx, "POST", fmt.Sprintf("%s/app/installations/%d/access_tokens", c.Hosts.API, id), "Bearer "+jwt, nil, scope, &tok); err != nil {
+		return nil, err
+	}
+	if tok.Token == "" {
+		return nil, errors.New("GitHub did not return a token")
+	}
+	return &tok, nil
+}
+
+// RepoInstallation is the app's installation that covers a repository, as
+// GitHub reports it.
+type RepoInstallation struct {
+	ID      int64 `json:"id"`
+	Account struct {
+		ID    int64  `json:"id"`
+		Login string `json:"login"`
+		Type  string `json:"type"`
+	} `json:"account"`
+	SuspendedAt *time.Time `json:"suspended_at"`
+}
+
+// RepositoryInstallation asks GitHub which of the app's installations covers
+// repo (owner/name). It returns nil, nil when none does.
+func (c *Client) RepositoryInstallation(ctx context.Context, a *App, repo string) (*RepoInstallation, error) {
+	jwt, err := a.JWT(time.Now())
+	if err != nil {
+		return nil, err
+	}
+	var in RepoInstallation
+	if err := c.send(ctx, "GET", c.Hosts.API+"/repos/"+repo+"/installation", "Bearer "+jwt, nil, nil, &in); err != nil {
+		if IsStatus(err, http.StatusNotFound) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	if in.ID <= 0 {
+		return nil, errors.New("GitHub returned no installation id")
+	}
+	return &in, nil
 }
 
 // --- storage ---

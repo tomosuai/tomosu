@@ -1,0 +1,216 @@
+// Copyright 2026 Tomosu AI Inc and the Tomosu contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under AGPL section 7 apply: see ADDITIONAL-TERMS.md.
+
+// Package appsvc is the GitHub App service (`app serve`). It never sees
+// code: it receives the app's webhooks, keeps which accounts and
+// repositories the app is installed on, and hands a workflow run a
+// short-lived installation token for its own repository only, after
+// checking the run's GitHub Actions OIDC token. Every scan and fix runs in
+// the repository owner's own runner with that token.
+//
+// The service is generic and self-hostable: the app, the GitHub address and
+// the OIDC issuer and audience are all configuration.
+package appsvc
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log"
+	"net"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/tomosuai/tomosu/engine/ghapp"
+	"github.com/tomosuai/tomosu/engine/internal/safehttp"
+)
+
+// DefaultIssuer is GitHub Actions' OIDC issuer on github.com.
+const DefaultIssuer = "https://token.actions.githubusercontent.com"
+
+// Config is what the service needs. AppID, PrivateKeyPEM, WebhookSecret and
+// Audience are required.
+type Config struct {
+	// AppID is the app's numeric id, or its client id.
+	AppID         string
+	PrivateKeyPEM string
+	WebhookSecret []byte
+	DataDir       string
+	// GitHubAPI is the REST API address (default https://api.github.com;
+	// https://HOST/api/v3 on GitHub Enterprise Server).
+	GitHubAPI string
+	// Issuer is the OIDC issuer (default DefaultIssuer). Audience is what
+	// workflows request their token for; tokens for anything else are refused.
+	Issuer   string
+	Audience string
+	// TrustProxy takes the client address for rate limiting from the last
+	// X-Forwarded-For entry (behind a reverse proxy that sets it).
+	TrustProxy bool
+	// TokenRate and TokenBurst limit POST /token per client address
+	// (default 30 a minute, bursts of 10).
+	TokenRate, TokenBurst int
+	Log                   *log.Logger
+	// HTTP is the client for GitHub and the issuer (tests).
+	HTTP *http.Client
+	Now  func() time.Time
+}
+
+// Validate reports the first missing or unusable setting.
+func (c *Config) Validate() error {
+	switch {
+	case len(c.WebhookSecret) == 0:
+		return errors.New("no webhook secret: the service refuses to accept unsigned webhooks")
+	case strings.TrimSpace(c.Audience) == "":
+		return errors.New("no OIDC audience: without one, any workflow's token for any service would be accepted")
+	case strings.TrimSpace(c.AppID) == "":
+		return errors.New("no GitHub App id")
+	case strings.TrimSpace(c.PrivateKeyPEM) == "":
+		return errors.New("no GitHub App private key")
+	case c.DataDir == "":
+		return errors.New("no data directory")
+	}
+	if _, err := c.app().JWT(time.Now()); err != nil {
+		return fmt.Errorf("GitHub App private key: %w", err)
+	}
+	for name, u := range map[string]string{"GitHub API address": c.GitHubAPI, "OIDC issuer": c.Issuer} {
+		if u == "" {
+			continue
+		}
+		if !strings.HasPrefix(u, "https://") && !strings.HasPrefix(u, "http://") {
+			return fmt.Errorf("%s %q is not an http(s) address", name, u)
+		}
+	}
+	return nil
+}
+
+func (c *Config) app() *ghapp.App {
+	id := strings.TrimSpace(c.AppID)
+	a := &ghapp.App{PEM: c.PrivateKeyPEM, API: c.GitHubAPI}
+	if n, err := strconv.ParseInt(id, 10, 64); err == nil && n > 0 {
+		a.ID = n
+	} else {
+		a.ClientID = id
+	}
+	return a
+}
+
+// Server is the service.
+type Server struct {
+	cfg      Config
+	store    *Store
+	verifier *Verifier
+	gh       *ghapp.Client
+	app      *ghapp.App
+	limit    *limiter
+}
+
+// New checks cfg and opens the store.
+func New(cfg Config) (*Server, error) {
+	if cfg.Issuer == "" {
+		cfg.Issuer = DefaultIssuer
+	}
+	if cfg.GitHubAPI == "" {
+		cfg.GitHubAPI = ghapp.DefaultHosts.API
+	}
+	cfg.GitHubAPI = strings.TrimRight(cfg.GitHubAPI, "/")
+	if err := cfg.Validate(); err != nil {
+		return nil, err
+	}
+	if cfg.Now == nil {
+		cfg.Now = time.Now
+	}
+	if cfg.TokenRate <= 0 {
+		cfg.TokenRate = 30
+	}
+	if cfg.TokenBurst <= 0 {
+		cfg.TokenBurst = 10
+	}
+	hc := cfg.HTTP
+	if hc == nil {
+		hc = &http.Client{Timeout: 30 * time.Second}
+	}
+	hc = safehttp.Guard(hc)
+	store, err := OpenStore(cfg.DataDir)
+	if err != nil {
+		return nil, err
+	}
+	gh := ghapp.NewClient(ghapp.HostsFor(cfg.GitHubAPI, ""))
+	gh.HTTP = hc
+	return &Server{
+		cfg: cfg, store: store, gh: gh, app: cfg.app(),
+		verifier: &Verifier{Issuer: cfg.Issuer, Audience: cfg.Audience, HTTP: hc, Now: cfg.Now},
+		limit:    newLimiter(cfg.TokenRate, cfg.TokenBurst, cfg.Now),
+	}, nil
+}
+
+// Store is the installations store.
+func (s *Server) Store() *Store { return s.store }
+
+// Close closes the store.
+func (s *Server) Close() error { return s.store.Close() }
+
+func (s *Server) now() time.Time { return s.cfg.Now() }
+
+func (s *Server) logf(format string, a ...any) {
+	if s.cfg.Log != nil {
+		s.cfg.Log.Printf(format, a...)
+	}
+}
+
+// Handler serves POST /webhook, POST /token and GET /healthz.
+func (s *Server) Handler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/webhook", s.handleWebhook)
+	mux.HandleFunc("/token", s.handleToken)
+	mux.HandleFunc("/healthz", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet && r.Method != http.MethodHead {
+			writeError(w, http.StatusMethodNotAllowed, "GET only")
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+	})
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) { writeError(w, http.StatusNotFound, "not found") })
+	return mux
+}
+
+// Serve answers on ln until ctx ends, then stops taking requests and lets
+// those in flight finish (up to 15 seconds).
+func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
+	srv := &http.Server{
+		Handler:           s.Handler(),
+		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       60 * time.Second,
+		WriteTimeout:      60 * time.Second,
+		IdleTimeout:       120 * time.Second,
+		MaxHeaderBytes:    64 << 10,
+	}
+	errc := make(chan error, 1)
+	go func() { errc <- srv.Serve(ln) }()
+	select {
+	case err := <-errc:
+		return err
+	case <-ctx.Done():
+	}
+	sctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	err := srv.Shutdown(sctx)
+	if e := <-errc; e != nil && !errors.Is(e, http.ErrServerClosed) && err == nil {
+		err = e
+	}
+	return err
+}
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+func writeError(w http.ResponseWriter, status int, msg string) {
+	writeJSON(w, status, map[string]string{"error": msg})
+}

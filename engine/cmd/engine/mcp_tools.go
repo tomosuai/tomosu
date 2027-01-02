@@ -101,6 +101,7 @@ var mcpLeftOut = map[string]string{
 	"rules bundle":                        "builds and signs rule bundles with the maintainers' keys",
 	"rules verify":                        "part of building rule bundles; rule_bundles imports and checks them",
 	"mcp":                                 "this server",
+	"app":                                 "the GitHub App service runs until stopped, on a server; a tool must return",
 	"memory show":                         "covered by memory stats; show prints raw model memory, kept to the terminal",
 	"config init --env":                   "writes a file of every environment variable, for people setting up a server",
 	"rules contribute --all --engine URL": "covered by contribute action plan",
