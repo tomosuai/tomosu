@@ -1,7 +1,7 @@
 # LiteLLM Proxy for the demo, installed from PyPI at a pinned version so the
 # demo does not depend on an image tag. requirements.lock pins every package
 # it pulls in, with hashes (requirements.in names the version).
-FROM python:3.12-slim@sha256:d348349087e79cfc52b4a3eda389c62ff9cee8f71f01cafb9e0f4e3e7eb70c14
+FROM python:3.12-slim@sha256:df5f432ededef71dda688441d1e57f631b2427541ac6cce5cf65da41745d3f76
 COPY requirements.lock /tmp/requirements.lock
 RUN pip install --no-cache-dir --require-hashes -r /tmp/requirements.lock
 COPY config.yaml /app/config.yaml
